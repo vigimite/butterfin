@@ -1,0 +1,94 @@
+use std::future::Future;
+
+use crate::domain::{
+    ActiveSession, ButterfinError, DeviceIdentity, EpisodeItem, HdrCapabilities, HomeFeed,
+    ImageWidths, ItemDetail, ItemId, LibraryPage, LibraryQuery, MediaCard, PlaybackPlan,
+    PlaybackReport, SeriesOverview, ServerInfo, ServerUrl,
+};
+
+pub(crate) trait MediaServer: Send + Sync {
+    fn ping(
+        &self,
+        server_url: &ServerUrl,
+    ) -> impl Future<Output = Result<ServerInfo, ButterfinError>> + Send;
+
+    fn authenticate(
+        &self,
+        server_url: &ServerUrl,
+        identity: &DeviceIdentity,
+        username: &str,
+        password: &str,
+    ) -> impl Future<Output = Result<ActiveSession, ButterfinError>> + Send;
+
+    fn home(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        widths: ImageWidths,
+    ) -> impl Future<Output = Result<HomeFeed, ButterfinError>> + Send;
+
+    fn library_page(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        query: &LibraryQuery,
+        widths: ImageWidths,
+    ) -> impl Future<Output = Result<LibraryPage, ButterfinError>> + Send;
+
+    fn series(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        series_id: &ItemId,
+        widths: ImageWidths,
+    ) -> impl Future<Output = Result<SeriesOverview, ButterfinError>> + Send;
+
+    fn season_episodes(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        series_id: &ItemId,
+        season_id: &ItemId,
+        widths: ImageWidths,
+    ) -> impl Future<Output = Result<Vec<EpisodeItem>, ButterfinError>> + Send;
+
+    fn detail(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_id: &ItemId,
+        widths: ImageWidths,
+    ) -> impl Future<Output = Result<ItemDetail, ButterfinError>> + Send;
+
+    fn set_played(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_id: &ItemId,
+        played: bool,
+    ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+
+    fn search(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        query: &str,
+        limit: u32,
+        widths: ImageWidths,
+    ) -> impl Future<Output = Result<Vec<MediaCard>, ButterfinError>> + Send;
+
+    fn playback(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_id: &ItemId,
+        hdr: HdrCapabilities,
+    ) -> impl Future<Output = Result<PlaybackPlan, ButterfinError>> + Send;
+
+    fn report_playback(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        report: &PlaybackReport,
+    ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+}

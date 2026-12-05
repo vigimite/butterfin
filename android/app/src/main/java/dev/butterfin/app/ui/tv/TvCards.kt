@@ -1,0 +1,276 @@
+package dev.butterfin.app.ui.tv
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Border
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.Card
+import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.SelectableSurfaceDefaults
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
+import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.MediaArtwork
+import dev.butterfin.app.ui.shared.MediaThumbnailBox
+import uniffi.butterfin_core.CardAspect
+import uniffi.butterfin_core.MediaCard
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun ProvideTvPivotScroll(
+    parentFraction: Float = 0.16f,
+    content: @Composable () -> Unit,
+) {
+    val spec = remember(parentFraction) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(
+                offset: Float,
+                size: Float,
+                containerSize: Float,
+            ): Float {
+                val target = (containerSize * parentFraction)
+                    .coerceAtMost((containerSize - size).coerceAtLeast(0f))
+                return offset - target
+            }
+        }
+    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
+}
+
+@Composable
+internal fun TvMediaCard(
+    card: MediaCard,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onFocused: (() -> Unit)? = null,
+    forcePoster: Boolean = false,
+    focusRequester: FocusRequester? = null,
+) {
+    val colors = ButterfinTheme.colors
+    val usePoster = forcePoster || when (card.aspect) {
+        CardAspect.POSTER -> true
+        CardAspect.BACKDROP -> false
+    }
+    val cardWidth = if (usePoster) 118.dp else 216.dp
+    val imageHeight = if (usePoster) 177.dp else 122.dp
+
+    Column(modifier = modifier.width(cardWidth)) {
+        Card(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            scale = CardDefaults.scale(focusedScale = 1.04f),
+            border = CardDefaults.border(
+                focusedBorder = Border(BorderStroke(2.dp, colors.accent)),
+            ),
+            glow = CardDefaults.glow(),
+            modifier = Modifier
+                .width(cardWidth)
+                .height(imageHeight)
+                .then(
+                    if (focusRequester != null) {
+                        Modifier.focusRequester(focusRequester)
+                    } else {
+                        Modifier
+                    },
+                )
+                .onFocusChanged { focusState ->
+                    if (focusState.isFocused) {
+                        onFocused?.invoke()
+                    }
+                },
+        ) {
+            MediaThumbnailBox(
+                imageUrl = card.imageUrl,
+                contentDescription = card.title,
+                badge = card.badge,
+                progressFraction = card.progressFraction,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = card.title,
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val subtitle = card.subtitle
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.mutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TvActionButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val colors = ButterfinTheme.colors
+    val shape = RoundedCornerShape(999.dp)
+    val buttonColors = if (primary) {
+        ButtonDefaults.colors(
+            containerColor = colors.accent,
+            contentColor = colors.onAccent,
+            focusedContainerColor = colors.accent,
+            focusedContentColor = colors.onAccent,
+        )
+    } else {
+        ButtonDefaults.colors(
+            containerColor = colors.railSurface,
+            contentColor = Color.White,
+            focusedContainerColor = colors.accent,
+            focusedContentColor = colors.onAccent,
+        )
+    }
+    val buttonBorder = if (primary) {
+        ButtonDefaults.border(
+            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
+        )
+    } else {
+        ButtonDefaults.border(
+            border = Border(BorderStroke(1.dp, colors.subtleBorder), shape = shape),
+            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
+        )
+    }
+
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = ButtonDefaults.shape(shape = shape),
+        colors = buttonColors,
+        border = buttonBorder,
+        glow = ButtonDefaults.glow(),
+        modifier = modifier,
+    ) {
+        Text(
+            text = label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+internal fun TvFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val shape = RoundedCornerShape(999.dp)
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        shape = SelectableSurfaceDefaults.shape(shape = shape),
+        colors = SelectableSurfaceDefaults.colors(
+            containerColor = colors.railSurface,
+            contentColor = colors.mutedText,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+            selectedContainerColor = colors.accent.copy(alpha = 0.22f),
+            selectedContentColor = colors.accent,
+            focusedSelectedContainerColor = colors.accent,
+            focusedSelectedContentColor = colors.onAccent,
+        ),
+        scale = SelectableSurfaceDefaults.scale(
+            focusedScale = 1.03f,
+            focusedSelectedScale = 1.03f,
+        ),
+        border = SelectableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, colors.subtleBorder), shape = shape),
+            selectedBorder = Border(BorderStroke(1.dp, colors.accent), shape = shape),
+            focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
+            focusedSelectedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
+        ),
+        glow = SelectableSurfaceDefaults.glow(),
+        modifier = modifier,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+        )
+    }
+}
+
+@Composable
+internal fun TvBackdropScrim(
+    backdropUrl: String?,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    crossfadeMs: Int = 200,
+) {
+    val background = ButterfinTheme.colors.background
+    Box(modifier = modifier.background(background)) {
+        if (backdropUrl != null) {
+            MediaArtwork(
+                url = backdropUrl,
+                contentDescription = contentDescription,
+                modifier = Modifier.fillMaxSize(),
+                crossfadeMs = crossfadeMs,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to background,
+                            0.36f to background.copy(alpha = 0.94f),
+                            0.68f to background.copy(alpha = 0.52f),
+                            1.0f to background.copy(alpha = 0.20f),
+                        ),
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to background.copy(alpha = 0.18f),
+                            0.55f to background.copy(alpha = 0.32f),
+                            1.0f to background,
+                        ),
+                    ),
+            )
+        }
+    }
+}

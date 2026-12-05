@@ -1,0 +1,153 @@
+package dev.butterfin.app.state
+
+import androidx.compose.runtime.Immutable
+import uniffi.butterfin_core.ItemDetail
+import uniffi.butterfin_core.LibrarySort
+import uniffi.butterfin_core.LibrarySummary
+import uniffi.butterfin_core.MediaCard
+import uniffi.butterfin_core.MediaRail
+import uniffi.butterfin_core.PlaybackEvent
+import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.SeriesOverview
+import uniffi.butterfin_core.SessionSummary
+
+internal const val DEFAULT_SERVER_URL = "https://"
+
+@Immutable
+data class HomeState(
+    val libraries: List<LibrarySummary> = emptyList(),
+    val rails: List<MediaRail> = emptyList(),
+    val isRefreshing: Boolean = false,
+    val error: String? = null,
+)
+
+@Immutable
+data class LibraryState(
+    val libraryId: String,
+    val name: String,
+    val sort: LibrarySort = LibrarySort.TITLE_ASC,
+    val startsWith: String? = null,
+    val items: List<MediaCard> = emptyList(),
+    val totalCount: UInt = 0u,
+    val nextStartIndex: UInt? = null,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val error: String? = null,
+)
+
+@Immutable
+data class SeriesState(
+    val seriesId: String,
+    val titleHint: String? = null,
+    val overview: SeriesOverview? = null,
+    val isLoading: Boolean = false,
+    val isLoadingSeason: Boolean = false,
+    val error: String? = null,
+)
+
+@Immutable
+data class DetailState(
+    val itemId: String,
+    val titleHint: String? = null,
+    val detail: ItemDetail? = null,
+    val isLoading: Boolean = false,
+    val isUpdatingPlayed: Boolean = false,
+    val error: String? = null,
+)
+
+@Immutable
+data class SearchState(
+    val query: String = "",
+    val results: List<MediaCard> = emptyList(),
+    val isSearching: Boolean = false,
+    val hasSearched: Boolean = false,
+    val error: String? = null,
+)
+
+@Immutable
+data class ReadyState(
+    val session: SessionSummary,
+    val backStack: List<AppDestination> = listOf(AppDestination.Home),
+    val home: HomeState = HomeState(),
+    val library: LibraryState? = null,
+    val seriesById: Map<String, SeriesState> = emptyMap(),
+    val detailById: Map<String, DetailState> = emptyMap(),
+    val search: SearchState = SearchState(),
+    val isOpeningPlayback: Boolean = false,
+    val transientError: String? = null,
+) {
+    val currentDestination: AppDestination
+        get() = backStack.lastOrNull() ?: AppDestination.Home
+
+    val activeNav: NavDestination
+        get() = backStack.asReversed().firstNotNullOfOrNull { dest ->
+            when (dest) {
+                AppDestination.Home -> NavDestination.Home
+                is AppDestination.Library -> NavDestination.Library(dest.libraryId, dest.name)
+                AppDestination.Search -> NavDestination.Search
+                is AppDestination.Series,
+                is AppDestination.Detail,
+                is AppDestination.Player -> null
+            }
+        } ?: NavDestination.Home
+
+    fun seriesState(seriesId: String, titleHint: String? = null): SeriesState =
+        seriesById[seriesId] ?: SeriesState(
+            seriesId = seriesId,
+            titleHint = titleHint,
+            isLoading = true,
+        )
+
+    fun detailState(itemId: String, titleHint: String? = null): DetailState =
+        detailById[itemId] ?: DetailState(
+            itemId = itemId,
+            titleHint = titleHint,
+            isLoading = true,
+        )
+
+    fun libraryState(libraryId: String, name: String): LibraryState =
+        library?.takeIf { it.libraryId == libraryId } ?: LibraryState(
+            libraryId = libraryId,
+            name = name,
+            isLoading = true,
+        )
+}
+
+@Immutable
+sealed interface AppUiState {
+    data object Booting : AppUiState
+
+    @Immutable
+    data class SignIn(
+        val serverUrl: String = DEFAULT_SERVER_URL,
+        val username: String = "",
+        val isSubmitting: Boolean = false,
+        val error: String? = null,
+    ) : AppUiState
+
+    @Immutable
+    data class Ready(val ready: ReadyState) : AppUiState
+}
+
+@Immutable
+sealed interface AppEvent {
+    data class SignIn(val serverUrl: String, val username: String, val password: String) : AppEvent
+    data object SignOut : AppEvent
+    data class SelectNav(val nav: NavDestination) : AppEvent
+    data object NavigateBack : AppEvent
+    data object RefreshHome : AppEvent
+    data class CardClick(val card: MediaCard) : AppEvent
+    data class CardLongPress(val card: MediaCard) : AppEvent
+    data class LibrarySortChange(val sort: LibrarySort) : AppEvent
+    data class LibraryJumpLetter(val letter: String?) : AppEvent
+    data object LibraryLoadMore : AppEvent
+    data class SelectSeason(val seriesId: String, val seasonId: String) : AppEvent
+    data class PlayItem(val itemId: String, val resume: Boolean) : AppEvent
+    data class OpenSeries(val seriesId: String, val titleHint: String?) : AppEvent
+    data class OpenDetail(val itemId: String, val titleHint: String?) : AppEvent
+    data class TogglePlayed(val itemId: String, val played: Boolean) : AppEvent
+    data class SearchQueryChange(val query: String) : AppEvent
+    data class SubmitSearch(val query: String) : AppEvent
+    data class ReportPlayback(val plan: PlaybackPlan, val positionMs: Long, val event: PlaybackEvent) : AppEvent
+    data class ClosePlayback(val plan: PlaybackPlan, val finalPositionMs: Long) : AppEvent
+}

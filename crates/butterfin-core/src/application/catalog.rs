@@ -1,0 +1,168 @@
+use std::sync::Arc;
+
+use crate::domain::{
+    ActiveSession, ButterfinError, DeviceIdentity, DisplayProfile, EpisodeItem, HomeFeed,
+    ItemDetail, ItemId, LibraryPage, LibraryQuery, LibrarySort, LocalStore, MediaCard, MediaServer,
+    SeriesOverview,
+};
+
+pub(crate) struct CatalogService<M, S> {
+    media_server: Arc<M>,
+    store: Arc<S>,
+    identity: DeviceIdentity,
+    profile: DisplayProfile,
+}
+
+impl<M, S> CatalogService<M, S>
+where
+    M: MediaServer,
+    S: LocalStore,
+{
+    pub(crate) fn new(
+        media_server: Arc<M>,
+        store: Arc<S>,
+        identity: DeviceIdentity,
+        profile: DisplayProfile,
+    ) -> Self {
+        Self {
+            media_server,
+            store,
+            identity,
+            profile,
+        }
+    }
+
+    pub(crate) fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
+        let Some(session) = self.store.session()? else {
+            return Ok(None);
+        };
+        let key = self.home_cache_key(&session);
+        self.store.home_cache(&key)
+    }
+
+    pub(crate) async fn refresh_home(&self) -> Result<HomeFeed, ButterfinError> {
+        let session = self.store.require_session()?;
+        let feed = self
+            .media_server
+            .home(&session, &self.identity, self.profile.image_widths())
+            .await?;
+        let key = self.home_cache_key(&session);
+        self.store.save_home_cache(&key, &feed)?;
+        Ok(feed)
+    }
+
+    pub(crate) async fn library_page(
+        &self,
+        library_id: String,
+        sort: LibrarySort,
+        starts_with: Option<String>,
+        start_index: u32,
+        limit: u32,
+    ) -> Result<LibraryPage, ButterfinError> {
+        let session = self.store.require_session()?;
+        let query = LibraryQuery::new(
+            ItemId::parse(library_id)?,
+            sort,
+            starts_with,
+            start_index,
+            limit,
+        )?;
+        self.media_server
+            .library_page(&session, &self.identity, &query, self.profile.image_widths())
+            .await
+    }
+
+    pub(crate) async fn series_overview(
+        &self,
+        series_id: String,
+    ) -> Result<SeriesOverview, ButterfinError> {
+        let session = self.store.require_session()?;
+        let series_id = ItemId::parse(series_id)?;
+        self.media_server
+            .series(
+                &session,
+                &self.identity,
+                &series_id,
+                self.profile.image_widths(),
+            )
+            .await
+    }
+
+    pub(crate) async fn season_episodes(
+        &self,
+        series_id: String,
+        season_id: String,
+    ) -> Result<Vec<EpisodeItem>, ButterfinError> {
+        let session = self.store.require_session()?;
+        let series_id = ItemId::parse(series_id)?;
+        let season_id = ItemId::parse(season_id)?;
+        self.media_server
+            .season_episodes(
+                &session,
+                &self.identity,
+                &series_id,
+                &season_id,
+                self.profile.image_widths(),
+            )
+            .await
+    }
+
+    pub(crate) async fn item_detail(&self, item_id: String) -> Result<ItemDetail, ButterfinError> {
+        let session = self.store.require_session()?;
+        let item_id = ItemId::parse(item_id)?;
+        self.media_server
+            .detail(
+                &session,
+                &self.identity,
+                &item_id,
+                self.profile.image_widths(),
+            )
+            .await
+    }
+
+    pub(crate) async fn set_played(
+        &self,
+        item_id: String,
+        played: bool,
+    ) -> Result<(), ButterfinError> {
+        let session = self.store.require_session()?;
+        let item_id = ItemId::parse(item_id)?;
+        self.media_server
+            .set_played(&session, &self.identity, &item_id, played)
+            .await
+    }
+
+    pub(crate) async fn search(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<MediaCard>, ButterfinError> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let session = self.store.require_session()?;
+        let limit = limit.clamp(1, 100);
+        self.media_server
+            .search(
+                &session,
+                &self.identity,
+                trimmed,
+                limit,
+                self.profile.image_widths(),
+            )
+            .await
+    }
+
+    fn home_cache_key(&self, session: &ActiveSession) -> String {
+        let widths = self.profile.image_widths();
+        format!(
+            "{}:{}:{}:{}x{}",
+            session.server_id,
+            session.user_id,
+            self.profile.cache_tag(),
+            widths.card_px,
+            widths.backdrop_px,
+        )
+    }
+}

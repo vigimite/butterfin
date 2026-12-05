@@ -1,0 +1,19 @@
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum ButterfinError {
+    #[error("invalid server URL: {reason}")]
+    InvalidUrl { reason: String },
+    #[error("invalid input: {reason}")]
+    InvalidInput { reason: String },
+    #[error("authentication error: {reason}")]
+    Auth { reason: String },
+    #[error("not signed in")]
+    NotSignedIn,
+    #[error("network error: {reason}")]
+    Network { reason: String },
+    #[error("HTTP {status}: {reason}")]
+    Http { status: u16, reason: String },
+    #[error("invalid server response: {reason}")]
+    Decode { reason: String },
+    #[error("storage error: {reason}")]
+    Storage { reason: String },
+}

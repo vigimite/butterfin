@@ -1,0 +1,21 @@
+package dev.butterfin.app.state
+
+import androidx.compose.runtime.Immutable
+import uniffi.butterfin_core.PlaybackPlan
+
+@Immutable
+sealed interface NavDestination {
+    data object Home : NavDestination
+    data class Library(val libraryId: String, val name: String) : NavDestination
+    data object Search : NavDestination
+}
+
+@Immutable
+sealed interface AppDestination {
+    data object Home : AppDestination
+    data class Library(val libraryId: String, val name: String) : AppDestination
+    data object Search : AppDestination
+    data class Series(val seriesId: String, val titleHint: String? = null) : AppDestination
+    data class Detail(val itemId: String, val titleHint: String? = null) : AppDestination
+    data class Player(val plan: PlaybackPlan) : AppDestination
+}

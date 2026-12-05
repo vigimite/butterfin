@@ -1,0 +1,24 @@
+[workspace]
+members = ["crates/butterfin-core"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "GPL-3.0-only"
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+panic_in_result_fn = "deny"
+wildcard_enum_match_arm = "deny"
+let_underscore_must_use = "deny"
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+codegen-units = 1

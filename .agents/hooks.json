@@ -1,0 +1,25 @@
+{
+  "guard-boundaries": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/guard_boundaries.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "end-of-turn-check": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/stop_check.py",
+        "timeout": 180
+      }
+    ]
+  }
+}
