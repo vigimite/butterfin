@@ -37,6 +37,7 @@ import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.WatchStatusFilter
 
 internal const val DEFAULT_SERVER_URL = "https://"
+private const val MAX_CACHED_LIBRARIES = 4
 internal val DEFAULT_SUBTITLE_STYLE = SubtitleStyle(
     size = SubtitleSize.MEDIUM,
     color = SubtitleColor.WHITE,
@@ -387,6 +388,7 @@ data class ReadyState(
     val home: HomeState = HomeState(),
     val favorites: FavoritesState = FavoritesState(),
     val library: LibraryState? = null,
+    val cachedLibrariesById: Map<String, LibraryState> = emptyMap(),
     val libraryPrefsById: Map<String, LibraryViewPreferences> = emptyMap(),
     val seriesById: Map<String, SeriesState> = emptyMap(),
     val detailById: Map<String, DetailState> = emptyMap(),
@@ -429,6 +431,9 @@ data class ReadyState(
     fun libraryState(libraryId: String, name: String): LibraryState {
         library?.takeIf { it.libraryId == libraryId }?.let { return it }
         val saved = libraryPrefsById[libraryId] ?: DEFAULT_LIBRARY_VIEW_PREFERENCES
+        cachedLibrariesById[libraryId]
+            ?.takeIf { it.viewPreferences == saved && it.items.isNotEmpty() }
+            ?.let { return it.copy(name = name) }
         return LibraryState(
             libraryId = libraryId,
             name = name,
@@ -436,6 +441,26 @@ data class ReadyState(
             sortOrder = saved.sortOrder,
             filters = saved.filters,
             isLoading = true,
+        )
+    }
+
+    fun withLibraryState(next: LibraryState): ReadyState {
+        val updatedCache = LinkedHashMap(cachedLibrariesById)
+        library?.takeIf { it.libraryId != next.libraryId && it.items.isNotEmpty() }?.let { prev ->
+            updatedCache.remove(prev.libraryId)
+            updatedCache[prev.libraryId] = prev
+        }
+        updatedCache.remove(next.libraryId)
+        if (next.items.isNotEmpty()) {
+            updatedCache[next.libraryId] = next
+        }
+        while (updatedCache.size > MAX_CACHED_LIBRARIES) {
+            val oldest = updatedCache.keys.firstOrNull() ?: break
+            updatedCache.remove(oldest)
+        }
+        return copy(
+            library = next,
+            cachedLibrariesById = updatedCache,
         )
     }
 
@@ -448,16 +473,19 @@ data class ReadyState(
         } else {
             libraryPrefsById + (libraryId to preferences)
         },
+        cachedLibrariesById = cachedLibrariesById[libraryId]
+            ?.takeIf { it.viewPreferences != preferences }
+            ?.let { cachedLibrariesById - libraryId }
+            ?: cachedLibrariesById,
     )
 
     fun openLibrary(
         libraryId: String,
         name: String,
     ): ReadyState {
-        val target = libraryState(libraryId, name)
-        return copy(
+        val target = libraryState(libraryId, name).copy(name = name)
+        return withLibraryState(target).copy(
             backStack = listOf(AppDestination.Library(libraryId, name)),
-            library = target.copy(name = name),
             contextMenu = null,
             transientError = null,
         )

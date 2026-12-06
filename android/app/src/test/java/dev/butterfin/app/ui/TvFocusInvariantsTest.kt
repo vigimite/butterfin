@@ -1246,8 +1246,7 @@ class TvFocusInvariantsTest {
         val playNextLabel = composeRule.activity.getString(R.string.player_play_next)
         val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
         val skipOutroLabel = composeRule.activity.getString(R.string.player_skip_outro)
-        val countdown80 = composeRule.activity.getString(R.string.player_up_next_countdown, 80)
-        val countdown75 = composeRule.activity.getString(R.string.player_up_next_countdown, 75)
+        val countdown10 = composeRule.activity.getString(R.string.player_up_next_countdown, 10)
         val episodeCode = composeRule.activity.getString(R.string.episode_season_number, 1, 2)
         lateinit var controllerRef: PlayerController
 
@@ -1293,7 +1292,7 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText(countdown80).assertIsDisplayed()
+        composeRule.onNodeWithText(countdown10).assertIsDisplayed()
         composeRule.onNodeWithText(episodeCode).assertIsDisplayed()
         composeRule.onNodeWithText("Half Loop").assertIsDisplayed()
         composeRule.onNodeWithText(skipOutroLabel).assertDoesNotExist()
@@ -1306,7 +1305,7 @@ class TvFocusInvariantsTest {
 
         composeRule.runOnIdle { controllerRef.evaluateSegments(525_000L) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(countdown75).assertIsDisplayed()
+        composeRule.onNodeWithText(countdown10).assertIsDisplayed()
         composeRule.onNodeWithText(cancelLabel).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
@@ -4467,6 +4466,86 @@ class TvFocusInvariantsTest {
             .assertIsDisplayed()
             .assertIsFocused()
             .assertIsSelected()
+    }
+
+    @Test
+    fun tvBackFromSeriesRestoresPreviousLibraryAndHomeCardWithoutOpeningSidebar() {
+        val baseReady = sampleLibraryReadyState()
+        val seriesState = SeriesState(
+            seriesId = "item-3",
+            titleHint = "Movie 3",
+            overview = SeriesOverview(
+                id = "item-3",
+                title = "Movie 3",
+                metadata = ItemMetadata(year = 2022u, runtimeMinutes = null, communityRating = null, officialRating = null),
+                overview = null,
+                backdropUrl = null,
+                seasons = listOf(SeasonSummary(id = "sea-1", name = "Season 1", indexNumber = 1u, episodeCount = 1u)),
+                selectedSeasonId = "sea-1",
+                focusEpisodeId = "ep-1",
+                episodes = listOf(
+                    EpisodeItem(
+                        id = "ep-1",
+                        title = "Pilot",
+                        seasonNumber = 1u,
+                        episodeNumber = 1u,
+                        metadata = ItemMetadata(year = 2022u, runtimeMinutes = 45u, communityRating = null, officialRating = null),
+                        overview = null,
+                        imageUrl = null,
+                        progressFraction = null,
+                        resumePositionMs = 0UL,
+                        remainingMinutes = null,
+                        canResume = false,
+                        isPlayed = false,
+                        isFavorite = false,
+                    ),
+                ),
+            ),
+            isLoading = false,
+        )
+        var readyState by mutableStateOf(baseReady)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(readyState),
+                    dispatch = { event ->
+                        when (event) {
+                            is AppEvent.CardClick -> {
+                                readyState = readyState.copy(
+                                    backStack = readyState.backStack + AppDestination.Series(event.card.id, event.card.title),
+                                    seriesById = mapOf(event.card.id to seriesState),
+                                )
+                            }
+
+                            AppEvent.NavigateBack -> {
+                                readyState = readyState.copy(backStack = readyState.backStack.dropLast(1))
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Movie 1").assertIsFocused()
+        composeRule.onNodeWithContentDescription("Movies").assertIsNotFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Movie 3").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Pilot").assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Movie 3").assertIsFocused()
+        composeRule.onNodeWithContentDescription("Movies").assertIsNotFocused()
     }
 }
 

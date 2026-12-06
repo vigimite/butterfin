@@ -65,6 +65,7 @@ pub(super) struct RawPersonSummary {
 pub(super) enum RawItemType {
     Movie,
     Series,
+    Season,
     Episode,
     #[default]
     #[serde(other)]

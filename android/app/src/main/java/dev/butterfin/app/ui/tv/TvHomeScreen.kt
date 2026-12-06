@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,7 +49,6 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.railTitle
-import dev.butterfin.app.ui.shared.requestFocusSafely
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.MediaCard
@@ -67,12 +67,31 @@ internal fun TvHomeScreen(
     dispatch: (AppEvent) -> Unit,
     railFocus: FocusRequester,
     initialFocus: FocusRequester,
+    browseMemory: TvBrowseFocusMemory = remember { TvBrowseFocusMemory() },
+    autoFocusContent: Boolean = true,
+    onContentFocused: () -> Unit = {},
     selectedItemId: String? = null,
 ) {
     val colors = ButterfinTheme.colors
     val firstNonEmptyRailIndex = home.rails.indexOfFirst { it.items.isNotEmpty() }
     val fallbackCard = home.rails.getOrNull(firstNonEmptyRailIndex)?.items?.firstOrNull()
-    val heroSelection = remember { HomeHeroSelection(fallbackCard) }
+    val restoreTarget = remember(home.rails, browseMemory) {
+        val targetRailId = browseMemory.homeFocusedRailId
+        val targetCardId = browseMemory.homeFocusedCardId
+        if (targetRailId != null && targetCardId != null) {
+            val railIndex = home.rails.indexOfFirst { it.id == targetRailId }
+            val rail = home.rails.getOrNull(railIndex)
+            val cardIndex = rail?.items?.indexOfFirst { it.id == targetCardId } ?: -1
+            if (rail != null && cardIndex >= 0) {
+                Triple(railIndex, cardIndex, rail.items[cardIndex])
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+    }
+    val heroSelection = remember { HomeHeroSelection(restoreTarget?.third ?: fallbackCard) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
 
     LaunchedEffect(home.rails) {
@@ -87,10 +106,30 @@ internal fun TvHomeScreen(
         heroSelection.card = refreshed ?: fallbackCard
     }
 
-    LaunchedEffect(firstNonEmptyRailIndex) {
-        if (!hasRequestedInitialFocus && firstNonEmptyRailIndex >= 0) {
+    LaunchedEffect(firstNonEmptyRailIndex, autoFocusContent) {
+        if (!autoFocusContent || hasRequestedInitialFocus || firstNonEmptyRailIndex < 0) {
+            return@LaunchedEffect
+        }
+        if (restoreTarget != null) {
+            val (railIndex, cardIndex, _) = restoreTarget
+            val rail = home.rails.getOrNull(railIndex)
+            if (rail != null) {
+                val columnVisible = browseMemory.homeColumnState.layoutInfo.visibleItemsInfo
+                    .any { it.index == railIndex }
+                if (!columnVisible) {
+                    browseMemory.homeColumnState.scrollToItem(railIndex)
+                }
+                val rowState = browseMemory.homeRowState(rail.id)
+                val cardVisible = rowState.layoutInfo.visibleItemsInfo
+                    .any { it.index == cardIndex }
+                if (!cardVisible) {
+                    rowState.scrollToItem(cardIndex)
+                }
+            }
+        }
+        if (requestFocusWithRetry(initialFocus)) {
             hasRequestedInitialFocus = true
-            initialFocus.requestFocusSafely()
+            onContentFocused()
         }
     }
 
@@ -108,14 +147,17 @@ internal fun TvHomeScreen(
             dispatch(AppEvent.CardLongPress(card, anchorBounds))
         }
     }
-    val onCardFocused = remember(heroSelection) {
-        { card: MediaCard -> heroSelection.card = card }
+    val onCardFocused = remember(heroSelection, browseMemory, onContentFocused) {
+        { railId: String, card: MediaCard ->
+            heroSelection.card = card
+            browseMemory.homeFocusedRailId = railId
+            browseMemory.homeFocusedCardId = card.id
+            onContentFocused()
+        }
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background),
+        modifier = Modifier.fillMaxSize(),
     ) {
         Box(
             modifier = Modifier
@@ -142,6 +184,7 @@ internal fun TvHomeScreen(
         val horizontalBringIntoView = LocalBringIntoViewSpec.current
         ProvideTvPivotScroll(parentFraction = 0.14f) {
             LazyColumn(
+                state = browseMemory.homeColumnState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(0.63f)
@@ -183,15 +226,22 @@ internal fun TvHomeScreen(
                     items = home.rails,
                     key = { _, rail -> rail.id },
                 ) { index, rail ->
+                    val targetCardIndex = when {
+                        restoreTarget != null && restoreTarget.first == index -> restoreTarget.second
+                        restoreTarget == null && index == firstNonEmptyRailIndex -> 0
+                        else -> -1
+                    }
                     TvHomeRail(
                         rail = rail,
+                        rowState = browseMemory.homeRowState(rail.id),
                         selectedItemId = selectedItemId,
                         onCardClick = onCardClick,
                         onCardLongClick = onCardLongClick,
                         onCardFocused = onCardFocused,
                         horizontalBringIntoView = horizontalBringIntoView,
                         railLeftModifier = railLeftModifier,
-                        firstCardFocus = if (index == firstNonEmptyRailIndex) initialFocus else null,
+                        initialCardIndex = targetCardIndex,
+                        initialCardFocus = if (targetCardIndex >= 0) initialFocus else null,
                     )
                 }
             }
@@ -317,14 +367,16 @@ private fun TvHomeHero(
 @Composable
 private fun TvHomeRail(
     rail: MediaRail,
+    rowState: LazyListState,
     selectedItemId: String?,
     onCardClick: (MediaCard) -> Unit,
     onCardLongClick: (MediaCard, AnchorBounds?) -> Unit,
-    onCardFocused: (MediaCard) -> Unit,
+    onCardFocused: (String, MediaCard) -> Unit,
     horizontalBringIntoView: BringIntoViewSpec,
     modifier: Modifier = Modifier,
     railLeftModifier: Modifier = Modifier,
-    firstCardFocus: FocusRequester? = null,
+    initialCardIndex: Int = -1,
+    initialCardFocus: FocusRequester? = null,
 ) {
     Column(
         modifier = modifier,
@@ -340,6 +392,7 @@ private fun TvHomeRail(
             LocalBringIntoViewSpec provides horizontalBringIntoView,
         ) {
             LazyRow(
+                state = rowState,
                 modifier = Modifier.focusRestorer(),
                 contentPadding = PaddingValues(horizontal = 28.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -354,9 +407,9 @@ private fun TvHomeRail(
                         highlighted = selectedItemId == card.id,
                         onClick = { onCardClick(card) },
                         onLongClick = { anchor -> onCardLongClick(card, anchor) },
-                        onFocused = { onCardFocused(card) },
+                        onFocused = { onCardFocused(rail.id, card) },
                         modifier = if (cardIndex == 0) railLeftModifier else Modifier,
-                        focusRequester = if (cardIndex == 0) firstCardFocus else null,
+                        focusRequester = if (cardIndex == initialCardIndex) initialCardFocus else null,
                     )
                 }
             }

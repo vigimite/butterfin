@@ -20,11 +20,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +60,7 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
+import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.state.PlaybackStopSnapshot
 import dev.butterfin.app.state.ReadyState
@@ -72,6 +78,57 @@ private val EXIT_DIALOG_SHAPE = RoundedCornerShape(14.dp)
 private class FocusFlag(var isFocused: Boolean = false)
 
 private class PlaybackStopperRef(var stop: (() -> PlaybackStopSnapshot?)? = null)
+
+@Stable
+internal class TvLibraryScrollMemory {
+    val gridState: LazyGridState = LazyGridState()
+    var lastQueryKey: Any? = null
+    var focusedItemId: String? = null
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+private val HOME_BROWSE_CACHE_WINDOW = LazyLayoutCacheWindow(
+    aheadFraction = 0.50f,
+    behindFraction = 0.25f,
+)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Stable
+internal class TvBrowseFocusMemory {
+    val homeColumnState: LazyListState = LazyListState(cacheWindow = HOME_BROWSE_CACHE_WINDOW)
+    private val homeRowStates = mutableMapOf<String, LazyListState>()
+    var homeFocusedRailId: String? = null
+    var homeFocusedCardId: String? = null
+
+    private val libraryStates = mutableMapOf<String, TvLibraryScrollMemory>()
+
+    val favoritesColumnState: LazyListState = LazyListState()
+    private val favoritesRowStates = mutableMapOf<FavoritesSection, LazyListState>()
+    private val favoritesGridStates = mutableMapOf<FavoritesSection, LazyGridState>()
+    var favoritesFocusedSection: FavoritesSection? = null
+    var favoritesFocusedItemId: String? = null
+
+    fun homeRowState(railId: String): LazyListState =
+        homeRowStates.getOrPut(railId) { LazyListState(cacheWindow = HOME_BROWSE_CACHE_WINDOW) }
+
+    fun libraryState(libraryId: String): TvLibraryScrollMemory =
+        libraryStates.getOrPut(libraryId) { TvLibraryScrollMemory() }
+
+    fun favoritesRowState(section: FavoritesSection): LazyListState =
+        favoritesRowStates.getOrPut(section) { LazyListState() }
+
+    fun favoritesGridState(section: FavoritesSection): LazyGridState =
+        favoritesGridStates.getOrPut(section) { LazyGridState() }
+}
+
+internal suspend fun requestFocusWithRetry(focusRequester: FocusRequester): Boolean {
+    if (focusRequester.requestFocusSafely()) return true
+    repeat(3) {
+        withFrameNanos {}
+        if (focusRequester.requestFocusSafely()) return true
+    }
+    return false
+}
 
 private suspend fun restoreFocusGroup(focusRequester: FocusRequester) {
     if (focusRequester.restoreFocusedChild()) return
@@ -162,6 +219,7 @@ private fun TvReadyContent(
 ) {
     val dest = ready.currentDestination
     val screenFocus = remember(dest) { FocusRequester() }
+    val browseMemory = remember(ready.session.userId) { TvBrowseFocusMemory() }
     var previousMenuDest by remember { mutableStateOf<AppDestination?>(null) }
 
     LaunchedEffect(ready.contextMenu != null, dest) {
@@ -243,6 +301,7 @@ private fun TvReadyContent(
                             ready = ready,
                             selectedItemId = selectedItemId,
                             exitDialogOpen = exitDialogOpen,
+                            browseMemory = browseMemory,
                             dispatch = dispatch,
                         )
                     }
@@ -276,30 +335,37 @@ private fun TvBrowseShell(
     ready: ReadyState,
     selectedItemId: String?,
     exitDialogOpen: Boolean,
+    browseMemory: TvBrowseFocusMemory,
     dispatch: (AppEvent) -> Unit,
 ) {
-    val colors = ButterfinTheme.colors
     val railFocus = remember { FocusRequester() }
     val railFocusFlag = remember { FocusFlag() }
     val onRailFocusChanged = remember(railFocusFlag) {
         { focused: Boolean -> railFocusFlag.isFocused = focused }
     }
+    var blockAutoRailFocus by remember { mutableStateOf(true) }
+    val onContentFocused = remember {
+        { blockAutoRailFocus = false }
+    }
     val contentFocus = remember(ready.activeNav) { FocusRequester() }
     val initialContentFocus = remember(ready.activeNav) { FocusRequester() }
+    val autoFocusContent = remember(ready.activeNav) { !railFocusFlag.isFocused }
+
+    LaunchedEffect(Unit) {
+        repeat(3) { withFrameNanos {} }
+        blockAutoRailFocus = false
+    }
 
     BackHandler(enabled = !exitDialogOpen) {
         if (railFocusFlag.isFocused) {
             contentFocus.requestFocusSafely()
         } else {
+            blockAutoRailFocus = false
             railFocus.requestFocusSafely()
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         key(ready.activeNav) {
             Box(
                 modifier = Modifier
@@ -315,6 +381,9 @@ private fun TvBrowseShell(
                         dispatch = dispatch,
                         railFocus = railFocus,
                         initialFocus = initialContentFocus,
+                        browseMemory = browseMemory,
+                        autoFocusContent = autoFocusContent,
+                        onContentFocused = onContentFocused,
                         selectedItemId = selectedItemId,
                     )
 
@@ -323,18 +392,28 @@ private fun TvBrowseShell(
                         dispatch = dispatch,
                         railFocus = railFocus,
                         initialFocus = initialContentFocus,
+                        browseMemory = browseMemory,
+                        autoFocusContent = autoFocusContent,
+                        onContentFocused = onContentFocused,
                         selectedItemId = selectedItemId,
                     )
 
-                    is NavDestination.Library -> TvLibraryScreen(
-                        library = ready.libraryState(nav.libraryId, nav.name),
-                        searchScope = ready.defaultSearchScope(nav.libraryId),
-                        dispatch = dispatch,
-                        railFocus = railFocus,
-                        initialFocus = initialContentFocus,
-                        selectedItemId = selectedItemId,
-                        exitDialogOpen = exitDialogOpen,
-                    )
+                    is NavDestination.Library -> {
+                        val scrollMemory = browseMemory.libraryState(nav.libraryId)
+                        TvLibraryScreen(
+                            library = ready.libraryState(nav.libraryId, nav.name),
+                            searchScope = ready.defaultSearchScope(nav.libraryId),
+                            dispatch = dispatch,
+                            railFocus = railFocus,
+                            initialFocus = initialContentFocus,
+                            gridState = scrollMemory.gridState,
+                            scrollMemory = scrollMemory,
+                            autoFocusContent = autoFocusContent,
+                            onContentFocused = onContentFocused,
+                            selectedItemId = selectedItemId,
+                            exitDialogOpen = exitDialogOpen,
+                        )
+                    }
 
                     NavDestination.Settings -> TvSettingsScreen(
                         session = ready.session,
@@ -356,6 +435,7 @@ private fun TvBrowseShell(
             libraries = ready.home.libraries,
             railFocus = railFocus,
             contentFocus = contentFocus,
+            allowFocus = !blockAutoRailFocus,
             onRailFocusChanged = onRailFocusChanged,
             dispatch = dispatch,
             modifier = Modifier
@@ -371,6 +451,7 @@ private fun TvOverlayRail(
     libraries: List<LibrarySummary>,
     railFocus: FocusRequester,
     contentFocus: FocusRequester,
+    allowFocus: Boolean,
     onRailFocusChanged: (Boolean) -> Unit,
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
@@ -382,8 +463,11 @@ private fun TvOverlayRail(
         targetValue = if (railHasFocus) 172.dp else 48.dp,
         label = "tvRailWidth",
     )
-    val contentRightModifier = remember(contentFocus) {
-        Modifier.focusProperties { right = contentFocus }
+    val contentRightModifier = remember(contentFocus, allowFocus) {
+        Modifier.focusProperties {
+            canFocus = allowFocus
+            right = contentFocus
+        }
     }
 
     Row(modifier = modifier) {
@@ -401,7 +485,11 @@ private fun TvOverlayRail(
                 .focusRequester(railFocus)
                 .focusProperties {
                     onEnter = {
-                        selectedRailFocus.requestFocusSafely()
+                        if (allowFocus) {
+                            selectedRailFocus.requestFocusSafely()
+                        } else {
+                            cancelFocusChange()
+                        }
                     }
                 }
                 .focusGroup()

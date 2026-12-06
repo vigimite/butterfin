@@ -67,7 +67,7 @@ import uniffi.butterfin_core.bitratePresets
 import uniffi.butterfin_core.seekIntervalPresets
 
 private const val TAG = "ButterfinViewModel"
-private const val LIBRARY_PAGE_SIZE: UInt = 60u
+private const val LIBRARY_PAGE_SIZE: UInt = 120u
 private const val SEARCH_LIMIT: UInt = 40u
 private const val SEARCH_DEBOUNCE_MS: Long = 300L
 private const val EXIT_STOP_REPORT_TIMEOUT_MS: Long = 1_500L
@@ -712,7 +712,6 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
 
             is NavDestination.Library -> {
                 val ready = currentReady() ?: return
-                val existing = ready.library?.takeIf { it.libraryId == nav.libraryId }
                 val target = ready.libraryState(nav.libraryId, nav.name)
                 updateReady { current ->
                     current.openLibrary(
@@ -720,7 +719,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         name = nav.name,
                     ).pruneOffStackStates()
                 }
-                if (existing == null || (existing.items.isEmpty() && !existing.isLoading)) {
+                if (target.items.isEmpty()) {
                     loadLibraryFirstPage(
                         libraryId = nav.libraryId,
                         name = nav.name,
@@ -883,7 +882,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     private fun handleCardClick(card: MediaCard) {
         when (card.clickAction) {
             CardClickAction.PLAY -> playItem(card.id, resume = true)
-            CardClickAction.OPEN_SERIES -> openSeries(card.id, card.title)
+            CardClickAction.OPEN_SERIES -> openSeries(card.seriesId ?: card.id, card.title)
         }
     }
 
@@ -1082,8 +1081,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 updateReady { ready ->
                     val current = ready.library
                     if (current == null || current.libraryId != libraryId) return@updateReady ready
-                    ready.copy(
-                        library = current.copy(
+                    ready.withLibraryState(
+                        current.copy(
                             filterOptions = options,
                             isLoadingFilterOptions = false,
                         ),
@@ -1123,6 +1122,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     isLoadingFilterOptions = sameLibrary?.isLoadingFilterOptions == true && existingOptions == null,
                     isLoading = true,
                 ),
+                cachedLibrariesById = ready.cachedLibrariesById - libraryId,
             )
         }
         launchSlot(LoadSlot.LIBRARY) {
@@ -1144,8 +1144,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     if (active == null || !active.matchesQuery(libraryId, sortBy, sortOrder, filters)) {
                         return@updateReady ready
                     }
-                    ready.copy(
-                        library = active.copy(
+                    ready.withLibraryState(
+                        active.copy(
                             items = page.items,
                             totalCount = page.totalCount,
                             nextStartIndex = page.nextStartIndex,
@@ -1201,10 +1201,10 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     if (active == null || !active.matchesQuery(lib.libraryId, lib.sortBy, lib.sortOrder, lib.filters)) {
                         return@updateReady ready
                     }
-                    ready.copy(
-                        library = active.copy(
+                    ready.withLibraryState(
+                        active.copy(
                             items = active.items + page.items,
-                            totalCount = page.totalCount,
+                            totalCount = if (page.totalCount > 0u) page.totalCount else active.totalCount,
                             nextStartIndex = page.nextStartIndex,
                             isLoadingMore = false,
                             error = null,
@@ -2170,6 +2170,13 @@ private fun ReadyState.mapItemState(
             lib
         }
     }
+    val nextCachedLibraries = cachedLibrariesById.mapValues { (_, lib) ->
+        if (lib.items.any { it.id == itemId }) {
+            lib.copy(items = lib.items.map { if (it.id == itemId) updateCard(it) else it })
+        } else {
+            lib
+        }
+    }
     val nextSearch = if (search.results.any { it.id == itemId }) {
         search.copy(results = search.results.map { if (it.id == itemId) updateCard(it) else it })
     } else {
@@ -2198,6 +2205,7 @@ private fun ReadyState.mapItemState(
     return copy(
         home = home.copy(rails = nextRails),
         library = nextLibrary,
+        cachedLibrariesById = nextCachedLibraries,
         search = nextSearch,
         seriesById = nextSeries,
         detailById = nextDetail,

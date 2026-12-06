@@ -427,11 +427,14 @@ private fun TvDetailActionRow(
             }
 
             when (detail.kind) {
-                MediaKind.SERIES -> {
+                MediaKind.SERIES,
+                MediaKind.SEASON -> {
                     TvActionButton(
                         label = stringResource(R.string.action_episodes),
                         icon = ButterfinIcons.TvShows,
-                        onClick = { dispatch(AppEvent.OpenSeries(detail.id, detail.title)) },
+                        onClick = {
+                            dispatch(AppEvent.OpenSeries(detail.seriesId ?: detail.id, detail.title))
+                        },
                         modifier = actionFocusModifier,
                     )
                 }

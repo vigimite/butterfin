@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -22,8 +23,12 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -59,6 +64,9 @@ internal fun TvFavoritesScreen(
     dispatch: (AppEvent) -> Unit,
     railFocus: FocusRequester,
     initialFocus: FocusRequester,
+    browseMemory: TvBrowseFocusMemory = remember { TvBrowseFocusMemory() },
+    autoFocusContent: Boolean = true,
+    onContentFocused: () -> Unit = {},
     selectedItemId: String? = null,
 ) {
     val colors = ButterfinTheme.colors
@@ -72,6 +80,7 @@ internal fun TvFavoritesScreen(
         Modifier.focusProperties { left = railFocus }
     }
     val allChipFocus = remember { FocusRequester() }
+    var hasRequestedInitialFocus by remember { mutableStateOf(false) }
     val onCardClick = remember(dispatch) {
         { card: MediaCard -> dispatch(AppEvent.CardClick(card)) }
     }
@@ -80,7 +89,24 @@ internal fun TvFavoritesScreen(
             dispatch(AppEvent.CardLongPress(card, anchorBounds))
         }
     }
+    val onCardFocused = remember(browseMemory, onContentFocused) {
+        { section: FavoritesSection, card: MediaCard ->
+            browseMemory.favoritesFocusedSection = section
+            browseMemory.favoritesFocusedItemId = card.id
+            onContentFocused()
+        }
+    }
     val horizontalBringIntoView = LocalBringIntoViewSpec.current
+
+    LaunchedEffect(favorites.isEmpty, favorites.isLoading, effectiveTab, autoFocusContent) {
+        if (!autoFocusContent || hasRequestedInitialFocus) return@LaunchedEffect
+        if (favorites.isLoading && favorites.isEmpty) return@LaunchedEffect
+        val target = if (favorites.isEmpty) allChipFocus else initialFocus
+        if (requestFocusWithRetry(target)) {
+            hasRequestedInitialFocus = true
+            onContentFocused()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -269,8 +295,21 @@ internal fun TvFavoritesScreen(
                 else -> when (effectiveTab) {
                     FavoritesSection.All -> {
                         val sections = favorites.nonEmptySections
+                        val rememberedRailTarget = remember(sections, browseMemory) {
+                            val targetSection = browseMemory.favoritesFocusedSection
+                            val targetId = browseMemory.favoritesFocusedItemId
+                            if (targetSection != null && targetId != null) {
+                                val secIdx = sections.indexOfFirst { it.first == targetSection }
+                                val cards = sections.getOrNull(secIdx)?.second
+                                val cardIdx = cards?.indexOfFirst { it.id == targetId } ?: -1
+                                if (secIdx >= 0 && cardIdx >= 0) secIdx to cardIdx else null
+                            } else {
+                                null
+                            }
+                        }
                         ProvideTvPivotScroll(parentFraction = 0.16f) {
                             LazyColumn(
+                                state = browseMemory.favoritesColumnState,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .focusRestorer(),
@@ -282,15 +321,25 @@ internal fun TvFavoritesScreen(
                                     key = { _, (section, _) -> section.name },
                                     contentType = { _, (section, _) -> section },
                                 ) { sectionIndex, (section, cards) ->
+                                    val targetCardIndex = when {
+                                        rememberedRailTarget != null && rememberedRailTarget.first == sectionIndex ->
+                                            rememberedRailTarget.second
+
+                                        rememberedRailTarget == null && sectionIndex == 0 -> 0
+                                        else -> -1
+                                    }
                                     TvFavoritesRail(
                                         section = section,
                                         cards = cards,
+                                        rowState = browseMemory.favoritesRowState(section),
                                         selectedItemId = selectedItemId,
                                         onCardClick = onCardClick,
                                         onCardLongClick = onCardLongClick,
+                                        onCardFocused = onCardFocused,
                                         horizontalBringIntoView = horizontalBringIntoView,
                                         railFocus = railFocus,
-                                        firstCardFocus = if (sectionIndex == 0) initialFocus else null,
+                                        initialCardIndex = targetCardIndex,
+                                        initialCardFocus = if (targetCardIndex >= 0) initialFocus else null,
                                     )
                                 }
                             }
@@ -301,6 +350,14 @@ internal fun TvFavoritesScreen(
                     FavoritesSection.Series,
                     FavoritesSection.Episodes -> {
                         val cards = favorites.itemsFor(effectiveTab)
+                        val targetIndex = remember(cards, browseMemory) {
+                            val rememberedId = browseMemory.favoritesFocusedItemId
+                            if (rememberedId != null) {
+                                cards.indexOfFirst { it.id == rememberedId }.takeIf { it >= 0 } ?: 0
+                            } else {
+                                0
+                            }
+                        }
                         val columns = when (effectiveTab) {
                             FavoritesSection.Episodes -> EPISODE_GRID_COLUMNS
                             FavoritesSection.All,
@@ -312,6 +369,7 @@ internal fun TvFavoritesScreen(
                             ProvideTvPivotScroll(parentFraction = 0.22f) {
                                 LazyVerticalGrid(
                                     columns = GridCells.Fixed(columns),
+                                    state = browseMemory.favoritesGridState(effectiveTab),
                                     contentPadding = PaddingValues(
                                         start = 28.dp,
                                         end = 28.dp,
@@ -335,9 +393,10 @@ internal fun TvFavoritesScreen(
                                                 highlighted = selectedItemId == card.id,
                                                 onClick = { onCardClick(card) },
                                                 onLongClick = { anchor -> onCardLongClick(card, anchor) },
+                                                onFocused = { onCardFocused(effectiveTab, card) },
                                                 forcePoster = forcePoster,
                                                 modifier = if (index % columns == 0) railLeftModifier else Modifier,
-                                                focusRequester = if (index == 0) initialFocus else null,
+                                                focusRequester = if (index == targetIndex) initialFocus else null,
                                             )
                                         }
                                     }
@@ -356,12 +415,15 @@ internal fun TvFavoritesScreen(
 private fun TvFavoritesRail(
     section: FavoritesSection,
     cards: List<MediaCard>,
+    rowState: LazyListState,
     selectedItemId: String?,
     onCardClick: (MediaCard) -> Unit,
     onCardLongClick: (MediaCard, AnchorBounds?) -> Unit,
+    onCardFocused: (FavoritesSection, MediaCard) -> Unit,
     horizontalBringIntoView: BringIntoViewSpec,
     railFocus: FocusRequester,
-    firstCardFocus: FocusRequester?,
+    initialCardIndex: Int,
+    initialCardFocus: FocusRequester?,
 ) {
     val railLeftModifier = remember(railFocus) {
         Modifier.focusProperties { left = railFocus }
@@ -377,6 +439,7 @@ private fun TvFavoritesRail(
             LocalBringIntoViewSpec provides horizontalBringIntoView,
         ) {
             LazyRow(
+                state = rowState,
                 modifier = Modifier.focusRestorer(),
                 contentPadding = PaddingValues(horizontal = 28.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -391,9 +454,10 @@ private fun TvFavoritesRail(
                         highlighted = selectedItemId == card.id,
                         onClick = { onCardClick(card) },
                         onLongClick = { anchor -> onCardLongClick(card, anchor) },
+                        onFocused = { onCardFocused(section, card) },
                         forcePoster = section != FavoritesSection.Episodes,
                         modifier = if (cardIndex == 0) railLeftModifier else Modifier,
-                        focusRequester = if (cardIndex == 0) firstCardFocus else null,
+                        focusRequester = if (cardIndex == initialCardIndex) initialCardFocus else null,
                     )
                 }
             }

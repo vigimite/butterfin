@@ -452,6 +452,7 @@ pub enum DisplayProfile {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ImageWidths {
+    pub(crate) poster_px: u32,
     pub(crate) card_px: u32,
     pub(crate) backdrop_px: u32,
 }
@@ -460,10 +461,12 @@ impl DisplayProfile {
     pub(crate) const fn image_widths(self) -> ImageWidths {
         match self {
             Self::Tv => ImageWidths {
+                poster_px: 260,
                 card_px: 480,
                 backdrop_px: 1280,
             },
             Self::Mobile => ImageWidths {
+                poster_px: 300,
                 card_px: 360,
                 backdrop_px: 960,
             },
@@ -541,6 +544,7 @@ pub enum RailKind {
 pub enum MediaKind {
     Movie,
     Series,
+    Season,
     Episode,
     Other,
 }
@@ -575,6 +579,10 @@ pub struct ItemMetadata {
 pub enum ItemSubtitle {
     Year {
         year: u32,
+    },
+    Season {
+        season_number: Option<u32>,
+        season_title: Option<String>,
     },
     Episode {
         season_number: Option<u32>,
@@ -735,7 +743,7 @@ impl LibraryQuery {
             sort_order: request.sort_order,
             filters,
             start_index: request.start_index,
-            limit: request.limit.clamp(1, 100),
+            limit: request.limit.clamp(1, 200),
         })
     }
 }
@@ -1190,6 +1198,7 @@ mod tests {
         assert_eq!(
             DisplayProfile::Tv.image_widths(),
             ImageWidths {
+                poster_px: 260,
                 card_px: 480,
                 backdrop_px: 1280,
             }
@@ -1197,6 +1206,7 @@ mod tests {
         assert_eq!(
             DisplayProfile::Mobile.image_widths(),
             ImageWidths {
+                poster_px: 300,
                 card_px: 360,
                 backdrop_px: 960,
             }
@@ -1238,7 +1248,7 @@ mod tests {
         assert_eq!(q.filters.official_ratings, vec!["PG-13", "R"]);
         assert_eq!(q.filters.tags, vec!["space", "4k"]);
         assert_eq!(q.filters.starts_with.as_deref(), Some("B"));
-        assert_eq!(q.limit, 100);
+        assert_eq!(q.limit, 200);
 
         let q_hash = LibraryQuery::new(LibraryPageRequest {
             library_id: "lib-1".into(),

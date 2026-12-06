@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -96,6 +97,11 @@ internal fun TvMediaCard(
     focusRequester: FocusRequester? = null,
 ) {
     val colors = ButterfinTheme.colors
+    val typography = MaterialTheme.typography
+    val titleStyle = remember(typography) { typography.labelLarge.copy(color = Color.White) }
+    val subtitleStyle = remember(typography, colors.mutedText) {
+        typography.labelSmall.copy(color = colors.mutedText)
+    }
     val anchorRef = remember { AnchorBoundsRef() }
     val accentBorder = remember(colors.accent) {
         Border(BorderStroke(2.dp, colors.accent))
@@ -129,11 +135,17 @@ internal fun TvMediaCard(
                         Modifier
                     },
                 )
-                .onFocusChanged { focusState ->
-                    if (focusState.isFocused) {
-                        onFocused?.invoke()
-                    }
-                },
+                .then(
+                    if (onFocused != null) {
+                        Modifier.onFocusChanged { focusState ->
+                            if (focusState.isFocused) {
+                                onFocused()
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             MediaThumbnailBox(
                 imageUrl = card.imageUrl,
@@ -146,19 +158,17 @@ internal fun TvMediaCard(
             )
         }
         Spacer(Modifier.height(5.dp))
-        Text(
+        BasicText(
             text = card.title,
-            style = MaterialTheme.typography.labelLarge,
-            color = Color.White,
+            style = titleStyle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         val subtitle = itemSubtitleText(card.subtitle)
         if (!subtitle.isNullOrBlank()) {
-            Text(
+            BasicText(
                 text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.mutedText,
+                style = subtitleStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

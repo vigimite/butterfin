@@ -334,7 +334,11 @@ private fun MobileDetailActionBar(
     )
 
     val seriesAction: Pair<String, AppEvent>? = when (detail.kind) {
-        MediaKind.SERIES -> stringResource(R.string.action_episodes) to AppEvent.OpenSeries(detail.id, detail.title)
+        MediaKind.SERIES,
+        MediaKind.SEASON -> stringResource(R.string.action_episodes) to AppEvent.OpenSeries(
+            detail.seriesId ?: detail.id,
+            detail.title,
+        )
 
         MediaKind.EPISODE -> detail.seriesId?.let { seriesId ->
             val seriesName = detail.seriesName ?: stringResource(R.string.series_fallback_title)

@@ -91,7 +91,7 @@ import uniffi.butterfin_core.SubtitleMode
 import uniffi.butterfin_core.VideoResolutionTier
 import uniffi.butterfin_core.WatchStatusFilter
 
-private const val PAGINATION_PREFETCH_THRESHOLD = 10
+private const val PAGINATION_PREFETCH_THRESHOLD = 30
 private val BUTTERFIN_MARK_BACKGROUND = Color(0xFFFFF8E1)
 private val THUMBNAIL_BADGE_BACKGROUND = Color.Black.copy(alpha = 0.72f)
 internal val FAVORITE_BADGE_TINT = Color(0xFFF47265)
@@ -407,6 +407,10 @@ fun itemSubtitleText(
 ): String? = when (subtitle) {
     null -> null
     is ItemSubtitle.Year -> if (includeYear) subtitle.year.toString() else null
+    is ItemSubtitle.Season -> {
+        subtitle.seasonTitle?.takeIf { it.isNotBlank() }
+            ?: subtitle.seasonNumber?.let { stringResource(R.string.season_number_label, it.toInt()) }
+    }
     is ItemSubtitle.Episode -> {
         val code = episodeCodeText(subtitle.seasonNumber, subtitle.episodeNumber)
         val title = subtitle.episodeTitle?.takeIf { it.isNotBlank() }
@@ -598,7 +602,8 @@ fun buildContextMenuActions(
     dispatch: (AppEvent) -> Unit,
 ): List<ContextMenuAction> = buildList {
     when (menu.kind) {
-        MediaKind.SERIES -> {
+        MediaKind.SERIES,
+        MediaKind.SEASON -> {
             add(
                 ContextMenuAction(
                     key = "play",
@@ -613,7 +618,9 @@ fun buildContextMenuActions(
                     key = "episodes",
                     label = stringResource(R.string.action_episodes),
                     icon = ButterfinIcons.TvShows,
-                    onSelect = { dispatch(AppEvent.OpenSeries(menu.itemId, menu.title)) },
+                    onSelect = {
+                        dispatch(AppEvent.OpenSeries(menu.seriesId ?: menu.itemId, menu.title))
+                    },
                 ),
             )
         }
@@ -1122,14 +1129,16 @@ fun MediaThumbnailBox(
             modifier = Modifier.fillMaxSize(),
             crossfadeMs = crossfadeMs,
         )
-        MediaStatusOverlay(
-            isPlayed = isPlayed,
-            isFavorite = isFavorite,
-            remainingBadge = remainingBadge,
-            progressFraction = progressFraction,
-            progressBarHeight = progressBarHeight,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (isPlayed || isFavorite || !remainingBadge.isNullOrBlank() || (progressFraction != null && progressFraction > 0f)) {
+            MediaStatusOverlay(
+                isPlayed = isPlayed,
+                isFavorite = isFavorite,
+                remainingBadge = remainingBadge,
+                progressFraction = progressFraction,
+                progressBarHeight = progressBarHeight,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 

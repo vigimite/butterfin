@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -78,14 +79,18 @@ internal fun TvLibraryScreen(
     dispatch: (AppEvent) -> Unit,
     railFocus: FocusRequester,
     initialFocus: FocusRequester,
+    scrollMemory: TvLibraryScrollMemory = remember(library.libraryId) { TvLibraryScrollMemory() },
+    gridState: LazyGridState = scrollMemory.gridState,
+    autoFocusContent: Boolean = true,
+    onContentFocused: () -> Unit = {},
     selectedItemId: String? = null,
     exitDialogOpen: Boolean = false,
 ) {
     val colors = ButterfinTheme.colors
-    val gridState = rememberLazyGridState()
     val sortTriggerFocus = remember(library.libraryId) { FocusRequester() }
     val filterTriggerFocus = remember(library.libraryId) { FocusRequester() }
     var activeOverlay by remember(library.libraryId) { mutableStateOf<TvLibraryOverlay?>(null) }
+    var hasRequestedInitialFocus by remember(library.libraryId) { mutableStateOf(false) }
     val railLeftModifier = remember(railFocus) {
         Modifier.focusProperties { left = railFocus }
     }
@@ -99,8 +104,34 @@ internal fun TvLibraryScreen(
         activeOverlay = null
     }
 
+    val initialItemIndex = remember(library.items, scrollMemory) {
+        val rememberedId = scrollMemory.focusedItemId
+        if (rememberedId != null) {
+            library.items.indexOfFirst { it.id == rememberedId }.takeIf { it >= 0 } ?: 0
+        } else {
+            0
+        }
+    }
+
     LaunchedEffect(library.libraryId, library.sortBy, library.sortOrder, library.filters) {
-        gridState.scrollToItem(0)
+        val nextQuery = Triple(library.sortBy, library.sortOrder, library.filters)
+        val previousQuery = scrollMemory.lastQueryKey
+        scrollMemory.lastQueryKey = nextQuery
+        if (previousQuery != null && previousQuery != nextQuery) {
+            scrollMemory.focusedItemId = null
+            gridState.scrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(library.libraryId, library.items.isNotEmpty(), library.isLoading, autoFocusContent) {
+        if (!autoFocusContent || hasRequestedInitialFocus || activeOverlay != null) {
+            return@LaunchedEffect
+        }
+        if (library.isLoading && library.items.isEmpty()) return@LaunchedEffect
+        if (requestFocusWithRetry(initialFocus)) {
+            hasRequestedInitialFocus = true
+            onContentFocused()
+        }
     }
 
     LibraryPaginationEffect(
@@ -112,12 +143,16 @@ internal fun TvLibraryScreen(
         onLoadMore = { dispatch(AppEvent.LibraryLoadMore) },
     )
 
-    val activePills = buildActiveFilterPills(
-        filters = library.filters,
-        onUpdateFilters = { nextFilters ->
-            dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
-        },
-    )
+    val activePills = if (library.activeFilterCount > 0) {
+        buildActiveFilterPills(
+            filters = library.filters,
+            onUpdateFilters = { nextFilters ->
+                dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
+            },
+        )
+    } else {
+        emptyList()
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -382,9 +417,17 @@ internal fun TvLibraryScreen(
                                     highlighted = selectedItemId == card.id,
                                     onClick = { dispatch(AppEvent.CardClick(card)) },
                                     onLongClick = { anchor -> dispatch(AppEvent.CardLongPress(card, anchor)) },
+                                    onFocused = {
+                                        scrollMemory.focusedItemId = card.id
+                                        onContentFocused()
+                                    },
                                     forcePoster = true,
                                     modifier = if (index % LIBRARY_GRID_COLUMNS == 0) railLeftModifier else Modifier,
-                                    focusRequester = if (activeOverlay == null && index == 0) initialFocus else null,
+                                    focusRequester = if (activeOverlay == null && index == initialItemIndex) {
+                                        initialFocus
+                                    } else {
+                                        null
+                                    },
                                 )
                             }
 

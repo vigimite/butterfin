@@ -279,10 +279,11 @@ where
     fn home_cache_key(&self, session: &ActiveSession) -> String {
         let widths = self.profile.image_widths();
         format!(
-            "{}:{}:{}:{}x{}",
+            "{}:{}:{}:{}x{}x{}",
             session.server_id,
             session.user_id,
             self.profile.cache_tag(),
+            widths.poster_px,
             widths.card_px,
             widths.backdrop_px,
         )

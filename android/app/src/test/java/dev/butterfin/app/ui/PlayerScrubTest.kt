@@ -22,12 +22,15 @@ import dev.butterfin.app.ui.player.PlayerPicker
 import dev.butterfin.app.ui.player.ScrubAccelerator
 import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.UP_NEXT_ENDED_COUNTDOWN_SECONDS
+import dev.butterfin.app.ui.player.UP_NEXT_MAX_COUNTDOWN_SECONDS
 import dev.butterfin.app.ui.player.UpNextState
 import dev.butterfin.app.ui.player.findActiveSegment
 import dev.butterfin.app.ui.player.isEndOfEpisodeOutro
 import dev.butterfin.app.ui.player.resolveActiveChapterIndex
 import dev.butterfin.app.ui.player.resolveTrickplayFrame
 import dev.butterfin.app.ui.player.shouldShowUpNextDuringPlayback
+import dev.butterfin.app.ui.player.upNextFallbackWindowMs
+import dev.butterfin.app.ui.player.upNextInitialCountdownSeconds
 import dev.butterfin.app.ui.player.upNextRemainingSeconds
 import java.time.Duration
 import kotlinx.coroutines.CancellationException
@@ -1272,6 +1275,36 @@ class PlayerScrubTest {
             ),
         )
 
+        assertEquals(20_000L, upNextFallbackWindowMs(60_000L))
+        assertEquals(30_000L, upNextFallbackWindowMs(600_000L))
+        assertEquals(35_000L, upNextFallbackWindowMs(2_400_000L))
+        assertEquals(40_000L, upNextFallbackWindowMs(3_000_000L))
+
+        assertTrue(
+            shouldShowUpNextDuringPlayback(
+                nextEpisode = next,
+                positionMs = 2_665_000L,
+                durationMs = 2_700_000L,
+                segments = emptyList(),
+                handledSegmentIds = emptySet(),
+                isDismissed = false,
+            ),
+        )
+        assertFalse(
+            shouldShowUpNextDuringPlayback(
+                nextEpisode = next,
+                positionMs = 2_664_999L,
+                durationMs = 2_700_000L,
+                segments = emptyList(),
+                handledSegmentIds = emptySet(),
+                isDismissed = false,
+            ),
+        )
+
+        assertEquals(UP_NEXT_MAX_COUNTDOWN_SECONDS, upNextInitialCountdownSeconds(90_000L))
+        assertEquals(UP_NEXT_MAX_COUNTDOWN_SECONDS, upNextInitialCountdownSeconds(35_000L))
+        assertEquals(7, upNextInitialCountdownSeconds(7_000L))
+        assertEquals(UP_NEXT_ENDED_COUNTDOWN_SECONDS, upNextInitialCountdownSeconds(2_000L))
         assertEquals(20, upNextRemainingSeconds(20_000L))
         assertEquals(20, upNextRemainingSeconds(19_001L))
         assertEquals(19, upNextRemainingSeconds(19_000L))
@@ -1314,7 +1347,11 @@ class PlayerScrubTest {
             controller.evaluateSegments(520_000L)
             assertNull(controller.hudState.activeSegment)
             assertEquals(
-                UpNextState(episode = next, remainingSeconds = 80, isPlaybackEnded = false),
+                UpNextState(
+                    episode = next,
+                    remainingSeconds = UP_NEXT_MAX_COUNTDOWN_SECONDS,
+                    isPlaybackEnded = false,
+                ),
                 controller.hudState.upNextState,
             )
 
@@ -1347,7 +1384,11 @@ class PlayerScrubTest {
             preparePausedMedia(controller, durationMs = 600_000L, positionMs = 520_000L)
             controller.evaluateSegments(520_000L)
             assertEquals(
-                UpNextState(episode = next, remainingSeconds = 80, isPlaybackEnded = false),
+                UpNextState(
+                    episode = next,
+                    remainingSeconds = UP_NEXT_MAX_COUNTDOWN_SECONDS,
+                    isPlaybackEnded = false,
+                ),
                 controller.hudState.upNextState,
             )
         } finally {
@@ -1392,7 +1433,11 @@ class PlayerScrubTest {
             offOutroController.evaluateSegments(520_000L)
             assertNull(offOutroController.hudState.activeSegment)
             assertEquals(
-                UpNextState(episode = next, remainingSeconds = 80, isPlaybackEnded = false),
+                UpNextState(
+                    episode = next,
+                    remainingSeconds = UP_NEXT_MAX_COUNTDOWN_SECONDS,
+                    isPlaybackEnded = false,
+                ),
                 offOutroController.hudState.upNextState,
             )
         } finally {
@@ -1439,24 +1484,34 @@ class PlayerScrubTest {
 
         val smoothEvents = mutableListOf<AppEvent>()
         val smoothController = createController(
-            resumePositionMs = 50_000L,
-            durationMs = 60_000L,
+            resumePositionMs = 2_665_000L,
+            durationMs = 2_700_000L,
             events = smoothEvents,
             nextEpisode = next,
             autoPlayNextEpisode = true,
         )
         val detachSmooth = smoothController.attach()
         try {
-            smoothController.evaluateSegments(50_000L)
+            prepareReadyPlayingMedia(smoothController, durationMs = 2_700_000L, positionMs = 2_665_000L)
+            smoothEvents.clear()
+            smoothController.evaluateSegments(2_665_000L)
             assertEquals(
-                UpNextState(episode = next, remainingSeconds = 10, isPlaybackEnded = false),
+                UpNextState(
+                    episode = next,
+                    remainingSeconds = UP_NEXT_MAX_COUNTDOWN_SECONDS,
+                    isPlaybackEnded = false,
+                ),
                 smoothController.hudState.upNextState,
             )
-            playToEnd(smoothController, durationMs = 60_000L, startPositionMs = 59_850L)
+            repeat(UP_NEXT_MAX_COUNTDOWN_SECONDS - 1) {
+                smoothController.tickUpNextCountdown()
+            }
+            assertEquals(1, smoothController.hudState.upNextState?.remainingSeconds)
+            assertTrue(smoothEvents.none { it is AppEvent.SwitchEpisode })
+            smoothController.tickUpNextCountdown()
             val switched = smoothEvents.filterIsInstance<AppEvent.SwitchEpisode>()
             assertEquals(1, switched.size)
             assertEquals(next.id, switched.single().targetEpisodeId)
-            assertEquals(60_000L, switched.single().currentPositionMs)
         } finally {
             detachSmooth()
         }
@@ -1488,24 +1543,24 @@ class PlayerScrubTest {
             )
 
             repeat(UP_NEXT_ENDED_COUNTDOWN_SECONDS - 1) {
-                scrubbedController.tickEndedUpNextCountdown()
+                scrubbedController.tickUpNextCountdown()
             }
             assertEquals(1, scrubbedController.hudState.upNextState?.remainingSeconds)
             assertTrue(scrubbedEvents.none { it is AppEvent.SwitchEpisode })
 
             scrubbedController.setExternallyPaused(true)
-            scrubbedController.tickEndedUpNextCountdown()
+            scrubbedController.tickUpNextCountdown()
             assertEquals(1, scrubbedController.hudState.upNextState?.remainingSeconds)
             assertTrue(scrubbedEvents.none { it is AppEvent.SwitchEpisode })
 
             scrubbedController.setExternallyPaused(false)
             scrubbedController.setLifecycleStarted(false)
-            scrubbedController.tickEndedUpNextCountdown()
+            scrubbedController.tickUpNextCountdown()
             assertEquals(1, scrubbedController.hudState.upNextState?.remainingSeconds)
             assertTrue(scrubbedEvents.none { it is AppEvent.SwitchEpisode })
 
             scrubbedController.setLifecycleStarted(true)
-            scrubbedController.tickEndedUpNextCountdown()
+            scrubbedController.tickUpNextCountdown()
             val switched = scrubbedEvents.filterIsInstance<AppEvent.SwitchEpisode>()
             assertEquals(1, switched.size)
             assertEquals(next.id, switched.single().targetEpisodeId)
@@ -1567,7 +1622,7 @@ class PlayerScrubTest {
                 UpNextState(episode = next, remainingSeconds = null, isPlaybackEnded = true),
                 manualController.hudState.upNextState,
             )
-            manualController.tickEndedUpNextCountdown()
+            manualController.tickUpNextCountdown()
             assertTrue(manualEvents.none { it is AppEvent.SwitchEpisode })
 
             manualController.playNextFromUpNext()

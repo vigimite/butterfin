@@ -101,6 +101,35 @@ impl JellyfinServer {
             })
     }
 
+    async fn resolve_season_episode(
+        &self,
+        base: &str,
+        uid: &str,
+        season: &RawBaseItem,
+        auth: &str,
+    ) -> Result<RawBaseItem, ButterfinError> {
+        let series_id = season
+            .series_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let (url, query) = build_season_playback_episodes_request(base, uid, &season.id, series_id);
+        let body = self
+            .client
+            .get_text_with_query(&url, &query, Some(auth))
+            .await?;
+        let episodes = decode::<RawItemsResponse>(&body)?.items;
+        if let Some(target) = pick_season_playback_episode(episodes) {
+            return Ok(target);
+        }
+        if let Some(series_id) = series_id {
+            return self.resolve_series_episode(base, uid, series_id, auth).await;
+        }
+        Err(ButterfinError::Decode {
+            reason: "season has no playable episodes".into(),
+        })
+    }
+
     async fn list_season_episodes(
         &self,
         base: &str,
@@ -357,8 +386,11 @@ impl MediaServer for JellyfinServer {
             .map(|item| mapper::map_card(base, item, CardAspect::Poster, widths))
             .collect();
         let loaded = query.start_index.saturating_add(items.len() as u32);
-        let next_start_index =
-            (loaded < envelope.total_record_count && !items.is_empty()).then_some(loaded);
+        let next_start_index = if query.start_index == 0 {
+            (loaded < envelope.total_record_count && !items.is_empty()).then_some(loaded)
+        } else {
+            (items.len() as u32 == query.limit).then_some(loaded)
+        };
 
         Ok(LibraryPage {
             items,
@@ -570,10 +602,18 @@ impl MediaServer for JellyfinServer {
             )
             .await?;
 
-        if item.item_type == RawItemType::Series {
-            item = self
-                .resolve_series_episode(base, uid, &item.id, &auth)
-                .await?;
+        match item.item_type {
+            RawItemType::Series => {
+                item = self
+                    .resolve_series_episode(base, uid, &item.id, &auth)
+                    .await?;
+            }
+            RawItemType::Season => {
+                item = self
+                    .resolve_season_episode(base, uid, &item, &auth)
+                    .await?;
+            }
+            RawItemType::Movie | RawItemType::Episode | RawItemType::Other => {}
         }
 
         let playback_url = append_query(
@@ -1165,13 +1205,16 @@ fn build_library_page_params(query: &LibraryQuery) -> Vec<(&'static str, String)
         ("ParentId", query.library_id.as_str().to_string()),
         ("Recursive", "true".into()),
         ("IncludeItemTypes", "Movie,Series".into()),
-        ("Fields", LIBRARY_FIELDS.into()),
         ("ImageTypeLimit", "1".into()),
-        ("EnableImageTypes", "Primary,Backdrop".into()),
+        ("EnableImageTypes", "Primary".into()),
         ("StartIndex", query.start_index.to_string()),
         ("Limit", query.limit.to_string()),
         ("SortBy", library_sort_by_param(query.sort_by).into()),
     ];
+
+    if query.start_index > 0 {
+        params.push(("EnableTotalRecordCount", "false".into()));
+    }
 
     if query.sort_by != LibrarySortBy::Random {
         params.push(("SortOrder", sort_order_param(query.sort_order).into()));
@@ -1436,7 +1479,10 @@ fn map_search_cards(
         .map(|item| {
             let aspect = match item.item_type {
                 RawItemType::Episode => CardAspect::Backdrop,
-                RawItemType::Movie | RawItemType::Series | RawItemType::Other => CardAspect::Poster,
+                RawItemType::Movie
+                | RawItemType::Series
+                | RawItemType::Season
+                | RawItemType::Other => CardAspect::Poster,
             };
             mapper::map_card(base, item, aspect, widths)
         })
@@ -1556,6 +1602,54 @@ fn build_series_first_episode_request<'a>(
         format!("{base}/Shows/{series_id}/Episodes"),
         [("UserId", uid), ("Limit", "1"), ("Fields", PLAYBACK_FIELDS)],
     )
+}
+
+fn build_season_playback_episodes_request<'a>(
+    base: &str,
+    uid: &'a str,
+    season_id: &'a str,
+    series_id: Option<&str>,
+) -> (String, Vec<(&'static str, &'a str)>) {
+    match series_id {
+        Some(series_id) => (
+            format!("{base}/Shows/{series_id}/Episodes"),
+            vec![
+                ("SeasonId", season_id),
+                ("UserId", uid),
+                ("Fields", PLAYBACK_FIELDS),
+                ("EnableUserData", "true"),
+            ],
+        ),
+        None => (
+            format!("{base}/Users/{uid}/Items"),
+            vec![
+                ("ParentId", season_id),
+                ("IncludeItemTypes", "Episode"),
+                ("SortBy", "IndexNumber"),
+                ("SortOrder", "Ascending"),
+                ("Fields", PLAYBACK_FIELDS),
+                ("EnableUserData", "true"),
+            ],
+        ),
+    }
+}
+
+fn pick_season_playback_episode(episodes: Vec<RawBaseItem>) -> Option<RawBaseItem> {
+    let target_index = episodes
+        .iter()
+        .position(|ep| {
+            ep.user_data
+                .as_ref()
+                .and_then(|u| u.playback_position_ticks)
+                .is_some_and(|ticks| ticks > 0)
+        })
+        .or_else(|| {
+            episodes
+                .iter()
+                .position(|ep| !ep.user_data.as_ref().is_some_and(|u| u.played))
+        })
+        .or_else(|| (!episodes.is_empty()).then_some(0))?;
+    episodes.into_iter().nth(target_index)
 }
 
 fn build_adjacent_episodes_request<'a>(
@@ -1894,12 +1988,12 @@ mod tests {
         assert_eq!(prev.as_ref().map(|e| e.id.as_str()), Some("ep-1"));
         assert_eq!(
             prev.as_ref().and_then(|e| e.image_url.as_deref()),
-            Some("https://jf.local/Items/ep-1/Images/Primary?maxWidth=480&quality=90&tag=p1")
+            Some("https://jf.local/Items/ep-1/Images/Primary?maxWidth=480&quality=85&format=webp&tag=p1")
         );
         assert_eq!(next.as_ref().map(|e| e.id.as_str()), Some("ep-3"));
         assert_eq!(
             next.as_ref().and_then(|e| e.image_url.as_deref()),
-            Some("https://jf.local/Items/ep-3/Images/Thumb?maxWidth=480&quality=90&tag=t3")
+            Some("https://jf.local/Items/ep-3/Images/Thumb?maxWidth=480&quality=85&format=webp&tag=t3")
         );
 
         assert_eq!(
@@ -2209,6 +2303,7 @@ mod tests {
         use std::sync::Mutex;
 
         let widths = ImageWidths {
+            poster_px: 260,
             card_px: 480,
             backdrop_px: 1280,
         };
@@ -2426,6 +2521,8 @@ mod tests {
             let params = build_library_page_params(&query);
             assert!(params.contains(&("SortBy", expected_sort.into())));
             assert!(params.contains(&("SortOrder", "Descending".into())));
+            assert!(params.contains(&("EnableImageTypes", "Primary".into())));
+            assert!(!params.iter().any(|(k, _)| matches!(*k, "Fields" | "EnableTotalRecordCount")));
             assert!(!params.iter().any(|(k, _)| {
                 matches!(
                     *k,
@@ -2459,6 +2556,7 @@ mod tests {
         .unwrap();
         let random_params = build_library_page_params(&random_query);
         assert!(random_params.contains(&("SortBy", "Random".into())));
+        assert!(random_params.contains(&("EnableTotalRecordCount", "false".into())));
         assert!(!random_params.iter().any(|(k, _)| *k == "SortOrder"));
         assert!(random_params.contains(&("Filters", "IsResumable,IsFavorite".into())));
         assert!(random_params.contains(&("Genres", "Sci-Fi|Action, Adventure".into())));
@@ -2714,5 +2812,54 @@ mod tests {
             let full_url = append_query(&url, &params);
             assert!(!full_url.contains("ParentId="));
         }
+    }
+
+    #[test]
+    fn resolves_season_playback_request_and_picks_resumable_then_unplayed_then_first() {
+        let (show_url, show_params) = build_season_playback_episodes_request(
+            "https://jf.local",
+            "usr-1",
+            "sea-2",
+            Some("ser-1"),
+        );
+        assert_eq!(show_url, "https://jf.local/Shows/ser-1/Episodes");
+        assert!(show_params.contains(&("SeasonId", "sea-2")));
+        assert!(show_params.contains(&("UserId", "usr-1")));
+        assert!(show_params.contains(&("Fields", PLAYBACK_FIELDS)));
+        assert!(show_params.contains(&("EnableUserData", "true")));
+
+        let (parent_url, parent_params) =
+            build_season_playback_episodes_request("https://jf.local", "usr-1", "sea-2", None);
+        assert_eq!(parent_url, "https://jf.local/Users/usr-1/Items");
+        assert!(parent_params.contains(&("ParentId", "sea-2")));
+        assert!(parent_params.contains(&("IncludeItemTypes", "Episode")));
+
+        let episodes: RawItemsResponse = decode(
+            &json!({
+                "Items": [
+                    { "Id": "ep-1", "Name": "Ep 1", "Type": "Episode", "UserData": { "Played": true } },
+                    { "Id": "ep-2", "Name": "Ep 2", "Type": "Episode", "UserData": { "Played": false } },
+                    { "Id": "ep-3", "Name": "Ep 3", "Type": "Episode", "UserData": { "Played": false, "PlaybackPositionTicks": 50000000 } }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(pick_season_playback_episode(episodes.items).unwrap().id, "ep-3");
+
+        let unplayed_only: RawItemsResponse = decode(
+            &json!({
+                "Items": [
+                    { "Id": "ep-1", "Name": "Ep 1", "Type": "Episode", "UserData": { "Played": true } },
+                    { "Id": "ep-2", "Name": "Ep 2", "Type": "Episode", "UserData": { "Played": false } }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            pick_season_playback_episode(unplayed_only.items).unwrap().id,
+            "ep-2"
+        );
     }
 }

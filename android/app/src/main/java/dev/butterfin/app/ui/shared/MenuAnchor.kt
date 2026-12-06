@@ -6,7 +6,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
@@ -27,7 +27,7 @@ internal class AnchorBoundsRef {
 }
 
 internal fun Modifier.captureAnchorBounds(ref: AnchorBoundsRef): Modifier =
-    onGloballyPositioned { ref.coordinates = it }
+    onPlaced { ref.coordinates = it }
 
 internal fun computeAnchoredMenuOffset(
     anchor: AnchorBounds?,

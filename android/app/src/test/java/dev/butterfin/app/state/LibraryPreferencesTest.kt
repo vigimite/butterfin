@@ -90,7 +90,8 @@ class LibraryPreferencesTest {
         val switchedBackMovies = requireNotNull(ready.library)
         assertEquals("lib-movies", switchedBackMovies.libraryId)
         assertEquals(moviesPrefs, switchedBackMovies.viewPreferences)
-        assertTrue(switchedBackMovies.isLoading)
+        assertEquals(listOf(movieItem), switchedBackMovies.items)
+        assertFalse(switchedBackMovies.isLoading)
 
         ready = ready.openLibrary("lib-anime", "Anime")
         val openedAnime = requireNotNull(ready.library)

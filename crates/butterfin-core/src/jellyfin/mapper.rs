@@ -306,18 +306,18 @@ pub(super) fn map_card(
     let badge = presentation::remaining_minutes(position_ticks, item.run_time_ticks)
         .map(|minutes| CardBadge::RemainingMinutes { minutes })
         .or_else(|| match kind {
-            MediaKind::Series => user_data
+            MediaKind::Series | MediaKind::Season => user_data
                 .and_then(|u| u.unplayed_item_count)
                 .filter(|&count| count > 0)
                 .map(|count| CardBadge::UnwatchedCount { count }),
             MediaKind::Movie | MediaKind::Episode | MediaKind::Other => None,
         });
 
-    let card_slots = match aspect {
-        CardAspect::Backdrop => BACKDROP_CARD_SLOTS,
-        CardAspect::Poster => POSTER_CARD_SLOTS,
+    let (card_slots, image_width) = match aspect {
+        CardAspect::Backdrop => (BACKDROP_CARD_SLOTS, widths.card_px),
+        CardAspect::Poster => (POSTER_CARD_SLOTS, widths.poster_px),
     };
-    let image_url = resolve_image_url(base_url, &item, widths.card_px, card_slots);
+    let image_url = resolve_image_url(base_url, &item, image_width, card_slots);
     let backdrop_url = resolve_image_url(base_url, &item, widths.backdrop_px, HERO_BACKDROP_SLOTS);
     let series_id = non_empty_trimmed(item.series_id.as_deref());
     let series_name = non_empty_trimmed(item.series_name.as_deref());
@@ -369,7 +369,7 @@ pub(super) fn map_favorites_feed(
                 feed.episodes
                     .push(map_card(base_url, item, CardAspect::Backdrop, widths));
             }
-            RawItemType::Other => {}
+            RawItemType::Season | RawItemType::Other => {}
         }
     }
     feed
@@ -534,7 +534,7 @@ pub(super) fn map_item_detail(
         .map(map_media_badges)
         .unwrap_or_default();
     let backdrop_url = resolve_image_url(base_url, &item, widths.backdrop_px, HERO_BACKDROP_SLOTS);
-    let poster_url = resolve_image_url(base_url, &item, widths.card_px, POSTER_CARD_SLOTS);
+    let poster_url = resolve_image_url(base_url, &item, widths.poster_px, POSTER_CARD_SLOTS);
     let series_id = non_empty_trimmed(item.series_id.as_deref());
     let series_name = non_empty_trimmed(item.series_name.as_deref());
 
@@ -1226,6 +1226,7 @@ fn map_media_kind(item_type: RawItemType) -> MediaKind {
     match item_type {
         RawItemType::Movie => MediaKind::Movie,
         RawItemType::Series => MediaKind::Series,
+        RawItemType::Season => MediaKind::Season,
         RawItemType::Episode => MediaKind::Episode,
         RawItemType::Other => MediaKind::Other,
     }
@@ -1401,30 +1402,48 @@ fn is_direct_play_subtitle_supported(
 }
 
 fn map_item_titles(item: &RawBaseItem) -> (String, Option<ItemSubtitle>) {
-    if item.item_type == RawItemType::Episode {
-        let series_name = non_empty_trimmed(item.series_name.as_deref());
-        let episode_name = non_empty_trimmed(Some(&item.name));
-        let show = series_name.clone().unwrap_or_else(|| item.name.clone());
-        let episode_number = item.index_number;
-        let season_number = episode_number.and(item.parent_index_number);
-        let episode_title = episode_name.filter(|_| series_name.is_some());
-        let subtitle = if episode_number.is_some() || episode_title.is_some() {
-            Some(ItemSubtitle::Episode {
-                season_number,
-                episode_number,
-                episode_title,
-            })
-        } else {
-            None
-        };
-        (show, subtitle)
-    } else {
-        (
+    match item.item_type {
+        RawItemType::Episode => {
+            let series_name = non_empty_trimmed(item.series_name.as_deref());
+            let episode_name = non_empty_trimmed(Some(&item.name));
+            let show = series_name.clone().unwrap_or_else(|| item.name.clone());
+            let episode_number = item.index_number;
+            let season_number = episode_number.and(item.parent_index_number);
+            let episode_title = episode_name.filter(|_| series_name.is_some());
+            let subtitle = if episode_number.is_some() || episode_title.is_some() {
+                Some(ItemSubtitle::Episode {
+                    season_number,
+                    episode_number,
+                    episode_title,
+                })
+            } else {
+                None
+            };
+            (show, subtitle)
+        }
+        RawItemType::Season => {
+            let series_name = non_empty_trimmed(item.series_name.as_deref());
+            let season_name = non_empty_trimmed(Some(&item.name));
+            let show = series_name.clone().unwrap_or_else(|| item.name.clone());
+            let season_title = season_name.filter(|_| series_name.is_some());
+            let subtitle = if season_title.is_some() || item.index_number.is_some() {
+                Some(ItemSubtitle::Season {
+                    season_number: item.index_number,
+                    season_title,
+                })
+            } else {
+                item.production_year
+                    .filter(|&y| y > 0)
+                    .map(|year| ItemSubtitle::Year { year })
+            };
+            (show, subtitle)
+        }
+        RawItemType::Movie | RawItemType::Series | RawItemType::Other => (
             item.name.clone(),
             item.production_year
                 .filter(|&y| y > 0)
                 .map(|year| ItemSubtitle::Year { year }),
-        )
+        ),
     }
 }
 
@@ -1432,7 +1451,12 @@ fn image_url(base_url: &str, item_id: &str, path: &str, width: u32, tag: &str) -
     let width = width.to_string();
     append_query(
         &format!("{base_url}/Items/{item_id}/Images/{path}"),
-        &[("maxWidth", width.as_str()), ("quality", "90"), ("tag", tag)],
+        &[
+            ("maxWidth", width.as_str()),
+            ("quality", "85"),
+            ("format", "webp"),
+            ("tag", tag),
+        ],
     )
 }
 
@@ -1597,13 +1621,13 @@ mod tests {
         assert_eq!(
             card.image_url.as_deref(),
             Some(
-                "https://jf.local/Items/series-1/Images/Backdrop/0?maxWidth=480&quality=90&tag=bdtag"
+                "https://jf.local/Items/series-1/Images/Backdrop/0?maxWidth=480&quality=85&format=webp&tag=bdtag"
             )
         );
         assert_eq!(
             card.backdrop_url.as_deref(),
             Some(
-                "https://jf.local/Items/series-1/Images/Backdrop/0?maxWidth=1280&quality=90&tag=bdtag"
+                "https://jf.local/Items/series-1/Images/Backdrop/0?maxWidth=1280&quality=85&format=webp&tag=bdtag"
             )
         );
         assert_eq!(card.progress_fraction, Some(0.5));
@@ -1651,12 +1675,12 @@ mod tests {
         assert_eq!(card.click_action, CardClickAction::Play);
         assert_eq!(
             card.image_url.as_deref(),
-            Some("https://jf.local/Items/mov-1/Images/Primary?maxWidth=360&quality=90&tag=ptag")
+            Some("https://jf.local/Items/mov-1/Images/Primary?maxWidth=300&quality=85&format=webp&tag=ptag")
         );
         assert_eq!(
             card.backdrop_url.as_deref(),
             Some(
-                "https://jf.local/Items/mov-1/Images/Backdrop/0?maxWidth=960&quality=90&tag=btag"
+                "https://jf.local/Items/mov-1/Images/Backdrop/0?maxWidth=960&quality=85&format=webp&tag=btag"
             )
         );
     }
@@ -1748,7 +1772,7 @@ mod tests {
         assert_eq!(
             overview.backdrop_url.as_deref(),
             Some(
-                "https://jf.local/Items/ser-1/Images/Backdrop/0?maxWidth=1280&quality=90&tag=sbd"
+                "https://jf.local/Items/ser-1/Images/Backdrop/0?maxWidth=1280&quality=85&format=webp&tag=sbd"
             )
         );
         assert_eq!(overview.seasons.len(), 3);
@@ -1776,7 +1800,7 @@ mod tests {
         assert_eq!(
             overview.episodes[0].image_url.as_deref(),
             Some(
-                "https://jf.local/Items/ep-201/Images/Primary?maxWidth=480&quality=90&tag=epstill"
+                "https://jf.local/Items/ep-201/Images/Primary?maxWidth=480&quality=85&format=webp&tag=epstill"
             )
         );
     }
@@ -2002,12 +2026,12 @@ mod tests {
         assert_eq!(card.badge, Some(CardBadge::UnwatchedCount { count: 9 }));
         assert_eq!(
             card.image_url.as_deref(),
-            Some("https://jf.local/Items/ser-7/Images/Primary?maxWidth=480&quality=90&tag=sp7")
+            Some("https://jf.local/Items/ser-7/Images/Primary?maxWidth=260&quality=85&format=webp&tag=sp7")
         );
         assert_eq!(
             card.backdrop_url.as_deref(),
             Some(
-                "https://jf.local/Items/ser-7/Images/Backdrop/0?maxWidth=1280&quality=90&tag=sb7"
+                "https://jf.local/Items/ser-7/Images/Backdrop/0?maxWidth=1280&quality=85&format=webp&tag=sb7"
             )
         );
     }
@@ -2070,12 +2094,12 @@ mod tests {
         assert!((detail.progress_fraction.unwrap() - (12.0 / 98.4)).abs() < 0.001);
         assert_eq!(
             detail.poster_url.as_deref(),
-            Some("https://jf.local/Items/mov-42/Images/Primary?maxWidth=480&quality=90&tag=p42")
+            Some("https://jf.local/Items/mov-42/Images/Primary?maxWidth=260&quality=85&format=webp&tag=p42")
         );
         assert_eq!(
             detail.backdrop_url.as_deref(),
             Some(
-                "https://jf.local/Items/mov-42/Images/Backdrop/0?maxWidth=1280&quality=90&tag=b42"
+                "https://jf.local/Items/mov-42/Images/Backdrop/0?maxWidth=1280&quality=85&format=webp&tag=b42"
             )
         );
     }
@@ -2202,7 +2226,7 @@ mod tests {
                 name: "Ryan Gosling".into(),
                 role: Some("Officer K".into()),
                 image_url: Some(
-                    "https://jf.local/Items/act-0/Images/Primary?maxWidth=240&quality=90&tag=ktag"
+                    "https://jf.local/Items/act-0/Images/Primary?maxWidth=240&quality=85&format=webp&tag=ktag"
                         .into()
                 ),
                 initials: "RG".into(),
@@ -3028,7 +3052,7 @@ mod tests {
                 episode_number: Some(1),
                 title: "Good News About Hell".into(),
                 image_url: Some(
-                    "https://jf.local/Items/ep-1/Images/Primary?maxWidth=480&quality=90&tag=ep1-primary"
+                    "https://jf.local/Items/ep-1/Images/Primary?maxWidth=480&quality=85&format=webp&tag=ep1-primary"
                         .into()
                 ),
             })
@@ -3041,7 +3065,7 @@ mod tests {
                 episode_number: Some(3),
                 title: "In Perpetuity".into(),
                 image_url: Some(
-                    "https://jf.local/Items/ser-1/Images/Backdrop/0?maxWidth=480&quality=90&tag=ser-bd"
+                    "https://jf.local/Items/ser-1/Images/Backdrop/0?maxWidth=480&quality=85&format=webp&tag=ser-bd"
                         .into()
                 ),
             })
@@ -3063,7 +3087,7 @@ mod tests {
         assert_eq!(
             mobile_next.and_then(|e| e.image_url),
             Some(
-                "https://jf.local/Items/ser-1/Images/Backdrop/0?maxWidth=360&quality=90&tag=ser-bd"
+                "https://jf.local/Items/ser-1/Images/Backdrop/0?maxWidth=360&quality=85&format=webp&tag=ser-bd"
                     .into()
             )
         );
@@ -3643,7 +3667,7 @@ mod tests {
                     name: None,
                     start_position_ms: 0,
                     image_url: Some(
-                        "https://jf.local/Items/mov-ch/Images/Chapter/1?maxWidth=320&quality=90&tag=tag1"
+                        "https://jf.local/Items/mov-ch/Images/Chapter/1?maxWidth=320&quality=85&format=webp&tag=tag1"
                             .into()
                     ),
                 },
@@ -3658,7 +3682,7 @@ mod tests {
                     name: None,
                     start_position_ms: 185_000,
                     image_url: Some(
-                        "https://jf.local/Items/mov-ch/Images/Chapter/3?maxWidth=320&quality=90&tag=tag3"
+                        "https://jf.local/Items/mov-ch/Images/Chapter/3?maxWidth=320&quality=85&format=webp&tag=tag3"
                             .into()
                     ),
                 },
@@ -3667,7 +3691,7 @@ mod tests {
                     name: Some("The Desert".into()),
                     start_position_ms: 600_000,
                     image_url: Some(
-                        "https://jf.local/Items/mov-ch/Images/Chapter/0?maxWidth=320&quality=90&tag=tag%2B0"
+                        "https://jf.local/Items/mov-ch/Images/Chapter/0?maxWidth=320&quality=85&format=webp&tag=tag%2B0"
                             .into()
                     ),
                 },
@@ -3756,7 +3780,7 @@ mod tests {
                     name: Some("Opening".into()),
                     start_position_ms: 0,
                     image_url: Some(
-                        "https://jf.local/Items/mov-mixed/Images/Chapter/5?maxWidth=320&quality=90&tag=tag5"
+                        "https://jf.local/Items/mov-mixed/Images/Chapter/5?maxWidth=320&quality=85&format=webp&tag=tag5"
                             .into()
                     ),
                 },
@@ -4287,5 +4311,47 @@ mod tests {
         assert_eq!(plan.subtitle_tracks[3].delivery, SubtitleDelivery::BurnedIn);
         assert_eq!(plan.subtitle_tracks[3].url, None);
         assert_eq!(plan.subtitle_tracks[4].delivery, SubtitleDelivery::External);
+    }
+
+    #[test]
+    fn maps_latest_season_card_with_series_title_season_subtitle_and_open_series_action() {
+        let raw: RawBaseItem = decode(
+            &json!({
+                "Id": "sea-2",
+                "Name": "Season 2",
+                "Type": "Season",
+                "SeriesId": "ser-punisher",
+                "SeriesName": "The Punisher",
+                "IndexNumber": 2,
+                "ProductionYear": 2019,
+                "ImageTags": { "Primary": "p-s2" },
+                "ParentBackdropItemId": "ser-punisher",
+                "ParentBackdropImageTags": ["bg-p"],
+                "UserData": { "UnplayedItemCount": 13, "Played": false }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let card = map_card(
+            "https://jf.local",
+            raw,
+            CardAspect::Poster,
+            DisplayProfile::Tv.image_widths(),
+        );
+        assert_eq!(card.id, "sea-2");
+        assert_eq!(card.kind, MediaKind::Season);
+        assert_eq!(card.click_action, CardClickAction::OpenSeries);
+        assert_eq!(card.title, "The Punisher");
+        assert_eq!(
+            card.subtitle,
+            Some(ItemSubtitle::Season {
+                season_number: Some(2),
+                season_title: Some("Season 2".into()),
+            })
+        );
+        assert_eq!(card.series_id.as_deref(), Some("ser-punisher"));
+        assert_eq!(card.series_name.as_deref(), Some("The Punisher"));
+        assert_eq!(card.badge, Some(CardBadge::UnwatchedCount { count: 13 }));
     }
 }
