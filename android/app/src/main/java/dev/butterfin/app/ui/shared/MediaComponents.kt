@@ -2,9 +2,11 @@ package dev.butterfin.app.ui.shared
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,6 +49,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -63,6 +66,7 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.ItemContextMenu
+import java.util.Locale
 import kotlinx.coroutines.flow.distinctUntilChanged
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.BitrateOption
@@ -70,16 +74,22 @@ import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LibrarySort
+import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaKind
+import uniffi.butterfin_core.PersonCredit
+import uniffi.butterfin_core.PersonKind
 import uniffi.butterfin_core.RailKind
 import uniffi.butterfin_core.SearchScope
 
 private const val PAGINATION_PREFETCH_THRESHOLD = 10
 private val BUTTERFIN_MARK_BACKGROUND = Color(0xFFFFF8E1)
 private val THUMBNAIL_BADGE_BACKGROUND = Color.Black.copy(alpha = 0.72f)
-private val FAVORITE_BADGE_TINT = Color(0xFFF47265)
+internal val FAVORITE_BADGE_TINT = Color(0xFFF47265)
 private val REMAINING_BADGE_SHAPE = RoundedCornerShape(6.dp)
+private val SPEC_BADGE_SHAPE = RoundedCornerShape(6.dp)
+private val GENRE_PILL_SHAPE = RoundedCornerShape(999.dp)
 private val FAVORITE_BADGE_CLEARANCE = Modifier.padding(start = 28.dp)
+private val WHITESPACE_REGEX = Regex("\\s+")
 private const val BUTTERFIN_MARK_CORNER_RATIO = 0.22f
 private const val BUTTERFIN_MARK_FOREGROUND_SCALE = 1.35f
 private const val BPS_PER_MBPS = 1_000_000L
@@ -288,6 +298,182 @@ fun metadataLineText(metadata: ItemMetadata): String? {
         null
     } else {
         parts.joinToString(stringResource(R.string.metadata_separator))
+    }
+}
+
+@Composable
+fun videoResolutionBadge(
+    width: UInt?,
+    height: UInt?,
+): String? {
+    val w = width?.takeIf { it > 0u } ?: 0u
+    val h = height?.takeIf { it > 0u } ?: 0u
+    if (w == 0u && h == 0u) return null
+    return when {
+        w >= 3800u || h >= 2160u -> stringResource(R.string.badge_4k)
+        w >= 1900u || h >= 1080u -> stringResource(R.string.badge_1080p)
+        w >= 1200u || h >= 720u -> stringResource(R.string.badge_720p)
+        h > 0u -> stringResource(R.string.badge_resolution_p, h.toInt())
+        else -> null
+    }
+}
+
+@Composable
+fun audioChannelBadge(channels: UInt?): String? {
+    val count = channels?.takeIf { it > 0u } ?: return null
+    return when (count) {
+        8u -> stringResource(R.string.badge_channels_7_1)
+        6u -> stringResource(R.string.badge_channels_5_1)
+        2u -> stringResource(R.string.badge_channels_2_0)
+        else -> stringResource(R.string.badge_channels_generic, count.toInt())
+    }
+}
+
+@Composable
+fun mediaBadgeLabels(badges: MediaBadges): List<String> = buildList {
+    videoResolutionBadge(badges.videoWidth, badges.videoHeight)?.let { add(it) }
+    badges.videoRange?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+    badges.audioCodec?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it.uppercase(Locale.ROOT)) }
+    audioChannelBadge(badges.audioChannels)?.let { add(it) }
+    if (badges.hasSubtitles) {
+        add(stringResource(R.string.badge_subtitles_cc))
+    }
+}
+
+@Immutable
+data class DetailCredits(
+    val directors: List<String>,
+    val writers: List<String>,
+    val actors: List<PersonCredit>,
+)
+
+fun partitionCredits(people: List<PersonCredit>): DetailCredits {
+    val directors = mutableListOf<String>()
+    val writers = mutableListOf<String>()
+    val actors = mutableListOf<PersonCredit>()
+    for (person in people) {
+        when (person.kind) {
+            PersonKind.DIRECTOR -> directors.add(person.name)
+            PersonKind.WRITER -> writers.add(person.name)
+            PersonKind.ACTOR -> actors.add(person)
+        }
+    }
+    return DetailCredits(directors = directors, writers = writers, actors = actors)
+}
+
+@Composable
+fun crewCreditLine(
+    directors: List<String>,
+    writers: List<String>,
+): String? {
+    val listSep = stringResource(R.string.detail_list_separator)
+    val metaSep = stringResource(R.string.metadata_separator)
+    val segments = buildList {
+        if (directors.isNotEmpty()) {
+            add(stringResource(R.string.detail_directed_by, directors.joinToString(listSep)))
+        }
+        if (writers.isNotEmpty()) {
+            add(stringResource(R.string.detail_written_by, writers.joinToString(listSep)))
+        }
+    }
+    return segments.takeIf { it.isNotEmpty() }?.joinToString(metaSep)
+}
+
+fun personInitials(name: String): String = name
+    .trim()
+    .split(WHITESPACE_REGEX)
+    .filter { it.isNotEmpty() }
+    .take(2)
+    .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+    .joinToString("")
+
+@Composable
+fun DetailBadgesAndGenresRow(
+    badges: MediaBadges,
+    genres: List<String>,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val specBadges = mediaBadgeLabels(badges)
+    if (specBadges.isEmpty() && genres.isEmpty()) return
+
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (badge in specBadges) {
+            Box(
+                modifier = Modifier
+                    .clip(SPEC_BADGE_SHAPE)
+                    .background(colors.accent.copy(alpha = 0.14f))
+                    .border(1.dp, colors.accent.copy(alpha = 0.55f), SPEC_BADGE_SHAPE)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = badge,
+                    color = colors.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        for (genre in genres) {
+            Box(
+                modifier = Modifier
+                    .clip(GENRE_PILL_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.82f))
+                    .border(1.dp, colors.subtleBorder, GENRE_PILL_SHAPE)
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = genre,
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PersonAvatar(
+    imageUrl: String?,
+    name: String,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    if (imageUrl != null) {
+        MediaArtwork(
+            url = imageUrl,
+            contentDescription = name,
+            crossfadeMs = 0,
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape),
+        )
+    } else {
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(colors.cardPlaceholder),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = personInitials(name),
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = (size.value * 0.30f).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
@@ -652,23 +838,14 @@ private fun ThumbnailSymbolBadge(
 }
 
 @Composable
-fun MediaThumbnailBox(
-    imageUrl: String?,
-    contentDescription: String,
+fun MediaStatusOverlay(
+    isPlayed: Boolean,
+    isFavorite: Boolean,
     modifier: Modifier = Modifier,
-    isPlayed: Boolean = false,
-    isFavorite: Boolean = false,
     remainingBadge: String? = null,
     progressFraction: Float? = null,
-    crossfadeMs: Int = 0,
 ) {
     Box(modifier = modifier) {
-        MediaArtwork(
-            url = imageUrl,
-            contentDescription = contentDescription,
-            modifier = Modifier.fillMaxSize(),
-            crossfadeMs = crossfadeMs,
-        )
         if (!isPlayed) {
             WatchProgressBar(
                 fraction = progressFraction,
@@ -696,6 +873,34 @@ fun MediaThumbnailBox(
                 modifier = Modifier.align(Alignment.TopStart),
             )
         }
+    }
+}
+
+@Composable
+fun MediaThumbnailBox(
+    imageUrl: String?,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    isPlayed: Boolean = false,
+    isFavorite: Boolean = false,
+    remainingBadge: String? = null,
+    progressFraction: Float? = null,
+    crossfadeMs: Int = 0,
+) {
+    Box(modifier = modifier) {
+        MediaArtwork(
+            url = imageUrl,
+            contentDescription = contentDescription,
+            modifier = Modifier.fillMaxSize(),
+            crossfadeMs = crossfadeMs,
+        )
+        MediaStatusOverlay(
+            isPlayed = isPlayed,
+            isFavorite = isFavorite,
+            remainingBadge = remainingBadge,
+            progressFraction = progressFraction,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 

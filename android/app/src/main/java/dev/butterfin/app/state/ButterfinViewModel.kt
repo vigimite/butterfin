@@ -778,7 +778,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
         launchSlot(LoadSlot.DETAIL) {
             try {
-                val detail = core.itemDetail(itemId)
+                val detail = withContext(Dispatchers.IO) { core.itemDetail(itemId) }
                 updateReady { ready ->
                     val current = ready.detailById[itemId] ?: return@updateReady ready
                     ready.copy(
@@ -1284,7 +1284,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         if (current.isLoading || current.isUpdatingPlayed || current.isUpdatingFavorite) return
         launchSlot(LoadSlot.DETAIL) {
             try {
-                val detail = core.itemDetail(itemId)
+                val detail = withContext(Dispatchers.IO) { core.itemDetail(itemId) }
                 updateReady { ready ->
                     val existing = ready.detailById[itemId] ?: return@updateReady ready
                     ready.copy(
@@ -1389,7 +1389,12 @@ private fun ReadyState.withItemPlayed(itemId: String, played: Boolean): ReadySta
         episode.copy(isPlayed = played, progressFraction = null)
     },
     updateDetail = { detail ->
-        detail.copy(isPlayed = played, resumePositionMs = 0UL, canStartOver = false)
+        detail.copy(
+            isPlayed = played,
+            progressFraction = null,
+            resumePositionMs = 0UL,
+            canStartOver = false,
+        )
     },
 )
 

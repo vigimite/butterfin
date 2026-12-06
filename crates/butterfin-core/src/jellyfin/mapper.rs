@@ -1,16 +1,23 @@
+use std::collections::HashSet;
+
 use crate::domain::presentation;
 use crate::domain::{
     AdjacentEpisode, AudioTrack, ButterfinError, CardAspect, CardBadge, EpisodeItem, ImageWidths,
-    ItemDetail, ItemMetadata, ItemSubtitle, LibraryKind, LibrarySummary, MediaCard, MediaKind,
-    MediaStreamInfo, PlayMethod, PlaybackPlan, SeasonSummary, SeriesOverview, ServerInfo,
-    SubtitleTrack,
+    ItemDetail, ItemMetadata, ItemSubtitle, LibraryKind, LibrarySummary, MediaBadges, MediaCard,
+    MediaKind, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod, PlaybackPlan, SeasonSummary,
+    SeriesOverview, ServerInfo, SubtitleTrack,
 };
 
 use super::client::append_query;
 use super::dto::{
-    RawBaseItem, RawCollectionType, RawDeliveryMethod, RawItemType, RawMediaStream,
-    RawPlaybackInfoResponse, RawPublicServerInfo, RawStreamType,
+    RawBaseItem, RawCollectionType, RawDeliveryMethod, RawItemType, RawMediaSource, RawMediaStream,
+    RawPerson, RawPlaybackInfoResponse, RawPublicServerInfo, RawStreamType,
 };
+
+const MAX_DETAIL_GENRES: usize = 5;
+const MAX_DETAIL_CREW: usize = 5;
+const MAX_DETAIL_ACTORS: usize = 12;
+const PERSON_IMAGE_WIDTH_PX: u32 = 240;
 
 #[derive(Clone, Copy)]
 enum ImageSlot {
@@ -230,16 +237,30 @@ pub(super) fn map_item_detail(
     let (title, subtitle) = map_item_titles(&item);
     let metadata = map_item_metadata(&item);
     let overview = non_empty_trimmed(item.overview.as_deref());
+    let tagline = item
+        .taglines
+        .iter()
+        .find_map(|t| non_empty_trimmed(Some(t.as_str())));
+    let genres = map_genres(&item.genres);
+    let people = map_people(base_url, &item.people);
+    let media_badges = item
+        .media_sources
+        .first()
+        .map(map_media_badges)
+        .unwrap_or_default();
     let backdrop_url = resolve_image_url(base_url, &item, widths.backdrop_px, HERO_BACKDROP_SLOTS);
     let poster_url = resolve_image_url(base_url, &item, widths.card_px, POSTER_CARD_SLOTS);
     let series_id = non_empty_trimmed(item.series_id.as_deref());
     let series_name = non_empty_trimmed(item.series_name.as_deref());
 
     let user_data = item.user_data.as_ref();
-    let resume_position_ms = user_data
-        .and_then(|u| u.playback_position_ticks)
+    let position_ticks = user_data.and_then(|u| u.playback_position_ticks);
+    let played_percentage = user_data.and_then(|u| u.played_percentage);
+    let resume_position_ms = position_ticks
         .map(presentation::ticks_to_ms)
         .unwrap_or(0);
+    let progress_fraction =
+        presentation::progress_fraction(played_percentage, position_ticks, item.run_time_ticks);
     let is_played = user_data.is_some_and(|u| u.played);
     let is_favorite = user_data.is_some_and(|u| u.is_favorite);
 
@@ -249,16 +270,167 @@ pub(super) fn map_item_detail(
         subtitle,
         metadata,
         overview,
+        tagline,
+        genres,
+        people,
+        media_badges,
         kind,
         backdrop_url,
         poster_url,
         series_id,
         series_name,
+        progress_fraction,
         can_start_over: resume_position_ms > 0,
         is_played,
         is_favorite,
         resume_position_ms,
     }
+}
+
+fn map_genres(raw_genres: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut genres = Vec::new();
+    for raw in raw_genres {
+        let Some(genre) = non_empty_trimmed(Some(raw.as_str())) else {
+            continue;
+        };
+        if seen.insert(genre.to_lowercase()) {
+            genres.push(genre);
+            if genres.len() >= MAX_DETAIL_GENRES {
+                break;
+            }
+        }
+    }
+    genres
+}
+
+fn map_people(base_url: &str, raw_people: &[RawPerson]) -> Vec<PersonCredit> {
+    let mut seen = HashSet::new();
+    let mut people = Vec::new();
+    let mut actor_count = 0usize;
+    let mut director_count = 0usize;
+    let mut writer_count = 0usize;
+
+    for raw in raw_people {
+        let Some(kind) = raw.person_type.as_deref().and_then(parse_person_kind) else {
+            continue;
+        };
+        let (count, cap) = match kind {
+            PersonKind::Actor => (&mut actor_count, MAX_DETAIL_ACTORS),
+            PersonKind::Director => (&mut director_count, MAX_DETAIL_CREW),
+            PersonKind::Writer => (&mut writer_count, MAX_DETAIL_CREW),
+        };
+        if *count >= cap {
+            continue;
+        }
+        let Some(id) = non_empty_trimmed(raw.id.as_deref()) else {
+            continue;
+        };
+        let Some(name) = non_empty_trimmed(raw.name.as_deref()) else {
+            continue;
+        };
+        if !seen.insert((kind, id.clone())) {
+            continue;
+        }
+        *count += 1;
+        let image_url = non_empty_trimmed(raw.primary_image_tag.as_deref())
+            .map(|tag| image_url(base_url, &id, "Primary", PERSON_IMAGE_WIDTH_PX, &tag));
+
+        people.push(PersonCredit {
+            id,
+            name,
+            role: non_empty_trimmed(raw.role.as_deref()),
+            kind,
+            image_url,
+        });
+    }
+
+    people
+}
+
+fn parse_person_kind(raw: &str) -> Option<PersonKind> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "actor" => Some(PersonKind::Actor),
+        "director" => Some(PersonKind::Director),
+        "writer" => Some(PersonKind::Writer),
+        _ => None,
+    }
+}
+
+fn map_media_badges(source: &RawMediaSource) -> MediaBadges {
+    let video_stream = source
+        .media_streams
+        .iter()
+        .filter(|s| s.stream_type == RawStreamType::Video)
+        .find(|s| s.is_default)
+        .or_else(|| {
+            source
+                .media_streams
+                .iter()
+                .find(|s| s.stream_type == RawStreamType::Video)
+        });
+
+    let default_audio_index = source
+        .default_audio_stream_index
+        .and_then(|idx| u32::try_from(idx).ok());
+    let audio_stream = default_audio_index
+        .and_then(|idx| {
+            source
+                .media_streams
+                .iter()
+                .find(|s| s.stream_type == RawStreamType::Audio && s.index == idx)
+        })
+        .or_else(|| {
+            source
+                .media_streams
+                .iter()
+                .find(|s| s.stream_type == RawStreamType::Audio && s.is_default)
+        })
+        .or_else(|| {
+            source
+                .media_streams
+                .iter()
+                .find(|s| s.stream_type == RawStreamType::Audio)
+        });
+
+    let has_subtitles = source
+        .media_streams
+        .iter()
+        .any(|s| s.stream_type == RawStreamType::Subtitle);
+
+    MediaBadges {
+        video_width: video_stream.and_then(|v| v.width).filter(|&w| w > 0),
+        video_height: video_stream.and_then(|v| v.height).filter(|&h| h > 0),
+        video_range: video_stream.and_then(|v| {
+            normalize_video_range(v.video_range_type.as_deref(), v.video_range.as_deref())
+        }),
+        audio_codec: audio_stream
+            .and_then(|a| non_empty_trimmed(a.codec.as_deref()))
+            .map(|codec| codec.to_ascii_uppercase()),
+        audio_channels: audio_stream.and_then(|a| a.channels).filter(|&c| c > 0),
+        has_subtitles,
+    }
+}
+
+fn normalize_video_range(range_type: Option<&str>, range: Option<&str>) -> Option<String> {
+    for candidate in [range_type, range].into_iter().flatten() {
+        let Some(trimmed) = non_empty_trimmed(Some(candidate)) else {
+            continue;
+        };
+        let lower = trimmed.to_ascii_lowercase();
+        match lower.as_str() {
+            "sdr" | "doviinvalid" => return None,
+            "unknown" => continue,
+            "hdr10plus" | "hdr10+" => return Some("HDR10+".into()),
+            "hdr10" => return Some("HDR10".into()),
+            "hlg" => return Some("HLG".into()),
+            "hdr" => return Some("HDR".into()),
+            "dovi" => return Some("DOVI".into()),
+            _ if lower.starts_with("doviwith") => return Some("DOVI".into()),
+            _ => return Some(trimmed.to_ascii_uppercase()),
+        }
+    }
+    None
 }
 
 pub(super) struct PlaybackContext<'a> {
@@ -1042,6 +1214,11 @@ mod tests {
         assert!(detail.can_start_over);
         assert!(!detail.is_played);
         assert!(detail.is_favorite);
+        assert_eq!(detail.tagline, None);
+        assert!(detail.genres.is_empty());
+        assert!(detail.people.is_empty());
+        assert_eq!(detail.media_badges, MediaBadges::default());
+        assert!((detail.progress_fraction.unwrap() - (12.0 / 98.4)).abs() < 0.001);
         assert_eq!(
             detail.poster_url.as_deref(),
             Some("https://jf.local/Items/mov-42/Images/Primary?maxWidth=480&quality=90&tag=p42")
@@ -1052,6 +1229,308 @@ mod tests {
                 "https://jf.local/Items/mov-42/Images/Backdrop/0?maxWidth=1280&quality=90&tag=b42"
             )
         );
+    }
+
+    #[test]
+    fn maps_item_detail_tagline_genres_people_badges_and_progress() {
+        let mut raw_people = vec![
+            json!({
+                "Id": "dir-1",
+                "Name": "Denis Villeneuve",
+                "Type": "Director",
+                "PrimaryImageTag": "dirtag"
+            }),
+            json!({
+                "Id": "dir-1",
+                "Name": "Denis Villeneuve",
+                "Type": "Writer"
+            }),
+            json!({
+                "Id": "wri-1",
+                "Name": "Hampton Fancher",
+                "Type": "Writer",
+                "Role": "   "
+            }),
+            json!({
+                "Id": "comp-1",
+                "Name": "Hans Zimmer",
+                "Type": "Composer"
+            }),
+            json!({
+                "Id": "act-0",
+                "Name": "Ryan Gosling",
+                "Role": "  Officer K ",
+                "Type": "Actor",
+                "PrimaryImageTag": "ktag"
+            }),
+            json!({
+                "Id": "act-0",
+                "Name": "Ryan Gosling",
+                "Role": "Duplicate",
+                "Type": "Actor"
+            }),
+        ];
+        for i in 1..=14 {
+            raw_people.push(json!({
+                "Id": format!("act-{i}"),
+                "Name": format!("Actor {i}"),
+                "Role": format!("Role {i}"),
+                "Type": "Actor"
+            }));
+        }
+
+        let item_json = json!({
+            "Id": "mov-2049",
+            "Name": "Blade Runner 2049",
+            "Type": "Movie",
+            "ProductionYear": 2017,
+            "RunTimeTicks": 100_000_000_000_u64,
+            "Taglines": ["   ", "  The key to the future is finally unearthed.  ", "Second tagline"],
+            "Genres": [" Sci-Fi ", "", "sci-fi", "Drama", "Thriller", "Mystery", "Action", "Adventure"],
+            "People": raw_people,
+            "MediaSources": [{
+                "Id": "src-1",
+                "DefaultAudioStreamIndex": 2,
+                "MediaStreams": [
+                    {
+                        "Index": 0,
+                        "Type": "Video",
+                        "Width": 3840,
+                        "Height": 2160,
+                        "VideoRange": "HDR",
+                        "VideoRangeType": "HDR10",
+                        "IsDefault": true
+                    },
+                    {
+                        "Index": 1,
+                        "Type": "Audio",
+                        "Codec": "aac",
+                        "Channels": 2,
+                        "IsDefault": true
+                    },
+                    {
+                        "Index": 2,
+                        "Type": "Audio",
+                        "Codec": "eac3",
+                        "Channels": 6,
+                        "IsDefault": false
+                    },
+                    {
+                        "Index": 3,
+                        "Type": "Subtitle",
+                        "Codec": "subrip"
+                    }
+                ]
+            }],
+            "UserData": {
+                "PlayedPercentage": 35.0,
+                "PlaybackPositionTicks": 35_000_000_000_u64,
+                "Played": false,
+                "IsFavorite": false
+            }
+        })
+        .to_string();
+
+        let item: RawBaseItem = decode(&item_json).unwrap();
+        let detail = map_item_detail("https://jf.local", item, DisplayProfile::Tv.image_widths());
+
+        assert_eq!(
+            detail.tagline.as_deref(),
+            Some("The key to the future is finally unearthed.")
+        );
+        assert_eq!(
+            detail.genres,
+            vec!["Sci-Fi", "Drama", "Thriller", "Mystery", "Action"]
+        );
+
+        let directors: Vec<&PersonCredit> = detail
+            .people
+            .iter()
+            .filter(|p| p.kind == PersonKind::Director)
+            .collect();
+        let writers: Vec<&PersonCredit> = detail
+            .people
+            .iter()
+            .filter(|p| p.kind == PersonKind::Writer)
+            .collect();
+        let actors: Vec<&PersonCredit> = detail
+            .people
+            .iter()
+            .filter(|p| p.kind == PersonKind::Actor)
+            .collect();
+
+        assert_eq!(directors.len(), 1);
+        assert_eq!(writers.len(), 2);
+        assert_eq!(writers[1].role, None);
+        assert_eq!(actors.len(), 12);
+        assert_eq!(
+            actors[0],
+            &PersonCredit {
+                id: "act-0".into(),
+                name: "Ryan Gosling".into(),
+                role: Some("Officer K".into()),
+                kind: PersonKind::Actor,
+                image_url: Some(
+                    "https://jf.local/Items/act-0/Images/Primary?maxWidth=240&quality=90&tag=ktag"
+                        .into()
+                ),
+            }
+        );
+        assert_eq!(actors[1].image_url, None);
+        assert_eq!(actors[11].id, "act-11");
+
+        assert_eq!(
+            detail.media_badges,
+            MediaBadges {
+                video_width: Some(3840),
+                video_height: Some(2160),
+                video_range: Some("HDR10".into()),
+                audio_codec: Some("EAC3".into()),
+                audio_channels: Some(6),
+                has_subtitles: true,
+            }
+        );
+        assert_eq!(detail.progress_fraction, Some(0.35));
+    }
+
+    #[test]
+    fn maps_media_badges_omitting_sdr_and_normalizing_hdr_variants() {
+        let sdr_item: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-sdr",
+                "Name": "Classic",
+                "Type": "Movie",
+                "MediaSources": [{
+                    "Id": "src-sdr",
+                    "MediaStreams": [
+                        {
+                            "Index": 0,
+                            "Type": "Video",
+                            "Width": 1920,
+                            "Height": 1080,
+                            "VideoRange": "SDR",
+                            "VideoRangeType": "SDR"
+                        },
+                        {
+                            "Index": 1,
+                            "Type": "Audio",
+                            "Codec": "aac",
+                            "Channels": 2
+                        }
+                    ]
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let sdr_detail =
+            map_item_detail("https://jf.local", sdr_item, DisplayProfile::Tv.image_widths());
+        assert_eq!(
+            sdr_detail.media_badges,
+            MediaBadges {
+                video_width: Some(1920),
+                video_height: Some(1080),
+                video_range: None,
+                audio_codec: Some("AAC".into()),
+                audio_channels: Some(2),
+                has_subtitles: false,
+            }
+        );
+
+        assert_eq!(
+            normalize_video_range(Some("DOVIWithHDR10"), Some("HDR")).as_deref(),
+            Some("DOVI")
+        );
+        assert_eq!(
+            normalize_video_range(Some("HDR10Plus"), Some("HDR")).as_deref(),
+            Some("HDR10+")
+        );
+        assert_eq!(
+            normalize_video_range(Some("HLG"), Some("HDR")).as_deref(),
+            Some("HLG")
+        );
+        assert_eq!(
+            normalize_video_range(Some("Unknown"), Some("HDR")).as_deref(),
+            Some("HDR")
+        );
+        assert_eq!(normalize_video_range(Some("SDR"), Some("SDR")), None);
+        assert_eq!(normalize_video_range(Some("DOVIInvalid"), Some("HDR")), None);
+    }
+
+    #[test]
+    fn maps_cropped_4k_badges_caps_crew_and_ignores_null_people() {
+        let mut raw_people = vec![
+            json!({ "Id": null, "Name": "Missing Id", "Type": "Actor" }),
+            json!({ "Id": "p-null-name", "Name": null, "Type": "Director" }),
+            json!({ "Id": null, "Name": null, "Type": "Writer" }),
+        ];
+        for i in 1..=7 {
+            raw_people.push(json!({
+                "Id": format!("dir-{i}"),
+                "Name": format!("Director {i}"),
+                "Type": "Director"
+            }));
+            raw_people.push(json!({
+                "Id": format!("wri-{i}"),
+                "Name": format!("Writer {i}"),
+                "Type": "Writer"
+            }));
+        }
+        raw_people.push(json!({
+            "Id": "dir-1",
+            "Name": "Director 1",
+            "Type": "Director"
+        }));
+
+        let item: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-scope",
+                "Name": "Cinemascope",
+                "Type": "Movie",
+                "People": raw_people,
+                "MediaSources": [{
+                    "Id": "src-scope",
+                    "MediaStreams": [{
+                        "Index": 0,
+                        "Type": "Video",
+                        "Width": 3840,
+                        "Height": 1600,
+                        "VideoRangeType": "HDR10"
+                    }]
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let detail = map_item_detail("https://jf.local", item, DisplayProfile::Tv.image_widths());
+        assert_eq!(
+            detail.media_badges,
+            MediaBadges {
+                video_width: Some(3840),
+                video_height: Some(1600),
+                video_range: Some("HDR10".into()),
+                audio_codec: None,
+                audio_channels: None,
+                has_subtitles: false,
+            }
+        );
+
+        let directors: Vec<&str> = detail
+            .people
+            .iter()
+            .filter(|p| p.kind == PersonKind::Director)
+            .map(|p| p.id.as_str())
+            .collect();
+        let writers: Vec<&str> = detail
+            .people
+            .iter()
+            .filter(|p| p.kind == PersonKind::Writer)
+            .map(|p| p.id.as_str())
+            .collect();
+        assert_eq!(directors, vec!["dir-1", "dir-2", "dir-3", "dir-4", "dir-5"]);
+        assert_eq!(writers, vec!["wri-1", "wri-2", "wri-3", "wri-4", "wri-5"]);
     }
 
     fn default_playback_context() -> PlaybackContext<'static> {

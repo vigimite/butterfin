@@ -3,43 +3,66 @@ package dev.butterfin.app.ui.mobile
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DetailState
+import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.DetailBadgesAndGenresRow
+import dev.butterfin.app.ui.shared.FAVORITE_BADGE_TINT
+import dev.butterfin.app.ui.shared.MediaArtwork
+import dev.butterfin.app.ui.shared.MediaStatusOverlay
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
+import dev.butterfin.app.ui.shared.PersonAvatar
+import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.metadataLineText
+import dev.butterfin.app.ui.shared.partitionCredits
 import dev.butterfin.app.ui.shared.playActionLabel
+import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.MediaKind
+import uniffi.butterfin_core.PersonCredit
 
-private val DETAIL_POSTER_SHAPE = RoundedCornerShape(8.dp)
+private val DETAIL_POSTER_SHAPE = RoundedCornerShape(10.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,168 +120,33 @@ internal fun MobileDetailScreen(
                 }
 
                 else -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(bottom = 32.dp),
+                    val credits = remember(detail.people) { partitionCredits(detail.people) }
+                    val error = detailState.error ?: transientError
+
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 32.dp),
                     ) {
-                        if (detail.backdropUrl != null) {
-                            MediaThumbnailBox(
-                                imageUrl = detail.backdropUrl,
-                                contentDescription = detail.title,
-                                isPlayed = detail.isPlayed,
-                                isFavorite = detail.isFavorite,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(16f / 9f),
+                        item(key = "detail-header", contentType = "header") {
+                            MobileDetailHeader(
+                                detail = detail,
+                                directors = credits.directors,
+                                writers = credits.writers,
+                                error = error,
+                                isOpeningPlayback = isOpeningPlayback,
+                                isUpdatingPlayed = detailState.isUpdatingPlayed,
+                                isUpdatingFavorite = detailState.isUpdatingFavorite,
+                                dispatch = dispatch,
                             )
                         }
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                if (detail.backdropUrl == null && detail.posterUrl != null) {
-                                    MediaThumbnailBox(
-                                        imageUrl = detail.posterUrl,
-                                        contentDescription = detail.title,
-                                        isPlayed = detail.isPlayed,
-                                        isFavorite = detail.isFavorite,
-                                        modifier = Modifier
-                                            .width(104.dp)
-                                            .aspectRatio(2f / 3f)
-                                            .clip(DETAIL_POSTER_SHAPE),
-                                    )
-                                }
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = detail.title,
-                                        style = MaterialTheme.typography.headlineSmall,
-                                    )
-                                    val subtitle = itemSubtitleText(detail.subtitle, includeYear = detail.metadata.year == null)
-                                    if (!subtitle.isNullOrBlank()) {
-                                        Text(
-                                            text = subtitle,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = colors.accent,
-                                        )
-                                    }
-                                    val metaLine = metadataLineText(detail.metadata)
-                                    if (!metaLine.isNullOrBlank()) {
-                                        Text(
-                                            text = metaLine,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.mutedText,
-                                        )
-                                    }
-                                }
-                            }
-
-                            val error = detailState.error ?: transientError
-                            if (error != null) {
-                                Text(
-                                    text = error,
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { dispatch(AppEvent.PlayItem(detail.id, true)) },
-                                    enabled = !isOpeningPlayback,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(playActionLabel(detail.resumePositionMs))
-                                }
-
-                                if (detail.canStartOver) {
-                                    FilledTonalButton(
-                                        onClick = { dispatch(AppEvent.PlayItem(detail.id, false)) },
-                                        enabled = !isOpeningPlayback,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(stringResource(R.string.action_start_over))
-                                    }
-                                }
-
-                                when (detail.kind) {
-                                    MediaKind.SERIES -> {
-                                        FilledTonalButton(
-                                            onClick = { dispatch(AppEvent.OpenSeries(detail.id, detail.title)) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Text(stringResource(R.string.action_episodes))
-                                        }
-                                    }
-
-                                    MediaKind.EPISODE -> {
-                                        val seriesId = detail.seriesId
-                                        if (seriesId != null) {
-                                            val seriesName = detail.seriesName
-                                                ?: stringResource(R.string.series_fallback_title)
-                                            FilledTonalButton(
-                                                onClick = { dispatch(AppEvent.OpenSeries(seriesId, detail.seriesName)) },
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) {
-                                                Text(stringResource(R.string.action_go_to_series, seriesName))
-                                            }
-                                        }
-                                    }
-
-                                    MediaKind.MOVIE,
-                                    MediaKind.OTHER -> Unit
-                                }
-
-                                OutlinedButton(
-                                    onClick = { dispatch(AppEvent.TogglePlayed(detail.id, !detail.isPlayed)) },
-                                    enabled = !detailState.isUpdatingPlayed,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        stringResource(
-                                            if (detail.isPlayed) {
-                                                R.string.action_mark_unwatched
-                                            } else {
-                                                R.string.action_mark_watched
-                                            },
-                                        ),
-                                    )
-                                }
-
-                                OutlinedButton(
-                                    onClick = { dispatch(AppEvent.ToggleFavorite(detail.id, !detail.isFavorite)) },
-                                    enabled = !detailState.isUpdatingFavorite,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        stringResource(
-                                            if (detail.isFavorite) {
-                                                R.string.action_remove_favorite
-                                            } else {
-                                                R.string.action_add_favorite
-                                            },
-                                        ),
-                                    )
-                                }
-                            }
-
-                            val overview = detail.overview
-                            if (!overview.isNullOrBlank()) {
-                                Text(
-                                    text = overview,
-                                    style = MaterialTheme.typography.bodyMedium,
+                        if (credits.actors.isNotEmpty()) {
+                            item(key = "detail-cast", contentType = "cast") {
+                                MobileDetailCastSection(
+                                    actors = credits.actors,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 12.dp),
                                 )
                             }
                         }
@@ -274,6 +162,355 @@ internal fun MobileDetailScreen(
                     color = colors.accent,
                     trackColor = colors.railSurface,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileDetailHeader(
+    detail: ItemDetail,
+    directors: List<String>,
+    writers: List<String>,
+    error: String?,
+    isOpeningPlayback: Boolean,
+    isUpdatingPlayed: Boolean,
+    isUpdatingFavorite: Boolean,
+    dispatch: (AppEvent) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (detail.backdropUrl != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f),
+            ) {
+                MediaArtwork(
+                    url = detail.backdropUrl,
+                    contentDescription = detail.title,
+                    crossfadeMs = 200,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val scrim = Brush.verticalGradient(
+                                0.45f to Color.Transparent,
+                                1.0f to colors.background,
+                            )
+                            onDrawBehind {
+                                drawRect(brush = scrim)
+                            }
+                        },
+                )
+                if (detail.posterUrl == null) {
+                    MediaStatusOverlay(
+                        isPlayed = detail.isPlayed,
+                        isFavorite = detail.isFavorite,
+                        progressFraction = detail.progressFraction,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                if (detail.posterUrl != null) {
+                    MediaThumbnailBox(
+                        imageUrl = detail.posterUrl,
+                        contentDescription = detail.title,
+                        isPlayed = detail.isPlayed,
+                        isFavorite = detail.isFavorite,
+                        progressFraction = detail.progressFraction,
+                        crossfadeMs = 200,
+                        modifier = Modifier
+                            .width(96.dp)
+                            .aspectRatio(2f / 3f)
+                            .clip(DETAIL_POSTER_SHAPE),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = detail.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                    val subtitle = itemSubtitleText(detail.subtitle, includeYear = detail.metadata.year == null)
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.accent,
+                        )
+                    }
+                    val tagline = detail.tagline
+                    if (!tagline.isNullOrBlank()) {
+                        Text(
+                            text = tagline,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontStyle = FontStyle.Italic,
+                            color = colors.mutedText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val metaLine = metadataLineText(detail.metadata)
+                    if (!metaLine.isNullOrBlank()) {
+                        Text(
+                            text = metaLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.mutedText,
+                        )
+                    }
+                }
+            }
+
+            DetailBadgesAndGenresRow(
+                badges = detail.mediaBadges,
+                genres = detail.genres,
+            )
+
+            if (error != null) {
+                Text(
+                    text = error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+
+            MobileDetailActionBar(
+                detail = detail,
+                isOpeningPlayback = isOpeningPlayback,
+                isUpdatingPlayed = isUpdatingPlayed,
+                isUpdatingFavorite = isUpdatingFavorite,
+                dispatch = dispatch,
+            )
+
+            val overview = detail.overview
+            if (!overview.isNullOrBlank()) {
+                Text(
+                    text = overview,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+
+            val crewLine = crewCreditLine(directors = directors, writers = writers)
+            if (!crewLine.isNullOrBlank()) {
+                Text(
+                    text = crewLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.mutedText,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileDetailActionBar(
+    detail: ItemDetail,
+    isOpeningPlayback: Boolean,
+    isUpdatingPlayed: Boolean,
+    isUpdatingFavorite: Boolean,
+    dispatch: (AppEvent) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val watchedDescription = stringResource(
+        if (detail.isPlayed) R.string.action_mark_unwatched else R.string.action_mark_watched,
+    )
+    val favoriteDescription = stringResource(
+        if (detail.isFavorite) R.string.action_remove_favorite else R.string.action_add_favorite,
+    )
+
+    val seriesAction: Pair<String, AppEvent>? = when (detail.kind) {
+        MediaKind.SERIES -> stringResource(R.string.action_episodes) to AppEvent.OpenSeries(detail.id, detail.title)
+
+        MediaKind.EPISODE -> detail.seriesId?.let { seriesId ->
+            val seriesName = detail.seriesName ?: stringResource(R.string.series_fallback_title)
+            stringResource(R.string.action_go_to_series, seriesName) to AppEvent.OpenSeries(seriesId, detail.seriesName)
+        }
+
+        MediaKind.MOVIE,
+        MediaKind.OTHER -> null
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = { dispatch(AppEvent.PlayItem(detail.id, true)) },
+                enabled = !isOpeningPlayback,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = ButterfinIcons.Play,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = playActionLabel(detail.resumePositionMs),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            FilledTonalIconToggleButton(
+                checked = detail.isPlayed,
+                onCheckedChange = { dispatch(AppEvent.TogglePlayed(detail.id, !detail.isPlayed)) },
+                enabled = !isUpdatingPlayed,
+                colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
+                    containerColor = colors.railSurface,
+                    contentColor = Color.White.copy(alpha = 0.88f),
+                    checkedContainerColor = colors.accent.copy(alpha = 0.24f),
+                    checkedContentColor = colors.accent,
+                ),
+            ) {
+                Icon(
+                    imageVector = ButterfinIcons.Check,
+                    contentDescription = watchedDescription,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            FilledTonalIconToggleButton(
+                checked = detail.isFavorite,
+                onCheckedChange = { dispatch(AppEvent.ToggleFavorite(detail.id, !detail.isFavorite)) },
+                enabled = !isUpdatingFavorite,
+                colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
+                    containerColor = colors.railSurface,
+                    contentColor = Color.White.copy(alpha = 0.88f),
+                    checkedContainerColor = FAVORITE_BADGE_TINT.copy(alpha = 0.24f),
+                    checkedContentColor = FAVORITE_BADGE_TINT,
+                ),
+            ) {
+                Icon(
+                    imageVector = if (detail.isFavorite) ButterfinIcons.Favorite else ButterfinIcons.FavoriteBorder,
+                    contentDescription = favoriteDescription,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+
+        if (detail.canStartOver || seriesAction != null) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (detail.canStartOver) {
+                    FilledTonalButton(
+                        onClick = { dispatch(AppEvent.PlayItem(detail.id, false)) },
+                        enabled = !isOpeningPlayback,
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Replay,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_start_over),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (seriesAction != null) {
+                    FilledTonalButton(
+                        onClick = { dispatch(seriesAction.second) },
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.TvShows,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = seriesAction.first,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileDetailCastSection(
+    actors: List<PersonCredit>,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.detail_cast),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(
+                items = actors,
+                key = { it.id },
+                contentType = { "cast-card" },
+            ) { person ->
+                Column(
+                    modifier = Modifier.width(84.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PersonAvatar(
+                        imageUrl = person.imageUrl,
+                        name = person.name,
+                        size = 64.dp,
+                    )
+                    Text(
+                        text = person.name,
+                        style = MaterialTheme.typography.labelMedium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val role = person.role
+                    if (!role.isNullOrBlank()) {
+                        Text(
+                            text = role,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.mutedText,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }

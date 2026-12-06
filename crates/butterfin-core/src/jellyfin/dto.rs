@@ -90,6 +90,14 @@ pub(super) struct RawBaseItem {
     #[serde(default)]
     pub(super) overview: Option<String>,
     #[serde(default)]
+    pub(super) taglines: Vec<String>,
+    #[serde(default)]
+    pub(super) genres: Vec<String>,
+    #[serde(default)]
+    pub(super) people: Vec<RawPerson>,
+    #[serde(default)]
+    pub(super) media_sources: Vec<RawMediaSource>,
+    #[serde(default)]
     pub(super) production_year: Option<u32>,
     #[serde(default)]
     pub(super) community_rating: Option<f32>,
@@ -129,6 +137,21 @@ pub(super) struct RawBaseItem {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
+pub(super) struct RawPerson {
+    #[serde(default)]
+    pub(super) id: Option<String>,
+    #[serde(default)]
+    pub(super) name: Option<String>,
+    #[serde(default)]
+    pub(super) role: Option<String>,
+    #[serde(rename = "Type", default)]
+    pub(super) person_type: Option<String>,
+    #[serde(default)]
+    pub(super) primary_image_tag: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 pub(super) struct RawUserData {
     #[serde(default)]
     pub(super) played_percentage: Option<f64>,
@@ -154,6 +177,7 @@ pub(super) struct RawPlaybackInfoResponse {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(super) struct RawMediaSource {
+    #[serde(default)]
     pub(super) id: String,
     #[serde(default)]
     pub(super) container: Option<String>,

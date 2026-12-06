@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
 import dev.butterfin.app.TvBackPressHandler
 import dev.butterfin.app.state.AppDestination
@@ -59,9 +60,12 @@ import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.LibrarySummary
+import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaStreamInfo
+import uniffi.butterfin_core.PersonCredit
+import uniffi.butterfin_core.PersonKind
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SeasonSummary
@@ -842,11 +846,12 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun tvDetailScreenUsesTopLeftBackIconAndNavigatesBetweenActionsAndBack() {
+    fun tvDetailScreenUsesTopLeftBackIconAndCompactIconToggles() {
         val events = mutableListOf<AppEvent>()
         val backLabel = composeRule.activity.getString(R.string.action_back)
         val playLabel = composeRule.activity.getString(R.string.action_play)
         val markWatchedLabel = composeRule.activity.getString(R.string.action_mark_watched)
+        val addFavoriteLabel = composeRule.activity.getString(R.string.action_add_favorite)
 
         composeRule.setContent {
             ButterfinTheme {
@@ -859,16 +864,37 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText(backLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(markWatchedLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(addFavoriteLabel).assertDoesNotExist()
         composeRule.onNodeWithContentDescription(backLabel).assertIsDisplayed()
         composeRule.onNodeWithText(playLabel).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(markWatchedLabel).assertIsFocused()
+        composeRule.onNodeWithContentDescription(markWatchedLabel).assertIsFocused()
+        composeRule.onNodeWithText(markWatchedLabel).assertIsDisplayed()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.TogglePlayed("mov-1", true)), events)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(addFavoriteLabel).assertIsFocused()
+        composeRule.onNodeWithText(addFavoriteLabel).assertIsDisplayed()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.TogglePlayed("mov-1", true),
+                AppEvent.ToggleFavorite("mov-1", true),
+            ),
+            events,
+        )
 
         sendKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+        composeRule.onNodeWithText(addFavoriteLabel).assertDoesNotExist()
 
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
@@ -880,7 +906,107 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
-        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
+        assertEquals(AppEvent.NavigateBack, events.last())
+    }
+
+    @Test
+    fun tvDetailScreenRendersTaglineGenresSpecBadgesCrewAndCast() {
+        val playLabel = composeRule.activity.getString(R.string.action_play)
+        val castHeading = composeRule.activity.getString(R.string.detail_cast)
+        val badge4k = composeRule.activity.getString(R.string.badge_4k)
+        val badge51 = composeRule.activity.getString(R.string.badge_channels_5_1)
+        val badgeCc = composeRule.activity.getString(R.string.badge_subtitles_cc)
+        val directedBy = composeRule.activity.getString(R.string.detail_directed_by, "Denis Villeneuve")
+        val writtenBy = composeRule.activity.getString(R.string.detail_written_by, "Eric Heisserer")
+        val separator = composeRule.activity.getString(R.string.metadata_separator)
+        val baseState = sampleDetailState()
+        val richState = baseState.copy(
+            detail = baseState.detail!!.copy(
+                overview = "A renowned linguist is recruited by the military to translate alien communications after twelve mysterious spacecraft touch down across the globe. As nations teeter on the verge of global war, she races against time to uncover the true purpose of their visit while experiencing vivid visions that challenge her perception of memory and time.",
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvDetailScreen(
+                    state = richState,
+                    dispatch = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Arrival").assertIsDisplayed()
+        assertTrue(composeRule.onNodeWithText("Arrival").getUnclippedBoundsInRoot().top >= 0.dp)
+        composeRule.onNodeWithText("Why are they here?").assertIsDisplayed()
+        composeRule.onNodeWithText("Sci-Fi").assertIsDisplayed()
+        composeRule.onNodeWithText("Drama").assertIsDisplayed()
+        composeRule.onNodeWithText(badge4k).assertIsDisplayed()
+        composeRule.onNodeWithText("HDR10").assertIsDisplayed()
+        composeRule.onNodeWithText("EAC3").assertIsDisplayed()
+        composeRule.onNodeWithText(badge51).assertIsDisplayed()
+        composeRule.onNodeWithText(badgeCc).assertIsDisplayed()
+        composeRule.onNodeWithText("$directedBy$separator$writtenBy").assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(castHeading).assertIsDisplayed()
+        composeRule.onNodeWithText("Amy Adams").assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText("Louise Banks").assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playLabel).assertIsFocused()
+        composeRule.onNodeWithText("Arrival").assertIsDisplayed()
+        assertTrue(composeRule.onNodeWithText("Arrival").getUnclippedBoundsInRoot().top >= 0.dp)
+    }
+
+    @Test
+    fun tvDetailScreenKeepsFocusAndUpdatesCaptionWhileTogglingPlayed() {
+        val events = mutableListOf<AppEvent>()
+        val markWatchedLabel = composeRule.activity.getString(R.string.action_mark_watched)
+        val markUnwatchedLabel = composeRule.activity.getString(R.string.action_mark_unwatched)
+        var state by mutableStateOf(sampleDetailState())
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvDetailScreen(
+                    state = state,
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(markWatchedLabel).assertIsFocused()
+        composeRule.onNodeWithText(markWatchedLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.TogglePlayed("mov-1", true)), events)
+
+        composeRule.runOnIdle {
+            state = state.copy(
+                detail = state.detail!!.copy(isPlayed = true),
+                isUpdatingPlayed = true,
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(markUnwatchedLabel).assertIsFocused()
+        composeRule.onNodeWithText(markUnwatchedLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(1, events.size)
+
+        composeRule.runOnIdle {
+            state = state.copy(isUpdatingPlayed = false)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(markUnwatchedLabel).assertIsFocused()
+        composeRule.onNodeWithText(markUnwatchedLabel).assertIsDisplayed()
     }
 
     @Test
@@ -1268,11 +1394,52 @@ private fun sampleDetailState(): DetailState = DetailState(
         subtitle = null,
         metadata = ItemMetadata(year = 2016u, runtimeMinutes = 116u, communityRating = 7.9f, officialRating = "PG-13"),
         overview = "A linguist works with the military to communicate with alien lifeforms.",
+        tagline = "Why are they here?",
+        genres = listOf("Sci-Fi", "Drama"),
+        people = listOf(
+            PersonCredit(
+                id = "dir-1",
+                name = "Denis Villeneuve",
+                role = null,
+                kind = PersonKind.DIRECTOR,
+                imageUrl = null,
+            ),
+            PersonCredit(
+                id = "wri-1",
+                name = "Eric Heisserer",
+                role = null,
+                kind = PersonKind.WRITER,
+                imageUrl = null,
+            ),
+            PersonCredit(
+                id = "act-1",
+                name = "Amy Adams",
+                role = "Louise Banks",
+                kind = PersonKind.ACTOR,
+                imageUrl = null,
+            ),
+            PersonCredit(
+                id = "act-2",
+                name = "Jeremy Renner",
+                role = "Ian Donnelly",
+                kind = PersonKind.ACTOR,
+                imageUrl = null,
+            ),
+        ),
+        mediaBadges = MediaBadges(
+            videoWidth = 3840u,
+            videoHeight = 1600u,
+            videoRange = "HDR10",
+            audioCodec = "EAC3",
+            audioChannels = 6u,
+            hasSubtitles = true,
+        ),
         kind = MediaKind.MOVIE,
         backdropUrl = null,
         posterUrl = "http://127.0.0.1:1/poster.jpg",
         seriesId = null,
         seriesName = null,
+        progressFraction = null,
         canStartOver = false,
         isPlayed = false,
         isFavorite = false,

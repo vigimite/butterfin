@@ -29,6 +29,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -171,6 +173,7 @@ internal fun TvActionButton(
     modifier: Modifier = Modifier,
     primary: Boolean = false,
     enabled: Boolean = true,
+    icon: ImageVector? = null,
 ) {
     val colors = ButterfinTheme.colors
     val shape = PILL_SHAPE
@@ -209,11 +212,82 @@ internal fun TvActionButton(
         glow = ButtonDefaults.glow(),
         modifier = modifier,
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         Text(
             text = label,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+internal fun TvIconActionButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    activeTint: Color? = null,
+) {
+    val colors = ButterfinTheme.colors
+    val activeColor = activeTint ?: colors.accent
+    val surfaceColors = if (active) {
+        ClickableSurfaceDefaults.colors(
+            containerColor = activeColor.copy(alpha = 0.24f),
+            contentColor = activeColor,
+            focusedContainerColor = activeColor,
+            focusedContentColor = colors.onAccent,
+        )
+    } else {
+        ClickableSurfaceDefaults.colors(
+            containerColor = colors.railSurface.copy(alpha = 0.90f),
+            contentColor = Color.White.copy(alpha = 0.88f),
+            focusedContainerColor = colors.accent,
+            focusedContentColor = colors.onAccent,
+        )
+    }
+    val surfaceBorder = if (active) {
+        ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.5.dp, activeColor), shape = CircleShape),
+            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
+        )
+    } else {
+        ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, colors.subtleBorder), shape = CircleShape),
+            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
+        )
+    }
+
+    Surface(
+        onClick = { if (enabled) onClick() },
+        shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
+        colors = surfaceColors,
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+        border = surfaceBorder,
+        glow = ClickableSurfaceDefaults.glow(),
+        modifier = modifier.size(44.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = if (enabled) 1f else 0.55f },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 

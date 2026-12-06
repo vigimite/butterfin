@@ -92,6 +92,10 @@
     <string name="detail_fallback_title">Details</string>
     <string name="detail_unavailable">Item details unavailable.</string>
     <string name="detail_load_error">Unable to load item details.</string>
+    <string name="detail_cast">Cast</string>
+    <string name="detail_directed_by">Directed by %1$s</string>
+    <string name="detail_written_by">Written by %1$s</string>
+    <string name="detail_list_separator">", "</string>
 
     <!-- Metadata and episodes -->
     <string name="duration_hours">%1$dh</string>
@@ -104,6 +108,15 @@
     <string name="episode_season_only">S%1$d</string>
     <string name="episode_fallback">Episode</string>
     <string name="episode_subtitle_with_title">%1$s · %2$s</string>
+    <string name="badge_4k">4K</string>
+    <string name="badge_1080p">1080p</string>
+    <string name="badge_720p">720p</string>
+    <string name="badge_resolution_p">%1$dp</string>
+    <string name="badge_channels_7_1">7.1</string>
+    <string name="badge_channels_5_1">5.1</string>
+    <string name="badge_channels_2_0">2.0</string>
+    <string name="badge_channels_generic">%1$dch</string>
+    <string name="badge_subtitles_cc">CC</string>
 
     <!-- Player -->
     <string name="player_playback_failed">Playback failed</string>

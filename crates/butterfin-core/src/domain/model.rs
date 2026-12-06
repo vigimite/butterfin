@@ -458,6 +458,32 @@ pub struct SeriesOverview {
     pub episodes: Vec<EpisodeItem>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum PersonKind {
+    Actor,
+    Director,
+    Writer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PersonCredit {
+    pub id: String,
+    pub name: String,
+    pub role: Option<String>,
+    pub kind: PersonKind,
+    pub image_url: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MediaBadges {
+    pub video_width: Option<u32>,
+    pub video_height: Option<u32>,
+    pub video_range: Option<String>,
+    pub audio_codec: Option<String>,
+    pub audio_channels: Option<u32>,
+    pub has_subtitles: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ItemDetail {
     pub id: String,
@@ -465,11 +491,16 @@ pub struct ItemDetail {
     pub subtitle: Option<ItemSubtitle>,
     pub metadata: ItemMetadata,
     pub overview: Option<String>,
+    pub tagline: Option<String>,
+    pub genres: Vec<String>,
+    pub people: Vec<PersonCredit>,
+    pub media_badges: MediaBadges,
     pub kind: MediaKind,
     pub backdrop_url: Option<String>,
     pub poster_url: Option<String>,
     pub series_id: Option<String>,
     pub series_name: Option<String>,
+    pub progress_fraction: Option<f32>,
     pub can_start_over: bool,
     pub is_played: bool,
     pub is_favorite: bool,

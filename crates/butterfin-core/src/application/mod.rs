@@ -16,12 +16,12 @@ mod tests {
     use super::*;
     use crate::domain::{
         AccentPalette, ActiveSession, AppSettings, AudioCodec, ButterfinError, CardAspect,
-        CardClickAction,
-        DeviceIdentity, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed, ImageWidths,
-        ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage, LibraryQuery,
-        LibrarySort, LibrarySummary, LocalStore, MediaCard, MediaKind, MediaRail, MediaServer,
-        MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
-        PlaybackRequest, RailKind, SearchQuery, SearchScope, SeriesOverview, ServerInfo, ServerUrl,
+        CardClickAction, DeviceIdentity, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed,
+        ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage,
+        LibraryQuery, LibrarySort, LibrarySummary, LocalStore, MediaBadges, MediaCard, MediaKind,
+        MediaRail, MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
+        PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope,
+        SeriesOverview, ServerInfo, ServerUrl,
     };
 
     #[derive(Default)]
@@ -201,11 +201,16 @@ mod tests {
                     official_rating: None,
                 },
                 overview: None,
+                tagline: None,
+                genres: Vec::new(),
+                people: Vec::new(),
+                media_badges: MediaBadges::default(),
                 kind: MediaKind::Movie,
                 backdrop_url: None,
                 poster_url: None,
                 series_id: None,
                 series_name: None,
+                progress_fraction: None,
                 can_start_over: false,
                 is_played: false,
                 is_favorite: false,

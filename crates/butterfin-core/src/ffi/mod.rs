@@ -7,12 +7,11 @@ use crate::sqlite::SqliteStore;
 
 pub use crate::domain::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioCodec, AudioTrack, BitrateOption,
-    ButterfinError,
-    CardAspect, CardBadge, CardClickAction, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed,
-    ItemDetail, ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage, LibrarySort, LibrarySummary,
-    MediaCard, MediaKind, MediaRail, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
-    PlaybackPlan, RailKind, SearchScope, SeasonSummary, SeriesOverview, ServerInfo, SessionSummary,
-    SubtitleTrack,
+    ButterfinError, CardAspect, CardBadge, CardClickAction, DisplayProfile, EpisodeItem,
+    HdrCapabilities, HomeFeed, ItemDetail, ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage,
+    LibrarySort, LibrarySummary, MediaBadges, MediaCard, MediaKind, MediaRail, MediaStreamInfo,
+    PersonCredit, PersonKind, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind,
+    SearchScope, SeasonSummary, SeriesOverview, ServerInfo, SessionSummary, SubtitleTrack,
 };
 
 #[derive(uniffi::Object)]

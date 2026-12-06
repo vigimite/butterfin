@@ -13,10 +13,9 @@ pub(crate) use model::{
 };
 pub use model::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioCodec, AudioTrack, BitrateOption, CardAspect,
-    CardBadge,
-    CardClickAction, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed, ItemDetail,
-    ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage, LibrarySort, LibrarySummary, MediaCard,
-    MediaKind, MediaRail, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
-    PlaybackPlan, RailKind, SearchScope, SeasonSummary, SeriesOverview, ServerInfo, SessionSummary,
-    SubtitleTrack,
+    CardBadge, CardClickAction, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed, ItemDetail,
+    ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage, LibrarySort, LibrarySummary, MediaBadges,
+    MediaCard, MediaKind, MediaRail, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod,
+    PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope, SeasonSummary,
+    SeriesOverview, ServerInfo, SessionSummary, SubtitleTrack,
 };
