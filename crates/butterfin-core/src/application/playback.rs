@@ -53,7 +53,7 @@ where
             audio_codecs: options.audio_codecs,
             max_bitrate_bps,
             audio_stream_index: options.audio_stream_index,
-            subtitle_stream_index: options.subtitle_stream_index,
+            subtitle_selection: options.subtitle_selection,
             force_burn_in_subtitles: options.force_burn_in_subtitles,
         };
         let mut plan = self

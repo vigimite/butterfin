@@ -3,11 +3,12 @@ use std::collections::{HashMap, HashSet};
 
 use crate::domain::presentation;
 use crate::domain::{
-    AdjacentEpisode, AudioTrack, ButterfinError, CardAspect, CardBadge, EpisodeItem, ImageWidths,
-    ItemDetail, ItemMetadata, ItemSubtitle, LibraryFilterOptions, LibraryKind, LibrarySummary,
-    MediaBadges, MediaCard, MediaKind, MediaSegment, MediaSegmentKind, MediaStreamInfo,
-    PersonCredit, PersonKind, PlayMethod, PlaybackChapter, PlaybackPlan, SeasonSummary,
-    SeriesOverview, ServerInfo, SubtitleTrack, TrickplayTrack,
+    AdjacentEpisode, AudioChannelLayout, AudioCodec, AudioTrack, ButterfinError, CardAspect,
+    CardBadge, EpisodeItem, ImageWidths, ItemDetail, ItemMetadata, ItemSubtitle,
+    LibraryFilterOptions, LibraryKind, LibrarySummary, MediaBadges, MediaCard, MediaKind,
+    MediaSegment, MediaSegmentKind, MediaStreamInfo, PersonCredit, PlayMethod, PlaybackChapter,
+    PlaybackPlan, SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec, SubtitleSelection,
+    SubtitleTrack, TrickplayTrack, VideoResolutionTier,
 };
 
 use super::client::append_query;
@@ -174,8 +175,11 @@ pub(super) fn map_card(
     let image_url = resolve_image_url(base_url, &item, widths.card_px, card_slots);
     let backdrop_url = resolve_image_url(base_url, &item, widths.backdrop_px, HERO_BACKDROP_SLOTS);
     let series_id = non_empty_trimmed(item.series_id.as_deref());
+    let series_name = non_empty_trimmed(item.series_name.as_deref());
     let progress_fraction =
         presentation::progress_fraction(played_percentage, position_ticks, item.run_time_ticks);
+    let can_resume = position_ticks.is_some_and(|ticks| ticks > 0)
+        || progress_fraction.is_some_and(|frac| frac > 0.0);
     let is_played = user_data.is_some_and(|u| u.played);
     let is_favorite = user_data.is_some_and(|u| u.is_favorite);
 
@@ -190,9 +194,11 @@ pub(super) fn map_card(
         aspect,
         click_action: presentation::click_action_for(kind),
         series_id,
+        series_name,
         image_url,
         backdrop_url,
         progress_fraction,
+        can_resume,
         is_played,
         is_favorite,
     }
@@ -226,11 +232,14 @@ pub(super) fn map_episode_item(
     let image_url = resolve_image_url(base_url, &item, widths.card_px, EPISODE_SLOTS);
 
     let user_data = item.user_data.as_ref();
+    let position_ticks = user_data.and_then(|u| u.playback_position_ticks);
     let progress_fraction = presentation::progress_fraction(
         user_data.and_then(|u| u.played_percentage),
-        user_data.and_then(|u| u.playback_position_ticks),
+        position_ticks,
         item.run_time_ticks,
     );
+    let can_resume = position_ticks.is_some_and(|ticks| ticks > 0)
+        || progress_fraction.is_some_and(|frac| frac > 0.0);
     let is_played = user_data.is_some_and(|u| u.played);
     let is_favorite = user_data.is_some_and(|u| u.is_favorite);
 
@@ -243,6 +252,7 @@ pub(super) fn map_episode_item(
         overview,
         image_url,
         progress_fraction,
+        can_resume,
         is_played,
         is_favorite,
     }
@@ -293,7 +303,7 @@ pub(super) fn map_item_detail(
         .iter()
         .find_map(|t| non_empty_trimmed(Some(t.as_str())));
     let genres = map_genres(&item.genres);
-    let people = map_people(base_url, &item.people);
+    let (directors, writers, cast) = map_credits(base_url, &item.people);
     let media_badges = item
         .media_sources
         .first()
@@ -323,7 +333,9 @@ pub(super) fn map_item_detail(
         overview,
         tagline,
         genres,
-        people,
+        directors,
+        writers,
+        cast,
         media_badges,
         kind,
         backdrop_url,
@@ -355,23 +367,32 @@ fn map_genres(raw_genres: &[String]) -> Vec<String> {
     genres
 }
 
-fn map_people(base_url: &str, raw_people: &[RawPerson]) -> Vec<PersonCredit> {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum CreditRole {
+    Actor,
+    Director,
+    Writer,
+}
+
+fn map_credits(
+    base_url: &str,
+    raw_people: &[RawPerson],
+) -> (Vec<String>, Vec<String>, Vec<PersonCredit>) {
     let mut seen = HashSet::new();
-    let mut people = Vec::new();
-    let mut actor_count = 0usize;
-    let mut director_count = 0usize;
-    let mut writer_count = 0usize;
+    let mut directors = Vec::new();
+    let mut writers = Vec::new();
+    let mut cast = Vec::new();
 
     for raw in raw_people {
-        let Some(kind) = raw.person_type.as_deref().and_then(parse_person_kind) else {
+        let Some(role) = raw.person_type.as_deref().and_then(parse_credit_role) else {
             continue;
         };
-        let (count, cap) = match kind {
-            PersonKind::Actor => (&mut actor_count, MAX_DETAIL_ACTORS),
-            PersonKind::Director => (&mut director_count, MAX_DETAIL_CREW),
-            PersonKind::Writer => (&mut writer_count, MAX_DETAIL_CREW),
+        let (len, cap) = match role {
+            CreditRole::Actor => (cast.len(), MAX_DETAIL_ACTORS),
+            CreditRole::Director => (directors.len(), MAX_DETAIL_CREW),
+            CreditRole::Writer => (writers.len(), MAX_DETAIL_CREW),
         };
-        if *count >= cap {
+        if len >= cap {
             continue;
         }
         let Some(id) = non_empty_trimmed(raw.id.as_deref()) else {
@@ -380,32 +401,45 @@ fn map_people(base_url: &str, raw_people: &[RawPerson]) -> Vec<PersonCredit> {
         let Some(name) = non_empty_trimmed(raw.name.as_deref()) else {
             continue;
         };
-        if !seen.insert((kind, id.clone())) {
+        if !seen.insert((role, id.clone())) {
             continue;
         }
-        *count += 1;
-        let image_url = non_empty_trimmed(raw.primary_image_tag.as_deref())
-            .map(|tag| image_url(base_url, &id, "Primary", PERSON_IMAGE_WIDTH_PX, &tag));
-
-        people.push(PersonCredit {
-            id,
-            name,
-            role: non_empty_trimmed(raw.role.as_deref()),
-            kind,
-            image_url,
-        });
+        match role {
+            CreditRole::Director => directors.push(name),
+            CreditRole::Writer => writers.push(name),
+            CreditRole::Actor => {
+                let image_url = non_empty_trimmed(raw.primary_image_tag.as_deref())
+                    .map(|tag| image_url(base_url, &id, "Primary", PERSON_IMAGE_WIDTH_PX, &tag));
+                let initials = person_initials(&name);
+                cast.push(PersonCredit {
+                    id,
+                    name,
+                    role: non_empty_trimmed(raw.role.as_deref()),
+                    image_url,
+                    initials,
+                });
+            }
+        }
     }
 
-    people
+    (directors, writers, cast)
 }
 
-fn parse_person_kind(raw: &str) -> Option<PersonKind> {
+fn parse_credit_role(raw: &str) -> Option<CreditRole> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "actor" => Some(PersonKind::Actor),
-        "director" => Some(PersonKind::Director),
-        "writer" => Some(PersonKind::Writer),
+        "actor" => Some(CreditRole::Actor),
+        "director" => Some(CreditRole::Director),
+        "writer" => Some(CreditRole::Writer),
         _ => None,
     }
+}
+
+fn person_initials(name: &str) -> String {
+    name.split_whitespace()
+        .take(2)
+        .filter_map(|part| part.chars().next())
+        .flat_map(char::to_uppercase)
+        .collect()
 }
 
 fn map_media_badges(source: &RawMediaSource) -> MediaBadges {
@@ -450,17 +484,40 @@ fn map_media_badges(source: &RawMediaSource) -> MediaBadges {
         .any(|s| s.stream_type == RawStreamType::Subtitle);
 
     MediaBadges {
-        video_width: video_stream.and_then(|v| v.width).filter(|&w| w > 0),
-        video_height: video_stream.and_then(|v| v.height).filter(|&h| h > 0),
+        resolution: video_stream.and_then(|v| classify_video_resolution(v.width, v.height)),
         video_range: video_stream.and_then(|v| {
             normalize_video_range(v.video_range_type.as_deref(), v.video_range.as_deref())
         }),
-        audio_codec: audio_stream
-            .and_then(|a| non_empty_trimmed(a.codec.as_deref()))
-            .map(|codec| codec.to_ascii_uppercase()),
-        audio_channels: audio_stream.and_then(|a| a.channels).filter(|&c| c > 0),
+        audio_codec: audio_stream.and_then(|a| non_empty_uppercase(a.codec.as_deref())),
+        audio_channels: audio_stream.and_then(|a| classify_audio_channels(a.channels)),
         has_subtitles,
     }
+}
+
+fn classify_video_resolution(width: Option<u32>, height: Option<u32>) -> Option<VideoResolutionTier> {
+    let w = width.unwrap_or(0);
+    let h = height.unwrap_or(0);
+    if w >= 3800 || h >= 2160 {
+        Some(VideoResolutionTier::Uhd4k)
+    } else if w >= 1900 || h >= 1080 {
+        Some(VideoResolutionTier::Hd1080p)
+    } else if w >= 1200 || h >= 720 {
+        Some(VideoResolutionTier::Hd720p)
+    } else if h > 0 {
+        Some(VideoResolutionTier::Other { height: h })
+    } else {
+        None
+    }
+}
+
+fn classify_audio_channels(channels: Option<u32>) -> Option<AudioChannelLayout> {
+    let count = channels.filter(|&c| c > 0)?;
+    Some(match count {
+        8 => AudioChannelLayout::Surround71,
+        6 => AudioChannelLayout::Surround51,
+        2 => AudioChannelLayout::Stereo,
+        other => AudioChannelLayout::Other { channels: other },
+    })
 }
 
 fn normalize_video_range(range_type: Option<&str>, range: Option<&str>) -> Option<String> {
@@ -490,7 +547,7 @@ pub(super) struct PlaybackContext<'a> {
     pub(super) auth_header: &'a str,
     pub(super) max_bitrate_bps: Option<u32>,
     pub(super) audio_stream_index: Option<u32>,
-    pub(super) subtitle_stream_index: Option<i32>,
+    pub(super) subtitle_selection: Option<SubtitleSelection>,
     pub(super) previous_episode: Option<AdjacentEpisode>,
     pub(super) next_episode: Option<AdjacentEpisode>,
     pub(super) segments: Vec<MediaSegment>,
@@ -639,16 +696,23 @@ pub(super) fn map_playback_plan(
         .or_else(|| audio_tracks.iter().find(|t| t.is_default).map(|t| t.index))
         .or_else(|| audio_tracks.first().map(|t| t.index));
 
-    let selected_subtitle_index = ctx
-        .subtitle_stream_index
-        .or(source.default_subtitle_stream_index)
+    let selected_subtitle = ctx
+        .subtitle_selection
+        .or_else(|| {
+            source
+                .default_subtitle_stream_index
+                .map(|idx| match u32::try_from(idx) {
+                    Ok(index) => SubtitleSelection::Track { index },
+                    Err(_) => SubtitleSelection::Off,
+                })
+        })
         .or_else(|| {
             subtitle_tracks
                 .iter()
                 .find(|t| t.is_default)
-                .and_then(|t| i32::try_from(t.index).ok())
+                .map(|t| SubtitleSelection::Track { index: t.index })
         })
-        .or(Some(-1));
+        .unwrap_or(SubtitleSelection::Off);
 
     let source_bitrate_bps = source
         .bitrate
@@ -660,11 +724,11 @@ pub(super) fn map_playback_plan(
     let valid_fps = |fps: Option<f32>| fps.filter(|f| f.is_finite() && *f > 0.0);
 
     let media_info = MediaStreamInfo {
-        container: non_empty_trimmed(source.container.as_deref()),
+        container: non_empty_uppercase(source.container.as_deref()),
         source_bitrate_bps,
         video_codec: video_stream
             .as_ref()
-            .and_then(|v| non_empty_trimmed(v.codec.as_deref())),
+            .and_then(|v| non_empty_uppercase(v.codec.as_deref())),
         video_width: video_stream.as_ref().and_then(|v| v.width).filter(|&w| w > 0),
         video_height: video_stream
             .as_ref()
@@ -674,8 +738,7 @@ pub(super) fn map_playback_plan(
             .as_ref()
             .and_then(|v| valid_fps(v.average_frame_rate).or_else(|| valid_fps(v.real_frame_rate))),
         video_range: video_stream.as_ref().and_then(|v| {
-            non_empty_trimmed(v.video_range_type.as_deref())
-                .or_else(|| non_empty_trimmed(v.video_range.as_deref()))
+            normalize_video_range(v.video_range_type.as_deref(), v.video_range.as_deref())
         }),
         audio_codec: active_audio.and_then(|a| a.codec.clone()),
         audio_channels: active_audio.and_then(|a| a.channels),
@@ -715,7 +778,7 @@ pub(super) fn map_playback_plan(
         previous_episode: ctx.previous_episode,
         next_episode: ctx.next_episode,
         selected_audio_index,
-        selected_subtitle_index,
+        selected_subtitle,
         max_bitrate_bps: ctx.max_bitrate_bps,
         bitrate_options,
         media_info,
@@ -803,15 +866,13 @@ fn map_trickplay(
     let thumbnail_count = selected
         .thumbnail_count
         .min(tile_count.saturating_mul(tiles_per_sheet));
-    let tile_base = format!("{base_url}/Videos/{item_id}/Trickplay/{}", selected.width);
+    let tile_url_prefix = format!("{base_url}/Videos/{item_id}/Trickplay/{}/", selected.width);
     let query: &[(&str, &str)] = if media_source_id.is_empty() {
         &[]
     } else {
         &[("mediaSourceId", media_source_id)]
     };
-    let tile_urls = (0..tile_count)
-        .map(|index| append_query(&format!("{tile_base}/{index}.jpg"), query))
-        .collect();
+    let tile_url_suffix = append_query(".jpg", query);
 
     Some(TrickplayTrack {
         width: selected.width,
@@ -820,7 +881,9 @@ fn map_trickplay(
         tile_height: selected.tile_height,
         thumbnail_count,
         interval_ms: selected.interval,
-        tile_urls,
+        tile_count,
+        tile_url_prefix,
+        tile_url_suffix,
     })
 }
 
@@ -834,12 +897,16 @@ fn map_adjacent_episode(item: &RawBaseItem) -> AdjacentEpisode {
 }
 
 fn map_audio_track(stream: RawMediaStream) -> AudioTrack {
+    let raw_codec = stream.codec.as_deref();
+    let raw_language = stream.language.as_deref();
     AudioTrack {
         index: stream.index,
         title: non_empty_trimmed(stream.display_title.as_deref())
             .or_else(|| non_empty_trimmed(stream.title.as_deref())),
-        language: non_empty_trimmed(stream.language.as_deref()),
-        codec: non_empty_trimmed(stream.codec.as_deref()),
+        language: non_empty_uppercase(raw_language),
+        normalized_language: normalize_language_code(raw_language),
+        codec: non_empty_uppercase(raw_codec),
+        codec_kind: raw_codec.and_then(parse_audio_codec),
         channels: stream.channels.filter(|&c| c > 0),
         channel_layout: non_empty_trimmed(stream.channel_layout.as_deref()),
         is_default: stream.is_default,
@@ -858,7 +925,10 @@ fn map_subtitle_track(base_url: &str, stream: RawMediaStream) -> SubtitleTrack {
             )
             | None => false,
         };
-    let codec = non_empty_trimmed(stream.codec.as_deref());
+    let raw_codec = stream.codec.as_deref();
+    let raw_language = stream.language.as_deref();
+    let codec = non_empty_uppercase(raw_codec);
+    let codec_kind = raw_codec.and_then(parse_subtitle_codec);
     let url = is_external
         .then(|| {
             non_empty_trimmed(stream.delivery_url.as_deref())
@@ -867,22 +937,32 @@ fn map_subtitle_track(base_url: &str, stream: RawMediaStream) -> SubtitleTrack {
         .flatten();
     let mime_type = url
         .as_deref()
-        .and_then(|resolved| subtitle_mime_type(codec.as_deref(), resolved))
+        .and_then(|resolved| subtitle_mime_type(raw_codec, resolved))
         .map(str::to_owned);
-    let is_text = is_text_subtitle_codec(codec.as_deref(), mime_type.as_deref());
+    let is_text = is_text_subtitle_codec(codec_kind, raw_codec, mime_type.as_deref());
+    let direct_play_supported = is_direct_play_subtitle_supported(
+        is_external,
+        is_text,
+        url.as_deref(),
+        mime_type.as_deref(),
+        codec_kind,
+    );
 
     SubtitleTrack {
         index: stream.index,
         title: non_empty_trimmed(stream.display_title.as_deref())
             .or_else(|| non_empty_trimmed(stream.title.as_deref())),
-        language: non_empty_trimmed(stream.language.as_deref()),
+        language: non_empty_uppercase(raw_language),
+        normalized_language: normalize_language_code(raw_language),
         codec,
+        codec_kind,
         mime_type,
         url,
         is_default: stream.is_default,
         is_forced: stream.is_forced,
         is_external,
         is_text,
+        direct_play_supported,
     }
 }
 
@@ -921,6 +1001,97 @@ fn non_empty_trimmed(raw: Option<&str>) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+fn non_empty_uppercase(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_uppercase)
+}
+
+const ISO_639_2_TO_1: &[(&str, &str)] = &[
+    ("aar", "aa"), ("abk", "ab"), ("afr", "af"), ("aka", "ak"), ("alb", "sq"), ("amh", "am"),
+    ("ara", "ar"), ("arg", "an"), ("arm", "hy"), ("asm", "as"), ("ava", "av"), ("ave", "ae"),
+    ("aym", "ay"), ("aze", "az"), ("bak", "ba"), ("bam", "bm"), ("baq", "eu"), ("bel", "be"),
+    ("ben", "bn"), ("bis", "bi"), ("bod", "bo"), ("bos", "bs"), ("bre", "br"), ("bul", "bg"),
+    ("bur", "my"), ("cat", "ca"), ("ces", "cs"), ("cha", "ch"), ("che", "ce"), ("chi", "zh"),
+    ("chu", "cu"), ("chv", "cv"), ("cor", "kw"), ("cos", "co"), ("cre", "cr"), ("cym", "cy"),
+    ("cze", "cs"), ("dan", "da"), ("deu", "de"), ("div", "dv"), ("dut", "nl"), ("dzo", "dz"),
+    ("ell", "el"), ("eng", "en"), ("epo", "eo"), ("est", "et"), ("eus", "eu"), ("ewe", "ee"),
+    ("fao", "fo"), ("fas", "fa"), ("fij", "fj"), ("fin", "fi"), ("fra", "fr"), ("fre", "fr"),
+    ("fry", "fy"), ("ful", "ff"), ("geo", "ka"), ("ger", "de"), ("gla", "gd"), ("gle", "ga"),
+    ("glg", "gl"), ("glv", "gv"), ("gre", "el"), ("grn", "gn"), ("guj", "gu"), ("hat", "ht"),
+    ("hau", "ha"), ("heb", "he"), ("her", "hz"), ("hin", "hi"), ("hmo", "ho"), ("hrv", "hr"),
+    ("hun", "hu"), ("hye", "hy"), ("ibo", "ig"), ("ice", "is"), ("ido", "io"), ("iii", "ii"),
+    ("iku", "iu"), ("ile", "ie"), ("ina", "ia"), ("ind", "id"), ("ipk", "ik"), ("isl", "is"),
+    ("ita", "it"), ("jav", "jv"), ("jpn", "ja"), ("kal", "kl"), ("kan", "kn"), ("kas", "ks"),
+    ("kat", "ka"), ("kau", "kr"), ("kaz", "kk"), ("khm", "km"), ("kik", "ki"), ("kin", "rw"),
+    ("kir", "ky"), ("kom", "kv"), ("kon", "kg"), ("kor", "ko"), ("kua", "kj"), ("kur", "ku"),
+    ("lao", "lo"), ("lat", "la"), ("lav", "lv"), ("lim", "li"), ("lin", "ln"), ("lit", "lt"),
+    ("ltz", "lb"), ("lub", "lu"), ("lug", "lg"), ("mac", "mk"), ("mah", "mh"), ("mal", "ml"),
+    ("mao", "mi"), ("mar", "mr"), ("may", "ms"), ("mkd", "mk"), ("mlg", "mg"), ("mlt", "mt"),
+    ("mol", "ro"), ("mon", "mn"), ("mri", "mi"), ("msa", "ms"), ("mya", "my"), ("nau", "na"),
+    ("nav", "nv"), ("nbl", "nr"), ("nde", "nd"), ("ndo", "ng"), ("nep", "ne"), ("nld", "nl"),
+    ("nno", "nn"), ("nob", "nb"), ("nor", "no"), ("nya", "ny"), ("oci", "oc"), ("oji", "oj"),
+    ("ori", "or"), ("orm", "om"), ("oss", "os"), ("pan", "pa"), ("per", "fa"), ("pli", "pi"),
+    ("pol", "pl"), ("por", "pt"), ("pus", "ps"), ("que", "qu"), ("roh", "rm"), ("ron", "ro"),
+    ("rum", "ro"), ("run", "rn"), ("rus", "ru"), ("sag", "sg"), ("san", "sa"), ("scc", "sr"),
+    ("scr", "hr"), ("sin", "si"), ("slk", "sk"), ("slo", "sk"), ("slv", "sl"), ("sme", "se"),
+    ("smo", "sm"), ("sna", "sn"), ("snd", "sd"), ("som", "so"), ("sot", "st"), ("spa", "es"),
+    ("sqi", "sq"), ("srd", "sc"), ("srp", "sr"), ("ssw", "ss"), ("sun", "su"), ("swa", "sw"),
+    ("swe", "sv"), ("tah", "ty"), ("tam", "ta"), ("tat", "tt"), ("tel", "te"), ("tgk", "tg"),
+    ("tgl", "tl"), ("tha", "th"), ("tib", "bo"), ("tir", "ti"), ("ton", "to"), ("tsn", "tn"),
+    ("tso", "ts"), ("tuk", "tk"), ("tur", "tr"), ("twi", "tw"), ("uig", "ug"), ("ukr", "uk"),
+    ("urd", "ur"), ("uzb", "uz"), ("ven", "ve"), ("vie", "vi"), ("vol", "vo"), ("wel", "cy"),
+    ("wln", "wa"), ("wol", "wo"), ("xho", "xh"), ("yid", "yi"), ("yor", "yo"), ("zha", "za"),
+    ("zho", "zh"), ("zul", "zu"),
+];
+
+fn normalize_language_code(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim().to_ascii_lowercase();
+    let primary = trimmed.split(['-', '_']).next().unwrap_or("");
+    if primary.is_empty() || primary == "und" || primary == "unknown" {
+        return None;
+    }
+    let normalized = match primary {
+        "iw" => "he",
+        "in" => "id",
+        "ji" => "yi",
+        _ if primary.len() == 3 => ISO_639_2_TO_1
+            .binary_search_by_key(&primary, |&(code, _)| code)
+            .map(|idx| ISO_639_2_TO_1[idx].1)
+            .unwrap_or(primary),
+        _ => primary,
+    };
+    Some(normalized.to_string())
+}
+
+fn parse_audio_codec(raw: &str) -> Option<AudioCodec> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "aac" => Some(AudioCodec::Aac),
+        "mp3" => Some(AudioCodec::Mp3),
+        "ac3" | "ac-3" => Some(AudioCodec::Ac3),
+        "eac3" | "ec-3" | "e-ac-3" => Some(AudioCodec::Eac3),
+        "opus" => Some(AudioCodec::Opus),
+        "flac" => Some(AudioCodec::Flac),
+        "vorbis" => Some(AudioCodec::Vorbis),
+        "dts" | "dca" => Some(AudioCodec::Dts),
+        "truehd" => Some(AudioCodec::TrueHd),
+        _ => None,
+    }
+}
+
+fn parse_subtitle_codec(raw: &str) -> Option<SubtitleCodec> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "srt" | "subrip" => Some(SubtitleCodec::Srt),
+        "vtt" | "webvtt" => Some(SubtitleCodec::Vtt),
+        "ass" | "ssa" => Some(SubtitleCodec::Ass),
+        "ttml" => Some(SubtitleCodec::Ttml),
+        "mov_text" | "tx3g" => Some(SubtitleCodec::Tx3g),
+        "pgssub" | "pgs" | "hdmv_pgs_subtitle" => Some(SubtitleCodec::Pgs),
+        "dvdsub" | "vobsub" | "dvd_subtitle" => Some(SubtitleCodec::VobSub),
+        _ => None,
+    }
+}
+
 fn resolve_server_relative_url(base_url: &str, path: &str) -> String {
     if path.starts_with("http://") || path.starts_with("https://") {
         path.to_string()
@@ -946,15 +1117,50 @@ fn subtitle_mime_type(codec: Option<&str>, url: &str) -> Option<&'static str> {
     }
 }
 
-fn is_text_subtitle_codec(codec: Option<&str>, mime_type: Option<&str>) -> bool {
-    match codec.map(|c| c.trim().to_ascii_lowercase()).as_deref() {
+fn is_text_subtitle_codec(
+    codec_kind: Option<SubtitleCodec>,
+    codec: Option<&str>,
+    mime_type: Option<&str>,
+) -> bool {
+    match codec_kind {
         Some(
-            "srt" | "subrip" | "vtt" | "webvtt" | "ass" | "ssa" | "ttml" | "mov_text" | "tx3g",
+            SubtitleCodec::Srt
+            | SubtitleCodec::Vtt
+            | SubtitleCodec::Ass
+            | SubtitleCodec::Ttml
+            | SubtitleCodec::Tx3g,
         ) => true,
-        Some("pgssub" | "hdmv_pgs_subtitle" | "dvdsub" | "dvd_subtitle" | "dvbsub" | "xsub") => {
-            false
-        }
-        _ => mime_type.is_some(),
+        Some(SubtitleCodec::Pgs | SubtitleCodec::VobSub) => false,
+        None => match codec.map(|c| c.trim().to_ascii_lowercase()).as_deref() {
+            Some("dvbsub" | "xsub") => false,
+            _ => mime_type.is_some(),
+        },
+    }
+}
+
+fn is_direct_play_subtitle_supported(
+    is_external: bool,
+    is_text: bool,
+    url: Option<&str>,
+    mime_type: Option<&str>,
+    codec_kind: Option<SubtitleCodec>,
+) -> bool {
+    if is_external {
+        return is_text && url.is_some() && mime_type.is_some();
+    }
+    if is_text {
+        return true;
+    }
+    match codec_kind {
+        Some(SubtitleCodec::Pgs | SubtitleCodec::VobSub) => true,
+        Some(
+            SubtitleCodec::Srt
+            | SubtitleCodec::Vtt
+            | SubtitleCodec::Ass
+            | SubtitleCodec::Ttml
+            | SubtitleCodec::Tx3g,
+        )
+        | None => false,
     }
 }
 
@@ -1165,7 +1371,9 @@ mod tests {
             )
         );
         assert_eq!(card.progress_fraction, Some(0.5));
+        assert!(card.can_resume);
         assert_eq!(card.series_id.as_deref(), Some("series-1"));
+        assert_eq!(card.series_name.as_deref(), Some("Breaking Bad"));
         assert!(!card.is_played);
         assert!(card.is_favorite);
     }
@@ -1322,6 +1530,7 @@ mod tests {
             }
         );
         assert_eq!(overview.episodes[0].progress_fraction, Some(0.2));
+        assert!(overview.episodes[0].can_resume);
         assert!(!overview.episodes[0].is_played);
         assert!(overview.episodes[0].is_favorite);
         assert_eq!(
@@ -1419,7 +1628,9 @@ mod tests {
         assert!(detail.is_favorite);
         assert_eq!(detail.tagline, None);
         assert!(detail.genres.is_empty());
-        assert!(detail.people.is_empty());
+        assert!(detail.directors.is_empty());
+        assert!(detail.writers.is_empty());
+        assert!(detail.cast.is_empty());
         assert_eq!(detail.media_badges, MediaBadges::default());
         assert!((detail.progress_fraction.unwrap() - (12.0 / 98.4)).abs() < 0.001);
         assert_eq!(
@@ -1546,50 +1757,33 @@ mod tests {
             vec!["Sci-Fi", "Drama", "Thriller", "Mystery", "Action"]
         );
 
-        let directors: Vec<&PersonCredit> = detail
-            .people
-            .iter()
-            .filter(|p| p.kind == PersonKind::Director)
-            .collect();
-        let writers: Vec<&PersonCredit> = detail
-            .people
-            .iter()
-            .filter(|p| p.kind == PersonKind::Writer)
-            .collect();
-        let actors: Vec<&PersonCredit> = detail
-            .people
-            .iter()
-            .filter(|p| p.kind == PersonKind::Actor)
-            .collect();
-
-        assert_eq!(directors.len(), 1);
-        assert_eq!(writers.len(), 2);
-        assert_eq!(writers[1].role, None);
-        assert_eq!(actors.len(), 12);
+        assert_eq!(detail.directors, vec!["Denis Villeneuve"]);
+        assert_eq!(detail.writers, vec!["Denis Villeneuve", "Hampton Fancher"]);
+        assert_eq!(detail.cast.len(), 12);
         assert_eq!(
-            actors[0],
-            &PersonCredit {
+            detail.cast[0],
+            PersonCredit {
                 id: "act-0".into(),
                 name: "Ryan Gosling".into(),
                 role: Some("Officer K".into()),
-                kind: PersonKind::Actor,
                 image_url: Some(
                     "https://jf.local/Items/act-0/Images/Primary?maxWidth=240&quality=90&tag=ktag"
                         .into()
                 ),
+                initials: "RG".into(),
             }
         );
-        assert_eq!(actors[1].image_url, None);
-        assert_eq!(actors[11].id, "act-11");
+        assert_eq!(detail.cast[1].image_url, None);
+        assert_eq!(detail.cast[1].initials, "A1");
+        assert_eq!(detail.cast[11].id, "act-11");
 
         assert_eq!(
             detail.media_badges,
             MediaBadges {
-                video_width: Some(3840),
-                video_height: Some(2160),
+                resolution: Some(VideoResolutionTier::Uhd4k),
                 video_range: Some("HDR10".into()),
                 audio_codec: Some("EAC3".into()),
-                audio_channels: Some(6),
+                audio_channels: Some(AudioChannelLayout::Surround51),
                 has_subtitles: true,
             }
         );
@@ -1632,11 +1826,10 @@ mod tests {
         assert_eq!(
             sdr_detail.media_badges,
             MediaBadges {
-                video_width: Some(1920),
-                video_height: Some(1080),
+                resolution: Some(VideoResolutionTier::Hd1080p),
                 video_range: None,
                 audio_codec: Some("AAC".into()),
-                audio_channels: Some(2),
+                audio_channels: Some(AudioChannelLayout::Stereo),
                 has_subtitles: false,
             }
         );
@@ -1711,8 +1904,7 @@ mod tests {
         assert_eq!(
             detail.media_badges,
             MediaBadges {
-                video_width: Some(3840),
-                video_height: Some(1600),
+                resolution: Some(VideoResolutionTier::Uhd4k),
                 video_range: Some("HDR10".into()),
                 audio_codec: None,
                 audio_channels: None,
@@ -1720,20 +1912,20 @@ mod tests {
             }
         );
 
-        let directors: Vec<&str> = detail
-            .people
-            .iter()
-            .filter(|p| p.kind == PersonKind::Director)
-            .map(|p| p.id.as_str())
-            .collect();
-        let writers: Vec<&str> = detail
-            .people
-            .iter()
-            .filter(|p| p.kind == PersonKind::Writer)
-            .map(|p| p.id.as_str())
-            .collect();
-        assert_eq!(directors, vec!["dir-1", "dir-2", "dir-3", "dir-4", "dir-5"]);
-        assert_eq!(writers, vec!["wri-1", "wri-2", "wri-3", "wri-4", "wri-5"]);
+        assert_eq!(
+            detail.directors,
+            vec![
+                "Director 1",
+                "Director 2",
+                "Director 3",
+                "Director 4",
+                "Director 5",
+            ]
+        );
+        assert_eq!(
+            detail.writers,
+            vec!["Writer 1", "Writer 2", "Writer 3", "Writer 4", "Writer 5"]
+        );
     }
 
     fn default_playback_context() -> PlaybackContext<'static> {
@@ -1743,7 +1935,7 @@ mod tests {
             auth_header: "MediaBrowser ...",
             max_bitrate_bps: None,
             audio_stream_index: None,
-            subtitle_stream_index: None,
+            subtitle_selection: None,
             previous_episode: None,
             next_episode: None,
             segments: Vec::new(),
@@ -1865,7 +2057,7 @@ mod tests {
         assert_eq!(plan.resume_position_ms, 120_000);
         assert_eq!(plan.duration_ms, Some(9_800_000));
         assert_eq!(plan.selected_audio_index, Some(1));
-        assert_eq!(plan.selected_subtitle_index, Some(3));
+        assert_eq!(plan.selected_subtitle, SubtitleSelection::Track { index: 3 });
         assert_eq!(plan.max_bitrate_bps, None);
 
         assert_eq!(plan.audio_tracks.len(), 2);
@@ -1874,14 +2066,20 @@ mod tests {
             AudioTrack {
                 index: 1,
                 title: Some("English Dolby Digital+ 5.1".into()),
-                language: Some("eng".into()),
-                codec: Some("eac3".into()),
+                language: Some("ENG".into()),
+                normalized_language: Some("en".into()),
+                codec: Some("EAC3".into()),
+                codec_kind: Some(AudioCodec::Eac3),
                 channels: Some(6),
                 channel_layout: Some("5.1".into()),
                 is_default: true,
             }
         );
         assert_eq!(plan.audio_tracks[1].title.as_deref(), Some("Commentary"));
+        assert_eq!(plan.audio_tracks[1].language.as_deref(), Some("JPN"));
+        assert_eq!(plan.audio_tracks[1].normalized_language.as_deref(), Some("ja"));
+        assert_eq!(plan.audio_tracks[1].codec.as_deref(), Some("AAC"));
+        assert_eq!(plan.audio_tracks[1].codec_kind, Some(AudioCodec::Aac));
 
         assert_eq!(plan.subtitle_tracks.len(), 4);
         assert_eq!(
@@ -1889,40 +2087,53 @@ mod tests {
             SubtitleTrack {
                 index: 3,
                 title: Some("English".into()),
-                language: Some("eng".into()),
-                codec: Some("subrip".into()),
+                language: Some("ENG".into()),
+                normalized_language: Some("en".into()),
+                codec: Some("SUBRIP".into()),
+                codec_kind: Some(SubtitleCodec::Srt),
                 mime_type: Some("application/x-subrip".into()),
                 url: Some("https://jf.local/Videos/mov-42/src-42/Subtitles/3/0/Stream.srt".into()),
                 is_default: true,
                 is_forced: false,
                 is_external: true,
                 is_text: true,
+                direct_play_supported: true,
             }
         );
         assert_eq!(plan.subtitle_tracks[1].title.as_deref(), Some("Spanish ASS"));
+        assert_eq!(plan.subtitle_tracks[1].language.as_deref(), Some("SPA"));
+        assert_eq!(plan.subtitle_tracks[1].normalized_language.as_deref(), Some("es"));
+        assert_eq!(plan.subtitle_tracks[1].codec.as_deref(), Some("ASS"));
+        assert_eq!(plan.subtitle_tracks[1].codec_kind, Some(SubtitleCodec::Ass));
         assert!(plan.subtitle_tracks[1].is_forced);
         assert!(!plan.subtitle_tracks[1].is_external);
         assert!(plan.subtitle_tracks[1].is_text);
+        assert!(plan.subtitle_tracks[1].direct_play_supported);
         assert_eq!(plan.subtitle_tracks[1].url, None);
         assert_eq!(plan.subtitle_tracks[1].mime_type, None);
 
         assert_eq!(plan.subtitle_tracks[2].title, None);
+        assert_eq!(plan.subtitle_tracks[2].codec_kind, Some(SubtitleCodec::Pgs));
         assert!(!plan.subtitle_tracks[2].is_text);
+        assert!(plan.subtitle_tracks[2].direct_play_supported);
+        assert_eq!(plan.subtitle_tracks[3].codec_kind, Some(SubtitleCodec::VobSub));
+        assert_eq!(plan.subtitle_tracks[3].normalized_language.as_deref(), Some("fr"));
         assert!(!plan.subtitle_tracks[3].is_text);
+        assert!(plan.subtitle_tracks[3].direct_play_supported);
 
         assert_eq!(
             plan.media_info,
             MediaStreamInfo {
-                container: Some("mkv".into()),
+                container: Some("MKV".into()),
                 source_bitrate_bps: Some(25_000_000),
-                video_codec: Some("hevc".into()),
+                video_codec: Some("HEVC".into()),
                 video_width: Some(3840),
                 video_height: Some(2160),
                 video_fps: Some(23.976),
                 video_range: Some("HDR10".into()),
-                audio_codec: Some("eac3".into()),
+                audio_codec: Some("EAC3".into()),
                 audio_channels: Some(6),
-                audio_language: Some("eng".into()),
+                audio_language: Some("ENG".into()),
             }
         );
 
@@ -2008,19 +2219,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fallback_plan.selected_audio_index, Some(2));
-        assert_eq!(fallback_plan.selected_subtitle_index, Some(-1));
+        assert_eq!(fallback_plan.selected_subtitle, SubtitleSelection::Off);
+        assert_eq!(fallback_plan.media_info.container.as_deref(), Some("MP4"));
+        assert_eq!(fallback_plan.media_info.video_codec.as_deref(), Some("H264"));
         assert_eq!(fallback_plan.media_info.source_bitrate_bps, Some(8_500_000));
         assert_eq!(fallback_plan.media_info.video_fps, Some(24.0));
-        assert_eq!(fallback_plan.media_info.video_range.as_deref(), Some("SDR"));
-        assert_eq!(fallback_plan.media_info.audio_codec.as_deref(), Some("ac3"));
+        assert_eq!(fallback_plan.media_info.video_range, None);
+        assert_eq!(fallback_plan.media_info.audio_codec.as_deref(), Some("AC3"));
         assert_eq!(fallback_plan.media_info.audio_channels, Some(6));
-        assert_eq!(fallback_plan.media_info.audio_language.as_deref(), Some("deu"));
+        assert_eq!(fallback_plan.media_info.audio_language.as_deref(), Some("DEU"));
 
         let explicit_plan = map_playback_plan(
             PlaybackContext {
                 max_bitrate_bps: Some(6_000_000),
                 audio_stream_index: Some(1),
-                subtitle_stream_index: Some(3),
+                subtitle_selection: Some(SubtitleSelection::Track { index: 3 }),
                 ..default_playback_context()
             },
             &item,
@@ -2028,10 +2241,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(explicit_plan.selected_audio_index, Some(1));
-        assert_eq!(explicit_plan.selected_subtitle_index, Some(3));
+        assert_eq!(
+            explicit_plan.selected_subtitle,
+            SubtitleSelection::Track { index: 3 }
+        );
         assert_eq!(explicit_plan.max_bitrate_bps, Some(6_000_000));
-        assert_eq!(explicit_plan.media_info.audio_codec.as_deref(), Some("aac"));
-        assert_eq!(explicit_plan.media_info.audio_language.as_deref(), Some("eng"));
+        assert_eq!(explicit_plan.media_info.audio_codec.as_deref(), Some("AAC"));
+        assert_eq!(explicit_plan.media_info.audio_language.as_deref(), Some("ENG"));
         let caps: Vec<Option<u32>> = explicit_plan
             .bitrate_options
             .iter()
@@ -2048,6 +2264,63 @@ mod tests {
                 Some(1_000_000),
             ]
         );
+
+        let server_off_json = json!({
+            "PlaySessionId": "sess-off",
+            "MediaSources": [{
+                "Id": "src-off",
+                "Container": "mkv",
+                "SupportsDirectPlay": true,
+                "DefaultSubtitleStreamIndex": -1,
+                "MediaStreams": [
+                    {
+                        "Index": 3,
+                        "Type": "Subtitle",
+                        "Codec": "subrip",
+                        "Language": "eng",
+                        "IsDefault": true
+                    }
+                ]
+            }]
+        })
+        .to_string();
+        let server_off_plan = map_playback_plan(
+            default_playback_context(),
+            &item,
+            decode(&server_off_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(server_off_plan.selected_subtitle, SubtitleSelection::Off);
+
+        let server_default_json = json!({
+            "PlaySessionId": "sess-default-sub",
+            "MediaSources": [{
+                "Id": "src-default-sub",
+                "Container": "mkv",
+                "SupportsDirectPlay": true,
+                "DefaultSubtitleStreamIndex": 3,
+                "MediaStreams": [
+                    {
+                        "Index": 3,
+                        "Type": "Subtitle",
+                        "Codec": "subrip",
+                        "Language": "eng",
+                        "IsDefault": true
+                    }
+                ]
+            }]
+        })
+        .to_string();
+        let explicit_off_plan = map_playback_plan(
+            PlaybackContext {
+                subtitle_selection: Some(SubtitleSelection::Off),
+                ..default_playback_context()
+            },
+            &item,
+            decode(&server_default_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(explicit_off_plan.selected_subtitle, SubtitleSelection::Off);
     }
 
     #[test]
@@ -2093,31 +2366,185 @@ mod tests {
     }
 
     #[test]
-    fn classifies_text_and_bitmap_subtitle_codecs() {
+    fn classifies_text_bitmap_and_direct_play_subtitle_codecs() {
         for codec in [
             "srt", "subrip", "vtt", "webvtt", "ass", "ssa", "ttml", "mov_text", "tx3g", "SRT",
         ] {
+            let kind = parse_subtitle_codec(codec);
+            assert!(kind.is_some(), "expected parsed subtitle codec: {codec}");
             assert!(
-                is_text_subtitle_codec(Some(codec), None),
+                is_text_subtitle_codec(kind, Some(codec), None),
                 "expected text codec: {codec}"
             );
+            assert!(is_direct_play_subtitle_supported(false, true, None, None, kind));
         }
         for codec in [
             "pgssub",
+            "pgs",
             "hdmv_pgs_subtitle",
             "dvdsub",
+            "vobsub",
             "dvd_subtitle",
-            "dvbsub",
-            "xsub",
             "PGSSUB",
         ] {
+            let kind = parse_subtitle_codec(codec);
+            assert!(matches!(
+                kind,
+                Some(SubtitleCodec::Pgs | SubtitleCodec::VobSub)
+            ));
             assert!(
-                !is_text_subtitle_codec(Some(codec), None),
+                !is_text_subtitle_codec(kind, Some(codec), None),
                 "expected bitmap codec: {codec}"
             );
+            assert!(is_direct_play_subtitle_supported(false, false, None, None, kind));
+            assert!(!is_direct_play_subtitle_supported(
+                true,
+                false,
+                Some("https://jf.local/sub.sup"),
+                None,
+                kind
+            ));
         }
-        assert!(is_text_subtitle_codec(None, Some("text/vtt")));
-        assert!(!is_text_subtitle_codec(None, None));
+        for codec in ["dvbsub", "xsub"] {
+            assert_eq!(parse_subtitle_codec(codec), None);
+            assert!(!is_text_subtitle_codec(None, Some(codec), None));
+            assert!(!is_direct_play_subtitle_supported(false, false, None, None, None));
+        }
+        assert!(is_text_subtitle_codec(None, None, Some("text/vtt")));
+        assert!(!is_text_subtitle_codec(None, None, None));
+        assert!(is_direct_play_subtitle_supported(
+            true,
+            true,
+            Some("https://jf.local/sub.ass"),
+            Some("text/x-ssa"),
+            Some(SubtitleCodec::Ass),
+        ));
+        assert!(!is_direct_play_subtitle_supported(
+            true,
+            true,
+            None,
+            Some("text/x-ssa"),
+            Some(SubtitleCodec::Ass),
+        ));
+        assert!(!is_direct_play_subtitle_supported(
+            true,
+            true,
+            Some("https://jf.local/sub.ass"),
+            None,
+            Some(SubtitleCodec::Ass),
+        ));
+    }
+
+    #[test]
+    fn normalizes_languages_codecs_badges_initials_and_resume_flags() {
+        for pair in ISO_639_2_TO_1.windows(2) {
+            assert!(
+                pair[0].0 < pair[1].0,
+                "ISO_639_2_TO_1 must stay strictly sorted: {} >= {}",
+                pair[0].0,
+                pair[1].0
+            );
+        }
+        assert_eq!(normalize_language_code(Some("eng")).as_deref(), Some("en"));
+        assert_eq!(normalize_language_code(Some("  GER  ")).as_deref(), Some("de"));
+        assert_eq!(normalize_language_code(Some("deu")).as_deref(), Some("de"));
+        assert_eq!(normalize_language_code(Some("fre")).as_deref(), Some("fr"));
+        assert_eq!(normalize_language_code(Some("fra")).as_deref(), Some("fr"));
+        assert_eq!(normalize_language_code(Some("chi")).as_deref(), Some("zh"));
+        assert_eq!(normalize_language_code(Some("zho")).as_deref(), Some("zh"));
+        assert_eq!(normalize_language_code(Some("en-US")).as_deref(), Some("en"));
+        assert_eq!(normalize_language_code(Some("pt_BR")).as_deref(), Some("pt"));
+        assert_eq!(normalize_language_code(Some("iw")).as_deref(), Some("he"));
+        assert_eq!(normalize_language_code(Some("fil")).as_deref(), Some("fil"));
+        assert_eq!(normalize_language_code(Some("und")), None);
+        assert_eq!(normalize_language_code(Some("UND")), None);
+        assert_eq!(normalize_language_code(Some("unknown")), None);
+        assert_eq!(normalize_language_code(Some("   ")), None);
+        assert_eq!(normalize_language_code(None), None);
+
+        assert_eq!(parse_audio_codec("aac"), Some(AudioCodec::Aac));
+        assert_eq!(parse_audio_codec("MP3"), Some(AudioCodec::Mp3));
+        assert_eq!(parse_audio_codec("ac3"), Some(AudioCodec::Ac3));
+        assert_eq!(parse_audio_codec("ec-3"), Some(AudioCodec::Eac3));
+        assert_eq!(parse_audio_codec("eac3"), Some(AudioCodec::Eac3));
+        assert_eq!(parse_audio_codec("opus"), Some(AudioCodec::Opus));
+        assert_eq!(parse_audio_codec("flac"), Some(AudioCodec::Flac));
+        assert_eq!(parse_audio_codec("vorbis"), Some(AudioCodec::Vorbis));
+        assert_eq!(parse_audio_codec("dca"), Some(AudioCodec::Dts));
+        assert_eq!(parse_audio_codec("truehd"), Some(AudioCodec::TrueHd));
+        assert_eq!(parse_audio_codec("pcm_s16le"), None);
+
+        assert_eq!(
+            classify_video_resolution(Some(3840), Some(1600)),
+            Some(VideoResolutionTier::Uhd4k)
+        );
+        assert_eq!(
+            classify_video_resolution(Some(1920), Some(800)),
+            Some(VideoResolutionTier::Hd1080p)
+        );
+        assert_eq!(
+            classify_video_resolution(Some(1280), Some(720)),
+            Some(VideoResolutionTier::Hd720p)
+        );
+        assert_eq!(
+            classify_video_resolution(Some(720), Some(480)),
+            Some(VideoResolutionTier::Other { height: 480 })
+        );
+        assert_eq!(classify_video_resolution(Some(0), Some(0)), None);
+        assert_eq!(classify_video_resolution(None, None), None);
+
+        assert_eq!(classify_audio_channels(Some(8)), Some(AudioChannelLayout::Surround71));
+        assert_eq!(classify_audio_channels(Some(6)), Some(AudioChannelLayout::Surround51));
+        assert_eq!(classify_audio_channels(Some(2)), Some(AudioChannelLayout::Stereo));
+        assert_eq!(
+            classify_audio_channels(Some(1)),
+            Some(AudioChannelLayout::Other { channels: 1 })
+        );
+        assert_eq!(classify_audio_channels(Some(0)), None);
+
+        assert_eq!(person_initials("Amy Adams"), "AA");
+        assert_eq!(person_initials("  Zendaya  "), "Z");
+        assert_eq!(person_initials("Robert Downey Jr."), "RD");
+        assert_eq!(person_initials("élodie yung"), "ÉY");
+        assert_eq!(person_initials("   "), "");
+
+        let partial_without_runtime: RawBaseItem = decode(
+            &json!({
+                "Id": "ep-no-rt",
+                "Name": "Pilot",
+                "Type": "Episode",
+                "SeriesName": "  Severance  ",
+                "UserData": { "PlaybackPositionTicks": 5_000_000_u64 }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let card = map_card(
+            "https://jf.local",
+            partial_without_runtime,
+            CardAspect::Backdrop,
+            DisplayProfile::Tv.image_widths(),
+        );
+        assert_eq!(card.series_name.as_deref(), Some("Severance"));
+        assert_eq!(card.progress_fraction, None);
+        assert!(card.can_resume);
+
+        let ep_no_progress: RawBaseItem = decode(
+            &json!({
+                "Id": "ep-fresh",
+                "Name": "Fresh",
+                "Type": "Episode",
+                "UserData": { "PlaybackPositionTicks": 0_u64 }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let ep = map_episode_item(
+            "https://jf.local",
+            ep_no_progress,
+            DisplayProfile::Tv.image_widths(),
+        );
+        assert!(!ep.can_resume);
     }
 
     #[test]
@@ -2346,11 +2773,9 @@ mod tests {
                 tile_height: 10,
                 thumbnail_count: 205,
                 interval_ms: 10_000,
-                tile_urls: vec![
-                    "https://jf.local/Videos/mov-42/Trickplay/320/0.jpg?mediaSourceId=src-42".into(),
-                    "https://jf.local/Videos/mov-42/Trickplay/320/1.jpg?mediaSourceId=src-42".into(),
-                    "https://jf.local/Videos/mov-42/Trickplay/320/2.jpg?mediaSourceId=src-42".into(),
-                ],
+                tile_count: 3,
+                tile_url_prefix: "https://jf.local/Videos/mov-42/Trickplay/320/".into(),
+                tile_url_suffix: ".jpg?mediaSourceId=src-42".into(),
             })
         );
     }
@@ -2396,13 +2821,21 @@ mod tests {
         .unwrap();
         assert_eq!(flat_track.width, 240);
         assert_eq!(flat_track.height, 135);
+        assert_eq!(flat_track.tile_count, 2);
         assert_eq!(
-            flat_track.tile_urls,
-            vec![
-                "https://jf.local/Videos/mov-flat/Trickplay/240/0.jpg?mediaSourceId=src%2B1".to_string(),
-                "https://jf.local/Videos/mov-flat/Trickplay/240/1.jpg?mediaSourceId=src%2B1".to_string(),
-            ]
+            flat_track.tile_url_prefix,
+            "https://jf.local/Videos/mov-flat/Trickplay/240/"
         );
+        assert_eq!(flat_track.tile_url_suffix, ".jpg?mediaSourceId=src%2B1");
+
+        let no_source_track = map_trickplay(
+            "https://jf.local",
+            &flat_item.id,
+            "",
+            flat_item.trickplay.as_ref(),
+        )
+        .unwrap();
+        assert_eq!(no_source_track.tile_url_suffix, ".jpg");
 
         let unique_nested: RawBaseItem = decode(
             &json!({
@@ -2442,11 +2875,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(unique_track.width, 480);
-        assert_eq!(unique_track.tile_urls.len(), 2);
+        assert_eq!(unique_track.tile_count, 2);
         assert_eq!(
-            unique_track.tile_urls[0],
-            "https://jf.local/Videos/mov-uniq/Trickplay/480/0.jpg?mediaSourceId=active-src"
+            unique_track.tile_url_prefix,
+            "https://jf.local/Videos/mov-uniq/Trickplay/480/"
         );
+        assert_eq!(unique_track.tile_url_suffix, ".jpg?mediaSourceId=active-src");
     }
 
     #[test]
@@ -2586,7 +3020,7 @@ mod tests {
             huge_item.trickplay.as_ref(),
         )
         .unwrap();
-        assert_eq!(capped.tile_urls.len(), MAX_TRICKPLAY_TILES as usize);
+        assert_eq!(capped.tile_count, MAX_TRICKPLAY_TILES);
         assert_eq!(capped.thumbnail_count, MAX_TRICKPLAY_TILES * 4);
     }
 
@@ -2686,7 +3120,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(track.width, 320);
-        assert_eq!(track.tile_urls.len(), 1);
+        assert_eq!(track.tile_count, 1);
     }
 
     #[test]

@@ -30,7 +30,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,7 +55,6 @@ import dev.butterfin.app.ui.shared.PersonAvatar
 import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.metadataLineText
-import dev.butterfin.app.ui.shared.partitionCredits
 import dev.butterfin.app.ui.shared.playActionLabel
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.MediaKind
@@ -120,7 +118,6 @@ internal fun MobileDetailScreen(
                 }
 
                 else -> {
-                    val credits = remember(detail.people) { partitionCredits(detail.people) }
                     val error = detailState.error ?: transientError
 
                     LazyColumn(
@@ -130,8 +127,6 @@ internal fun MobileDetailScreen(
                         item(key = "detail-header", contentType = "header") {
                             MobileDetailHeader(
                                 detail = detail,
-                                directors = credits.directors,
-                                writers = credits.writers,
                                 error = error,
                                 isOpeningPlayback = isOpeningPlayback,
                                 isUpdatingPlayed = detailState.isUpdatingPlayed,
@@ -140,10 +135,10 @@ internal fun MobileDetailScreen(
                             )
                         }
 
-                        if (credits.actors.isNotEmpty()) {
+                        if (detail.cast.isNotEmpty()) {
                             item(key = "detail-cast", contentType = "cast") {
                                 MobileDetailCastSection(
-                                    actors = credits.actors,
+                                    actors = detail.cast,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 12.dp),
@@ -170,8 +165,6 @@ internal fun MobileDetailScreen(
 @Composable
 private fun MobileDetailHeader(
     detail: ItemDetail,
-    directors: List<String>,
-    writers: List<String>,
     error: String?,
     isOpeningPlayback: Boolean,
     isUpdatingPlayed: Boolean,
@@ -309,7 +302,7 @@ private fun MobileDetailHeader(
                 )
             }
 
-            val crewLine = crewCreditLine(directors = directors, writers = writers)
+            val crewLine = crewCreditLine(directors = detail.directors, writers = detail.writers)
             if (!crewLine.isNullOrBlank()) {
                 Text(
                     text = crewLine,
@@ -490,6 +483,7 @@ private fun MobileDetailCastSection(
                     PersonAvatar(
                         imageUrl = person.imageUrl,
                         name = person.name,
+                        initials = person.initials,
                         size = 64.dp,
                     )
                     Text(

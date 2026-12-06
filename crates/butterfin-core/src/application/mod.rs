@@ -15,16 +15,16 @@ mod tests {
 
     use super::*;
     use crate::domain::{
-        AccentPalette, ActiveSession, AppSettings, AudioCodec, ButterfinError, CardAspect,
-        CardClickAction, DeviceIdentity, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed,
-        ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LibraryFilterOptions,
-        LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery, LibrarySortBy,
-        LibrarySummary, LibraryViewPreferences, LocalStore, MediaBadges, MediaCard, MediaKind,
-        MediaRail, MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
-        PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope,
-        SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo, ServerUrl, SortOrder,
-        SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize,
-        SubtitleStyle, WatchStatusFilter,
+        AccentPalette, ActiveSession, AppSettings, AudioCodec, AudioCodecPreference,
+        ButterfinError, CardAspect, CardClickAction, DeviceIdentity, DisplayProfile, EpisodeItem,
+        HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle,
+        LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
+        LibraryQuery, LibrarySortBy, LibrarySummary, LibraryViewPreferences, LocalStore,
+        MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo, PlayMethod,
+        PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind,
+        SearchQuery, SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
+        ServerInfo, ServerUrl, SortOrder, SubtitleBackground, SubtitleColor, SubtitleEdge,
+        SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, WatchStatusFilter,
     };
 
     #[derive(Default)]
@@ -115,6 +115,9 @@ mod tests {
     struct FakeServer {
         home_feed: Mutex<Option<HomeFeed>>,
         home_widths: Mutex<Vec<ImageWidths>>,
+        library_filter_requests: Mutex<Vec<(String, String, String)>>,
+        library_filter_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+        library_filter_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
         search_queries: Mutex<Vec<SearchQuery>>,
         playback_plan: Mutex<Option<PlaybackPlan>>,
         playback_requests: Mutex<Vec<PlaybackRequest>>,
@@ -193,15 +196,27 @@ mod tests {
 
         async fn library_filters(
             &self,
-            _session: &ActiveSession,
+            session: &ActiveSession,
             _identity: &DeviceIdentity,
-            _library_id: &ItemId,
+            library_id: &ItemId,
         ) -> Result<LibraryFilterOptions, ButterfinError> {
+            self.library_filter_requests.lock().unwrap().push((
+                session.server_id.clone(),
+                session.user_id.clone(),
+                library_id.as_str().to_string(),
+            ));
+            if let Some(started) = self.library_filter_started.lock().unwrap().take() {
+                started.send(()).unwrap();
+            }
+            let release = self.library_filter_release.lock().unwrap().take();
+            if let Some(rx) = release {
+                rx.await.unwrap();
+            }
             Ok(LibraryFilterOptions {
                 genres: vec!["Drama".into(), "Sci-Fi".into()],
                 years: vec![2024, 2021],
                 official_ratings: vec!["PG-13".into()],
-                tags: vec!["4k".into()],
+                tags: vec![format!("{}:{}:{}", session.server_id, session.user_id, library_id.as_str())],
             })
         }
 
@@ -255,7 +270,9 @@ mod tests {
                 overview: None,
                 tagline: None,
                 genres: Vec::new(),
-                people: Vec::new(),
+                directors: Vec::new(),
+                writers: Vec::new(),
+                cast: Vec::new(),
                 media_badges: MediaBadges::default(),
                 kind: MediaKind::Movie,
                 backdrop_url: None,
@@ -338,7 +355,7 @@ mod tests {
                     previous_episode: None,
                     next_episode: None,
                     selected_audio_index: request.audio_stream_index,
-                    selected_subtitle_index: request.subtitle_stream_index,
+                    selected_subtitle: request.subtitle_selection.unwrap_or(SubtitleSelection::Off),
                     max_bitrate_bps: request.max_bitrate_bps,
                     bitrate_options: crate::domain::presentation::default_bitrate_options(),
                     media_info: MediaStreamInfo::default(),
@@ -376,9 +393,11 @@ mod tests {
             aspect: CardAspect::Poster,
             click_action: CardClickAction::Play,
             series_id: None,
+            series_name: None,
             image_url: None,
             backdrop_url: None,
             progress_fraction: None,
+            can_resume: false,
             is_played: false,
             is_favorite: false,
         }
@@ -519,6 +538,105 @@ mod tests {
 
         auth.sign_out().unwrap();
         assert_eq!(catalog.cached_home().unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn catalog_service_caches_library_filters_per_session_and_clears_on_sign_out() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let catalog = CatalogService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+        );
+
+        assert_eq!(
+            catalog.library_filters("lib-1".into()).await,
+            Err(ButterfinError::NotSignedIn)
+        );
+
+        auth.sign_in("https://jf.local", "alice", "pw")
+            .await
+            .unwrap();
+
+        let first = catalog.library_filters(" lib-1 ".into()).await.unwrap();
+        let second = catalog.library_filters("lib-1".into()).await.unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.tags, vec!["srv-1:usr-1:lib-1"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 1);
+
+        let other_lib = catalog.library_filters("lib-2".into()).await.unwrap();
+        assert_eq!(other_lib.tags, vec!["srv-1:usr-1:lib-2"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 2);
+
+        store
+            .save_session(&ActiveSession {
+                server_url: ServerUrl::parse("https://jf.local").unwrap(),
+                server_name: "Home".into(),
+                server_id: "srv-1".into(),
+                user_id: "usr-2".into(),
+                username: "bob".into(),
+                access_token: "tok-456".into(),
+            })
+            .unwrap();
+        let bob_filters = catalog.library_filters("lib-1".into()).await.unwrap();
+        assert_eq!(bob_filters.tags, vec!["srv-1:usr-2:lib-1"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 3);
+
+        store
+            .save_session(&ActiveSession {
+                server_url: ServerUrl::parse("https://jf.local").unwrap(),
+                server_name: "Other".into(),
+                server_id: "srv-2".into(),
+                user_id: "usr-1".into(),
+                username: "alice".into(),
+                access_token: "tok-789".into(),
+            })
+            .unwrap();
+        let other_server_filters = catalog.library_filters("lib-1".into()).await.unwrap();
+        assert_eq!(other_server_filters.tags, vec!["srv-2:usr-1:lib-1"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 4);
+
+        auth.sign_in("https://jf.local", "alice", "pw")
+            .await
+            .unwrap();
+        let cached_again = catalog.library_filters("lib-1".into()).await.unwrap();
+        assert_eq!(cached_again.tags, vec!["srv-1:usr-1:lib-1"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 4);
+
+        auth.sign_out().unwrap();
+        catalog.clear_caches().unwrap();
+        auth.sign_in("https://jf.local", "alice", "pw")
+            .await
+            .unwrap();
+        let refetched = catalog.library_filters("lib-1".into()).await.unwrap();
+        assert_eq!(refetched.tags, vec!["srv-1:usr-1:lib-1"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 5);
+
+        catalog.clear_caches().unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        *server.library_filter_started.lock().unwrap() = Some(started_tx);
+        *server.library_filter_release.lock().unwrap() = Some(release_rx);
+        let catalog = Arc::new(catalog);
+        let in_flight_catalog = Arc::clone(&catalog);
+        let in_flight = tokio::spawn(async move {
+            in_flight_catalog
+                .library_filters("lib-1".into())
+                .await
+                .unwrap()
+        });
+        started_rx.await.unwrap();
+        catalog.clear_caches().unwrap();
+        release_tx.send(()).unwrap();
+        in_flight.await.unwrap();
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 6);
+
+        let after_in_flight = catalog.library_filters("lib-1".into()).await.unwrap();
+        assert_eq!(after_in_flight.tags, vec!["srv-1:usr-1:lib-1"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 7);
     }
 
     #[tokio::test]
@@ -708,8 +826,10 @@ mod tests {
                     start_position_ms: Some(42_000),
                     max_bitrate_bps: None,
                     audio_stream_index: Some(1),
-                    subtitle_stream_index: Some(-1),
-                    audio_codecs: vec![AudioCodec::Aac, AudioCodec::Ac3],
+                    subtitle_selection: Some(SubtitleSelection::Off),
+                    audio_codecs: AudioCodecPreference::DeviceSupported {
+                        codecs: vec![AudioCodec::Aac, AudioCodec::Ac3],
+                    },
                     force_burn_in_subtitles: false,
                 },
             )
@@ -717,6 +837,7 @@ mod tests {
             .unwrap();
         assert_eq!(inherited_cap.resume_position_ms, 42_000);
         assert_eq!(inherited_cap.max_bitrate_bps, Some(10_000_000));
+        assert_eq!(inherited_cap.selected_subtitle, SubtitleSelection::Off);
 
         let explicit_override = playback
             .resolve(
@@ -726,8 +847,10 @@ mod tests {
                     start_position_ms: Some(0),
                     max_bitrate_bps: Some(4_000_000),
                     audio_stream_index: Some(2),
-                    subtitle_stream_index: Some(5),
-                    audio_codecs: vec![AudioCodec::Aac],
+                    subtitle_selection: Some(SubtitleSelection::Track { index: 5 }),
+                    audio_codecs: AudioCodecPreference::DeviceSupported {
+                        codecs: vec![AudioCodec::Aac],
+                    },
                     force_burn_in_subtitles: true,
                 },
             )
@@ -735,6 +858,10 @@ mod tests {
             .unwrap();
         assert_eq!(explicit_override.resume_position_ms, 0);
         assert_eq!(explicit_override.max_bitrate_bps, Some(4_000_000));
+        assert_eq!(
+            explicit_override.selected_subtitle,
+            SubtitleSelection::Track { index: 5 }
+        );
 
         let requests_before_invalid = server.playback_requests.lock().unwrap().len();
         assert!(matches!(
@@ -754,16 +881,26 @@ mod tests {
             assert_eq!(requests.len(), requests_before_invalid);
             assert_eq!(requests[2].max_bitrate_bps, Some(10_000_000));
             assert_eq!(requests[2].audio_stream_index, Some(1));
-            assert_eq!(requests[2].subtitle_stream_index, Some(-1));
+            assert_eq!(requests[2].subtitle_selection, Some(SubtitleSelection::Off));
             assert_eq!(
                 requests[2].audio_codecs,
-                vec![AudioCodec::Aac, AudioCodec::Ac3]
+                AudioCodecPreference::DeviceSupported {
+                    codecs: vec![AudioCodec::Aac, AudioCodec::Ac3],
+                }
             );
             assert!(!requests[2].force_burn_in_subtitles);
             assert_eq!(requests[3].max_bitrate_bps, Some(4_000_000));
             assert_eq!(requests[3].audio_stream_index, Some(2));
-            assert_eq!(requests[3].subtitle_stream_index, Some(5));
-            assert_eq!(requests[3].audio_codecs, vec![AudioCodec::Aac]);
+            assert_eq!(
+                requests[3].subtitle_selection,
+                Some(SubtitleSelection::Track { index: 5 })
+            );
+            assert_eq!(
+                requests[3].audio_codecs,
+                AudioCodecPreference::DeviceSupported {
+                    codecs: vec![AudioCodec::Aac],
+                }
+            );
             assert!(requests[3].force_burn_in_subtitles);
         }
 

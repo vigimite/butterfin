@@ -515,9 +515,11 @@ pub struct MediaCard {
     pub aspect: CardAspect,
     pub click_action: CardClickAction,
     pub series_id: Option<String>,
+    pub series_name: Option<String>,
     pub image_url: Option<String>,
     pub backdrop_url: Option<String>,
     pub progress_fraction: Option<f32>,
+    pub can_resume: bool,
     pub is_played: bool,
     pub is_favorite: bool,
 }
@@ -757,6 +759,7 @@ pub struct EpisodeItem {
     pub overview: Option<String>,
     pub image_url: Option<String>,
     pub progress_fraction: Option<f32>,
+    pub can_resume: bool,
     pub is_played: bool,
     pub is_favorite: bool,
 }
@@ -773,29 +776,37 @@ pub struct SeriesOverview {
     pub episodes: Vec<EpisodeItem>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
-pub enum PersonKind {
-    Actor,
-    Director,
-    Writer,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PersonCredit {
     pub id: String,
     pub name: String,
     pub role: Option<String>,
-    pub kind: PersonKind,
     pub image_url: Option<String>,
+    pub initials: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum VideoResolutionTier {
+    Uhd4k,
+    Hd1080p,
+    Hd720p,
+    Other { height: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AudioChannelLayout {
+    Surround71,
+    Surround51,
+    Stereo,
+    Other { channels: u32 },
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MediaBadges {
-    pub video_width: Option<u32>,
-    pub video_height: Option<u32>,
+    pub resolution: Option<VideoResolutionTier>,
     pub video_range: Option<String>,
     pub audio_codec: Option<String>,
-    pub audio_channels: Option<u32>,
+    pub audio_channels: Option<AudioChannelLayout>,
     pub has_subtitles: bool,
 }
 
@@ -808,7 +819,9 @@ pub struct ItemDetail {
     pub overview: Option<String>,
     pub tagline: Option<String>,
     pub genres: Vec<String>,
-    pub people: Vec<PersonCredit>,
+    pub directors: Vec<String>,
+    pub writers: Vec<String>,
+    pub cast: Vec<PersonCredit>,
     pub media_badges: MediaBadges,
     pub kind: MediaKind,
     pub backdrop_url: Option<String>,
@@ -850,14 +863,43 @@ pub enum AudioCodec {
     TrueHd,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum SubtitleCodec {
+    Srt,
+    Vtt,
+    Ass,
+    Ttml,
+    Tx3g,
+    Pgs,
+    VobSub,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SubtitleSelection {
+    #[default]
+    Off,
+    Track {
+        index: u32,
+    },
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum AudioCodecPreference {
+    #[default]
+    SafeFallback,
+    DeviceSupported {
+        codecs: Vec<AudioCodec>,
+    },
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PlaybackOptions {
     pub resume: bool,
     pub start_position_ms: Option<u64>,
     pub max_bitrate_bps: Option<u32>,
     pub audio_stream_index: Option<u32>,
-    pub subtitle_stream_index: Option<i32>,
-    pub audio_codecs: Vec<AudioCodec>,
+    pub subtitle_selection: Option<SubtitleSelection>,
+    pub audio_codecs: AudioCodecPreference,
     pub force_burn_in_subtitles: bool,
 }
 
@@ -865,10 +907,10 @@ pub struct PlaybackOptions {
 pub(crate) struct PlaybackRequest {
     pub(crate) item_id: ItemId,
     pub(crate) hdr: HdrCapabilities,
-    pub(crate) audio_codecs: Vec<AudioCodec>,
+    pub(crate) audio_codecs: AudioCodecPreference,
     pub(crate) max_bitrate_bps: Option<u32>,
     pub(crate) audio_stream_index: Option<u32>,
-    pub(crate) subtitle_stream_index: Option<i32>,
+    pub(crate) subtitle_selection: Option<SubtitleSelection>,
     pub(crate) force_burn_in_subtitles: bool,
 }
 
@@ -885,7 +927,9 @@ pub struct AudioTrack {
     pub index: u32,
     pub title: Option<String>,
     pub language: Option<String>,
+    pub normalized_language: Option<String>,
     pub codec: Option<String>,
+    pub codec_kind: Option<AudioCodec>,
     pub channels: Option<u32>,
     pub channel_layout: Option<String>,
     pub is_default: bool,
@@ -896,13 +940,16 @@ pub struct SubtitleTrack {
     pub index: u32,
     pub title: Option<String>,
     pub language: Option<String>,
+    pub normalized_language: Option<String>,
     pub codec: Option<String>,
+    pub codec_kind: Option<SubtitleCodec>,
     pub mime_type: Option<String>,
     pub url: Option<String>,
     pub is_default: bool,
     pub is_forced: bool,
     pub is_external: bool,
     pub is_text: bool,
+    pub direct_play_supported: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, uniffi::Record)]
@@ -927,7 +974,9 @@ pub struct TrickplayTrack {
     pub tile_height: u32,
     pub thumbnail_count: u32,
     pub interval_ms: u32,
-    pub tile_urls: Vec<String>,
+    pub tile_count: u32,
+    pub tile_url_prefix: String,
+    pub tile_url_suffix: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -963,7 +1012,7 @@ pub struct PlaybackPlan {
     pub previous_episode: Option<AdjacentEpisode>,
     pub next_episode: Option<AdjacentEpisode>,
     pub selected_audio_index: Option<u32>,
-    pub selected_subtitle_index: Option<i32>,
+    pub selected_subtitle: SubtitleSelection,
     pub max_bitrate_bps: Option<u32>,
     pub bitrate_options: Vec<BitrateOption>,
     pub media_info: MediaStreamInfo,

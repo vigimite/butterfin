@@ -92,6 +92,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
+import uniffi.butterfin_core.AudioChannelLayout
+import uniffi.butterfin_core.AudioCodec
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.CardAspect
@@ -113,7 +115,6 @@ import uniffi.butterfin_core.MediaSegment
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PersonCredit
-import uniffi.butterfin_core.PersonKind
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
@@ -126,8 +127,10 @@ import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitlePosition
+import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleSize
 import uniffi.butterfin_core.TrickplayTrack
+import uniffi.butterfin_core.VideoResolutionTier
 import uniffi.butterfin_core.WatchStatusFilter
 
 @RunWith(RobolectricTestRunner::class)
@@ -1420,7 +1423,8 @@ class TvFocusInvariantsTest {
                                         subtitle = event.card.subtitle,
                                         kind = event.card.kind,
                                         seriesId = event.card.seriesId,
-                                        canResume = (event.card.progressFraction ?: 0f) > 0f,
+                                        seriesName = event.card.seriesName,
+                                        canResume = event.card.canResume,
                                         isPlayed = event.card.isPlayed,
                                         isFavorite = event.card.isFavorite,
                                     ),
@@ -1536,9 +1540,10 @@ class TvFocusInvariantsTest {
                                         subtitle = event.card.subtitle,
                                         kind = event.card.kind,
                                         seriesId = event.card.seriesId,
+                                        seriesName = event.card.seriesName,
                                         imageUrl = event.card.imageUrl,
                                         anchorBounds = event.anchorBounds,
-                                        canResume = (event.card.progressFraction ?: 0f) > 0f,
+                                        canResume = event.card.canResume,
                                         isPlayed = event.card.isPlayed,
                                         isFavorite = event.card.isFavorite,
                                     ),
@@ -2148,6 +2153,7 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         composeRule.onNodeWithText(castHeading).assertIsDisplayed()
+        composeRule.onNodeWithText("AA").assertIsDisplayed()
         composeRule.onNodeWithText("Amy Adams").assertIsDisplayed().assertIsFocused()
         composeRule.onNodeWithText("Louise Banks").assertIsDisplayed()
 
@@ -2281,9 +2287,11 @@ class TvFocusInvariantsTest {
                 aspect = CardAspect.POSTER,
                 clickAction = CardClickAction.OPEN_SERIES,
                 seriesId = null,
+                seriesName = null,
                 imageUrl = null,
                 backdropUrl = null,
                 progressFraction = null,
+                canResume = false,
                 isPlayed = false,
                 isFavorite = false,
             ),
@@ -2883,11 +2891,12 @@ class TvFocusInvariantsTest {
             tileHeight = 2u,
             thumbnailCount = 8u,
             intervalMs = 10_000u,
-            tileUrls = listOf(
-                "https://jf.local/Videos/mov-1/Trickplay/180/0.jpg",
-                "https://jf.local/Videos/mov-1/Trickplay/180/1.jpg",
-            ),
+            tileCount = 2u,
+            tileUrlPrefix = "https://jf.local/Videos/mov-1/Trickplay/180/",
+            tileUrlSuffix = ".jpg",
         )
+        val portraitTile0 = "https://jf.local/Videos/mov-1/Trickplay/180/0.jpg"
+        val portraitTile1 = "https://jf.local/Videos/mov-1/Trickplay/180/1.jpg"
 
         try {
             composeRule.setContent {
@@ -2907,7 +2916,7 @@ class TvFocusInvariantsTest {
             composeRule.waitForIdle()
 
             composeRule.runOnIdle {
-                pending.getValue(portraitTrack.tileUrls[0]).complete(
+                pending.getValue(portraitTile0).complete(
                     Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).asImageBitmap(),
                 )
             }
@@ -2923,7 +2932,7 @@ class TvFocusInvariantsTest {
             composeRule.runOnIdle { previewMs = 40_000L }
             composeRule.waitForIdle()
             composeRule.runOnIdle {
-                pending.getValue(portraitTrack.tileUrls[1]).complete(null)
+                pending.getValue(portraitTile1).complete(null)
             }
             composeRule.waitForIdle()
 
@@ -3014,8 +3023,10 @@ private fun samplePlaybackPlan(): PlaybackPlan = PlaybackPlan(
         AudioTrack(
             index = 1u,
             title = "English",
-            language = "eng",
-            codec = "aac",
+            language = "ENG",
+            normalizedLanguage = "en",
+            codec = "AAC",
+            codecKind = AudioCodec.AAC,
             channels = 2u,
             channelLayout = "stereo",
             isDefault = true,
@@ -3023,8 +3034,10 @@ private fun samplePlaybackPlan(): PlaybackPlan = PlaybackPlan(
         AudioTrack(
             index = 2u,
             title = "German",
-            language = "ger",
-            codec = "aac",
+            language = "GER",
+            normalizedLanguage = "de",
+            codec = "AAC",
+            codecKind = AudioCodec.AAC,
             channels = 2u,
             channelLayout = "stereo",
             isDefault = false,
@@ -3034,20 +3047,20 @@ private fun samplePlaybackPlan(): PlaybackPlan = PlaybackPlan(
     previousEpisode = null,
     nextEpisode = null,
     selectedAudioIndex = 1u,
-    selectedSubtitleIndex = -1,
+    selectedSubtitle = SubtitleSelection.Off,
     maxBitrateBps = null,
     bitrateOptions = emptyList(),
     mediaInfo = MediaStreamInfo(
-        container = "mkv",
+        container = "MKV",
         sourceBitrateBps = 8_000_000u,
-        videoCodec = "h264",
+        videoCodec = "H264",
         videoWidth = 1920u,
         videoHeight = 1080u,
         videoFps = 24f,
-        videoRange = "SDR",
-        audioCodec = "aac",
+        videoRange = null,
+        audioCodec = "AAC",
         audioChannels = 2u,
-        audioLanguage = "eng",
+        audioLanguage = "ENG",
     ),
     trickplay = null,
     chapters = emptyList(),
@@ -3082,9 +3095,11 @@ private fun sampleLibraryReadyState(): ReadyState {
             aspect = CardAspect.POSTER,
             clickAction = CardClickAction.PLAY,
             seriesId = null,
+            seriesName = null,
             imageUrl = null,
             backdropUrl = null,
             progressFraction = null,
+            canResume = false,
             isPlayed = false,
             isFavorite = false,
         )
@@ -3133,6 +3148,7 @@ private fun sampleSeriesState(): SeriesState = SeriesState(
                 overview = "Opening chapter.",
                 imageUrl = null,
                 progressFraction = null,
+                canResume = false,
                 isPlayed = false,
                 isFavorite = false,
             ),
@@ -3145,6 +3161,7 @@ private fun sampleSeriesState(): SeriesState = SeriesState(
                 overview = "Follow-up chapter.",
                 imageUrl = null,
                 progressFraction = null,
+                canResume = false,
                 isPlayed = false,
                 isFavorite = false,
             ),
@@ -3162,42 +3179,29 @@ private fun sampleDetailState(): DetailState = DetailState(
         overview = "A linguist works with the military to communicate with alien lifeforms.",
         tagline = "Why are they here?",
         genres = listOf("Sci-Fi", "Drama"),
-        people = listOf(
-            PersonCredit(
-                id = "dir-1",
-                name = "Denis Villeneuve",
-                role = null,
-                kind = PersonKind.DIRECTOR,
-                imageUrl = null,
-            ),
-            PersonCredit(
-                id = "wri-1",
-                name = "Eric Heisserer",
-                role = null,
-                kind = PersonKind.WRITER,
-                imageUrl = null,
-            ),
+        directors = listOf("Denis Villeneuve"),
+        writers = listOf("Eric Heisserer"),
+        cast = listOf(
             PersonCredit(
                 id = "act-1",
                 name = "Amy Adams",
                 role = "Louise Banks",
-                kind = PersonKind.ACTOR,
                 imageUrl = null,
+                initials = "AA",
             ),
             PersonCredit(
                 id = "act-2",
                 name = "Jeremy Renner",
                 role = "Ian Donnelly",
-                kind = PersonKind.ACTOR,
                 imageUrl = null,
+                initials = "JR",
             ),
         ),
         mediaBadges = MediaBadges(
-            videoWidth = 3840u,
-            videoHeight = 1600u,
+            resolution = VideoResolutionTier.Uhd4k,
             videoRange = "HDR10",
             audioCodec = "EAC3",
-            audioChannels = 6u,
+            audioChannels = AudioChannelLayout.Surround51,
             hasSubtitles = true,
         ),
         kind = MediaKind.MOVIE,

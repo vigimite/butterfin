@@ -496,6 +496,7 @@ mod tests {
                         aspect: CardAspect::Backdrop,
                         click_action: CardClickAction::Play,
                         series_id: Some("ser-1".into()),
+                        series_name: Some("Andor".into()),
                         image_url: Some(
                             "https://jellyfin.example.com/Items/item-1/Images/Backdrop/0?maxWidth=480"
                                 .into(),
@@ -505,6 +506,7 @@ mod tests {
                                 .into(),
                         ),
                         progress_fraction: Some(0.5),
+                        can_resume: true,
                         is_played: false,
                         is_favorite: true,
                     }],
@@ -675,19 +677,30 @@ mod tests {
     }
 
     #[test]
-    fn opening_existing_v4_db_preserves_home_cache_without_reapplying() {
+    fn migrating_v5_db_clears_stale_home_cache_while_preserving_session_meta_and_library_prefs() {
         let tmp = tempfile::tempdir().unwrap();
         let data_dir = tmp.path().to_str().unwrap();
         let db_path = tmp.path().join("butterfin.db");
-        let feed = sample_home_feed();
-        let feed_json = serde_json::to_string(&feed).unwrap();
-        let original_updated_at = 1_700_000_123_i64;
+        let saved_prefs = LibraryViewPreferences {
+            sort_by: LibrarySortBy::DateAdded,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters {
+                watch_status: WatchStatusFilter::Unwatched,
+                favorites_only: true,
+                genres: vec!["Sci-Fi".into()],
+                ..LibraryFilters::default()
+            },
+        };
+        let prefs_json = serde_json::to_string(&saved_prefs).unwrap();
+        let stale_v5_home_json = r#"{"libraries":[],"rails":[{"id":"continue-watching","kind":"ContinueWatching","items":[{"id":"item-1","title":"Andor","subtitle":null,"metadata":{"year":null,"runtime_minutes":42,"community_rating":null,"official_rating":null},"overview":null,"badge":null,"kind":"Episode","aspect":"Backdrop","click_action":"Play","series_id":"ser-1","image_url":null,"backdrop_url":null,"progress_fraction":0.5,"is_played":false,"is_favorite":false}]}]}"#;
 
         {
             let conn = Connection::open(&db_path).unwrap();
             conn.execute_batch(
                 "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                 INSERT INTO meta (key, value) VALUES ('device_id', 'v4-dev-id');
+                 INSERT INTO meta (key, value) VALUES
+                     ('device_id', 'v5-dev-id'),
+                     ('accent_palette', 'coral');
                  CREATE TABLE active_session (
                      id INTEGER PRIMARY KEY CHECK (id = 1),
                      server_url TEXT NOT NULL,
@@ -706,7 +719,94 @@ mod tests {
                      payload_json TEXT NOT NULL,
                      updated_at INTEGER NOT NULL
                  );
-                 PRAGMA user_version = 4;",
+                 CREATE TABLE library_view_preferences (
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     library_id TEXT NOT NULL,
+                     payload_json TEXT NOT NULL,
+                     PRIMARY KEY (server_id, user_id, library_id)
+                 );
+                 PRAGMA user_version = 5;",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO home_cache (cache_key, payload_json, updated_at) VALUES (?1, ?2, ?3)",
+                params!["srv-1:usr-1:tv", stale_v5_home_json, 1_700_000_500_i64],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO library_view_preferences (server_id, user_id, library_id, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params!["srv-1", "usr-1", "lib-mov", prefs_json],
+            )
+            .unwrap();
+        }
+
+        let store = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(
+            read_user_version(&store.lock().unwrap()),
+            migrations::LATEST_VERSION
+        );
+        assert_eq!(store.device_id().unwrap(), "v5-dev-id");
+        assert_eq!(store.settings().unwrap().accent, AccentPalette::Coral);
+        assert_eq!(store.session().unwrap(), Some(sample_session()));
+        assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
+        assert_eq!(
+            store
+                .library_view_preferences("srv-1", "usr-1")
+                .unwrap()
+                .get("lib-mov"),
+            Some(&saved_prefs)
+        );
+
+        let feed = sample_home_feed();
+        store.save_home_cache("srv-1:usr-1:tv", &feed).unwrap();
+        drop(store);
+
+        let reopened = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(reopened.home_cache("srv-1:usr-1:tv").unwrap(), Some(feed));
+    }
+
+    #[test]
+    fn opening_existing_v6_db_preserves_home_cache_without_reapplying() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let db_path = tmp.path().join("butterfin.db");
+        let feed = sample_home_feed();
+        let feed_json = serde_json::to_string(&feed).unwrap();
+        let original_updated_at = 1_700_000_123_i64;
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO meta (key, value) VALUES ('device_id', 'v6-dev-id');
+                 CREATE TABLE active_session (
+                     id INTEGER PRIMARY KEY CHECK (id = 1),
+                     server_url TEXT NOT NULL,
+                     server_name TEXT NOT NULL,
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     username TEXT NOT NULL,
+                     access_token TEXT NOT NULL
+                 );
+                 INSERT INTO active_session
+                     (id, server_url, server_name, server_id, user_id, username, access_token)
+                 VALUES
+                     (1, 'https://jellyfin.example.com', 'Home', 'srv-1', 'usr-1', 'alice', 'secret-tok');
+                 CREATE TABLE home_cache (
+                     cache_key TEXT PRIMARY KEY,
+                     payload_json TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE library_view_preferences (
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     library_id TEXT NOT NULL,
+                     payload_json TEXT NOT NULL,
+                     PRIMARY KEY (server_id, user_id, library_id)
+                 );
+                 PRAGMA user_version = 6;",
             )
             .unwrap();
             conn.execute(
@@ -721,7 +821,7 @@ mod tests {
             read_user_version(&store.lock().unwrap()),
             migrations::LATEST_VERSION
         );
-        assert_eq!(store.device_id().unwrap(), "v4-dev-id");
+        assert_eq!(store.device_id().unwrap(), "v6-dev-id");
         assert_eq!(store.session().unwrap(), Some(sample_session()));
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), Some(feed));
         assert!(

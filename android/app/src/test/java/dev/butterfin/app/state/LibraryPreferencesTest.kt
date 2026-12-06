@@ -38,7 +38,7 @@ class LibraryPreferencesTest {
                 startsWith = "A",
             ),
         )
-        val cachedOptions = LibraryFilterOptions(
+        val loadedOptions = LibraryFilterOptions(
             genres = listOf("Sci-Fi", "Drama"),
             years = listOf(2024u),
             officialRatings = listOf("PG-13"),
@@ -56,15 +56,16 @@ class LibraryPreferencesTest {
         assertEquals(moviesPrefs, fallbackMovies.viewPreferences)
         assertTrue(fallbackMovies.isLoading)
 
-        ready = ready.openLibrary("lib-movies", "Movies", cachedFilterOptions = cachedOptions)
+        ready = ready.openLibrary("lib-movies", "Movies")
         val openedMovies = requireNotNull(ready.library)
         assertEquals(moviesPrefs, openedMovies.viewPreferences)
-        assertEquals(cachedOptions, openedMovies.filterOptions)
+        assertNull(openedMovies.filterOptions)
         assertTrue(openedMovies.isLoading)
 
         val movieItem = sampleCard("mov-1", "Dune")
         ready = ready.copy(
             library = openedMovies.copy(
+                filterOptions = loadedOptions,
                 items = listOf(movieItem),
                 totalCount = 1u,
                 isLoading = false,
@@ -75,6 +76,7 @@ class LibraryPreferencesTest {
         ready = ready.openLibrary("lib-movies", "Movies")
         val returnedMovies = requireNotNull(ready.library)
         assertEquals(moviesPrefs, returnedMovies.viewPreferences)
+        assertEquals(loadedOptions, returnedMovies.filterOptions)
         assertEquals(listOf(movieItem), returnedMovies.items)
         assertFalse(returnedMovies.isLoading)
 
@@ -204,9 +206,11 @@ private fun sampleCard(id: String, title: String): MediaCard = MediaCard(
     aspect = CardAspect.POSTER,
     clickAction = CardClickAction.PLAY,
     seriesId = null,
+    seriesName = null,
     imageUrl = null,
     backdropUrl = null,
     progressFraction = null,
+    canResume = false,
     isPlayed = false,
     isFavorite = false,
 )

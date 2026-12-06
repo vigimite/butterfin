@@ -51,6 +51,7 @@ import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SegmentSkipPreferences
+import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.TrickplayTrack
 
 @OptIn(UnstableApi::class)
@@ -617,17 +618,18 @@ class PlayerScrubTest {
             tileHeight = 3u,
             thumbnailCount = 26u,
             intervalMs = 10_000u,
-            tileUrls = listOf(
-                "https://jf.local/Videos/mov-1/Trickplay/320/0.jpg?mediaSourceId=src-1",
-                "https://jf.local/Videos/mov-1/Trickplay/320/1.jpg?mediaSourceId=src-1",
-                "https://jf.local/Videos/mov-1/Trickplay/320/2.jpg?mediaSourceId=src-1",
-            ),
+            tileCount = 3u,
+            tileUrlPrefix = "https://jf.local/Videos/mov-1/Trickplay/320/",
+            tileUrlSuffix = ".jpg?mediaSourceId=src-1",
         )
+        val tile0 = "https://jf.local/Videos/mov-1/Trickplay/320/0.jpg?mediaSourceId=src-1"
+        val tile1 = "https://jf.local/Videos/mov-1/Trickplay/320/1.jpg?mediaSourceId=src-1"
+        val tile2 = "https://jf.local/Videos/mov-1/Trickplay/320/2.jpg?mediaSourceId=src-1"
 
         val clampedStart = resolveTrickplayFrame(track, positionMs = -5_000L, scrubDirection = -1)
         assertNotNull(clampedStart)
         assertEquals(0, clampedStart!!.tileIndex)
-        assertEquals(track.tileUrls[0], clampedStart.tileUrl)
+        assertEquals(tile0, clampedStart.tileUrl)
         assertEquals(IntOffset(0, 0), clampedStart.srcOffset)
         assertEquals(IntSize(320, 180), clampedStart.srcSize)
         assertNull(clampedStart.nextTileUrl)
@@ -642,14 +644,14 @@ class PlayerScrubTest {
         assertNotNull(secondHalfForward)
         assertEquals(0, secondHalfForward!!.tileIndex)
         assertEquals(IntOffset(640, 180), secondHalfForward.srcOffset)
-        assertEquals(track.tileUrls[1], secondHalfForward.nextTileUrl)
+        assertEquals(tile1, secondHalfForward.nextTileUrl)
 
         val crossedBoundaryBack = resolveTrickplayFrame(track, positionMs = 120_000L, scrubDirection = -1)
         assertNotNull(crossedBoundaryBack)
         assertEquals(1, crossedBoundaryBack!!.tileIndex)
-        assertEquals(track.tileUrls[1], crossedBoundaryBack.tileUrl)
+        assertEquals(tile1, crossedBoundaryBack.tileUrl)
         assertEquals(IntOffset(0, 0), crossedBoundaryBack.srcOffset)
-        assertEquals(track.tileUrls[0], crossedBoundaryBack.nextTileUrl)
+        assertEquals(tile0, crossedBoundaryBack.nextTileUrl)
 
         val secondHalfBack = resolveTrickplayFrame(track, positionMs = 180_000L, scrubDirection = -1)
         assertNotNull(secondHalfBack)
@@ -665,7 +667,7 @@ class PlayerScrubTest {
         val clampedEnd = resolveTrickplayFrame(track, positionMs = 9_999_999L, scrubDirection = 1)
         assertNotNull(clampedEnd)
         assertEquals(2, clampedEnd!!.tileIndex)
-        assertEquals(track.tileUrls[2], clampedEnd.tileUrl)
+        assertEquals(tile2, clampedEnd.tileUrl)
         assertEquals(IntOffset(320, 0), clampedEnd.srcOffset)
         assertNull(clampedEnd.nextTileUrl)
     }
@@ -679,9 +681,12 @@ class PlayerScrubTest {
             tileHeight = 2u,
             thumbnailCount = 4u,
             intervalMs = 10_000u,
-            tileUrls = listOf("https://jf.local/0.jpg"),
+            tileCount = 1u,
+            tileUrlPrefix = "https://jf.local/",
+            tileUrlSuffix = ".jpg",
         )
-        assertNull(resolveTrickplayFrame(valid.copy(tileUrls = emptyList()), 0L))
+        assertNull(resolveTrickplayFrame(valid.copy(tileCount = 0u), 0L))
+        assertNull(resolveTrickplayFrame(valid.copy(tileUrlPrefix = "   "), 0L))
         assertNull(resolveTrickplayFrame(valid.copy(width = 0u), 0L))
         assertNull(resolveTrickplayFrame(valid.copy(height = 0u), 0L))
         assertNull(resolveTrickplayFrame(valid.copy(tileWidth = 0u), 0L))
@@ -1253,20 +1258,20 @@ private fun scrubTestPlan(
     previousEpisode = null,
     nextEpisode = null,
     selectedAudioIndex = null,
-    selectedSubtitleIndex = -1,
+    selectedSubtitle = SubtitleSelection.Off,
     maxBitrateBps = null,
     bitrateOptions = emptyList(),
     mediaInfo = MediaStreamInfo(
-        container = "mkv",
+        container = "MKV",
         sourceBitrateBps = 8_000_000u,
-        videoCodec = "h264",
+        videoCodec = "H264",
         videoWidth = 1920u,
         videoHeight = 1080u,
         videoFps = 24f,
-        videoRange = "SDR",
-        audioCodec = "aac",
+        videoRange = null,
+        audioCodec = "AAC",
         audioChannels = 2u,
-        audioLanguage = "eng",
+        audioLanguage = "ENG",
     ),
     trickplay = null,
     chapters = chapters,

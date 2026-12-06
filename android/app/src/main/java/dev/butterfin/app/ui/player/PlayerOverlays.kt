@@ -67,7 +67,7 @@ import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackPlan
-import uniffi.butterfin_core.SubtitleTrack
+import uniffi.butterfin_core.SubtitleSelection
 
 private const val MS_PER_SECOND_DOUBLE = 1_000.0
 private const val FPS_INTEGER_TOLERANCE = 0.02f
@@ -114,12 +114,12 @@ internal fun PlayerPickerOverlay(
     plan: PlaybackPlan,
     activeChapterIndex: Int,
     selectedAudioIndex: UInt?,
-    selectedSubtitleIndex: Int?,
+    selectedSubtitle: SubtitleSelection,
     isTv: Boolean,
     onSelectChapter: (PlaybackChapter) -> Unit,
     onSelectBitrate: (BitrateOption) -> Unit,
     onSelectAudio: (AudioTrack) -> Unit,
-    onSelectSubtitle: (Int) -> Unit,
+    onSelectSubtitle: (SubtitleSelection) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     anchorBounds: AnchorBounds? = null,
@@ -142,7 +142,7 @@ internal fun PlayerPickerOverlay(
         plan = plan,
         activeChapterIndex = activeChapterIndex,
         selectedAudioIndex = selectedAudioIndex,
-        selectedSubtitleIndex = selectedSubtitleIndex,
+        selectedSubtitle = selectedSubtitle,
         onSelectChapter = onSelectChapter,
         onSelectBitrate = onSelectBitrate,
         onSelectAudio = onSelectAudio,
@@ -302,7 +302,7 @@ internal fun StatsForNerdsOverlay(
             stringResource(R.string.player_method_transcode)
         }
     }
-    val containerText = mediaInfo.container?.uppercase(Locale.ROOT) ?: unknown
+    val containerText = mediaInfo.container ?: unknown
     val sourceBitrate = mediaInfo.sourceBitrateBps?.toLong()
     val capBitrate = plan.maxBitrateBps?.toLong()
     val bitrateText = when {
@@ -322,7 +322,7 @@ internal fun StatsForNerdsOverlay(
     }
 
     val videoParts = buildList {
-        mediaInfo.videoCodec?.uppercase(Locale.ROOT)?.let { add(it) }
+        mediaInfo.videoCodec?.let { add(it) }
         val w = mediaInfo.videoWidth
         val h = mediaInfo.videoHeight
         if (w != null && h != null) {
@@ -336,12 +336,12 @@ internal fun StatsForNerdsOverlay(
     val videoText = if (videoParts.isEmpty()) unknown else videoParts.joinToString(separator)
 
     val activeAudio = plan.audioTracks.firstOrNull { it.index == selectedAudioIndex }
-    val audioCodec = (activeAudio?.codec ?: mediaInfo.audioCodec)?.uppercase(Locale.ROOT)
+    val audioCodec = activeAudio?.codec ?: mediaInfo.audioCodec
     val audioChannels = activeAudio?.channelLayout
         ?: (activeAudio?.channels ?: mediaInfo.audioChannels)?.let {
             stringResource(R.string.player_stats_channels, it.toInt())
         }
-    val audioLang = (activeAudio?.language ?: mediaInfo.audioLanguage)?.uppercase(Locale.ROOT)
+    val audioLang = activeAudio?.language ?: mediaInfo.audioLanguage
     val audioParts = listOfNotNull(audioCodec, audioChannels, audioLang)
     val audioText = if (audioParts.isEmpty()) unknown else audioParts.joinToString(separator)
 
@@ -542,11 +542,11 @@ private fun buildPickerEntries(
     plan: PlaybackPlan,
     activeChapterIndex: Int,
     selectedAudioIndex: UInt?,
-    selectedSubtitleIndex: Int?,
+    selectedSubtitle: SubtitleSelection,
     onSelectChapter: (PlaybackChapter) -> Unit,
     onSelectBitrate: (BitrateOption) -> Unit,
     onSelectAudio: (AudioTrack) -> Unit,
-    onSelectSubtitle: (Int) -> Unit,
+    onSelectSubtitle: (SubtitleSelection) -> Unit,
 ): List<PickerEntry> {
     val separator = stringResource(R.string.metadata_separator)
     return when (picker) {
@@ -579,10 +579,10 @@ private fun buildPickerEntries(
 
         PlayerPicker.Audio -> plan.audioTracks.map { track ->
             val primary = track.title
-                ?: track.language?.uppercase(Locale.ROOT)
+                ?: track.language
                 ?: stringResource(R.string.player_audio_fallback, track.index.toInt())
             val detailParts = buildList {
-                track.codec?.uppercase(Locale.ROOT)?.let { codec ->
+                track.codec?.let { codec ->
                     if (!primary.contains(codec, ignoreCase = true)) {
                         add(codec)
                     }
@@ -609,18 +609,18 @@ private fun buildPickerEntries(
                     key = "s-off",
                     title = stringResource(R.string.player_subtitles_off),
                     detail = null,
-                    selected = selectedSubtitleIndex == null || selectedSubtitleIndex < 0,
-                    onSelect = { onSelectSubtitle(SUBTITLE_OFF_INDEX) },
+                    selected = selectedSubtitle is SubtitleSelection.Off,
+                    onSelect = { onSelectSubtitle(SubtitleSelection.Off) },
                 ),
             )
             val forcedLabel = stringResource(R.string.player_subtitle_forced)
             val burnInLabel = stringResource(R.string.player_subtitle_burn_in)
             for (track in plan.subtitleTracks) {
                 val primary = track.title
-                    ?: track.language?.uppercase(Locale.ROOT)
+                    ?: track.language
                     ?: stringResource(R.string.player_subtitle_fallback, track.index.toInt())
                 val detailParts = buildList {
-                    track.codec?.uppercase(Locale.ROOT)?.let { codec ->
+                    track.codec?.let { codec ->
                         if (!primary.contains(codec, ignoreCase = true)) {
                             add(codec)
                         }
@@ -628,17 +628,18 @@ private fun buildPickerEntries(
                     if (track.isForced && !primary.contains(forcedLabel, ignoreCase = true)) {
                         add(forcedLabel)
                     }
-                    if (!supportsDirectPlaySubtitleTrack(track)) {
+                    if (!track.directPlaySupported) {
                         add(burnInLabel)
                     }
                 }
+                val selection = SubtitleSelection.Track(track.index)
                 add(
                     PickerEntry(
                         key = "s-${track.index}",
                         title = primary,
                         detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
-                        selected = track.index.toInt() == selectedSubtitleIndex,
-                        onSelect = { onSelectSubtitle(track.index.toInt()) },
+                        selected = selectedSubtitle == selection,
+                        onSelect = { onSelectSubtitle(selection) },
                     ),
                 )
             }

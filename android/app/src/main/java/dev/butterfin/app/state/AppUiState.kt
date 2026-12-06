@@ -28,6 +28,7 @@ import uniffi.butterfin_core.SubtitleBackground
 import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitlePosition
+import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleSize
 import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.WatchStatusFilter
@@ -261,15 +262,11 @@ data class ReadyState(
     fun openLibrary(
         libraryId: String,
         name: String,
-        cachedFilterOptions: LibraryFilterOptions? = null,
     ): ReadyState {
         val target = libraryState(libraryId, name)
         return copy(
             backStack = listOf(AppDestination.Library(libraryId, name)),
-            library = target.copy(
-                name = name,
-                filterOptions = target.filterOptions ?: cachedFilterOptions,
-            ),
+            library = target.copy(name = name),
             contextMenu = null,
             transientError = null,
         )
@@ -354,7 +351,7 @@ sealed interface AppEvent {
         val positionMs: Long,
         val maxBitrateBps: UInt?,
         val audioStreamIndex: UInt?,
-        val subtitleStreamIndex: Int?,
+        val subtitleSelection: SubtitleSelection,
         val persistBitrate: Boolean,
         val forceSafeAudio: Boolean = false,
         val forceBurnInSubtitles: Boolean = false,

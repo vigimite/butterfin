@@ -16,6 +16,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +32,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.AudioCodec
+import uniffi.butterfin_core.AudioCodecPreference
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.ButterfinClient
 import uniffi.butterfin_core.ButterfinException
@@ -41,7 +43,6 @@ import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.HdrCapabilities
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemSubtitle
-import uniffi.butterfin_core.LibraryFilterOptions
 import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibraryPageRequest
 import uniffi.butterfin_core.LibrarySortBy
@@ -88,7 +89,6 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     private val libraryPrefsJobs = mutableMapOf<String, Job>()
     private val pendingPlayedUpdates = mutableSetOf<String>()
     private val pendingFavoriteUpdates = mutableSetOf<String>()
-    private val filterOptionsByLibraryId = mutableMapOf<String, LibraryFilterOptions>()
 
     private val _state = MutableStateFlow<AppUiState>(AppUiState.Booting())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
@@ -368,7 +368,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
                 val (bitrateOptions, seekIntervalOptions) = loadPresetOptions()
-                val session = core.signIn(serverUrl, username, password)
+                val session = withContext(Dispatchers.IO) {
+                    core.signIn(serverUrl, username, password)
+                }
                 val savedLibraryPrefs = loadLibraryViewPreferences(core)
                 cancelLibraryPrefsWrites()
                 _state.value = AppUiState.Ready(
@@ -405,7 +407,6 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     cancelLibraryPrefsWrites()
                 }
                 cancelAllSlots()
-                filterOptionsByLibraryId.clear()
                 _state.value = AppUiState.SignIn(
                     serverUrl = previous?.serverUrl ?: DEFAULT_SERVER_URL,
                     username = previous?.username ?: "",
@@ -444,12 +445,10 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 val ready = currentReady() ?: return
                 val existing = ready.library?.takeIf { it.libraryId == nav.libraryId }
                 val target = ready.libraryState(nav.libraryId, nav.name)
-                val cachedOptions = filterOptionsByLibraryId[nav.libraryId]
                 updateReady { current ->
                     current.openLibrary(
                         libraryId = nav.libraryId,
                         name = nav.name,
-                        cachedFilterOptions = cachedOptions,
                     ).pruneOffStackStates()
                 }
                 if (existing == null || (existing.items.isEmpty() && !existing.isLoading)) {
@@ -507,7 +506,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             try {
-                val feed = core.refreshHome()
+                val feed = withContext(Dispatchers.IO) { core.refreshHome() }
                 updateReady {
                     it.copy(
                         home = HomeState(
@@ -546,10 +545,10 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     subtitle = card.subtitle,
                     kind = card.kind,
                     seriesId = card.seriesId,
-                    seriesName = if (card.kind == MediaKind.EPISODE) card.title else null,
+                    seriesName = card.seriesName,
                     imageUrl = card.imageUrl,
                     anchorBounds = anchorBounds,
-                    canResume = (card.progressFraction ?: 0f) > 0f,
+                    canResume = card.canResume,
                     isPlayed = card.isPlayed,
                     isFavorite = card.isFavorite,
                     showGoToSeries = card.kind == MediaKind.EPISODE && card.seriesId != null,
@@ -584,7 +583,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     seriesName = null,
                     imageUrl = episode.imageUrl,
                     anchorBounds = anchorBounds,
-                    canResume = (episode.progressFraction ?: 0f) > 0f,
+                    canResume = episode.canResume,
                     isPlayed = episode.isPlayed,
                     isFavorite = episode.isFavorite,
                     showGoToSeries = false,
@@ -706,36 +705,34 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun ensureLibraryFilterOptions(libraryId: String) {
-        val cached = filterOptionsByLibraryId[libraryId]
-        if (cached != null) {
+        val active = currentReady()?.library?.takeIf { it.libraryId == libraryId }
+        if (active?.filterOptions != null) {
             cancelSlot(LoadSlot.LIBRARY_FILTERS)
-            updateReady { ready ->
-                val active = ready.library
-                if (active == null || active.libraryId != libraryId) return@updateReady ready
-                ready.copy(
-                    library = active.copy(
-                        filterOptions = cached,
-                        isLoadingFilterOptions = false,
-                    ),
-                )
+            if (active.isLoadingFilterOptions) {
+                updateReady { ready ->
+                    val current = ready.library
+                    if (current == null || current.libraryId != libraryId) return@updateReady ready
+                    ready.copy(library = current.copy(isLoadingFilterOptions = false))
+                }
             }
             return
         }
         val core = client ?: return
         updateReady { ready ->
-            val active = ready.library
-            if (active == null || active.libraryId != libraryId) return@updateReady ready
-            ready.copy(library = active.copy(isLoadingFilterOptions = true))
+            val current = ready.library
+            if (current == null || current.libraryId != libraryId || current.filterOptions != null) {
+                return@updateReady ready
+            }
+            ready.copy(library = current.copy(isLoadingFilterOptions = true))
         }
         launchSlot(LoadSlot.LIBRARY_FILTERS) {
             try {
                 val options = withContext(Dispatchers.IO) { core.libraryFilters(libraryId) }
-                filterOptionsByLibraryId[libraryId] = options
                 updateReady { ready ->
-                    val active = ready.library
-                    if (active == null || active.libraryId != libraryId) return@updateReady ready
+                    val current = ready.library
+                    if (current == null || current.libraryId != libraryId) return@updateReady ready
                     ready.copy(
-                        library = active.copy(
+                        library = current.copy(
                             filterOptions = options,
                             isLoadingFilterOptions = false,
                         ),
@@ -744,9 +741,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: ButterfinException) {
                 Log.w(TAG, "Failed to load filter options for $libraryId: ${e.displayMessage()}")
                 updateReady { ready ->
-                    val active = ready.library
-                    if (active == null || active.libraryId != libraryId) return@updateReady ready
-                    ready.copy(library = active.copy(isLoadingFilterOptions = false))
+                    val current = ready.library
+                    if (current == null || current.libraryId != libraryId) return@updateReady ready
+                    ready.copy(library = current.copy(isLoadingFilterOptions = false))
                 }
             }
         }
@@ -763,7 +760,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         cancelSlot(LoadSlot.LIBRARY_MORE)
         updateReady { ready ->
             val sameLibrary = ready.library?.takeIf { it.libraryId == libraryId }
-            val cachedOptions = filterOptionsByLibraryId[libraryId] ?: sameLibrary?.filterOptions
+            val existingOptions = sameLibrary?.filterOptions
             ready.copy(
                 library = LibraryState(
                     libraryId = libraryId,
@@ -771,8 +768,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     sortBy = sortBy,
                     sortOrder = sortOrder,
                     filters = filters,
-                    filterOptions = cachedOptions,
-                    isLoadingFilterOptions = sameLibrary?.isLoadingFilterOptions == true && cachedOptions == null,
+                    filterOptions = existingOptions,
+                    isLoadingFilterOptions = sameLibrary?.isLoadingFilterOptions == true && existingOptions == null,
                     isLoading = true,
                 ),
             )
@@ -903,7 +900,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
         launchSlot(LoadSlot.SERIES) {
             try {
-                val overview = core.seriesOverview(seriesId)
+                val overview = withContext(Dispatchers.IO) { core.seriesOverview(seriesId) }
                 updateReady { ready ->
                     val current = ready.seriesById[seriesId] ?: return@updateReady ready
                     ready.copy(
@@ -952,7 +949,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
         launchSlot(LoadSlot.SEASON) {
             try {
-                val episodes = core.seasonEpisodes(seriesId, seasonId)
+                val episodes = withContext(Dispatchers.IO) {
+                    core.seasonEpisodes(seriesId, seasonId)
+                }
                 updateReady { ready ->
                     val current = ready.seriesById[seriesId] ?: return@updateReady ready
                     val currentOverview = current.overview
@@ -1245,7 +1244,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             ready.copy(search = ready.search.copy(isSearching = true, error = null))
         }
         try {
-            val results = core.search(query, scope, SEARCH_LIMIT)
+            val results = withContext(Dispatchers.IO) {
+                core.search(query, scope, SEARCH_LIMIT)
+            }
             updateReady { ready ->
                 if (ready.search.query != query || ready.search.scope != scope) {
                     return@updateReady ready
@@ -1284,18 +1285,20 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 val audioCodecs = withContext(Dispatchers.Default) {
                     detectSupportedAudioCodecs(getApplication())
                 }
-                val plan = core.resolvePlayback(
-                    itemId,
-                    PlaybackOptions(
-                        resume = resume,
-                        startPositionMs = null,
-                        maxBitrateBps = null,
-                        audioStreamIndex = null,
-                        subtitleStreamIndex = null,
-                        audioCodecs = audioCodecs,
-                        forceBurnInSubtitles = false,
-                    ),
-                )
+                val plan = withContext(Dispatchers.IO) {
+                    core.resolvePlayback(
+                        itemId,
+                        PlaybackOptions(
+                            resume = resume,
+                            startPositionMs = null,
+                            maxBitrateBps = null,
+                            audioStreamIndex = null,
+                            subtitleSelection = null,
+                            audioCodecs = audioCodecs,
+                            forceBurnInSubtitles = false,
+                        ),
+                    )
+                }
                 updateReady { ready ->
                     ready.copy(
                         isOpeningPlayback = false,
@@ -1318,14 +1321,16 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         val core = client ?: return
         viewModelScope.launch {
             try {
-                core.reportPlayback(
-                    itemId = plan.itemId,
-                    mediaSourceId = plan.mediaSourceId,
-                    playSessionId = plan.playSessionId,
-                    playMethod = plan.playMethod,
-                    positionMs = positionMs.coerceAtLeast(0L).toULong(),
-                    event = event,
-                )
+                withContext(Dispatchers.IO) {
+                    core.reportPlayback(
+                        itemId = plan.itemId,
+                        mediaSourceId = plan.mediaSourceId,
+                        playSessionId = plan.playSessionId,
+                        playMethod = plan.playMethod,
+                        positionMs = positionMs.coerceAtLeast(0L).toULong(),
+                        event = event,
+                    )
+                }
             } catch (e: ButterfinException) {
                 Log.w(TAG, "Playback report ($event) failed for ${plan.itemId}: ${e.displayMessage()}")
             }
@@ -1358,24 +1363,26 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             }
             try {
                 val audioCodecs = if (event.forceSafeAudio) {
-                    SAFE_AUDIO_CODECS
+                    AudioCodecPreference.SafeFallback
                 } else {
                     withContext(Dispatchers.Default) {
                         detectSupportedAudioCodecs(getApplication())
                     }
                 }
-                val nextPlan = core.resolvePlayback(
-                    event.currentPlan.itemId,
-                    PlaybackOptions(
-                        resume = true,
-                        startPositionMs = event.positionMs.coerceAtLeast(0L).toULong(),
-                        maxBitrateBps = event.maxBitrateBps,
-                        audioStreamIndex = event.audioStreamIndex,
-                        subtitleStreamIndex = event.subtitleStreamIndex,
-                        audioCodecs = audioCodecs,
-                        forceBurnInSubtitles = event.forceBurnInSubtitles,
-                    ),
-                )
+                val nextPlan = withContext(Dispatchers.IO) {
+                    core.resolvePlayback(
+                        event.currentPlan.itemId,
+                        PlaybackOptions(
+                            resume = true,
+                            startPositionMs = event.positionMs.coerceAtLeast(0L).toULong(),
+                            maxBitrateBps = event.maxBitrateBps,
+                            audioStreamIndex = event.audioStreamIndex,
+                            subtitleSelection = event.subtitleSelection,
+                            audioCodecs = audioCodecs,
+                            forceBurnInSubtitles = event.forceBurnInSubtitles,
+                        ),
+                    )
+                }
                 updateReady { ready ->
                     val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
                     ready.copy(
@@ -1414,18 +1421,20 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 val audioCodecs = withContext(Dispatchers.Default) {
                     detectSupportedAudioCodecs(getApplication())
                 }
-                val nextPlan = core.resolvePlayback(
-                    event.targetEpisodeId,
-                    PlaybackOptions(
-                        resume = false,
-                        startPositionMs = null,
-                        maxBitrateBps = null,
-                        audioStreamIndex = null,
-                        subtitleStreamIndex = null,
-                        audioCodecs = audioCodecs,
-                        forceBurnInSubtitles = false,
-                    ),
-                )
+                val nextPlan = withContext(Dispatchers.IO) {
+                    core.resolvePlayback(
+                        event.targetEpisodeId,
+                        PlaybackOptions(
+                            resume = false,
+                            startPositionMs = null,
+                            maxBitrateBps = null,
+                            audioStreamIndex = null,
+                            subtitleSelection = null,
+                            audioCodecs = audioCodecs,
+                            forceBurnInSubtitles = false,
+                        ),
+                    )
+                }
                 updateReady { ready ->
                     val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
                     ready.copy(
@@ -1484,14 +1493,16 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             try {
-                core.reportPlayback(
-                    itemId = plan.itemId,
-                    mediaSourceId = plan.mediaSourceId,
-                    playSessionId = plan.playSessionId,
-                    playMethod = plan.playMethod,
-                    positionMs = finalPositionMs.coerceAtLeast(0L).toULong(),
-                    event = PlaybackEvent.STOPPED,
-                )
+                withContext(Dispatchers.IO) {
+                    core.reportPlayback(
+                        itemId = plan.itemId,
+                        mediaSourceId = plan.mediaSourceId,
+                        playSessionId = plan.playSessionId,
+                        playMethod = plan.playMethod,
+                        positionMs = finalPositionMs.coerceAtLeast(0L).toULong(),
+                        event = PlaybackEvent.STOPPED,
+                    )
+                }
             } catch (e: ButterfinException) {
                 Log.w(TAG, "Playback stop report failed for ${plan.itemId}: ${e.displayMessage()}")
                 updateReady { it.copy(transientError = e.displayMessage()) }
@@ -1550,7 +1561,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         if (selectedSeasonId != null) {
             launchSlot(LoadSlot.SEASON) {
                 try {
-                    val episodes = core.seasonEpisodes(seriesId, selectedSeasonId)
+                    val episodes = withContext(Dispatchers.IO) {
+                        core.seasonEpisodes(seriesId, selectedSeasonId)
+                    }
                     updateReady { ready ->
                         val existing = ready.seriesById[seriesId] ?: return@updateReady ready
                         val currentOverview = existing.overview
@@ -1572,7 +1585,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         } else {
             launchSlot(LoadSlot.SERIES) {
                 try {
-                    val overview = core.seriesOverview(seriesId)
+                    val overview = withContext(Dispatchers.IO) { core.seriesOverview(seriesId) }
                     updateReady { ready ->
                         val existing = ready.seriesById[seriesId] ?: return@updateReady ready
                         ready.copy(
@@ -1594,8 +1607,13 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     override fun onCleared() {
         cancelAllSlots()
         cancelLibraryPrefsWrites()
-        client?.close()
+        val closing = client
         client = null
+        if (closing != null) {
+            CoroutineScope(Dispatchers.IO).launch {
+                closing.close()
+            }
+        }
     }
 }
 
@@ -1617,11 +1635,12 @@ private fun ReadyState.withItemPlayed(itemId: String, played: Boolean): ReadySta
         card.copy(
             isPlayed = played,
             progressFraction = null,
+            canResume = false,
             badge = if (card.badge is CardBadge.RemainingMinutes) null else card.badge,
         )
     },
     updateEpisode = { episode ->
-        episode.copy(isPlayed = played, progressFraction = null)
+        episode.copy(isPlayed = played, progressFraction = null, canResume = false)
     },
     updateDetail = { detail ->
         detail.copy(
@@ -1720,10 +1739,8 @@ private fun detectHdrCapabilities(app: Application): HdrCapabilities {
     )
 }
 
-private val SAFE_AUDIO_CODECS = listOf(AudioCodec.AAC, AudioCodec.MP3)
-
 @OptIn(UnstableApi::class)
-private fun detectSupportedAudioCodecs(app: Application): List<AudioCodec> {
+private fun detectSupportedAudioCodecs(app: Application): AudioCodecPreference {
     val decoderMimeTypes = buildSet {
         for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
             if (info.isEncoder) continue
@@ -1752,7 +1769,11 @@ private fun detectSupportedAudioCodecs(app: Application): List<AudioCodec> {
                 )
         }
     }
-    return supported.ifEmpty { SAFE_AUDIO_CODECS }
+    return if (supported.isEmpty()) {
+        AudioCodecPreference.SafeFallback
+    } else {
+        AudioCodecPreference.DeviceSupported(supported)
+    }
 }
 
 private fun audioCodecMimeTypes(codec: AudioCodec): List<String> = when (codec) {

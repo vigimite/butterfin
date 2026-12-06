@@ -22,15 +22,14 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
 import dev.butterfin.app.state.AppEvent
-import dev.butterfin.app.ui.player.FrameBounds
 import dev.butterfin.app.ui.player.PlayerController
-import dev.butterfin.app.ui.player.SUBTITLE_OFF_INDEX
+import dev.butterfin.app.ui.player.audioCodecMatches
 import dev.butterfin.app.ui.player.computeBitmapCueRect
 import dev.butterfin.app.ui.player.computeFittedFrameBounds
 import dev.butterfin.app.ui.player.cueTextToAnnotatedString
 import dev.butterfin.app.ui.player.isTopAnchoredCue
+import dev.butterfin.app.ui.player.normalizeFormatLanguage
 import dev.butterfin.app.ui.player.subtitleCodecMatches
-import dev.butterfin.app.ui.player.supportsDirectPlaySubtitleTrack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -39,9 +38,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import uniffi.butterfin_core.AudioCodec
 import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.SubtitleCodec
+import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleTrack
 
 @OptIn(UnstableApi::class)
@@ -97,12 +99,14 @@ class PlayerSubtitlesTest {
     }
 
     @Test
-    fun subtitleCodecMatchesSupportsPgsVobSubAssTextAndMedia3Cues() {
+    fun codecAndLanguageMatchersMapTypedCodecsAndMedia3FormatLanguages() {
         val pgsFormat = Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_PGS).build()
         val vobsubFormat = Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_VOBSUB).build()
         val assFormat = Format.Builder().setSampleMimeType(MimeTypes.TEXT_SSA).build()
         val srtFormat = Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_SUBRIP).build()
         val mp4VttFormat = Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_MP4VTT).build()
+        val ttmlFormat = Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_TTML).build()
+        val tx3gFormat = Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_TX3G).build()
         val transcodedPgs = Format.Builder()
             .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
             .setCodecs(MimeTypes.APPLICATION_PGS)
@@ -120,48 +124,47 @@ class PlayerSubtitlesTest {
             .setCodecs("   ")
             .build()
 
-        assertEquals(true, subtitleCodecMatches(pgsFormat, "pgssub"))
-        assertEquals(true, subtitleCodecMatches(pgsFormat, "PGS"))
-        assertEquals(true, subtitleCodecMatches(pgsFormat, "hdmv_pgs_subtitle"))
-        assertEquals(false, subtitleCodecMatches(pgsFormat, "dvdsub"))
+        assertEquals(true, subtitleCodecMatches(pgsFormat, SubtitleCodec.PGS))
+        assertEquals(false, subtitleCodecMatches(pgsFormat, SubtitleCodec.VOB_SUB))
 
-        assertEquals(true, subtitleCodecMatches(vobsubFormat, "dvdsub"))
-        assertEquals(true, subtitleCodecMatches(vobsubFormat, "vobsub"))
-        assertEquals(true, subtitleCodecMatches(vobsubFormat, "dvd_subtitle"))
-        assertEquals(false, subtitleCodecMatches(vobsubFormat, "pgssub"))
+        assertEquals(true, subtitleCodecMatches(vobsubFormat, SubtitleCodec.VOB_SUB))
+        assertEquals(false, subtitleCodecMatches(vobsubFormat, SubtitleCodec.PGS))
 
-        assertEquals(true, subtitleCodecMatches(assFormat, "ass"))
-        assertEquals(true, subtitleCodecMatches(assFormat, "ssa"))
-        assertEquals(true, subtitleCodecMatches(srtFormat, "subrip"))
-        assertEquals(true, subtitleCodecMatches(mp4VttFormat, "vtt"))
-        assertNull(subtitleCodecMatches(pgsFormat, "unknown_codec"))
+        assertEquals(true, subtitleCodecMatches(assFormat, SubtitleCodec.ASS))
+        assertEquals(true, subtitleCodecMatches(srtFormat, SubtitleCodec.SRT))
+        assertEquals(true, subtitleCodecMatches(mp4VttFormat, SubtitleCodec.VTT))
+        assertEquals(true, subtitleCodecMatches(ttmlFormat, SubtitleCodec.TTML))
+        assertEquals(true, subtitleCodecMatches(tx3gFormat, SubtitleCodec.TX3G))
 
-        assertEquals(true, subtitleCodecMatches(transcodedPgs, "pgssub"))
-        assertEquals(true, subtitleCodecMatches(transcodedVobsub, "dvdsub"))
-        assertEquals(true, subtitleCodecMatches(transcodedAss, "ass"))
-        assertEquals(false, subtitleCodecMatches(transcodedPgs, "ass"))
-        assertNull(subtitleCodecMatches(transcodedBlank, "pgssub"))
-    }
+        assertEquals(true, subtitleCodecMatches(transcodedPgs, SubtitleCodec.PGS))
+        assertEquals(true, subtitleCodecMatches(transcodedVobsub, SubtitleCodec.VOB_SUB))
+        assertEquals(true, subtitleCodecMatches(transcodedAss, SubtitleCodec.ASS))
+        assertEquals(false, subtitleCodecMatches(transcodedPgs, SubtitleCodec.ASS))
+        assertNull(subtitleCodecMatches(transcodedBlank, SubtitleCodec.PGS))
 
-    @Test
-    fun supportsDirectPlaySubtitleTrackAllowsTextAndEmbeddedPgsVobSub() {
-        val embeddedPgs = sampleSubtitleTrack(index = 2u, codec = "pgssub", isExternal = false, isText = false)
-        val embeddedVobsub = sampleSubtitleTrack(index = 3u, codec = "dvdsub", isExternal = false, isText = false)
-        val externalPgs = sampleSubtitleTrack(index = 4u, codec = "pgssub", isExternal = true, isText = false)
-        val embeddedDvb = sampleSubtitleTrack(index = 5u, codec = "dvbsub", isExternal = false, isText = false)
-        val externalAss = sampleSubtitleTrack(index = 6u, codec = "ass", isExternal = true, isText = true)
-        val externalMissingUrl = externalAss.copy(url = null)
-        val externalMissingMime = externalAss.copy(mimeType = null)
-        val embeddedSrt = sampleSubtitleTrack(index = 7u, codec = "subrip", isExternal = false, isText = true)
+        val eac3JocFormat = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_E_AC3_JOC).build()
+        val dtsHdFormat = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_DTS_HD).build()
+        val aacFormat = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC).build()
+        val missingMimeFormat = Format.Builder().build()
 
-        assertTrue(supportsDirectPlaySubtitleTrack(embeddedPgs))
-        assertTrue(supportsDirectPlaySubtitleTrack(embeddedVobsub))
-        assertFalse(supportsDirectPlaySubtitleTrack(externalPgs))
-        assertFalse(supportsDirectPlaySubtitleTrack(embeddedDvb))
-        assertTrue(supportsDirectPlaySubtitleTrack(externalAss))
-        assertFalse(supportsDirectPlaySubtitleTrack(externalMissingUrl))
-        assertFalse(supportsDirectPlaySubtitleTrack(externalMissingMime))
-        assertTrue(supportsDirectPlaySubtitleTrack(embeddedSrt))
+        assertEquals(true, audioCodecMatches(eac3JocFormat, AudioCodec.EAC3))
+        assertEquals(false, audioCodecMatches(eac3JocFormat, AudioCodec.AC3))
+        assertEquals(true, audioCodecMatches(dtsHdFormat, AudioCodec.DTS))
+        assertEquals(true, audioCodecMatches(aacFormat, AudioCodec.AAC))
+        assertNull(audioCodecMatches(missingMimeFormat, AudioCodec.AAC))
+
+        assertEquals("en", normalizeFormatLanguage("eng"))
+        assertEquals("en", normalizeFormatLanguage("en-US"))
+        assertEquals("pt", normalizeFormatLanguage("pt_BR"))
+        assertEquals("de", normalizeFormatLanguage("deu"))
+        assertEquals("de", normalizeFormatLanguage("ger"))
+        assertEquals("fr", normalizeFormatLanguage("fra"))
+        assertEquals("fr", normalizeFormatLanguage("fre"))
+        assertEquals("zh", normalizeFormatLanguage("chi"))
+        assertNull(normalizeFormatLanguage("und"))
+        assertNull(normalizeFormatLanguage("unknown"))
+        assertNull(normalizeFormatLanguage("   "))
+        assertNull(normalizeFormatLanguage(null))
     }
 
     @Test
@@ -286,7 +289,7 @@ class PlayerSubtitlesTest {
         val events = mutableListOf<AppEvent>()
         val initialPlan = subtitleTestPlan(
             sessionId = "session-1",
-            selectedSubtitleIndex = 2,
+            selectedSubtitle = SubtitleSelection.Track(2u),
         )
         val controller = PlayerController(
             context = context,
@@ -303,21 +306,21 @@ class PlayerSubtitlesTest {
             assertEquals(hudBefore, controller.hudState)
             assertEquals(genBefore, controller.hudGeneration)
 
-            controller.selectSubtitleTrack(SUBTITLE_OFF_INDEX)
+            controller.selectSubtitleTrack(SubtitleSelection.Off)
             assertTrue(controller.subtitleCues.cues.isEmpty())
-            assertEquals(SUBTITLE_OFF_INDEX, controller.hudState.selectedSubtitleIndex)
+            assertEquals(SubtitleSelection.Off, controller.hudState.selectedSubtitle)
             assertTrue(C.TRACK_TYPE_TEXT in controller.player.trackSelectionParameters.disabledTrackTypes)
 
-            controller.selectSubtitleTrack(3)
+            controller.selectSubtitleTrack(SubtitleSelection.Track(3u))
             val reload = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
-            assertEquals(3, reload.subtitleStreamIndex)
+            assertEquals(SubtitleSelection.Track(3u), reload.subtitleSelection)
             assertTrue(reload.forceBurnInSubtitles)
 
             controller.subtitleCues.cues = listOf(sampleCue)
             controller.applyPlan(
                 subtitleTestPlan(
                     sessionId = "session-2",
-                    selectedSubtitleIndex = 2,
+                    selectedSubtitle = SubtitleSelection.Track(2u),
                 ),
             )
             assertTrue(controller.subtitleCues.cues.isEmpty())
@@ -330,24 +333,29 @@ class PlayerSubtitlesTest {
 private fun sampleSubtitleTrack(
     index: UInt,
     codec: String,
+    codecKind: SubtitleCodec?,
     isExternal: Boolean,
     isText: Boolean,
+    directPlaySupported: Boolean,
 ): SubtitleTrack = SubtitleTrack(
     index = index,
     title = "English",
-    language = "eng",
+    language = "ENG",
+    normalizedLanguage = "en",
     codec = codec,
+    codecKind = codecKind,
     mimeType = if (isExternal && isText) "text/x-ssa" else null,
     url = if (isExternal) "http://127.0.0.1:1/sub.$codec" else null,
     isDefault = false,
     isForced = false,
     isExternal = isExternal,
     isText = isText,
+    directPlaySupported = directPlaySupported,
 )
 
 private fun subtitleTestPlan(
     sessionId: String,
-    selectedSubtitleIndex: Int,
+    selectedSubtitle: SubtitleSelection,
 ): PlaybackPlan = PlaybackPlan(
     itemId = "mov-sub",
     mediaSourceId = "src-sub",
@@ -362,26 +370,40 @@ private fun subtitleTestPlan(
     durationMs = 600_000UL,
     audioTracks = emptyList(),
     subtitleTracks = listOf(
-        sampleSubtitleTrack(index = 2u, codec = "pgssub", isExternal = false, isText = false),
-        sampleSubtitleTrack(index = 3u, codec = "dvbsub", isExternal = false, isText = false),
+        sampleSubtitleTrack(
+            index = 2u,
+            codec = "PGSSUB",
+            codecKind = SubtitleCodec.PGS,
+            isExternal = false,
+            isText = false,
+            directPlaySupported = true,
+        ),
+        sampleSubtitleTrack(
+            index = 3u,
+            codec = "DVBSUB",
+            codecKind = null,
+            isExternal = false,
+            isText = false,
+            directPlaySupported = false,
+        ),
     ),
     previousEpisode = null,
     nextEpisode = null,
     selectedAudioIndex = null,
-    selectedSubtitleIndex = selectedSubtitleIndex,
+    selectedSubtitle = selectedSubtitle,
     maxBitrateBps = null,
     bitrateOptions = emptyList(),
     mediaInfo = MediaStreamInfo(
-        container = "mkv",
+        container = "MKV",
         sourceBitrateBps = 8_000_000u,
-        videoCodec = "hevc",
+        videoCodec = "HEVC",
         videoWidth = 3840u,
         videoHeight = 1600u,
         videoFps = 24f,
         videoRange = "HDR10",
-        audioCodec = "eac3",
+        audioCodec = "EAC3",
         audioChannels = 6u,
-        audioLanguage = "eng",
+        audioLanguage = "ENG",
     ),
     trickplay = null,
     chapters = emptyList(),

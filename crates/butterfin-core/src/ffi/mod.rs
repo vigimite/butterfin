@@ -7,16 +7,17 @@ use crate::jellyfin::JellyfinServer;
 use crate::sqlite::SqliteStore;
 
 pub use crate::domain::{
-    AccentPalette, AdjacentEpisode, AppSettings, AudioCodec, AudioTrack, BitrateOption,
-    ButterfinError, CardAspect, CardBadge, CardClickAction, DisplayProfile, EpisodeItem,
-    HdrCapabilities, HomeFeed, ItemDetail, ItemMetadata, ItemSubtitle, LibraryFilterOptions,
-    LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibrarySortBy, LibrarySummary,
-    LibraryViewPreferences, MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment,
-    MediaSegmentKind, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod, PlaybackChapter,
-    PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope, SeasonSummary,
-    SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo, SessionSummary, SortOrder,
-    SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
-    SubtitleTrack, TrickplayTrack, WatchStatusFilter,
+    AccentPalette, AdjacentEpisode, AppSettings, AudioChannelLayout, AudioCodec,
+    AudioCodecPreference, AudioTrack, BitrateOption, ButterfinError, CardAspect, CardBadge,
+    CardClickAction, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed, ItemDetail,
+    ItemMetadata, ItemSubtitle, LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage,
+    LibraryPageRequest, LibrarySortBy, LibrarySummary, LibraryViewPreferences, MediaBadges,
+    MediaCard, MediaKind, MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, PersonCredit,
+    PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind,
+    SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
+    ServerInfo, SessionSummary, SortOrder, SubtitleBackground, SubtitleCodec, SubtitleColor,
+    SubtitleEdge, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
+    TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -81,7 +82,8 @@ impl ButterfinClient {
     }
 
     pub fn sign_out(&self) -> Result<(), ButterfinError> {
-        self.auth.sign_out()
+        self.auth.sign_out()?;
+        self.catalog.clear_caches()
     }
 
     pub fn settings(&self) -> Result<AppSettings, ButterfinError> {

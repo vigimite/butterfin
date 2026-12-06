@@ -95,6 +95,7 @@ import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SegmentSkipPreferences
+import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.TrickplayTrack
 
@@ -480,7 +481,7 @@ internal fun PlayerScreenContent(
                 plan = plan,
                 activeChapterIndex = activeChapterIndex,
                 selectedAudioIndex = hudState.selectedAudioIndex,
-                selectedSubtitleIndex = hudState.selectedSubtitleIndex,
+                selectedSubtitle = hudState.selectedSubtitle,
                 isTv = isTv,
                 anchorBounds = activePickerAnchor,
                 onSelectChapter = controller::seekToChapter,
@@ -640,7 +641,10 @@ private fun PlayerBottomHud(
     val firstSwitcherFocus = if (hasChapters) chaptersFocus else qualityFocus
     val horizontalPad = if (isTv) 48.dp else 16.dp
     val bottomPad = if (isTv) 32.dp else 18.dp
-    val hasActiveSubtitles = hudState.selectedSubtitleIndex != null && hudState.selectedSubtitleIndex >= 0
+    val hasActiveSubtitles = when (hudState.selectedSubtitle) {
+        SubtitleSelection.Off -> false
+        is SubtitleSelection.Track -> true
+    }
 
     Column(
         modifier = modifier

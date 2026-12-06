@@ -6,11 +6,12 @@ use serde::Serialize;
 
 use crate::domain::presentation;
 use crate::domain::{
-    ActiveSession, AdjacentEpisode, AudioCodec, ButterfinError, CardAspect, DeviceIdentity,
-    EpisodeItem, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, LibraryFilterOptions,
-    LibraryPage, LibraryQuery, LibrarySortBy, MediaCard, MediaRail, MediaSegment, MediaServer,
-    PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind,
-    SearchQuery, SearchScope, SeriesOverview, ServerInfo, ServerUrl, SortOrder, WatchStatusFilter,
+    ActiveSession, AdjacentEpisode, AudioCodec, AudioCodecPreference, ButterfinError, CardAspect,
+    DeviceIdentity, EpisodeItem, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId,
+    LibraryFilterOptions, LibraryPage, LibraryQuery, LibrarySortBy, MediaCard, MediaRail,
+    MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
+    PlaybackRequest, RailKind, SearchQuery, SearchScope, SeriesOverview, ServerInfo, ServerUrl,
+    SortOrder, SubtitleSelection, WatchStatusFilter,
 };
 
 use client::{HttpClient, append_query, build_auth_header};
@@ -28,6 +29,7 @@ const RAIL_CONTINUE_WATCHING: &str = "continue-watching";
 const RAIL_NEXT_UP: &str = "next-up";
 const RAIL_LATEST: &str = "latest";
 const DEFAULT_MAX_STREAMING_BITRATE: u32 = 120_000_000;
+const JELLYFIN_SUBTITLE_OFF_INDEX: i32 = -1;
 
 pub(crate) struct JellyfinServer {
     client: HttpClient,
@@ -554,7 +556,7 @@ impl MediaServer for JellyfinServer {
                 auth_header: &auth,
                 max_bitrate_bps: request.max_bitrate_bps,
                 audio_stream_index: request.audio_stream_index,
-                subtitle_stream_index: request.subtitle_stream_index,
+                subtitle_selection: request.subtitle_selection,
                 previous_episode,
                 next_episode,
                 segments,
@@ -940,7 +942,14 @@ fn audio_codec_supported_in_mp4(codec: AudioCodec) -> bool {
     }
 }
 
-fn format_direct_play_audio_codecs(codecs: &[AudioCodec], include_mkv_only: bool) -> String {
+fn format_direct_play_audio_codecs(
+    preference: &AudioCodecPreference,
+    include_mkv_only: bool,
+) -> String {
+    let codecs = match preference {
+        AudioCodecPreference::SafeFallback => return FALLBACK_AUDIO_CODECS.to_string(),
+        AudioCodecPreference::DeviceSupported { codecs } => codecs.as_slice(),
+    };
     let names: Vec<&'static str> = CANONICAL_AUDIO_CODECS
         .into_iter()
         .filter(|codec| {
@@ -955,7 +964,7 @@ fn format_direct_play_audio_codecs(codecs: &[AudioCodec], include_mkv_only: bool
     }
 }
 
-fn build_direct_play_profiles(audio_codecs: &[AudioCodec]) -> [DirectPlayProfile; 2] {
+fn build_direct_play_profiles(audio_codecs: &AudioCodecPreference) -> [DirectPlayProfile; 2] {
     [
         DirectPlayProfile {
             profile_type: ProfileType::Video,
@@ -998,11 +1007,16 @@ fn build_android_playback_request<'a>(
         SUBTITLE_PROFILES
     };
 
+    let subtitle_stream_index = request.subtitle_selection.and_then(|selection| match selection {
+        SubtitleSelection::Off => Some(JELLYFIN_SUBTITLE_OFF_INDEX),
+        SubtitleSelection::Track { index } => i32::try_from(index).ok(),
+    });
+
     PlaybackInfoRequest {
         user_id,
         max_streaming_bitrate,
         audio_stream_index: request.audio_stream_index,
-        subtitle_stream_index: request.subtitle_stream_index,
+        subtitle_stream_index,
         auto_open_live_stream: true,
         device_profile: DeviceProfilePayload {
             name: "Butterfin Android Media3",
@@ -1236,10 +1250,10 @@ mod tests {
         let auto_request = PlaybackRequest {
             item_id: ItemId::parse("mov-1").unwrap(),
             hdr: HdrCapabilities::SDR_ONLY,
-            audio_codecs: Vec::new(),
+            audio_codecs: AudioCodecPreference::SafeFallback,
             max_bitrate_bps: None,
             audio_stream_index: None,
-            subtitle_stream_index: None,
+            subtitle_selection: None,
             force_burn_in_subtitles: false,
         };
         let value = serde_json::to_value(build_android_playback_request("usr-1", &auto_request))
@@ -1301,19 +1315,44 @@ mod tests {
         assert!(!subtitle_profiles.contains(&json!({ "Format": "pgssub", "Method": "Encode" })));
         assert!(!subtitle_profiles.contains(&json!({ "Format": "dvdsub", "Method": "Encode" })));
 
+        let empty_device_request = PlaybackRequest {
+            item_id: ItemId::parse("mov-1").unwrap(),
+            hdr: HdrCapabilities::SDR_ONLY,
+            audio_codecs: AudioCodecPreference::DeviceSupported { codecs: Vec::new() },
+            max_bitrate_bps: None,
+            audio_stream_index: None,
+            subtitle_selection: None,
+            force_burn_in_subtitles: false,
+        };
+        let empty_device_value = serde_json::to_value(build_android_playback_request(
+            "usr-1",
+            &empty_device_request,
+        ))
+        .unwrap();
+        assert_eq!(
+            empty_device_value["DeviceProfile"]["DirectPlayProfiles"][0]["AudioCodec"],
+            "aac,mp3"
+        );
+        assert_eq!(
+            empty_device_value["DeviceProfile"]["DirectPlayProfiles"][1]["AudioCodec"],
+            "aac,mp3"
+        );
+
         let override_request = PlaybackRequest {
             item_id: ItemId::parse("mov-1").unwrap(),
             hdr: HdrCapabilities::SDR_ONLY,
-            audio_codecs: vec![
-                AudioCodec::Vorbis,
-                AudioCodec::Eac3,
-                AudioCodec::Aac,
-                AudioCodec::Dts,
-                AudioCodec::Aac,
-            ],
+            audio_codecs: AudioCodecPreference::DeviceSupported {
+                codecs: vec![
+                    AudioCodec::Vorbis,
+                    AudioCodec::Eac3,
+                    AudioCodec::Aac,
+                    AudioCodec::Dts,
+                    AudioCodec::Aac,
+                ],
+            },
             max_bitrate_bps: Some(10_000_000),
             audio_stream_index: Some(2),
-            subtitle_stream_index: Some(-1),
+            subtitle_selection: Some(SubtitleSelection::Off),
             force_burn_in_subtitles: false,
         };
         let override_value =
@@ -1338,10 +1377,10 @@ mod tests {
         let burn_in_request = PlaybackRequest {
             item_id: ItemId::parse("mov-1").unwrap(),
             hdr: HdrCapabilities::SDR_ONLY,
-            audio_codecs: Vec::new(),
+            audio_codecs: AudioCodecPreference::SafeFallback,
             max_bitrate_bps: None,
             audio_stream_index: None,
-            subtitle_stream_index: Some(3),
+            subtitle_selection: Some(SubtitleSelection::Track { index: 3 }),
             force_burn_in_subtitles: true,
         };
         let burn_in_value =

@@ -61,7 +61,6 @@ import dev.butterfin.app.ui.shared.PersonAvatar
 import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.metadataLineText
-import dev.butterfin.app.ui.shared.partitionCredits
 import dev.butterfin.app.ui.shared.playActionLabel
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import kotlinx.coroutines.launch
@@ -117,7 +116,6 @@ internal fun TvDetailScreen(
             .confirmKeyGuard(confirmKeyGuard),
     ) {
         if (detail != null) {
-            val credits = remember(detail.people) { partitionCredits(detail.people) }
             val listState = remember(state.itemId) { LazyListState() }
             val coroutineScope = rememberCoroutineScope()
             val scrollToHeroTop = remember(listState, coroutineScope) {
@@ -162,14 +160,12 @@ internal fun TvDetailScreen(
 
                         TvDetailHeroBlock(
                             detail = detail,
-                            directors = credits.directors,
-                            writers = credits.writers,
                             error = state.error,
                             isUpdatingPlayed = state.isUpdatingPlayed,
                             isUpdatingFavorite = state.isUpdatingFavorite,
                             primaryFocus = primaryFocus,
                             backFocus = backFocus,
-                            downFocus = if (credits.actors.isNotEmpty()) castFocus else null,
+                            downFocus = if (detail.cast.isNotEmpty()) castFocus else null,
                             onActionRowFocused = scrollToHeroTop,
                             dispatch = dispatch,
                             modifier = Modifier
@@ -177,10 +173,10 @@ internal fun TvDetailScreen(
                                 .padding(horizontal = 58.dp),
                         )
 
-                        if (credits.actors.isNotEmpty()) {
+                        if (detail.cast.isNotEmpty()) {
                             Spacer(Modifier.height(28.dp))
                             TvDetailCastSection(
-                                actors = credits.actors,
+                                actors = detail.cast,
                                 castFocus = castFocus,
                                 firstCastFocus = firstCastFocus,
                                 upFocus = primaryFocus,
@@ -245,8 +241,6 @@ internal fun TvDetailScreen(
 @Composable
 private fun TvDetailHeroBlock(
     detail: ItemDetail,
-    directors: List<String>,
-    writers: List<String>,
     error: String?,
     isUpdatingPlayed: Boolean,
     isUpdatingFavorite: Boolean,
@@ -360,7 +354,7 @@ private fun TvDetailHeroBlock(
                 )
             }
 
-            val crewLine = crewCreditLine(directors = directors, writers = writers)
+            val crewLine = crewCreditLine(directors = detail.directors, writers = detail.writers)
             if (!crewLine.isNullOrBlank()) {
                 Text(
                     text = crewLine,
@@ -612,6 +606,7 @@ private fun TvDetailCastSection(
                         PersonAvatar(
                             imageUrl = person.imageUrl,
                             name = person.name,
+                            initials = person.initials,
                             size = 72.dp,
                         )
                         Text(

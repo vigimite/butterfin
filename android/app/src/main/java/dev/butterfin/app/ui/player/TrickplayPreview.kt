@@ -92,7 +92,7 @@ internal fun resolveTrickplayFrame(
     val tileHeight = track.tileHeight.toInt()
     val thumbnailCount = track.thumbnailCount.toLong()
     val intervalMs = track.intervalMs.toLong()
-    val tileUrls = track.tileUrls
+    val tileCountLong = track.tileCount.toLong()
     if (
         width <= 0 ||
         height <= 0 ||
@@ -100,7 +100,8 @@ internal fun resolveTrickplayFrame(
         tileHeight <= 0 ||
         thumbnailCount <= 0L ||
         intervalMs <= 0L ||
-        tileUrls.isEmpty()
+        tileCountLong <= 0L ||
+        track.tileUrlPrefix.isBlank()
     ) {
         return null
     }
@@ -113,12 +114,11 @@ internal fun resolveTrickplayFrame(
     val frameIndex = (positionMs.coerceAtLeast(0L) / intervalMs)
         .coerceIn(0L, thumbnailCount - 1L)
     val tileIndexLong = frameIndex / tilesPerSheetLong
-    if (tileIndexLong >= tileUrls.size.toLong()) {
+    if (tileIndexLong >= tileCountLong || tileIndexLong > Int.MAX_VALUE.toLong()) {
         return null
     }
 
     val tileIndex = tileIndexLong.toInt()
-    val tilesPerSheet = tilesPerSheetLong.toInt()
     val offsetInSheet = (frameIndex % tilesPerSheetLong).toInt()
     val col = offsetInSheet % tileWidth
     val row = offsetInSheet / tileWidth
@@ -131,19 +131,26 @@ internal fun resolveTrickplayFrame(
         return null
     }
 
-    val nextTileUrl = when {
-        scrubDirection > 0 && offsetInSheet >= tilesPerSheet / 2 ->
-            tileUrls.getOrNull(tileIndex + 1)
+    fun tileUrlAt(index: Int): String? =
+        if (index >= 0 && index.toLong() < tileCountLong) {
+            "${track.tileUrlPrefix}$index${track.tileUrlSuffix}"
+        } else {
+            null
+        }
 
-        scrubDirection < 0 && offsetInSheet < (tilesPerSheet + 1) / 2 ->
-            tileUrls.getOrNull(tileIndex - 1)
+    val nextTileUrl = when {
+        scrubDirection > 0 && offsetInSheet.toLong() >= tilesPerSheetLong / 2L ->
+            tileUrlAt(tileIndex + 1)
+
+        scrubDirection < 0 && offsetInSheet.toLong() < (tilesPerSheetLong + 1L) / 2L ->
+            tileUrlAt(tileIndex - 1)
 
         else -> null
     }
 
     return TrickplayFrameSpec(
         tileIndex = tileIndex,
-        tileUrl = tileUrls[tileIndex],
+        tileUrl = "${track.tileUrlPrefix}$tileIndex${track.tileUrlSuffix}",
         srcOffset = IntOffset(srcX.toInt(), srcY.toInt()),
         srcSize = IntSize(width, height),
         nextTileUrl = nextTileUrl,

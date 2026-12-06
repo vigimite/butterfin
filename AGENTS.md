@@ -18,7 +18,7 @@ Lint once at the end of a change (`just check`), not between intermediate edits.
 - Structure the Rust core into `domain/`, `application/`, `jellyfin/`, `sqlite/`, and `ffi/`. Use domain-aligned names (`MediaServer`, `LocalStore`, `JellyfinServer`, `SqliteStore`) — never `ports` or `adapters`.
 - Model workflows as structs with dependency injection (`AuthService<M, S>`, `CatalogService<M, S>`, `PlaybackService<M, S>`, `SettingsService<S>`) wired in `ButterfinClient`, not loose free functions.
 - Keep internal Rust modules and items `pub(crate)` or private; only UniFFI exports are `pub`.
-- Keep business logic, sorting, validation, and typed domain models in Rust; keep Kotlin UI thin and reactive.
+- **Rust ↔ Kotlin boundary:** Rust owns all off-main-thread domain logic, Jellyfin DTO parsing, codec/language normalization, validation, caching, and pre-classified typed models so Kotlin never parses raw server fields or re-derives domain classifications in Compose. Keep synchronous Main-thread hot-path work (scrub physics, Trickplay frame-index math, 500ms playback poll lookups on already-mapped `PlaybackPlan` lists, Media3 `Tracks`/`Format` binding against Rust's normalized fields, instant optimistic UI-state copies, and `strings.xml` formatting) in Kotlin with zero Main-thread UniFFI/JNA calls.
 - **Localization & UI text:** Never return user-facing UI text from Rust (only server-provided metadata and unexpected/error diagnostics). Return typed enums and structured values from Rust and render all UI copy via standard Android string resources (`android/app/src/main/res/values/strings.xml`, `stringResource` / `pluralStringResource`).
 
 ## Code Style

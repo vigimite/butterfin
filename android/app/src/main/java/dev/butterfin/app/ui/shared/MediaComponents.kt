@@ -66,9 +66,9 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.ItemContextMenu
-import java.util.Locale
 import kotlinx.coroutines.flow.distinctUntilChanged
 import uniffi.butterfin_core.AccentPalette
+import uniffi.butterfin_core.AudioChannelLayout
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.ItemMetadata
@@ -78,13 +78,12 @@ import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaSegmentKind
-import uniffi.butterfin_core.PersonCredit
-import uniffi.butterfin_core.PersonKind
 import uniffi.butterfin_core.RailKind
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.VideoResolutionTier
 import uniffi.butterfin_core.WatchStatusFilter
 
 private const val PAGINATION_PREFETCH_THRESHOLD = 10
@@ -95,7 +94,6 @@ private val REMAINING_BADGE_SHAPE = RoundedCornerShape(6.dp)
 private val SPEC_BADGE_SHAPE = RoundedCornerShape(6.dp)
 private val GENRE_PILL_SHAPE = RoundedCornerShape(999.dp)
 private val FAVORITE_BADGE_CLEARANCE = Modifier.padding(start = 28.dp)
-private val WHITESPACE_REGEX = Regex("\\s+")
 private const val BUTTERFIN_MARK_CORNER_RATIO = 0.22f
 private const val BUTTERFIN_MARK_FOREGROUND_SCALE = 1.35f
 private const val BPS_PER_MBPS = 1_000_000L
@@ -361,63 +359,32 @@ fun metadataLineText(metadata: ItemMetadata): String? {
 }
 
 @Composable
-fun videoResolutionBadge(
-    width: UInt?,
-    height: UInt?,
-): String? {
-    val w = width?.takeIf { it > 0u } ?: 0u
-    val h = height?.takeIf { it > 0u } ?: 0u
-    if (w == 0u && h == 0u) return null
-    return when {
-        w >= 3800u || h >= 2160u -> stringResource(R.string.badge_4k)
-        w >= 1900u || h >= 1080u -> stringResource(R.string.badge_1080p)
-        w >= 1200u || h >= 720u -> stringResource(R.string.badge_720p)
-        h > 0u -> stringResource(R.string.badge_resolution_p, h.toInt())
-        else -> null
-    }
+fun videoResolutionBadge(resolution: VideoResolutionTier?): String? = when (resolution) {
+    null -> null
+    VideoResolutionTier.Uhd4k -> stringResource(R.string.badge_4k)
+    VideoResolutionTier.Hd1080p -> stringResource(R.string.badge_1080p)
+    VideoResolutionTier.Hd720p -> stringResource(R.string.badge_720p)
+    is VideoResolutionTier.Other -> stringResource(R.string.badge_resolution_p, resolution.height.toInt())
 }
 
 @Composable
-fun audioChannelBadge(channels: UInt?): String? {
-    val count = channels?.takeIf { it > 0u } ?: return null
-    return when (count) {
-        8u -> stringResource(R.string.badge_channels_7_1)
-        6u -> stringResource(R.string.badge_channels_5_1)
-        2u -> stringResource(R.string.badge_channels_2_0)
-        else -> stringResource(R.string.badge_channels_generic, count.toInt())
-    }
+fun audioChannelBadge(channels: AudioChannelLayout?): String? = when (channels) {
+    null -> null
+    AudioChannelLayout.Surround71 -> stringResource(R.string.badge_channels_7_1)
+    AudioChannelLayout.Surround51 -> stringResource(R.string.badge_channels_5_1)
+    AudioChannelLayout.Stereo -> stringResource(R.string.badge_channels_2_0)
+    is AudioChannelLayout.Other -> stringResource(R.string.badge_channels_generic, channels.channels.toInt())
 }
 
 @Composable
 fun mediaBadgeLabels(badges: MediaBadges): List<String> = buildList {
-    videoResolutionBadge(badges.videoWidth, badges.videoHeight)?.let { add(it) }
-    badges.videoRange?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
-    badges.audioCodec?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it.uppercase(Locale.ROOT)) }
+    videoResolutionBadge(badges.resolution)?.let { add(it) }
+    badges.videoRange?.let { add(it) }
+    badges.audioCodec?.let { add(it) }
     audioChannelBadge(badges.audioChannels)?.let { add(it) }
     if (badges.hasSubtitles) {
         add(stringResource(R.string.badge_subtitles_cc))
     }
-}
-
-@Immutable
-data class DetailCredits(
-    val directors: List<String>,
-    val writers: List<String>,
-    val actors: List<PersonCredit>,
-)
-
-fun partitionCredits(people: List<PersonCredit>): DetailCredits {
-    val directors = mutableListOf<String>()
-    val writers = mutableListOf<String>()
-    val actors = mutableListOf<PersonCredit>()
-    for (person in people) {
-        when (person.kind) {
-            PersonKind.DIRECTOR -> directors.add(person.name)
-            PersonKind.WRITER -> writers.add(person.name)
-            PersonKind.ACTOR -> actors.add(person)
-        }
-    }
-    return DetailCredits(directors = directors, writers = writers, actors = actors)
 }
 
 @Composable
@@ -437,14 +404,6 @@ fun crewCreditLine(
     }
     return segments.takeIf { it.isNotEmpty() }?.joinToString(metaSep)
 }
-
-fun personInitials(name: String): String = name
-    .trim()
-    .split(WHITESPACE_REGEX)
-    .filter { it.isNotEmpty() }
-    .take(2)
-    .mapNotNull { it.firstOrNull()?.uppercaseChar() }
-    .joinToString("")
 
 @Composable
 fun DetailBadgesAndGenresRow(
@@ -503,6 +462,7 @@ fun DetailBadgesAndGenresRow(
 fun PersonAvatar(
     imageUrl: String?,
     name: String,
+    initials: String,
     size: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -525,7 +485,7 @@ fun PersonAvatar(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = personInitials(name),
+                text = initials,
                 color = Color.White.copy(alpha = 0.85f),
                 fontSize = (size.value * 0.30f).sp,
                 fontWeight = FontWeight.SemiBold,
