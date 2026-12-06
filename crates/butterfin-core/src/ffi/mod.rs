@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::application::{AuthService, CatalogService, PlaybackService, SettingsService};
@@ -10,10 +11,10 @@ pub use crate::domain::{
     ButterfinError, CardAspect, CardBadge, CardClickAction, DisplayProfile, EpisodeItem,
     HdrCapabilities, HomeFeed, ItemDetail, ItemMetadata, ItemSubtitle, LibraryFilterOptions,
     LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibrarySortBy, LibrarySummary,
-    MediaBadges, MediaCard, MediaKind, MediaRail, MediaStreamInfo, PersonCredit, PersonKind,
-    PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope, SeasonSummary,
-    SeriesOverview, ServerInfo, SessionSummary, SortOrder, SubtitleTrack, TrickplayTrack,
-    WatchStatusFilter,
+    LibraryViewPreferences, MediaBadges, MediaCard, MediaKind, MediaRail, MediaStreamInfo,
+    PersonCredit, PersonKind, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind,
+    SearchScope, SeasonSummary, SeriesOverview, ServerInfo, SessionSummary, SortOrder,
+    SubtitleTrack, TrickplayTrack, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -126,6 +127,20 @@ impl ButterfinClient {
         self.catalog.library_filters(library_id).await
     }
 
+    pub fn library_view_preferences(
+        &self,
+    ) -> Result<HashMap<String, LibraryViewPreferences>, ButterfinError> {
+        self.catalog.library_view_preferences()
+    }
+
+    pub fn save_library_view_preferences(
+        &self,
+        library_id: String,
+        prefs: LibraryViewPreferences,
+    ) -> Result<LibraryViewPreferences, ButterfinError> {
+        self.catalog.save_library_view_preferences(library_id, prefs)
+    }
+
     pub async fn series_overview(&self, series_id: String) -> Result<SeriesOverview, ButterfinError> {
         self.catalog.series_overview(series_id).await
     }
@@ -226,6 +241,14 @@ mod tests {
         .unwrap();
         assert_eq!(client.active_session().unwrap(), None);
         assert_eq!(client.cached_home().unwrap(), None);
+        assert!(client.library_view_preferences().unwrap().is_empty());
+        assert_eq!(
+            client.save_library_view_preferences(
+                "lib-1".into(),
+                LibraryViewPreferences::default(),
+            ),
+            Err(ButterfinError::NotSignedIn)
+        );
         assert_eq!(client.settings().unwrap(), AppSettings::default());
         assert_eq!(
             client.set_accent(AccentPalette::Amber).unwrap().accent,

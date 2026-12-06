@@ -19,10 +19,10 @@ mod tests {
         CardClickAction, DeviceIdentity, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed,
         ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LibraryFilterOptions,
         LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery, LibrarySortBy,
-        LibrarySummary, LocalStore, MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer,
-        MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
-        PlaybackRequest, RailKind, SearchQuery, SearchScope, SeriesOverview, ServerInfo, ServerUrl,
-        SortOrder, WatchStatusFilter,
+        LibrarySummary, LibraryViewPreferences, LocalStore, MediaBadges, MediaCard, MediaKind,
+        MediaRail, MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
+        PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope,
+        SeriesOverview, ServerInfo, ServerUrl, SortOrder, WatchStatusFilter,
     };
 
     #[derive(Default)]
@@ -30,6 +30,7 @@ mod tests {
         session: Mutex<Option<ActiveSession>>,
         cache: Mutex<HashMap<String, HomeFeed>>,
         settings: Mutex<AppSettings>,
+        library_views: Mutex<HashMap<(String, String, String), LibraryViewPreferences>>,
     }
 
     impl LocalStore for FakeStore {
@@ -70,6 +71,40 @@ mod tests {
 
         fn save_settings(&self, settings: &AppSettings) -> Result<(), ButterfinError> {
             *self.settings.lock().unwrap() = *settings;
+            Ok(())
+        }
+
+        fn library_view_preferences(
+            &self,
+            server_id: &str,
+            user_id: &str,
+        ) -> Result<HashMap<String, LibraryViewPreferences>, ButterfinError> {
+            let views = self.library_views.lock().unwrap();
+            Ok(views
+                .iter()
+                .filter(|((srv, usr, _), _)| srv == server_id && usr == user_id)
+                .map(|((_, _, library_id), prefs)| (library_id.clone(), prefs.clone()))
+                .collect())
+        }
+
+        fn save_library_view_preferences(
+            &self,
+            server_id: &str,
+            user_id: &str,
+            library_id: &str,
+            prefs: &LibraryViewPreferences,
+        ) -> Result<(), ButterfinError> {
+            let mut views = self.library_views.lock().unwrap();
+            let key = (
+                server_id.to_string(),
+                user_id.to_string(),
+                library_id.to_string(),
+            );
+            if *prefs == LibraryViewPreferences::default() {
+                views.remove(&key);
+            } else {
+                views.insert(key, prefs.clone());
+            }
             Ok(())
         }
     }
@@ -480,6 +515,144 @@ mod tests {
 
         auth.sign_out().unwrap();
         assert_eq!(catalog.cached_home().unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn catalog_service_persists_normalizes_and_isolates_library_view_preferences() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let catalog = CatalogService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+        );
+
+        assert!(catalog.library_view_preferences().unwrap().is_empty());
+        assert_eq!(
+            catalog.save_library_view_preferences(
+                "lib-movies".into(),
+                LibraryViewPreferences::default(),
+            ),
+            Err(ButterfinError::NotSignedIn)
+        );
+
+        auth.sign_in("https://jf.local", "alice", "pw")
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            catalog.save_library_view_preferences("   ".into(), LibraryViewPreferences::default()),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            catalog.save_library_view_preferences(
+                "lib-movies".into(),
+                LibraryViewPreferences {
+                    filters: LibraryFilters {
+                        starts_with: Some("AB".into()),
+                        ..LibraryFilters::default()
+                    },
+                    ..LibraryViewPreferences::default()
+                },
+            ),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        let saved_movies = catalog
+            .save_library_view_preferences(
+                " lib-movies ".into(),
+                LibraryViewPreferences {
+                    sort_by: LibrarySortBy::DateAdded,
+                    sort_order: SortOrder::Descending,
+                    filters: LibraryFilters {
+                        watch_status: WatchStatusFilter::Unwatched,
+                        favorites_only: true,
+                        genres: vec![" Sci-Fi ".into(), "".into(), "Sci-Fi".into(), "Drama".into()],
+                        years: vec![2024, 0, 2024],
+                        official_ratings: vec![" PG-13 ".into()],
+                        tags: vec![" 4k ".into()],
+                        starts_with: Some(" d ".into()),
+                    },
+                },
+            )
+            .unwrap();
+        assert_eq!(saved_movies.filters.genres, vec!["Sci-Fi", "Drama"]);
+        assert_eq!(saved_movies.filters.years, vec![2024]);
+        assert_eq!(saved_movies.filters.official_ratings, vec!["PG-13"]);
+        assert_eq!(saved_movies.filters.tags, vec!["4k"]);
+        assert_eq!(saved_movies.filters.starts_with.as_deref(), Some("D"));
+
+        let saved_shows = catalog
+            .save_library_view_preferences(
+                "lib-shows".into(),
+                LibraryViewPreferences {
+                    sort_by: LibrarySortBy::Random,
+                    sort_order: SortOrder::Descending,
+                    filters: LibraryFilters::default(),
+                },
+            )
+            .unwrap();
+        assert_eq!(saved_shows.sort_by, LibrarySortBy::Random);
+        assert_eq!(saved_shows.sort_order, SortOrder::Descending);
+
+        let loaded = catalog.library_view_preferences().unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded.get("lib-movies"), Some(&saved_movies));
+        assert_eq!(loaded.get("lib-shows"), Some(&saved_shows));
+
+        store
+            .save_session(&ActiveSession {
+                server_url: ServerUrl::parse("https://jf.local").unwrap(),
+                server_name: "Home".into(),
+                server_id: "srv-1".into(),
+                user_id: "usr-2".into(),
+                username: "bob".into(),
+                access_token: "tok-456".into(),
+            })
+            .unwrap();
+        assert!(catalog.library_view_preferences().unwrap().is_empty());
+
+        store
+            .save_session(&ActiveSession {
+                server_url: ServerUrl::parse("https://jf.local").unwrap(),
+                server_name: "Other".into(),
+                server_id: "srv-2".into(),
+                user_id: "usr-1".into(),
+                username: "alice".into(),
+                access_token: "tok-789".into(),
+            })
+            .unwrap();
+        assert!(catalog.library_view_preferences().unwrap().is_empty());
+
+        auth.sign_out().unwrap();
+        assert!(catalog.library_view_preferences().unwrap().is_empty());
+
+        auth.sign_in("http://192.168.1.50:8096", "alice", "pw")
+            .await
+            .unwrap();
+        let restored = catalog.library_view_preferences().unwrap();
+        assert_eq!(restored.get("lib-movies"), Some(&saved_movies));
+        assert_eq!(restored.get("lib-shows"), Some(&saved_shows));
+
+        let reset = catalog
+            .save_library_view_preferences(
+                "lib-movies".into(),
+                LibraryViewPreferences {
+                    filters: LibraryFilters {
+                        genres: vec!["   ".into()],
+                        starts_with: Some("  ".into()),
+                        ..LibraryFilters::default()
+                    },
+                    ..LibraryViewPreferences::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(reset, LibraryViewPreferences::default());
+        let after_reset = catalog.library_view_preferences().unwrap();
+        assert_eq!(after_reset.get("lib-movies"), None);
+        assert_eq!(after_reset.get("lib-shows"), Some(&saved_shows));
     }
 
     #[tokio::test]

@@ -1,5 +1,6 @@
 mod migrations;
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
@@ -12,7 +13,8 @@ use crate::domain::presentation::{
     DEFAULT_SEEK_BACK_SECONDS, DEFAULT_SEEK_FORWARD_SECONDS, is_valid_seek_interval,
 };
 use crate::domain::{
-    AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LocalStore, ServerUrl,
+    AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences,
+    LocalStore, ServerUrl,
 };
 
 const DEVICE_ID_KEY: &str = "device_id";
@@ -236,6 +238,77 @@ impl LocalStore for SqliteStore {
 
         tx.commit().map_err(storage_err)
     }
+
+    fn library_view_preferences(
+        &self,
+        server_id: &str,
+        user_id: &str,
+    ) -> Result<HashMap<String, LibraryViewPreferences>, ButterfinError> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT library_id, payload_json
+                 FROM library_view_preferences
+                 WHERE server_id = ?1 AND user_id = ?2",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![server_id, user_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(storage_err)?;
+
+        let default = LibraryViewPreferences::default();
+        let mut prefs_by_id = HashMap::new();
+        for row in rows {
+            let (library_id, payload_json) = row.map_err(storage_err)?;
+            if library_id.is_empty() {
+                continue;
+            }
+            let Ok(parsed) = serde_json::from_str::<LibraryViewPreferences>(&payload_json) else {
+                continue;
+            };
+            let Ok(normalized) = parsed.normalized() else {
+                continue;
+            };
+            if normalized != default {
+                prefs_by_id.insert(library_id, normalized);
+            }
+        }
+        Ok(prefs_by_id)
+    }
+
+    fn save_library_view_preferences(
+        &self,
+        server_id: &str,
+        user_id: &str,
+        library_id: &str,
+        prefs: &LibraryViewPreferences,
+    ) -> Result<(), ButterfinError> {
+        if *prefs == LibraryViewPreferences::default() {
+            let conn = self.lock()?;
+            conn.execute(
+                "DELETE FROM library_view_preferences
+                 WHERE server_id = ?1 AND user_id = ?2 AND library_id = ?3",
+                params![server_id, user_id, library_id],
+            )
+            .map_err(storage_err)?;
+            return Ok(());
+        }
+        let json = serde_json::to_string(prefs).map_err(|e| ButterfinError::Storage {
+            reason: format!("serialize library view preferences: {e}"),
+        })?;
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO library_view_preferences (server_id, user_id, library_id, payload_json)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(server_id, user_id, library_id) DO UPDATE SET
+                payload_json = excluded.payload_json",
+            params![server_id, user_id, library_id, json],
+        )
+        .map_err(storage_err)?;
+        Ok(())
+    }
 }
 
 fn upsert_meta(conn: &Connection, key: &str, value: &str) -> Result<(), ButterfinError> {
@@ -295,8 +368,9 @@ fn storage_err(err: rusqlite::Error) -> ButterfinError {
 mod tests {
     use super::*;
     use crate::domain::{
-        CardAspect, CardBadge, CardClickAction, ItemMetadata, ItemSubtitle, LibraryKind,
-        LibrarySummary, MediaCard, MediaKind, MediaRail, RailKind,
+        CardAspect, CardBadge, CardClickAction, ItemMetadata, ItemSubtitle, LibraryFilters,
+        LibraryKind, LibrarySortBy, LibrarySummary, MediaCard, MediaKind, MediaRail, RailKind,
+        SortOrder, WatchStatusFilter,
     };
 
     fn sample_home_feed() -> HomeFeed {
@@ -556,10 +630,19 @@ mod tests {
         }
 
         let store = SqliteStore::open(data_dir).unwrap();
-        assert_eq!(read_user_version(&store.lock().unwrap()), 4);
+        assert_eq!(
+            read_user_version(&store.lock().unwrap()),
+            migrations::LATEST_VERSION
+        );
         assert_eq!(store.device_id().unwrap(), "v4-dev-id");
         assert_eq!(store.session().unwrap(), Some(sample_session()));
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), Some(feed));
+        assert!(
+            store
+                .library_view_preferences("srv-1", "usr-1")
+                .unwrap()
+                .is_empty()
+        );
 
         let updated_at: i64 = store
             .lock()
@@ -769,5 +852,177 @@ mod tests {
 
         let reopened = SqliteStore::open(data_dir).unwrap();
         assert_eq!(reopened.settings().unwrap(), AppSettings::default());
+    }
+
+    #[test]
+    fn persists_library_view_preferences_isolated_by_session_and_survives_sign_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let db_path = tmp.path().join("butterfin.db");
+
+        let movies_prefs = LibraryViewPreferences {
+            sort_by: LibrarySortBy::DateAdded,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters {
+                watch_status: WatchStatusFilter::Unwatched,
+                favorites_only: true,
+                genres: vec!["Sci-Fi".into(), "Drama".into()],
+                years: vec![2024, 2021],
+                official_ratings: vec!["PG-13".into()],
+                tags: vec!["4k".into()],
+                starts_with: Some("D".into()),
+            },
+        };
+        let shows_prefs = LibraryViewPreferences {
+            sort_by: LibrarySortBy::CommunityRating,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters {
+                watch_status: WatchStatusFilter::Resumable,
+                ..LibraryFilters::default()
+            },
+        };
+        let other_user_prefs = LibraryViewPreferences {
+            sort_by: LibrarySortBy::Runtime,
+            sort_order: SortOrder::Ascending,
+            filters: LibraryFilters::default(),
+        };
+        let colon_collision_prefs = LibraryViewPreferences {
+            sort_by: LibrarySortBy::Random,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters::default(),
+        };
+
+        let store1 = SqliteStore::open(data_dir).unwrap();
+        let session = ActiveSession {
+            server_url: ServerUrl::parse("https://jellyfin.example.com").unwrap(),
+            server_name: "Home".into(),
+            server_id: "srv:1".into(),
+            user_id: "usr:a".into(),
+            username: "alice".into(),
+            access_token: "secret-tok".into(),
+        };
+        store1.save_session(&session).unwrap();
+        store1
+            .save_library_view_preferences("srv:1", "usr:a", "lib-movies", &movies_prefs)
+            .unwrap();
+        store1
+            .save_library_view_preferences("srv:1", "usr:a", "lib-shows", &shows_prefs)
+            .unwrap();
+        store1
+            .save_library_view_preferences("srv:1", "usr:b", "lib-movies", &other_user_prefs)
+            .unwrap();
+        store1
+            .save_library_view_preferences("srv", "1:usr:a", "lib-movies", &colon_collision_prefs)
+            .unwrap();
+        store1.delete_session().unwrap();
+        drop(store1);
+
+        let store2 = SqliteStore::open(data_dir).unwrap();
+        let loaded_a = store2.library_view_preferences("srv:1", "usr:a").unwrap();
+        assert_eq!(loaded_a.len(), 2);
+        assert_eq!(loaded_a.get("lib-movies"), Some(&movies_prefs));
+        assert_eq!(loaded_a.get("lib-shows"), Some(&shows_prefs));
+
+        let loaded_b = store2.library_view_preferences("srv:1", "usr:b").unwrap();
+        assert_eq!(loaded_b.len(), 1);
+        assert_eq!(loaded_b.get("lib-movies"), Some(&other_user_prefs));
+
+        let loaded_colon = store2.library_view_preferences("srv", "1:usr:a").unwrap();
+        assert_eq!(loaded_colon.len(), 1);
+        assert_eq!(loaded_colon.get("lib-movies"), Some(&colon_collision_prefs));
+
+        store2
+            .save_library_view_preferences(
+                "srv:1",
+                "usr:a",
+                "lib-movies",
+                &LibraryViewPreferences::default(),
+            )
+            .unwrap();
+        let after_reset = store2.library_view_preferences("srv:1", "usr:a").unwrap();
+        assert_eq!(after_reset.len(), 1);
+        assert_eq!(after_reset.get("lib-movies"), None);
+        assert_eq!(after_reset.get("lib-shows"), Some(&shows_prefs));
+        drop(store2);
+
+        let conn = Connection::open(&db_path).unwrap();
+        let movies_row: Option<String> = conn
+            .query_row(
+                "SELECT payload_json FROM library_view_preferences
+                 WHERE server_id = ?1 AND user_id = ?2 AND library_id = ?3",
+                params!["srv:1", "usr:a", "lib-movies"],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        let shows_row: Option<String> = conn
+            .query_row(
+                "SELECT payload_json FROM library_view_preferences
+                 WHERE server_id = ?1 AND user_id = ?2 AND library_id = ?3",
+                params!["srv:1", "usr:a", "lib-shows"],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(movies_row, None);
+        assert!(shows_row.is_some());
+    }
+
+    #[test]
+    fn ignores_corrupt_library_view_preferences_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let db_path = tmp.path().join("butterfin.db");
+
+        let store = SqliteStore::open(data_dir).unwrap();
+        let valid = LibraryViewPreferences {
+            sort_by: LibrarySortBy::ReleaseDate,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters::default(),
+        };
+        store
+            .save_library_view_preferences("srv-1", "usr-1", "lib-valid", &valid)
+            .unwrap();
+        drop(store);
+
+        let conn = Connection::open(&db_path).unwrap();
+        for (library_id, payload) in [
+            ("lib-corrupt", "{not valid json"),
+            (
+                "lib-bad-letter",
+                r#"{"sort_by":"DateAdded","filters":{"starts_with":"INVALID"}}"#,
+            ),
+            (
+                "lib-partial",
+                r#"{"sort_by":"CriticRating","filters":{"genres":[" Sci-Fi ","Sci-Fi"],"starts_with":"a"}}"#,
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO library_view_preferences (server_id, user_id, library_id, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params!["srv-1", "usr-1", library_id, payload],
+            )
+            .unwrap();
+        }
+        drop(conn);
+
+        let reopened = SqliteStore::open(data_dir).unwrap();
+        let loaded = reopened.library_view_preferences("srv-1", "usr-1").unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded.get("lib-valid"), Some(&valid));
+        assert_eq!(
+            loaded.get("lib-partial"),
+            Some(&LibraryViewPreferences {
+                sort_by: LibrarySortBy::CriticRating,
+                sort_order: SortOrder::Ascending,
+                filters: LibraryFilters {
+                    genres: vec!["Sci-Fi".into()],
+                    starts_with: Some("A".into()),
+                    ..LibraryFilters::default()
+                },
+            })
+        );
+        assert_eq!(loaded.get("lib-corrupt"), None);
+        assert_eq!(loaded.get("lib-bad-letter"), None);
     }
 }

@@ -32,6 +32,11 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0004_clear_home_cache_v4.sql"),
         hook: None,
     },
+    Migration {
+        version: 5,
+        sql: include_str!("migrations/0005_library_view_preferences.sql"),
+        hook: None,
+    },
 ];
 
 #[cfg(test)]

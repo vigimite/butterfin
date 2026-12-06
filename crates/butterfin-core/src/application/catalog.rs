@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DisplayProfile, EpisodeItem, HomeFeed,
     ItemDetail, ItemId, LibraryFilterOptions, LibraryPage, LibraryPageRequest, LibraryQuery,
-    LocalStore, MediaCard, MediaServer, SearchQuery, SearchScope, SeriesOverview,
+    LibraryViewPreferences, LocalStore, MediaCard, MediaServer, SearchQuery, SearchScope,
+    SeriesOverview,
 };
 
 pub(crate) struct CatalogService<M, S> {
@@ -71,6 +73,33 @@ where
         self.media_server
             .library_filters(&session, &self.identity, &library_id)
             .await
+    }
+
+    pub(crate) fn library_view_preferences(
+        &self,
+    ) -> Result<HashMap<String, LibraryViewPreferences>, ButterfinError> {
+        let Some(session) = self.store.session()? else {
+            return Ok(HashMap::new());
+        };
+        self.store
+            .library_view_preferences(&session.server_id, &session.user_id)
+    }
+
+    pub(crate) fn save_library_view_preferences(
+        &self,
+        library_id: String,
+        prefs: LibraryViewPreferences,
+    ) -> Result<LibraryViewPreferences, ButterfinError> {
+        let session = self.store.require_session()?;
+        let library_id = ItemId::parse(library_id)?;
+        let normalized = prefs.normalized()?;
+        self.store.save_library_view_preferences(
+            &session.server_id,
+            &session.user_id,
+            library_id.as_str(),
+            &normalized,
+        )?;
+        Ok(normalized)
     }
 
     pub(crate) async fn series_overview(

@@ -337,7 +337,7 @@ pub struct HomeFeed {
     pub rails: Vec<MediaRail>,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum LibrarySortBy {
     #[default]
     Title,
@@ -349,14 +349,14 @@ pub enum LibrarySortBy {
     Random,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum SortOrder {
     #[default]
     Ascending,
     Descending,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum WatchStatusFilter {
     #[default]
     All,
@@ -365,7 +365,8 @@ pub enum WatchStatusFilter {
     Resumable,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(default)]
 pub struct LibraryFilters {
     pub watch_status: WatchStatusFilter,
     pub favorites_only: bool,
@@ -374,6 +375,38 @@ pub struct LibraryFilters {
     pub official_ratings: Vec<String>,
     pub tags: Vec<String>,
     pub starts_with: Option<String>,
+}
+
+impl LibraryFilters {
+    pub(crate) fn normalized(self) -> Result<Self, ButterfinError> {
+        Ok(Self {
+            watch_status: self.watch_status,
+            favorites_only: self.favorites_only,
+            genres: normalize_string_list(self.genres),
+            years: normalize_years(self.years),
+            official_ratings: normalize_string_list(self.official_ratings),
+            tags: normalize_string_list(self.tags),
+            starts_with: normalize_starts_with(self.starts_with)?,
+        })
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(default)]
+pub struct LibraryViewPreferences {
+    pub sort_by: LibrarySortBy,
+    pub sort_order: SortOrder,
+    pub filters: LibraryFilters,
+}
+
+impl LibraryViewPreferences {
+    pub(crate) fn normalized(self) -> Result<Self, ButterfinError> {
+        Ok(Self {
+            sort_by: self.sort_by,
+            sort_order: self.sort_order,
+            filters: self.filters.normalized()?,
+        })
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
@@ -407,16 +440,7 @@ pub(crate) struct LibraryQuery {
 impl LibraryQuery {
     pub(crate) fn new(request: LibraryPageRequest) -> Result<Self, ButterfinError> {
         let library_id = ItemId::parse(request.library_id)?;
-        let starts_with = normalize_starts_with(request.filters.starts_with)?;
-        let filters = LibraryFilters {
-            watch_status: request.filters.watch_status,
-            favorites_only: request.filters.favorites_only,
-            genres: normalize_string_list(request.filters.genres),
-            years: normalize_years(request.filters.years),
-            official_ratings: normalize_string_list(request.filters.official_ratings),
-            tags: normalize_string_list(request.filters.tags),
-            starts_with,
-        };
+        let filters = request.filters.normalized()?;
 
         Ok(Self {
             library_id,
@@ -885,6 +909,62 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn library_view_preferences_normalizes_and_deserializes_partial_json() {
+        assert_eq!(
+            LibraryViewPreferences::default(),
+            LibraryViewPreferences {
+                sort_by: LibrarySortBy::Title,
+                sort_order: SortOrder::Ascending,
+                filters: LibraryFilters::default(),
+            }
+        );
+
+        let normalized = LibraryViewPreferences {
+            sort_by: LibrarySortBy::Random,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters {
+                watch_status: WatchStatusFilter::Resumable,
+                favorites_only: true,
+                genres: vec![" Drama ".into(), "".into(), "Drama".into(), "Sci-Fi".into()],
+                years: vec![2024, 0, 2024, 2020],
+                official_ratings: vec![" R ".into(), "R".into()],
+                tags: vec![" 4k ".into(), "   ".into(), "4k".into()],
+                starts_with: Some(" m ".into()),
+            },
+        }
+        .normalized()
+        .unwrap();
+        assert_eq!(normalized.sort_by, LibrarySortBy::Random);
+        assert_eq!(normalized.sort_order, SortOrder::Descending);
+        assert_eq!(normalized.filters.genres, vec!["Drama", "Sci-Fi"]);
+        assert_eq!(normalized.filters.years, vec![2024, 2020]);
+        assert_eq!(normalized.filters.official_ratings, vec!["R"]);
+        assert_eq!(normalized.filters.tags, vec!["4k"]);
+        assert_eq!(normalized.filters.starts_with.as_deref(), Some("M"));
+
+        let partial: LibraryViewPreferences =
+            serde_json::from_str(r#"{"sort_by":"DateAdded","filters":{"favorites_only":true}}"#)
+                .unwrap();
+        assert_eq!(partial.sort_by, LibrarySortBy::DateAdded);
+        assert_eq!(partial.sort_order, SortOrder::Ascending);
+        assert!(partial.filters.favorites_only);
+        assert_eq!(partial.filters.watch_status, WatchStatusFilter::All);
+        assert!(partial.filters.genres.is_empty());
+
+        let invalid = LibraryViewPreferences {
+            filters: LibraryFilters {
+                starts_with: Some("ZZ".into()),
+                ..LibraryFilters::default()
+            },
+            ..LibraryViewPreferences::default()
+        };
+        assert!(matches!(
+            invalid.normalized(),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
     }
 
     #[test]

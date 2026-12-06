@@ -15,8 +15,9 @@ pub use model::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioCodec, AudioTrack, BitrateOption, CardAspect,
     CardBadge, CardClickAction, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed, ItemDetail,
     ItemMetadata, ItemSubtitle, LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage,
-    LibraryPageRequest, LibrarySortBy, LibrarySummary, MediaBadges, MediaCard, MediaKind,
-    MediaRail, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod, PlaybackEvent,
-    PlaybackOptions, PlaybackPlan, RailKind, SearchScope, SeasonSummary, SeriesOverview,
-    ServerInfo, SessionSummary, SortOrder, SubtitleTrack, TrickplayTrack, WatchStatusFilter,
+    LibraryPageRequest, LibrarySortBy, LibrarySummary, LibraryViewPreferences, MediaBadges,
+    MediaCard, MediaKind, MediaRail, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod,
+    PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope, SeasonSummary,
+    SeriesOverview, ServerInfo, SessionSummary, SortOrder, SubtitleTrack, TrickplayTrack,
+    WatchStatusFilter,
 };

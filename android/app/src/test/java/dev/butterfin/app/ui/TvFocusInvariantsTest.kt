@@ -47,6 +47,7 @@ import dev.butterfin.app.state.DetailState
 import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.state.ItemContextMenu
 import dev.butterfin.app.state.LibraryState
+import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.state.ReadyState
 import dev.butterfin.app.state.SearchState
 import dev.butterfin.app.state.SeriesState
@@ -92,6 +93,7 @@ import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.LibrarySummary
+import uniffi.butterfin_core.LibraryViewPreferences
 import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
@@ -1748,6 +1750,147 @@ class TvFocusInvariantsTest {
                 filters = filtered.copy(genres = listOf("Sci-Fi")),
             ),
         )
+    }
+
+    @Test
+    fun tvLibrarySwitchPreservesSavedSortAndFiltersAndResetsCleanly() {
+        val moviesPrefs = LibraryViewPreferences(
+            sortBy = LibrarySortBy.DATE_ADDED,
+            sortOrder = SortOrder.DESCENDING,
+            filters = DEFAULT_LIBRARY_FILTERS.copy(
+                watchStatus = WatchStatusFilter.UNWATCHED,
+                favoritesOnly = true,
+            ),
+        )
+        val showsPrefs = LibraryViewPreferences(
+            sortBy = LibrarySortBy.COMMUNITY_RATING,
+            sortOrder = SortOrder.DESCENDING,
+            filters = DEFAULT_LIBRARY_FILTERS.copy(
+                genres = listOf("Drama"),
+            ),
+        )
+        val baseReady = sampleLibraryReadyState()
+        var readyState by mutableStateOf(
+            baseReady.copy(
+                library = baseReady.library!!.copy(
+                    sortBy = moviesPrefs.sortBy,
+                    sortOrder = moviesPrefs.sortOrder,
+                    filters = moviesPrefs.filters,
+                ),
+                libraryPrefsById = mapOf(
+                    "lib-movies" to moviesPrefs,
+                    "lib-shows" to showsPrefs,
+                ),
+            ),
+        )
+
+        val titleAscLabel = composeRule.activity.getString(
+            R.string.library_sort_button_asc,
+            composeRule.activity.getString(R.string.library_sort_title),
+        )
+        val dateAddedDescLabel = composeRule.activity.getString(
+            R.string.library_sort_button_desc,
+            composeRule.activity.getString(R.string.library_sort_date_added),
+        )
+        val ratingDescLabel = composeRule.activity.getString(
+            R.string.library_sort_button_desc,
+            composeRule.activity.getString(R.string.library_sort_community_rating),
+        )
+        val filterTwoLabel = composeRule.activity.getString(R.string.library_filter_button_count, 2)
+        val filterOneLabel = composeRule.activity.getString(R.string.library_filter_button_count, 1)
+        val filterDefaultLabel = composeRule.activity.getString(R.string.library_filter_button)
+        val clearAllLabel = composeRule.activity.getString(R.string.library_filter_clear_all)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(readyState),
+                    dispatch = { event ->
+                        when (event) {
+                            is AppEvent.SelectNav -> when (val nav = event.nav) {
+                                NavDestination.Home -> {
+                                    readyState = readyState.copy(backStack = listOf(AppDestination.Home))
+                                }
+
+                                NavDestination.Settings -> {
+                                    readyState = readyState.copy(backStack = listOf(AppDestination.Settings))
+                                }
+
+                                is NavDestination.Library -> {
+                                    readyState = readyState.openLibrary(nav.libraryId, nav.name)
+                                }
+                            }
+
+                            AppEvent.LibraryResetFilters -> {
+                                val lib = readyState.library
+                                if (lib != null) {
+                                    val nextPrefs = lib.viewPreferences.copy(filters = DEFAULT_LIBRARY_FILTERS)
+                                    readyState = readyState
+                                        .withLibraryPreferences(lib.libraryId, nextPrefs)
+                                        .copy(library = lib.copy(filters = DEFAULT_LIBRARY_FILTERS))
+                                }
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(dateAddedDescLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(filterTwoLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(titleAscLabel).assertDoesNotExist()
+
+        composeRule.onNodeWithContentDescription("Movie 1").requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(ratingDescLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(filterOneLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(titleAscLabel).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(dateAddedDescLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(filterTwoLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(titleAscLabel).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(clearAllLabel).requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(clearAllLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(dateAddedDescLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(filterDefaultLabel).assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            readyState = readyState.openLibrary("lib-shows", "Shows")
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(ratingDescLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(filterOneLabel).assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            readyState = readyState.openLibrary("lib-movies", "Movies")
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(dateAddedDescLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(filterDefaultLabel).assertIsDisplayed()
     }
 
     @Test

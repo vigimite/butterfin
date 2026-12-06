@@ -12,6 +12,7 @@ import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.LibrarySummary
+import uniffi.butterfin_core.LibraryViewPreferences
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaRail
@@ -38,6 +39,11 @@ internal val DEFAULT_LIBRARY_FILTERS = LibraryFilters(
     officialRatings = emptyList(),
     tags = emptyList(),
     startsWith = null,
+)
+internal val DEFAULT_LIBRARY_VIEW_PREFERENCES = LibraryViewPreferences(
+    sortBy = LibrarySortBy.TITLE,
+    sortOrder = SortOrder.ASCENDING,
+    filters = DEFAULT_LIBRARY_FILTERS,
 )
 
 @Immutable
@@ -73,6 +79,13 @@ data class LibraryState(
             filters.tags.size +
             (if (filters.startsWith != null) 1 else 0)
 
+    val viewPreferences: LibraryViewPreferences
+        get() = LibraryViewPreferences(
+            sortBy = sortBy,
+            sortOrder = sortOrder,
+            filters = filters,
+        )
+
     fun matchesQuery(
         libraryId: String,
         sortBy: LibrarySortBy,
@@ -82,6 +95,17 @@ data class LibraryState(
         this.sortBy == sortBy &&
         this.sortOrder == sortOrder &&
         this.filters == filters
+
+    fun nextLetterJump(letter: String?): LibraryViewPreferences {
+        val nextLetter = if (filters.startsWith == letter) null else letter
+        val nextFilters = filters.copy(startsWith = nextLetter)
+        val switchFromRandom = nextLetter != null && sortBy == LibrarySortBy.RANDOM
+        return LibraryViewPreferences(
+            sortBy = if (switchFromRandom) LibrarySortBy.TITLE else sortBy,
+            sortOrder = if (switchFromRandom) SortOrder.ASCENDING else sortOrder,
+            filters = nextFilters,
+        )
+    }
 }
 
 @Immutable
@@ -148,6 +172,7 @@ data class ReadyState(
     val backStack: List<AppDestination> = listOf(AppDestination.Home),
     val home: HomeState = HomeState(),
     val library: LibraryState? = null,
+    val libraryPrefsById: Map<String, LibraryViewPreferences> = emptyMap(),
     val seriesById: Map<String, SeriesState> = emptyMap(),
     val detailById: Map<String, DetailState> = emptyMap(),
     val search: SearchState = SearchState(),
@@ -185,12 +210,46 @@ data class ReadyState(
             isLoading = true,
         )
 
-    fun libraryState(libraryId: String, name: String): LibraryState =
-        library?.takeIf { it.libraryId == libraryId } ?: LibraryState(
+    fun libraryState(libraryId: String, name: String): LibraryState {
+        library?.takeIf { it.libraryId == libraryId }?.let { return it }
+        val saved = libraryPrefsById[libraryId] ?: DEFAULT_LIBRARY_VIEW_PREFERENCES
+        return LibraryState(
             libraryId = libraryId,
             name = name,
+            sortBy = saved.sortBy,
+            sortOrder = saved.sortOrder,
+            filters = saved.filters,
             isLoading = true,
         )
+    }
+
+    fun withLibraryPreferences(
+        libraryId: String,
+        preferences: LibraryViewPreferences,
+    ): ReadyState = copy(
+        libraryPrefsById = if (preferences == DEFAULT_LIBRARY_VIEW_PREFERENCES) {
+            libraryPrefsById - libraryId
+        } else {
+            libraryPrefsById + (libraryId to preferences)
+        },
+    )
+
+    fun openLibrary(
+        libraryId: String,
+        name: String,
+        cachedFilterOptions: LibraryFilterOptions? = null,
+    ): ReadyState {
+        val target = libraryState(libraryId, name)
+        return copy(
+            backStack = listOf(AppDestination.Library(libraryId, name)),
+            library = target.copy(
+                name = name,
+                filterOptions = target.filterOptions ?: cachedFilterOptions,
+            ),
+            contextMenu = null,
+            transientError = null,
+        )
+    }
 
     fun defaultSearchScope(libraryId: String): SearchScope =
         when (home.libraries.firstOrNull { it.id == libraryId }?.kind) {
