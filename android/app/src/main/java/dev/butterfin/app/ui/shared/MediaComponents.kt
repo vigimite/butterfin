@@ -71,6 +71,7 @@ import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AudioChannelLayout
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.CardBadge
+import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LibraryFilters
@@ -305,12 +306,35 @@ fun searchScopePlaceholder(scope: SearchScope): String = when (scope) {
 }
 
 @Composable
+fun remainingMinutesBadgeText(minutes: UInt?): String? =
+    minutes?.takeIf { it > 0u }?.let {
+        stringResource(R.string.badge_remaining, durationMinutesText(it))
+    }
+
+@Composable
 fun remainingBadgeText(badge: CardBadge?): String? = when (badge) {
     null,
     is CardBadge.UnwatchedCount -> null
 
-    is CardBadge.RemainingMinutes ->
-        stringResource(R.string.badge_remaining, durationMinutesText(badge.minutes))
+    is CardBadge.RemainingMinutes -> remainingMinutesBadgeText(badge.minutes)
+}
+
+@Composable
+fun episodeProgressStatusText(episode: EpisodeItem): String? {
+    val fraction = episode.progressFraction
+    if (episode.isPlayed || fraction == null || fraction <= 0f) return null
+    val resumeLabel = episode.resumePositionMs
+        .takeIf { it > 0UL }
+        ?.let { stringResource(R.string.action_resume, formatTimestampMs(it.toLong())) }
+    val remainingLabel = remainingMinutesBadgeText(episode.remainingMinutes)
+    return when {
+        resumeLabel != null && remainingLabel != null ->
+            stringResource(R.string.episode_progress_status, resumeLabel, remainingLabel)
+
+        resumeLabel != null -> resumeLabel
+        remainingLabel != null -> remainingLabel
+        else -> stringResource(R.string.action_resume_plain)
+    }
 }
 
 @Composable
@@ -922,7 +946,7 @@ fun WatchProgressBar(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .background(Color.Black.copy(alpha = 0.6f)),
+            .background(THUMBNAIL_BADGE_BACKGROUND),
     ) {
         Box(
             modifier = Modifier
@@ -989,11 +1013,13 @@ fun MediaStatusOverlay(
     modifier: Modifier = Modifier,
     remainingBadge: String? = null,
     progressFraction: Float? = null,
+    progressBarHeight: Dp = 4.dp,
 ) {
     Box(modifier = modifier) {
         if (!isPlayed) {
             WatchProgressBar(
                 fraction = progressFraction,
+                height = progressBarHeight,
                 modifier = Modifier.align(Alignment.BottomStart),
             )
             CardCornerBadge(
@@ -1030,6 +1056,7 @@ fun MediaThumbnailBox(
     isFavorite: Boolean = false,
     remainingBadge: String? = null,
     progressFraction: Float? = null,
+    progressBarHeight: Dp = 4.dp,
     crossfadeMs: Int = 0,
 ) {
     Box(modifier = modifier) {
@@ -1044,6 +1071,7 @@ fun MediaThumbnailBox(
             isFavorite = isFavorite,
             remainingBadge = remainingBadge,
             progressFraction = progressFraction,
+            progressBarHeight = progressBarHeight,
             modifier = Modifier.fillMaxSize(),
         )
     }

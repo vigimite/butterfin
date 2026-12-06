@@ -137,6 +137,7 @@
     <string name="episode_season_only">S%1$d</string>
     <string name="episode_fallback">Episode</string>
     <string name="episode_subtitle_with_title">%1$s · %2$s</string>
+    <string name="episode_progress_status">%1$s · %2$s</string>
     <string name="badge_4k">4K</string>
     <string name="badge_1080p">1080p</string>
     <string name="badge_720p">720p</string>

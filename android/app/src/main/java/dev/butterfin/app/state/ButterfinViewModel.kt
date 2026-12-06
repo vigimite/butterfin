@@ -933,6 +933,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         val core = client ?: return
         val currentSeries = currentReady()?.seriesById?.get(seriesId) ?: return
         val overview = currentSeries.overview ?: return
+        cancelSlot(LoadSlot.SERIES)
         if (overview.selectedSeasonId == seasonId && !currentSeries.isLoadingSeason) return
 
         updateReady { ready ->
@@ -940,7 +941,10 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             ready.copy(
                 seriesById = ready.seriesById + (
                     seriesId to current.copy(
-                        overview = current.overview?.copy(selectedSeasonId = seasonId),
+                        overview = current.overview?.copy(
+                            selectedSeasonId = seasonId,
+                            focusEpisodeId = null,
+                        ),
                         isLoadingSeason = true,
                         error = null,
                     )
@@ -963,6 +967,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                             seriesId to current.copy(
                                 overview = currentOverview.copy(
                                     selectedSeasonId = seasonId,
+                                    focusEpisodeId = null,
                                     episodes = episodes,
                                 ),
                                 isLoadingSeason = false,
@@ -1640,7 +1645,13 @@ private fun ReadyState.withItemPlayed(itemId: String, played: Boolean): ReadySta
         )
     },
     updateEpisode = { episode ->
-        episode.copy(isPlayed = played, progressFraction = null, canResume = false)
+        episode.copy(
+            isPlayed = played,
+            progressFraction = null,
+            resumePositionMs = 0UL,
+            remainingMinutes = null,
+            canResume = false,
+        )
     },
     updateDetail = { detail ->
         detail.copy(

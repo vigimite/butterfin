@@ -2402,6 +2402,321 @@ class TvFocusInvariantsTest {
     }
 
     @Test
+    fun tvSeriesScreenFocusesOffScreenTargetEpisodeRendersProgressAndPreservesFocusOnSeasonSwitch() {
+        val events = mutableListOf<AppEvent>()
+        val watchedLabel = composeRule.activity.getString(R.string.badge_watched)
+        val favoriteLabel = composeRule.activity.getString(R.string.badge_favorite)
+        val seasons = (1..30).map { num ->
+            SeasonSummary(
+                id = "season-$num",
+                name = "Season $num",
+                indexNumber = num.toUInt(),
+                episodeCount = 10u,
+            )
+        }
+        val season24Episodes = (1..10).map { num ->
+            when (num) {
+                6 -> EpisodeItem(
+                    id = "ep-2406",
+                    title = "Season 24 Ep 6",
+                    seasonNumber = 24u,
+                    episodeNumber = 6u,
+                    metadata = ItemMetadata(year = 2024u, runtimeMinutes = 42u, communityRating = null, officialRating = null),
+                    overview = "Played episode.",
+                    imageUrl = null,
+                    progressFraction = 0.5f,
+                    resumePositionMs = 600_000UL,
+                    remainingMinutes = 20u,
+                    canResume = false,
+                    isPlayed = true,
+                    isFavorite = false,
+                )
+
+                7 -> EpisodeItem(
+                    id = "ep-2407",
+                    title = "Season 24 Ep 7",
+                    seasonNumber = 24u,
+                    episodeNumber = 7u,
+                    metadata = ItemMetadata(year = 2024u, runtimeMinutes = 35u, communityRating = 8.9f, officialRating = null),
+                    overview = "In-progress target episode.",
+                    imageUrl = null,
+                    progressFraction = 0.4f,
+                    resumePositionMs = 860_000UL,
+                    remainingMinutes = 21u,
+                    canResume = true,
+                    isPlayed = false,
+                    isFavorite = false,
+                )
+
+                8 -> EpisodeItem(
+                    id = "ep-2408",
+                    title = "Season 24 Ep 8",
+                    seasonNumber = 24u,
+                    episodeNumber = 8u,
+                    metadata = ItemMetadata(year = 2024u, runtimeMinutes = 40u, communityRating = null, officialRating = null),
+                    overview = "Remaining-only progress episode.",
+                    imageUrl = null,
+                    progressFraction = 0.25f,
+                    resumePositionMs = 0UL,
+                    remainingMinutes = 30u,
+                    canResume = true,
+                    isPlayed = false,
+                    isFavorite = true,
+                )
+
+                else -> EpisodeItem(
+                    id = "ep-240$num",
+                    title = "Season 24 Ep $num",
+                    seasonNumber = 24u,
+                    episodeNumber = num.toUInt(),
+                    metadata = ItemMetadata(year = 2024u, runtimeMinutes = 42u, communityRating = null, officialRating = null),
+                    overview = "Episode $num overview.",
+                    imageUrl = null,
+                    progressFraction = null,
+                    resumePositionMs = 0UL,
+                    remainingMinutes = null,
+                    canResume = false,
+                    isPlayed = false,
+                    isFavorite = false,
+                )
+            }
+        }
+        val season25Episodes = (1..10).map { num ->
+            EpisodeItem(
+                id = "ep-250$num",
+                title = "Season 25 Ep $num",
+                seasonNumber = 25u,
+                episodeNumber = num.toUInt(),
+                metadata = ItemMetadata(year = 2025u, runtimeMinutes = 42u, communityRating = null, officialRating = null),
+                overview = "Season 25 overview $num.",
+                imageUrl = null,
+                progressFraction = null,
+                resumePositionMs = 0UL,
+                remainingMinutes = null,
+                canResume = false,
+                isPlayed = false,
+                isFavorite = false,
+            )
+        }
+        val loadedOverview = SeriesOverview(
+            id = "series-progress",
+            title = "The Expanse",
+            metadata = ItemMetadata(year = 2015u, runtimeMinutes = null, communityRating = 8.5f, officialRating = "TV-14"),
+            overview = "Humanity colonizes the solar system.",
+            backdropUrl = null,
+            seasons = seasons,
+            selectedSeasonId = "season-24",
+            focusEpisodeId = "ep-2407",
+            episodes = season24Episodes,
+        )
+        var state by mutableStateOf(
+            SeriesState(
+                seriesId = "series-progress",
+                titleHint = "The Expanse",
+                overview = null,
+                isLoading = true,
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvSeriesScreen(
+                    state = state,
+                    dispatch = { event ->
+                        events.add(event)
+                        if (event is AppEvent.SelectSeason && event.seasonId == "season-25") {
+                            val current = state.overview ?: return@TvSeriesScreen
+                            state = state.copy(
+                                overview = current.copy(
+                                    selectedSeasonId = "season-25",
+                                    focusEpisodeId = null,
+                                ),
+                                isLoadingSeason = true,
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            state = state.copy(overview = loadedOverview, isLoading = false)
+        }
+        composeRule.waitForIdle()
+
+        val resumeLabel = composeRule.activity.getString(R.string.action_resume, "14:20")
+        val remaining21Label = composeRule.activity.getString(R.string.badge_remaining, "21m")
+        val progressStatusLabel = composeRule.activity.getString(
+            R.string.episode_progress_status,
+            resumeLabel,
+            remaining21Label,
+        )
+        val remaining30Label = composeRule.activity.getString(R.string.badge_remaining, "30m")
+        val remaining20Label = composeRule.activity.getString(R.string.badge_remaining, "20m")
+
+        composeRule.onNodeWithText("Season 24").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithText("Season 1").assertDoesNotExist()
+        composeRule.onNodeWithText("Season 24 Ep 7").assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText("Season 24 Ep 1").assertDoesNotExist()
+        composeRule.onNode(
+            hasText("Season 24 Ep 7") and hasText(progressStatusLabel) and hasText(remaining21Label),
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Season 24 Ep 8") and hasText(remaining30Label),
+        ).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            hasText("Season 24 Ep 6") and hasContentDescription(watchedLabel),
+        ).assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText(remaining20Label, useUnmergedTree = true).assertDoesNotExist()
+
+        composeRule.runOnIdle {
+            val current = state.overview!!
+            state = state.copy(
+                overview = current.copy(
+                    episodes = current.episodes.map { episode ->
+                        if (episode.id == "ep-2406") episode.copy(isFavorite = true) else episode
+                    },
+                ),
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            hasText("Season 24 Ep 6") and
+                hasContentDescription(watchedLabel) and
+                hasContentDescription(favoriteLabel),
+        ).assertIsDisplayed().assertIsFocused()
+
+        composeRule.onNodeWithText("Season 24").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Season 24").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Season 25").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf<AppEvent>(AppEvent.SelectSeason("series-progress", "season-25")),
+            events,
+        )
+
+        composeRule.runOnIdle {
+            val current = state.overview!!
+            state = state.copy(
+                overview = current.copy(episodes = season25Episodes),
+                isLoadingSeason = false,
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Season 25").assertIsSelected().assertIsFocused()
+        composeRule.onNodeWithText("Season 25 Ep 1").assertIsDisplayed()
+        composeRule.onNodeWithText("Season 25 Ep 7").assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Season 25 Ep 1").assertIsFocused()
+    }
+
+    @Test
+    fun tvSeriesScreenCachedToFreshOverviewScrollsToNewTargetSeasonAndEpisode() {
+        val seasons = (1..30).map { num ->
+            SeasonSummary(
+                id = "season-$num",
+                name = "Season $num",
+                indexNumber = num.toUInt(),
+                episodeCount = 10u,
+            )
+        }
+        val season1Episodes = (1..10).map { num ->
+            EpisodeItem(
+                id = "ep-10$num",
+                title = "Season 1 Ep $num",
+                seasonNumber = 1u,
+                episodeNumber = num.toUInt(),
+                metadata = ItemMetadata(year = 2015u, runtimeMinutes = 42u, communityRating = null, officialRating = null),
+                overview = "Season 1 episode $num.",
+                imageUrl = null,
+                progressFraction = null,
+                resumePositionMs = 0UL,
+                remainingMinutes = null,
+                canResume = false,
+                isPlayed = false,
+                isFavorite = false,
+            )
+        }
+        val season24Episodes = (1..10).map { num ->
+            EpisodeItem(
+                id = "ep-240$num",
+                title = "Season 24 Ep $num",
+                seasonNumber = 24u,
+                episodeNumber = num.toUInt(),
+                metadata = ItemMetadata(year = 2024u, runtimeMinutes = 42u, communityRating = null, officialRating = null),
+                overview = "Season 24 episode $num.",
+                imageUrl = null,
+                progressFraction = if (num == 7) 0.4f else null,
+                resumePositionMs = if (num == 7) 860_000UL else 0UL,
+                remainingMinutes = if (num == 7) 21u else null,
+                canResume = num == 7,
+                isPlayed = num < 7,
+                isFavorite = false,
+            )
+        }
+        val cachedOverview = SeriesOverview(
+            id = "series-cached",
+            title = "The Expanse",
+            metadata = ItemMetadata(year = 2015u, runtimeMinutes = null, communityRating = 8.5f, officialRating = "TV-14"),
+            overview = "Humanity colonizes the solar system.",
+            backdropUrl = null,
+            seasons = seasons,
+            selectedSeasonId = "season-1",
+            focusEpisodeId = null,
+            episodes = season1Episodes,
+        )
+        val freshOverview = cachedOverview.copy(
+            selectedSeasonId = "season-24",
+            focusEpisodeId = "ep-2407",
+            episodes = season24Episodes,
+        )
+        var state by mutableStateOf(
+            SeriesState(
+                seriesId = "series-cached",
+                titleHint = "The Expanse",
+                overview = cachedOverview,
+                isLoading = false,
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvSeriesScreen(
+                    state = state,
+                    dispatch = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Season 1").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithText("Season 1 Ep 1").assertIsDisplayed().assertIsFocused()
+
+        composeRule.runOnIdle {
+            state = state.copy(overview = freshOverview)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Season 24").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithText("Season 1").assertDoesNotExist()
+        composeRule.onNodeWithText("Season 24 Ep 7").assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText("Season 24 Ep 1").assertDoesNotExist()
+    }
+
+    @Test
     fun tvDetailScreenRendersPosterStatusSymbolsWithoutWatchedText() {
         val watchedLabel = composeRule.activity.getString(R.string.badge_watched)
         val favoriteLabel = composeRule.activity.getString(R.string.badge_favorite)
@@ -3138,6 +3453,7 @@ private fun sampleSeriesState(): SeriesState = SeriesState(
             SeasonSummary(id = "season-2", name = "Season 2", indexNumber = 2u, episodeCount = 2u),
         ),
         selectedSeasonId = "season-1",
+        focusEpisodeId = "ep-1",
         episodes = listOf(
             EpisodeItem(
                 id = "ep-1",
@@ -3148,6 +3464,8 @@ private fun sampleSeriesState(): SeriesState = SeriesState(
                 overview = "Opening chapter.",
                 imageUrl = null,
                 progressFraction = null,
+                resumePositionMs = 0UL,
+                remainingMinutes = null,
                 canResume = false,
                 isPlayed = false,
                 isFavorite = false,
@@ -3161,6 +3479,8 @@ private fun sampleSeriesState(): SeriesState = SeriesState(
                 overview = "Follow-up chapter.",
                 imageUrl = null,
                 progressFraction = null,
+                resumePositionMs = 0UL,
+                remainingMinutes = null,
                 canResume = false,
                 isPlayed = false,
                 isFavorite = false,

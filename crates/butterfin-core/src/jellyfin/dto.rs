@@ -108,6 +108,8 @@ pub(super) struct RawBaseItem {
     #[serde(default)]
     pub(super) series_id: Option<String>,
     #[serde(default)]
+    pub(super) season_id: Option<String>,
+    #[serde(default)]
     pub(super) series_primary_image_tag: Option<String>,
     #[serde(default)]
     pub(super) parent_index_number: Option<u32>,

@@ -759,6 +759,8 @@ pub struct EpisodeItem {
     pub overview: Option<String>,
     pub image_url: Option<String>,
     pub progress_fraction: Option<f32>,
+    pub resume_position_ms: u64,
+    pub remaining_minutes: Option<u32>,
     pub can_resume: bool,
     pub is_played: bool,
     pub is_favorite: bool,
@@ -773,6 +775,7 @@ pub struct SeriesOverview {
     pub backdrop_url: Option<String>,
     pub seasons: Vec<SeasonSummary>,
     pub selected_season_id: Option<String>,
+    pub focus_episode_id: Option<String>,
     pub episodes: Vec<EpisodeItem>,
 }
 

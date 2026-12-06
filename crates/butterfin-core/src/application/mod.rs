@@ -235,6 +235,7 @@ mod tests {
                 backdrop_url: None,
                 seasons: Vec::new(),
                 selected_season_id: None,
+                focus_episode_id: None,
                 episodes: Vec::new(),
             })
         }

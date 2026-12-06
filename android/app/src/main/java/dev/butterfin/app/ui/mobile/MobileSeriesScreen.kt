@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +25,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,7 +43,9 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.episodeLabelText
+import dev.butterfin.app.ui.shared.episodeProgressStatusText
 import dev.butterfin.app.ui.shared.metadataLineText
+import dev.butterfin.app.ui.shared.remainingMinutesBadgeText
 import uniffi.butterfin_core.EpisodeItem
 
 private val EPISODE_THUMBNAIL_SHAPE = RoundedCornerShape(8.dp)
@@ -51,9 +59,71 @@ internal fun MobileSeriesScreen(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    val barTitle = series.overview?.title
+    val overview = series.overview
+    val barTitle = overview?.title
         ?: series.titleHint
         ?: stringResource(R.string.series_fallback_title)
+    val error = series.error ?: transientError
+    val selectedSeasonIndex = overview?.let { ov ->
+        ov.seasons.indexOfFirst { it.id == ov.selectedSeasonId }.takeIf { it >= 0 } ?: 0
+    } ?: 0
+    val targetEpisodeIndex = overview?.let { ov ->
+        ov.episodes.indexOfFirst { it.id == ov.focusEpisodeId }.takeIf { it >= 0 } ?: 0
+    } ?: 0
+    val seasonsIndex = 1 + if (error != null) 1 else 0
+    val episodeListOffset = seasonsIndex + if (overview?.seasons?.isNotEmpty() == true) 1 else 0
+    val seasonListState = remember(series.seriesId, overview?.id) {
+        LazyListState(firstVisibleItemIndex = selectedSeasonIndex)
+    }
+    val episodeListState = remember(series.seriesId, overview?.id) {
+        LazyListState(
+            firstVisibleItemIndex = if (targetEpisodeIndex > 0) {
+                episodeListOffset + targetEpisodeIndex
+            } else {
+                0
+            },
+        )
+    }
+    var hasAppliedInitial by remember(series.seriesId) { mutableStateOf(false) }
+    var lastAppliedTargetKey by remember(series.seriesId) {
+        mutableStateOf<Triple<String, String?, String?>?>(null)
+    }
+
+    LaunchedEffect(
+        overview?.id,
+        overview?.selectedSeasonId,
+        overview?.focusEpisodeId,
+        series.isLoadingSeason,
+    ) {
+        val loaded = overview ?: return@LaunchedEffect
+        val targetKey = Triple(loaded.id, loaded.selectedSeasonId, loaded.focusEpisodeId)
+        if (targetKey == lastAppliedTargetKey) return@LaunchedEffect
+
+        if (!hasAppliedInitial || loaded.focusEpisodeId != null) {
+            hasAppliedInitial = true
+            lastAppliedTargetKey = targetKey
+            if (targetEpisodeIndex > 0) {
+                val listIndex = episodeListOffset + targetEpisodeIndex
+                if (episodeListState.firstVisibleItemIndex != listIndex) {
+                    episodeListState.scrollToItem(listIndex)
+                }
+            }
+        } else if (!series.isLoadingSeason) {
+            lastAppliedTargetKey = targetKey
+            if (loaded.seasons.isNotEmpty() && episodeListState.firstVisibleItemIndex > seasonsIndex) {
+                episodeListState.scrollToItem(seasonsIndex)
+            }
+        }
+    }
+
+    LaunchedEffect(overview?.id, overview?.selectedSeasonId, overview?.focusEpisodeId) {
+        val loaded = overview ?: return@LaunchedEffect
+        if (loaded.seasons.isEmpty()) return@LaunchedEffect
+        val seasonVisible = seasonListState.layoutInfo.visibleItemsInfo.any { it.index == selectedSeasonIndex }
+        if (!seasonVisible && seasonListState.firstVisibleItemIndex != selectedSeasonIndex) {
+            seasonListState.scrollToItem(selectedSeasonIndex)
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -77,7 +147,6 @@ internal fun MobileSeriesScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            val overview = series.overview
             when {
                 series.isLoading && overview == null -> {
                     CircularProgressIndicator(
@@ -99,10 +168,11 @@ internal fun MobileSeriesScreen(
 
                 else -> {
                     LazyColumn(
+                        state = episodeListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 28.dp),
                     ) {
-                        item(key = "series-header") {
+                        item(key = "series-header", contentType = "series-header") {
                             if (overview.backdropUrl != null) {
                                 MediaArtwork(
                                     url = overview.backdropUrl,
@@ -138,9 +208,8 @@ internal fun MobileSeriesScreen(
                             }
                         }
 
-                        val error = series.error ?: transientError
                         if (error != null) {
-                            item(key = "series-error") {
+                            item(key = "series-error", contentType = "series-error") {
                                 Text(
                                     text = error,
                                     color = MaterialTheme.colorScheme.error,
@@ -151,12 +220,17 @@ internal fun MobileSeriesScreen(
                         }
 
                         if (overview.seasons.isNotEmpty()) {
-                            item(key = "series-seasons") {
+                            item(key = "series-seasons", contentType = "series-seasons") {
                                 LazyRow(
+                                    state = seasonListState,
                                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    items(items = overview.seasons, key = { it.id }) { season ->
+                                    items(
+                                        items = overview.seasons,
+                                        key = { it.id },
+                                        contentType = { "season-chip" },
+                                    ) { season ->
                                         FilterChip(
                                             selected = season.id == overview.selectedSeasonId,
                                             onClick = { dispatch(AppEvent.SelectSeason(overview.id, season.id)) },
@@ -169,7 +243,7 @@ internal fun MobileSeriesScreen(
 
                         when {
                             series.isLoadingSeason && overview.episodes.isEmpty() -> {
-                                item(key = "episodes-loading") {
+                                item(key = "episodes-loading", contentType = "episodes-loading") {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -182,7 +256,7 @@ internal fun MobileSeriesScreen(
                             }
 
                             overview.episodes.isEmpty() -> {
-                                item(key = "episodes-empty") {
+                                item(key = "episodes-empty", contentType = "episodes-empty") {
                                     Text(
                                         text = stringResource(R.string.series_no_episodes),
                                         style = MaterialTheme.typography.bodyMedium,
@@ -193,7 +267,11 @@ internal fun MobileSeriesScreen(
                             }
 
                             else -> {
-                                items(items = overview.episodes, key = { it.id }) { episode ->
+                                items(
+                                    items = overview.episodes,
+                                    key = { it.id },
+                                    contentType = { "episode" },
+                                ) { episode ->
                                     MobileEpisodeRow(
                                         episode = episode,
                                         onClick = { dispatch(AppEvent.PlayItem(episode.id, true)) },
@@ -239,7 +317,9 @@ private fun MobileEpisodeRow(
             contentDescription = episode.title,
             isPlayed = episode.isPlayed,
             isFavorite = episode.isFavorite,
+            remainingBadge = remainingMinutesBadgeText(episode.remainingMinutes),
             progressFraction = episode.progressFraction,
+            progressBarHeight = 5.dp,
             modifier = Modifier
                 .width(136.dp)
                 .aspectRatio(16f / 9f)
@@ -263,6 +343,16 @@ private fun MobileEpisodeRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            val progressStatus = episodeProgressStatusText(episode)
+            if (progressStatus != null) {
+                Text(
+                    text = progressStatus,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             val metaLine = metadataLineText(episode.metadata)
             if (!metaLine.isNullOrBlank()) {
                 Text(

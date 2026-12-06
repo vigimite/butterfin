@@ -222,6 +222,49 @@ pub(super) fn select_default_season_id(seasons: &[RawBaseItem]) -> Option<String
         .map(|s| s.id.clone())
 }
 
+fn candidate_series_target(
+    seasons: &[RawBaseItem],
+    episode: Option<&RawBaseItem>,
+) -> Option<(String, String)> {
+    let episode = episode?;
+    let season_id = non_empty_trimmed(episode.season_id.as_deref())?;
+    if !seasons.iter().any(|season| season.id == season_id) {
+        return None;
+    }
+    let episode_id = non_empty_trimmed(Some(episode.id.as_str()))?;
+    Some((season_id, episode_id))
+}
+
+pub(super) fn resolve_series_target(
+    seasons: &[RawBaseItem],
+    resumable: Option<&RawBaseItem>,
+    next_up: Option<&RawBaseItem>,
+    latest_played: Option<&RawBaseItem>,
+) -> (Option<String>, Option<String>) {
+    for candidate in [resumable, next_up, latest_played] {
+        if let Some((season_id, episode_id)) = candidate_series_target(seasons, candidate) {
+            return (Some(season_id), Some(episode_id));
+        }
+    }
+    (select_default_season_id(seasons), None)
+}
+
+pub(super) fn resolve_focus_episode_id(
+    episodes: &[RawBaseItem],
+    preferred_episode_id: Option<&str>,
+) -> Option<String> {
+    if let Some(preferred) = preferred_episode_id
+        && episodes.iter().any(|ep| ep.id == preferred)
+    {
+        return Some(preferred.to_string());
+    }
+    episodes
+        .iter()
+        .find(|ep| !ep.user_data.as_ref().is_some_and(|u| u.played))
+        .or_else(|| episodes.first())
+        .map(|ep| ep.id.clone())
+}
+
 pub(super) fn map_episode_item(
     base_url: &str,
     item: RawBaseItem,
@@ -233,6 +276,10 @@ pub(super) fn map_episode_item(
 
     let user_data = item.user_data.as_ref();
     let position_ticks = user_data.and_then(|u| u.playback_position_ticks);
+    let resume_position_ms = position_ticks
+        .map(presentation::ticks_to_ms)
+        .unwrap_or(0);
+    let remaining_minutes = presentation::remaining_minutes(position_ticks, item.run_time_ticks);
     let progress_fraction = presentation::progress_fraction(
         user_data.and_then(|u| u.played_percentage),
         position_ticks,
@@ -252,6 +299,8 @@ pub(super) fn map_episode_item(
         overview,
         image_url,
         progress_fraction,
+        resume_position_ms,
+        remaining_minutes,
         can_resume,
         is_played,
         is_favorite,
@@ -263,6 +312,7 @@ pub(super) fn map_series_overview(
     series: RawBaseItem,
     seasons: Vec<RawBaseItem>,
     selected_season_id: Option<String>,
+    preferred_focus_episode_id: Option<String>,
     episodes: Vec<RawBaseItem>,
     widths: ImageWidths,
 ) -> SeriesOverview {
@@ -270,6 +320,8 @@ pub(super) fn map_series_overview(
     let overview = non_empty_trimmed(series.overview.as_deref());
     let backdrop_url =
         resolve_image_url(base_url, &series, widths.backdrop_px, HERO_BACKDROP_SLOTS);
+    let focus_episode_id =
+        resolve_focus_episode_id(&episodes, preferred_focus_episode_id.as_deref());
 
     let seasons = seasons.iter().map(map_season_summary).collect();
     let episodes = episodes
@@ -285,6 +337,7 @@ pub(super) fn map_series_overview(
         backdrop_url,
         seasons,
         selected_season_id,
+        focus_episode_id,
         episodes,
     }
 }
@@ -1495,6 +1548,7 @@ mod tests {
             series,
             seasons,
             selected,
+            None,
             episodes,
             DisplayProfile::Tv.image_widths(),
         );
@@ -1517,6 +1571,7 @@ mod tests {
         assert_eq!(overview.seasons.len(), 3);
         assert_eq!(overview.seasons[2].episode_count, Some(12));
         assert_eq!(overview.selected_season_id.as_deref(), Some("s2"));
+        assert_eq!(overview.focus_episode_id.as_deref(), Some("ep-201"));
         assert_eq!(overview.episodes.len(), 1);
         assert_eq!(overview.episodes[0].season_number, Some(2));
         assert_eq!(overview.episodes[0].episode_number, Some(1));
@@ -1530,6 +1585,8 @@ mod tests {
             }
         );
         assert_eq!(overview.episodes[0].progress_fraction, Some(0.2));
+        assert_eq!(overview.episodes[0].resume_position_ms, 600_000);
+        assert_eq!(overview.episodes[0].remaining_minutes, Some(40));
         assert!(overview.episodes[0].can_resume);
         assert!(!overview.episodes[0].is_played);
         assert!(overview.episodes[0].is_favorite);
@@ -1539,6 +1596,201 @@ mod tests {
                 "https://jf.local/Items/ep-201/Images/Primary?maxWidth=480&quality=90&tag=epstill"
             )
         );
+    }
+
+    #[test]
+    fn resolves_series_target_and_focus_episode_across_all_precedence_levels() {
+        let seasons: Vec<RawBaseItem> = decode::<RawItemsResponse>(
+            &json!({
+                "Items": [
+                    { "Id": "s0", "Name": "Specials", "Type": "Season", "IndexNumber": 0, "UserData": { "Played": false } },
+                    { "Id": "s1", "Name": "Season 1", "Type": "Season", "IndexNumber": 1, "UserData": { "Played": true, "UnplayedItemCount": 0 } },
+                    { "Id": "s2", "Name": "Season 2", "Type": "Season", "IndexNumber": 2, "UserData": { "Played": false, "UnplayedItemCount": 5 } },
+                    { "Id": "s3", "Name": "Season 3", "Type": "Season", "IndexNumber": 3, "UserData": { "Played": false, "UnplayedItemCount": 10 } }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .items;
+        let episode = |id: &str, season_id: Option<&str>| -> RawBaseItem {
+            decode(
+                &json!({
+                    "Id": id,
+                    "Name": id,
+                    "Type": "Episode",
+                    "SeasonId": season_id
+                })
+                .to_string(),
+            )
+            .unwrap()
+        };
+
+        let resumable_s3 = episode("ep-307", Some("s3"));
+        let next_up_s2 = episode("ep-205", Some("s2"));
+        let latest_s1 = episode("ep-110", Some("s1"));
+        let orphan_resumable = episode("ep-orphan", Some("s-missing"));
+        let no_season_resumable = episode("ep-noseason", None);
+
+        assert_eq!(
+            resolve_series_target(
+                &seasons,
+                Some(&resumable_s3),
+                Some(&next_up_s2),
+                Some(&latest_s1),
+            ),
+            (Some("s3".into()), Some("ep-307".into()))
+        );
+
+        assert_eq!(
+            resolve_series_target(
+                &seasons,
+                Some(&orphan_resumable),
+                Some(&next_up_s2),
+                Some(&latest_s1),
+            ),
+            (Some("s2".into()), Some("ep-205".into()))
+        );
+        assert_eq!(
+            resolve_series_target(
+                &seasons,
+                Some(&no_season_resumable),
+                Some(&next_up_s2),
+                Some(&latest_s1),
+            ),
+            (Some("s2".into()), Some("ep-205".into()))
+        );
+
+        assert_eq!(
+            resolve_series_target(&seasons, None, None, Some(&latest_s1)),
+            (Some("s1".into()), Some("ep-110".into()))
+        );
+
+        assert_eq!(
+            resolve_series_target(&seasons, None, None, None),
+            (Some("s2".into()), None)
+        );
+
+        let mixed_episodes = decode::<RawItemsResponse>(
+            &json!({
+                "Items": [
+                    { "Id": "ep-1", "Name": "One", "Type": "Episode", "UserData": { "Played": true } },
+                    { "Id": "ep-2", "Name": "Two", "Type": "Episode", "UserData": { "Played": false } },
+                    { "Id": "ep-3", "Name": "Three", "Type": "Episode", "UserData": { "Played": false } }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .items;
+        assert_eq!(
+            resolve_focus_episode_id(&mixed_episodes, Some("ep-3")).as_deref(),
+            Some("ep-3")
+        );
+        assert_eq!(
+            resolve_focus_episode_id(&mixed_episodes, Some("ep-deleted")).as_deref(),
+            Some("ep-2")
+        );
+        assert_eq!(
+            resolve_focus_episode_id(&mixed_episodes, None).as_deref(),
+            Some("ep-2")
+        );
+
+        let all_played = decode::<RawItemsResponse>(
+            &json!({
+                "Items": [
+                    { "Id": "ep-1", "Name": "One", "Type": "Episode", "UserData": { "Played": true } },
+                    { "Id": "ep-2", "Name": "Two", "Type": "Episode", "UserData": { "Played": true } }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .items;
+        assert_eq!(
+            resolve_focus_episode_id(&all_played, None).as_deref(),
+            Some("ep-1")
+        );
+        assert_eq!(resolve_focus_episode_id(&[], None), None);
+    }
+
+    #[test]
+    fn maps_episode_resume_position_and_remaining_minutes() {
+        let partial: RawBaseItem = decode(
+            &json!({
+                "Id": "ep-partial",
+                "Name": "Halfway",
+                "Type": "Episode",
+                "ParentIndexNumber": 3,
+                "IndexNumber": 7,
+                "RunTimeTicks": 21_200_000_000_u64,
+                "UserData": {
+                    "PlaybackPositionTicks": 8_600_000_000_u64,
+                    "Played": false
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let partial_ep = map_episode_item(
+            "https://jf.local",
+            partial,
+            DisplayProfile::Tv.image_widths(),
+        );
+        assert_eq!(partial_ep.resume_position_ms, 860_000);
+        assert_eq!(partial_ep.remaining_minutes, Some(21));
+        assert!(partial_ep.can_resume);
+        assert!(!partial_ep.is_played);
+        assert!(partial_ep.progress_fraction.is_some());
+
+        let played: RawBaseItem = decode(
+            &json!({
+                "Id": "ep-played",
+                "Name": "Done",
+                "Type": "Episode",
+                "RunTimeTicks": 24_000_000_000_u64,
+                "UserData": {
+                    "PlaybackPositionTicks": 0_u64,
+                    "Played": true
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let played_ep = map_episode_item(
+            "https://jf.local",
+            played,
+            DisplayProfile::Tv.image_widths(),
+        );
+        assert_eq!(played_ep.resume_position_ms, 0);
+        assert_eq!(played_ep.remaining_minutes, None);
+        assert_eq!(played_ep.progress_fraction, None);
+        assert!(!played_ep.can_resume);
+        assert!(played_ep.is_played);
+
+        let no_runtime: RawBaseItem = decode(
+            &json!({
+                "Id": "ep-no-rt",
+                "Name": "Unknown Duration",
+                "Type": "Episode",
+                "UserData": {
+                    "PlaybackPositionTicks": 3_000_000_000_u64,
+                    "PlayedPercentage": 50.0,
+                    "Played": false
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let no_runtime_ep = map_episode_item(
+            "https://jf.local",
+            no_runtime,
+            DisplayProfile::Tv.image_widths(),
+        );
+        assert_eq!(no_runtime_ep.resume_position_ms, 300_000);
+        assert_eq!(no_runtime_ep.remaining_minutes, None);
+        assert_eq!(no_runtime_ep.progress_fraction, Some(0.5));
+        assert!(no_runtime_ep.can_resume);
     }
 
     #[test]

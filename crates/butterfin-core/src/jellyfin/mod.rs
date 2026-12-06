@@ -101,19 +101,25 @@ impl JellyfinServer {
         season_id: &str,
         auth: &str,
     ) -> Result<Vec<RawBaseItem>, ButterfinError> {
-        let url = format!("{base}/Shows/{series_id}/Episodes");
-        let query = [
-            ("SeasonId", season_id),
-            ("UserId", uid),
-            ("Fields", EPISODE_FIELDS),
-            ("ImageTypeLimit", "1"),
-            ("EnableImageTypes", "Primary,Thumb,Backdrop"),
-        ];
+        let (url, query) = build_season_episodes_request(base, uid, series_id, season_id);
         let body = self
             .client
             .get_text_with_query(&url, &query, Some(auth))
             .await?;
         Ok(decode::<RawItemsResponse>(&body)?.items)
+    }
+
+    async fn first_item_hint(
+        &self,
+        url: &str,
+        query: &[(&str, &str)],
+        auth: &str,
+    ) -> Option<RawBaseItem> {
+        let response = self
+            .client
+            .get_text_with_query(url, query, Some(auth))
+            .await;
+        parse_first_item_response(response)
     }
 
     async fn adjacent_episodes(
@@ -368,15 +374,28 @@ impl MediaServer for JellyfinServer {
 
         let seasons_url = format!("{base}/Shows/{sid}/Seasons");
         let seasons_query = [("UserId", uid), ("Fields", "ItemCounts")];
+        let (resume_url, resume_query) = build_series_resume_episode_request(base, uid, sid);
+        let (next_up_url, next_up_query) = build_series_overview_next_up_request(base, uid, sid);
+        let (latest_url, latest_query) =
+            build_series_latest_played_episode_request(base, uid, sid);
 
-        let (series, seasons_body) = tokio::try_join!(
+        let (series_res, seasons_res, resumable, next_up, latest_played) = tokio::join!(
             self.get_item(base, uid, sid, None, &auth),
             self.client
                 .get_text_with_query(&seasons_url, &seasons_query, Some(&auth)),
-        )?;
+            self.first_item_hint(&resume_url, &resume_query, &auth),
+            self.first_item_hint(&next_up_url, &next_up_query, &auth),
+            self.first_item_hint(&latest_url, &latest_query, &auth),
+        );
 
-        let seasons = decode::<RawItemsResponse>(&seasons_body)?.items;
-        let selected_season_id = mapper::select_default_season_id(&seasons);
+        let series = series_res?;
+        let seasons = decode::<RawItemsResponse>(&seasons_res?)?.items;
+        let (selected_season_id, preferred_focus_episode_id) = mapper::resolve_series_target(
+            &seasons,
+            resumable.as_ref(),
+            next_up.as_ref(),
+            latest_played.as_ref(),
+        );
         let episodes = match selected_season_id.as_deref() {
             Some(season_id) => {
                 self.list_season_episodes(base, uid, sid, season_id, &auth)
@@ -390,6 +409,7 @@ impl MediaServer for JellyfinServer {
             series,
             seasons,
             selected_season_id,
+            preferred_focus_episode_id,
             episodes,
             widths,
         ))
@@ -1148,6 +1168,86 @@ fn build_item_url(base: &str, uid: &str, item_id: &str, fields: Option<&str>) ->
     }
 }
 
+fn build_season_episodes_request<'a>(
+    base: &str,
+    uid: &'a str,
+    series_id: &str,
+    season_id: &'a str,
+) -> (String, [(&'static str, &'a str); 6]) {
+    (
+        format!("{base}/Shows/{series_id}/Episodes"),
+        [
+            ("SeasonId", season_id),
+            ("UserId", uid),
+            ("Fields", EPISODE_FIELDS),
+            ("EnableUserData", "true"),
+            ("ImageTypeLimit", "1"),
+            ("EnableImageTypes", "Primary,Thumb,Backdrop"),
+        ],
+    )
+}
+
+fn build_series_resume_episode_request<'a>(
+    base: &str,
+    uid: &str,
+    series_id: &'a str,
+) -> (String, [(&'static str, &'a str); 4]) {
+    (
+        format!("{base}/Users/{uid}/Items/Resume"),
+        [
+            ("ParentId", series_id),
+            ("Recursive", "true"),
+            ("IncludeItemTypes", "Episode"),
+            ("Limit", "1"),
+        ],
+    )
+}
+
+fn build_series_overview_next_up_request<'a>(
+    base: &str,
+    uid: &'a str,
+    series_id: &'a str,
+) -> (String, [(&'static str, &'a str); 4]) {
+    (
+        format!("{base}/Shows/NextUp"),
+        [
+            ("SeriesId", series_id),
+            ("UserId", uid),
+            ("Limit", "1"),
+            ("EnableResumable", "true"),
+        ],
+    )
+}
+
+fn build_series_latest_played_episode_request<'a>(
+    base: &str,
+    uid: &str,
+    series_id: &'a str,
+) -> (String, [(&'static str, &'a str); 7]) {
+    (
+        format!("{base}/Users/{uid}/Items"),
+        [
+            ("ParentId", series_id),
+            ("Recursive", "true"),
+            ("IncludeItemTypes", "Episode"),
+            ("Filters", "IsPlayed"),
+            ("SortBy", "DatePlayed"),
+            ("SortOrder", "Descending"),
+            ("Limit", "1"),
+        ],
+    )
+}
+
+fn parse_first_item_response(response: Result<String, ButterfinError>) -> Option<RawBaseItem> {
+    match response {
+        Ok(body) => match decode::<RawItemsResponse>(&body) {
+            Ok(envelope) => envelope.items.into_iter().next(),
+            Err(_) => None,
+        },
+        Err(_) => None,
+    }
+}
+
 fn build_series_next_up_request<'a>(
     base: &str,
     uid: &'a str,
@@ -1803,6 +1903,81 @@ mod tests {
                 reason: "connection reset".into(),
             }))
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn series_requests_include_user_data_and_non_fatal_episode_hints() {
+        let (episodes_url, episodes_query) =
+            build_season_episodes_request("https://jf.local", "usr-1", "ser-1", "sea-3");
+        assert_eq!(episodes_url, "https://jf.local/Shows/ser-1/Episodes");
+        assert!(episodes_query.contains(&("SeasonId", "sea-3")));
+        assert!(episodes_query.contains(&("UserId", "usr-1")));
+        assert!(episodes_query.contains(&("EnableUserData", "true")));
+
+        let (resume_url, resume_query) =
+            build_series_resume_episode_request("https://jf.local", "usr-1", "ser-1");
+        assert_eq!(resume_url, "https://jf.local/Users/usr-1/Items/Resume");
+        assert_eq!(
+            resume_query,
+            [
+                ("ParentId", "ser-1"),
+                ("Recursive", "true"),
+                ("IncludeItemTypes", "Episode"),
+                ("Limit", "1"),
+            ]
+        );
+
+        let (next_up_url, next_up_query) =
+            build_series_overview_next_up_request("https://jf.local", "usr-1", "ser-1");
+        assert_eq!(next_up_url, "https://jf.local/Shows/NextUp");
+        assert_eq!(
+            next_up_query,
+            [
+                ("SeriesId", "ser-1"),
+                ("UserId", "usr-1"),
+                ("Limit", "1"),
+                ("EnableResumable", "true"),
+            ]
+        );
+
+        let (latest_url, latest_query) =
+            build_series_latest_played_episode_request("https://jf.local", "usr-1", "ser-1");
+        assert_eq!(latest_url, "https://jf.local/Users/usr-1/Items");
+        assert_eq!(
+            latest_query,
+            [
+                ("ParentId", "ser-1"),
+                ("Recursive", "true"),
+                ("IncludeItemTypes", "Episode"),
+                ("Filters", "IsPlayed"),
+                ("SortBy", "DatePlayed"),
+                ("SortOrder", "Descending"),
+                ("Limit", "1"),
+            ]
+        );
+
+        let ok_body = json!({
+            "Items": [{
+                "Id": "ep-307",
+                "Name": "Episode 7",
+                "Type": "Episode",
+                "SeasonId": "sea-3"
+            }]
+        })
+        .to_string();
+        let parsed = parse_first_item_response(Ok(ok_body)).unwrap();
+        assert_eq!(parsed.id, "ep-307");
+        assert_eq!(parsed.season_id.as_deref(), Some("sea-3"));
+
+        assert!(parse_first_item_response(Ok(json!({ "Items": [] }).to_string())).is_none());
+        assert!(parse_first_item_response(Ok("not-json".into())).is_none());
+        assert!(
+            parse_first_item_response(Err(ButterfinError::Http {
+                status: 404,
+                reason: "Not Found".into(),
+            }))
+            .is_none()
         );
     }
 }
