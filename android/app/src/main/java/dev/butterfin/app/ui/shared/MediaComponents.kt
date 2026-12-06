@@ -77,10 +77,13 @@ import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaKind
+import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.PersonCredit
 import uniffi.butterfin_core.PersonKind
 import uniffi.butterfin_core.RailKind
 import uniffi.butterfin_core.SearchScope
+import uniffi.butterfin_core.SegmentSkipMode
+import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.WatchStatusFilter
 
@@ -200,6 +203,59 @@ fun accentLabel(accent: AccentPalette): String = stringResource(
         AccentPalette.SAGE -> R.string.accent_sage
         AccentPalette.LAVENDER -> R.string.accent_lavender
         AccentPalette.AMBER -> R.string.accent_amber
+    },
+)
+
+internal val SEGMENT_SKIP_KINDS: List<MediaSegmentKind> = listOf(
+    MediaSegmentKind.INTRO,
+    MediaSegmentKind.RECAP,
+    MediaSegmentKind.OUTRO,
+    MediaSegmentKind.PREVIEW,
+    MediaSegmentKind.COMMERCIAL,
+)
+
+internal val SEGMENT_SKIP_MODES: List<SegmentSkipMode> = listOf(
+    SegmentSkipMode.ASK,
+    SegmentSkipMode.AUTO_SKIP,
+    SegmentSkipMode.OFF,
+)
+
+internal fun SegmentSkipPreferences.modeFor(kind: MediaSegmentKind): SegmentSkipMode = when (kind) {
+    MediaSegmentKind.INTRO -> intro
+    MediaSegmentKind.RECAP -> recap
+    MediaSegmentKind.OUTRO -> outro
+    MediaSegmentKind.PREVIEW -> preview
+    MediaSegmentKind.COMMERCIAL -> commercial
+}
+
+internal fun SegmentSkipPreferences.withMode(
+    kind: MediaSegmentKind,
+    mode: SegmentSkipMode,
+): SegmentSkipPreferences = when (kind) {
+    MediaSegmentKind.INTRO -> copy(intro = mode)
+    MediaSegmentKind.RECAP -> copy(recap = mode)
+    MediaSegmentKind.OUTRO -> copy(outro = mode)
+    MediaSegmentKind.PREVIEW -> copy(preview = mode)
+    MediaSegmentKind.COMMERCIAL -> copy(commercial = mode)
+}
+
+@Composable
+internal fun segmentKindSettingsLabel(kind: MediaSegmentKind): String = stringResource(
+    when (kind) {
+        MediaSegmentKind.INTRO -> R.string.settings_segment_intro
+        MediaSegmentKind.RECAP -> R.string.settings_segment_recap
+        MediaSegmentKind.OUTRO -> R.string.settings_segment_outro
+        MediaSegmentKind.PREVIEW -> R.string.settings_segment_preview
+        MediaSegmentKind.COMMERCIAL -> R.string.settings_segment_commercial
+    },
+)
+
+@Composable
+internal fun segmentSkipModeLabel(mode: SegmentSkipMode): String = stringResource(
+    when (mode) {
+        SegmentSkipMode.ASK -> R.string.settings_segment_mode_ask
+        SegmentSkipMode.AUTO_SKIP -> R.string.settings_segment_mode_auto_skip
+        SegmentSkipMode.OFF -> R.string.settings_segment_mode_off
     },
 )
 

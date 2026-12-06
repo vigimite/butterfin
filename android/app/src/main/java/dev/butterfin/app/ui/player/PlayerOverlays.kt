@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon as TvIcon
 import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
@@ -62,6 +63,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackPlan
@@ -78,6 +80,8 @@ private val TV_CHAPTER_THUMB_HEIGHT = 40.dp
 private val MOBILE_CHAPTER_THUMB_WIDTH = 64.dp
 private val MOBILE_CHAPTER_THUMB_HEIGHT = 36.dp
 private val STATS_CARD_SHAPE = RoundedCornerShape(12.dp)
+private val SKIP_PILL_SHAPE = RoundedCornerShape(999.dp)
+private val SKIP_PILL_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = SKIP_PILL_SHAPE)
 private val TV_PICKER_ANCHOR_GAP = 12.dp
 private val TV_PICKER_SAFE_MARGIN = 48.dp
 
@@ -395,6 +399,139 @@ internal fun StatsForNerdsOverlay(
         StatsRow(
             label = stringResource(R.string.player_stats_dropped_frames),
             value = telemetry.droppedFrames.toString(),
+        )
+    }
+}
+
+@Composable
+internal fun skipSegmentLabel(kind: MediaSegmentKind): String = stringResource(
+    when (kind) {
+        MediaSegmentKind.INTRO -> R.string.player_skip_intro
+        MediaSegmentKind.RECAP -> R.string.player_skip_recap
+        MediaSegmentKind.OUTRO -> R.string.player_skip_outro
+        MediaSegmentKind.PREVIEW -> R.string.player_skip_preview
+        MediaSegmentKind.COMMERCIAL -> R.string.player_skip_commercial
+    },
+)
+
+@Composable
+internal fun autoSkippedSegmentLabel(kind: MediaSegmentKind): String = stringResource(
+    when (kind) {
+        MediaSegmentKind.INTRO -> R.string.player_skipped_intro
+        MediaSegmentKind.RECAP -> R.string.player_skipped_recap
+        MediaSegmentKind.OUTRO -> R.string.player_skipped_outro
+        MediaSegmentKind.PREVIEW -> R.string.player_skipped_preview
+        MediaSegmentKind.COMMERCIAL -> R.string.player_skipped_commercial
+    },
+)
+
+@Composable
+internal fun SkipSegmentPill(
+    kind: MediaSegmentKind,
+    isTv: Boolean,
+    onSkip: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val label = skipSegmentLabel(kind)
+    if (isTv) {
+        val defaultBorder = remember(colors.accent) {
+            Border(BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.85f)), shape = SKIP_PILL_SHAPE)
+        }
+        Surface(
+            onClick = onSkip,
+            shape = ClickableSurfaceDefaults.shape(shape = SKIP_PILL_SHAPE),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = colors.railSurface.copy(alpha = 0.92f),
+                contentColor = Color.White,
+                focusedContainerColor = colors.accent,
+                focusedContentColor = colors.onAccent,
+            ),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+            border = ClickableSurfaceDefaults.border(
+                border = defaultBorder,
+                focusedBorder = SKIP_PILL_FOCUSED_BORDER,
+            ),
+            glow = ClickableSurfaceDefaults.glow(),
+            modifier = modifier,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvIcon(
+                    imageVector = ButterfinIcons.SkipNext,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                TvText(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                )
+            }
+        }
+    } else {
+        M3Surface(
+            onClick = onSkip,
+            shape = SKIP_PILL_SHAPE,
+            color = colors.railSurface.copy(alpha = 0.92f),
+            contentColor = Color.White,
+            border = BorderStroke(1.5.dp, colors.accent),
+            modifier = modifier,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                M3Icon(
+                    imageVector = ButterfinIcons.SkipNext,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AutoSkippedSegmentNotice(
+    kind: MediaSegmentKind,
+    isTv: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    Row(
+        modifier = modifier
+            .clip(SKIP_PILL_SHAPE)
+            .background(colors.railSurface.copy(alpha = 0.88f))
+            .border(1.dp, colors.accent.copy(alpha = 0.55f), SKIP_PILL_SHAPE)
+            .padding(
+                horizontal = if (isTv) 16.dp else 14.dp,
+                vertical = if (isTv) 9.dp else 8.dp,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        M3Icon(
+            imageVector = ButterfinIcons.SkipNext,
+            contentDescription = null,
+            tint = colors.accent,
+            modifier = Modifier.size(if (isTv) 18.dp else 16.dp),
+        )
+        Text(
+            text = autoSkippedSegmentLabel(kind),
+            style = if (isTv) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+            color = Color.White,
+            maxLines = 1,
         )
     }
 }

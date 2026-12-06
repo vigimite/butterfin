@@ -19,6 +19,8 @@ import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SearchScope
+import uniffi.butterfin_core.SegmentSkipMode
+import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SeriesOverview
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
@@ -38,12 +40,20 @@ internal val DEFAULT_SUBTITLE_STYLE = SubtitleStyle(
     edge = SubtitleEdge.DROP_SHADOW,
     position = SubtitlePosition.DEFAULT,
 )
+internal val DEFAULT_SEGMENT_SKIP_PREFERENCES = SegmentSkipPreferences(
+    intro = SegmentSkipMode.ASK,
+    recap = SegmentSkipMode.ASK,
+    outro = SegmentSkipMode.ASK,
+    preview = SegmentSkipMode.ASK,
+    commercial = SegmentSkipMode.ASK,
+)
 internal val DEFAULT_APP_SETTINGS = AppSettings(
     accent = AccentPalette.LAVENDER,
     maxBitrateBps = null,
     seekBackSeconds = 10u,
     seekForwardSeconds = 30u,
     subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+    segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
 )
 internal val DEFAULT_LIBRARY_FILTERS = LibraryFilters(
     watchStatus = WatchStatusFilter.ALL,
@@ -307,6 +317,7 @@ sealed interface AppEvent {
     data class SetSeekBackSeconds(val seconds: UInt) : AppEvent
     data class SetSeekForwardSeconds(val seconds: UInt) : AppEvent
     data class SetSubtitleStyle(val style: SubtitleStyle) : AppEvent
+    data class SetSegmentSkipPreferences(val preferences: SegmentSkipPreferences) : AppEvent
     data class SelectNav(val nav: NavDestination) : AppEvent
     data object NavigateBack : AppEvent
     data object RefreshHome : AppEvent

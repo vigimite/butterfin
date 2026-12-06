@@ -194,6 +194,7 @@ private fun TvReadyContent(
                 seekBackSeconds = ready.settings.seekBackSeconds.toInt(),
                 seekForwardSeconds = ready.settings.seekForwardSeconds.toInt(),
                 subtitleStyle = ready.settings.subtitleStyle,
+                segmentSkipPreferences = ready.settings.segmentSkipPreferences,
                 suspendPlayback = exitDialogOpen,
                 onRegisterExitStopper = onRegisterExitStopper,
             )
@@ -559,7 +560,7 @@ private fun TvRailItem(
 }
 
 @Composable
-private fun TvExitConfirmDialog(
+internal fun TvExitConfirmDialog(
     onDismiss: () -> Unit,
     onConfirmExit: () -> Unit,
 ) {

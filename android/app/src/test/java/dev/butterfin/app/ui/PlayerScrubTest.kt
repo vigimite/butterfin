@@ -14,12 +14,14 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.test.core.app.ApplicationProvider
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_BACK_SECONDS
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_FORWARD_SECONDS
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.PlayerPicker
 import dev.butterfin.app.ui.player.ScrubAccelerator
 import dev.butterfin.app.ui.player.TrickplayTileCache
+import dev.butterfin.app.ui.player.findActiveSegment
 import dev.butterfin.app.ui.player.resolveActiveChapterIndex
 import dev.butterfin.app.ui.player.resolveTrickplayFrame
 import java.time.Duration
@@ -40,11 +42,15 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
+import uniffi.butterfin_core.MediaSegment
+import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.SegmentSkipMode
+import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.TrickplayTrack
 
 @OptIn(UnstableApi::class)
@@ -873,6 +879,300 @@ class PlayerScrubTest {
         }
     }
 
+    @Test
+    fun findActiveSegmentHonorsBoundsMarginHandledIdsAndOffMode() {
+        val intro = MediaSegment(
+            id = "seg-intro",
+            kind = MediaSegmentKind.INTRO,
+            startPositionMs = 10_000UL,
+            endPositionMs = 90_000UL,
+        )
+        val commercial = MediaSegment(
+            id = "seg-ad",
+            kind = MediaSegmentKind.COMMERCIAL,
+            startPositionMs = 15_000UL,
+            endPositionMs = 45_000UL,
+        )
+        val tiny = MediaSegment(
+            id = "seg-tiny",
+            kind = MediaSegmentKind.RECAP,
+            startPositionMs = 1_000UL,
+            endPositionMs = 2_000UL,
+        )
+        val segments = listOf(tiny, intro, commercial)
+
+        assertNull(findActiveSegment(segments, 1_500L, emptySet(), DEFAULT_SEGMENT_SKIP_PREFERENCES))
+        assertNull(findActiveSegment(segments, 9_999L, emptySet(), DEFAULT_SEGMENT_SKIP_PREFERENCES))
+        assertEquals(intro, findActiveSegment(segments, 10_000L, emptySet(), DEFAULT_SEGMENT_SKIP_PREFERENCES))
+        assertEquals(intro, findActiveSegment(segments, 88_999L, emptySet(), DEFAULT_SEGMENT_SKIP_PREFERENCES))
+        assertNull(findActiveSegment(segments, 89_000L, emptySet(), DEFAULT_SEGMENT_SKIP_PREFERENCES))
+        assertNull(findActiveSegment(segments, 90_000L, emptySet(), DEFAULT_SEGMENT_SKIP_PREFERENCES))
+
+        assertEquals(
+            commercial,
+            findActiveSegment(segments, 20_000L, setOf("seg-intro"), DEFAULT_SEGMENT_SKIP_PREFERENCES),
+        )
+        assertNull(findActiveSegment(segments, 60_000L, setOf("seg-intro"), DEFAULT_SEGMENT_SKIP_PREFERENCES))
+
+        val introOff = DEFAULT_SEGMENT_SKIP_PREFERENCES.copy(intro = SegmentSkipMode.OFF)
+        assertEquals(commercial, findActiveSegment(segments, 20_000L, emptySet(), introOff))
+        assertNull(findActiveSegment(segments, 60_000L, emptySet(), introOff))
+    }
+
+    @Test
+    fun autoSkipFiresOnceShowsNoticeAndDoesNotRetriggerAfterRewind() {
+        val events = mutableListOf<AppEvent>()
+        val intro = MediaSegment(
+            id = "seg-intro",
+            kind = MediaSegmentKind.INTRO,
+            startPositionMs = 10_000UL,
+            endPositionMs = 90_000UL,
+        )
+        val preferences = DEFAULT_SEGMENT_SKIP_PREFERENCES.copy(intro = SegmentSkipMode.AUTO_SKIP)
+        val controller = createController(
+            resumePositionMs = 15_000L,
+            durationMs = 600_000L,
+            events = events,
+            segments = listOf(intro),
+            segmentSkipPreferences = preferences,
+        )
+        val detach = controller.attach()
+        try {
+            prepareReadyPlayingMedia(controller, durationMs = 600_000L, positionMs = 15_000L)
+
+            assertTrue(controller.player.currentPosition in 90_000L..95_000L)
+            assertNull(controller.hudState.activeSegment)
+            assertEquals(MediaSegmentKind.INTRO, controller.hudState.autoSkippedNotice)
+            assertTrue(
+                events.filterIsInstance<AppEvent.ReportPlayback>()
+                    .any { it.event == PlaybackEvent.PROGRESS && it.positionMs == 90_000L },
+            )
+
+            val gen = controller.autoSkippedNoticeGeneration
+            controller.clearAutoSkippedNotice(gen)
+            assertNull(controller.hudState.autoSkippedNotice)
+
+            events.clear()
+            controller.beginTouchScrub(20_000L)
+            assertTrue(controller.commitPendingScrub())
+            waitUntilPlaying(controller)
+            controller.evaluateSegments()
+
+            assertTrue(controller.player.currentPosition in 20_000L..25_000L)
+            assertNull(controller.hudState.activeSegment)
+            assertNull(controller.hudState.autoSkippedNotice)
+        } finally {
+            detach()
+        }
+    }
+
+    @Test
+    fun askModeSuppressesDuringScrubAndPickerSkipsDismissesAndResetsOnNewPlan() {
+        val events = mutableListOf<AppEvent>()
+        val intro = MediaSegment(
+            id = "seg-intro",
+            kind = MediaSegmentKind.INTRO,
+            startPositionMs = 10_000UL,
+            endPositionMs = 90_000UL,
+        )
+        val outro = MediaSegment(
+            id = "seg-outro",
+            kind = MediaSegmentKind.OUTRO,
+            startPositionMs = 500_000UL,
+            endPositionMs = 580_000UL,
+        )
+        val controller = createController(
+            resumePositionMs = 20_000L,
+            durationMs = 600_000L,
+            events = events,
+            segments = listOf(intro, outro),
+        )
+        val detach = controller.attach()
+        try {
+            preparePausedMedia(controller, durationMs = 600_000L, positionMs = 20_000L)
+            events.clear()
+
+            controller.evaluateSegments(20_000L)
+            assertEquals(intro, controller.hudState.activeSegment)
+
+            controller.stepScrub(1)
+            assertNull(controller.hudState.activeSegment)
+            controller.cancelScrub()
+            assertEquals(intro, controller.hudState.activeSegment)
+
+            controller.openPicker(PlayerPicker.Audio)
+            assertNull(controller.hudState.activeSegment)
+            controller.closePicker()
+            assertEquals(intro, controller.hudState.activeSegment)
+
+            controller.skipActiveSegment()
+            assertNull(controller.hudState.activeSegment)
+            assertEquals(90_000L, controller.player.currentPosition)
+            assertEquals(
+                listOf(90_000L),
+                events.filterIsInstance<AppEvent.ReportPlayback>().map { it.positionMs },
+            )
+            controller.evaluateSegments(25_000L)
+            assertNull(controller.hudState.activeSegment)
+
+            controller.evaluateSegments(520_000L)
+            assertEquals(outro, controller.hudState.activeSegment)
+            controller.dismissActiveSegment()
+            assertNull(controller.hudState.activeSegment)
+            controller.evaluateSegments(525_000L)
+            assertNull(controller.hudState.activeSegment)
+
+            controller.updateSegmentSkipPreferences(
+                DEFAULT_SEGMENT_SKIP_PREFERENCES.copy(intro = SegmentSkipMode.OFF),
+            )
+            controller.applyPlan(
+                scrubTestPlan(
+                    resumePositionMs = 20_000L,
+                    durationMs = 600_000L,
+                    segments = listOf(intro),
+                ).copy(playSessionId = "session-2"),
+            )
+            preparePausedMedia(controller, durationMs = 600_000L, positionMs = 20_000L)
+            controller.evaluateSegments(20_000L)
+            assertNull(controller.hudState.activeSegment)
+
+            controller.updateSegmentSkipPreferences(DEFAULT_SEGMENT_SKIP_PREFERENCES)
+            assertEquals(intro, controller.hudState.activeSegment)
+        } finally {
+            detach()
+        }
+    }
+
+    @Test
+    fun autoSkipStaysSuppressedWhilePausedOrExternallyPausedAndTriggersOnResume() {
+        val events = mutableListOf<AppEvent>()
+        val intro = MediaSegment(
+            id = "seg-intro",
+            kind = MediaSegmentKind.INTRO,
+            startPositionMs = 10_000UL,
+            endPositionMs = 90_000UL,
+        )
+        val preferences = DEFAULT_SEGMENT_SKIP_PREFERENCES.copy(intro = SegmentSkipMode.AUTO_SKIP)
+        val controller = createController(
+            resumePositionMs = 15_000L,
+            durationMs = 600_000L,
+            events = events,
+            segments = listOf(intro),
+            segmentSkipPreferences = preferences,
+        )
+        val detach = controller.attach()
+        try {
+            preparePausedMedia(controller, durationMs = 600_000L, positionMs = 15_000L)
+            events.clear()
+
+            assertFalse(controller.evaluateSegments())
+            assertEquals(15_000L, controller.player.currentPosition)
+            assertNull(controller.hudState.activeSegment)
+            assertNull(controller.hudState.autoSkippedNotice)
+            assertTrue(events.filterIsInstance<AppEvent.ReportPlayback>().isEmpty())
+
+            controller.setExternallyPaused(true)
+            assertFalse(controller.evaluateSegments())
+            assertEquals(15_000L, controller.player.currentPosition)
+            assertNull(controller.hudState.autoSkippedNotice)
+
+            controller.setExternallyPaused(false)
+            controller.player.play()
+            waitUntilPlaying(controller)
+
+            assertTrue(controller.player.currentPosition in 90_000L..95_000L)
+            assertNull(controller.hudState.activeSegment)
+            assertEquals(MediaSegmentKind.INTRO, controller.hudState.autoSkippedNotice)
+            assertTrue(
+                events.filterIsInstance<AppEvent.ReportPlayback>()
+                    .any { it.event == PlaybackEvent.PROGRESS && it.positionMs == 90_000L },
+            )
+        } finally {
+            detach()
+        }
+    }
+
+    @Test
+    fun hiddenHudSkipAndAutoSkipBufferingDoNotWakeHudOrEmitPauseEvents() {
+        val events = mutableListOf<AppEvent>()
+        val intro = MediaSegment(
+            id = "seg-intro",
+            kind = MediaSegmentKind.INTRO,
+            startPositionMs = 10_000UL,
+            endPositionMs = 90_000UL,
+        )
+        val recap = MediaSegment(
+            id = "seg-recap",
+            kind = MediaSegmentKind.RECAP,
+            startPositionMs = 120_000UL,
+            endPositionMs = 150_000UL,
+        )
+        val preferences = DEFAULT_SEGMENT_SKIP_PREFERENCES.copy(
+            intro = SegmentSkipMode.AUTO_SKIP,
+            recap = SegmentSkipMode.ASK,
+        )
+        val controller = createController(
+            resumePositionMs = 2_000L,
+            durationMs = 600_000L,
+            events = events,
+            segments = listOf(intro, recap),
+            segmentSkipPreferences = preferences,
+        )
+        val detach = controller.attach()
+        try {
+            prepareReadyPlayingMedia(controller, durationMs = 600_000L, positionMs = 2_000L)
+            controller.hideHud()
+            assertFalse(controller.hudState.showHud)
+            events.clear()
+
+            assertTrue(controller.evaluateSegments(15_000L))
+            settleSeekPlayback(controller)
+
+            assertFalse(controller.hudState.showHud)
+            assertTrue(controller.player.currentPosition in 90_000L..95_000L)
+            assertEquals(MediaSegmentKind.INTRO, controller.hudState.autoSkippedNotice)
+            val autoSkipReports = events.filterIsInstance<AppEvent.ReportPlayback>()
+            assertEquals(listOf(PlaybackEvent.PROGRESS), autoSkipReports.map { it.event })
+            assertEquals(listOf(90_000L), autoSkipReports.map { it.positionMs })
+
+            events.clear()
+            assertFalse(controller.evaluateSegments(125_000L))
+            assertEquals(recap, controller.hudState.activeSegment)
+
+            controller.skipActiveSegment()
+            settleSeekPlayback(controller)
+
+            assertFalse(controller.hudState.showHud)
+            assertTrue(controller.player.currentPosition in 150_000L..155_000L)
+            assertNull(controller.hudState.activeSegment)
+            val manualSkipReports = events.filterIsInstance<AppEvent.ReportPlayback>()
+            assertEquals(listOf(PlaybackEvent.PROGRESS), manualSkipReports.map { it.event })
+            assertEquals(listOf(150_000L), manualSkipReports.map { it.positionMs })
+        } finally {
+            detach()
+        }
+    }
+
+    private fun settleSeekPlayback(controller: PlayerController) {
+        val deadline = System.nanoTime() + Duration.ofMillis(100).toNanos()
+        while (System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5L)
+        }
+        waitUntilPlaying(controller)
+    }
+
+    private fun preparePausedMedia(
+        controller: PlayerController,
+        durationMs: Long,
+        positionMs: Long,
+    ) {
+        controller.player.playWhenReady = false
+        controller.player.setMediaSource(SilenceMediaSource(durationMs * 1_000L), positionMs)
+        controller.player.prepare()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
     private fun createController(
         resumePositionMs: Long,
         durationMs: Long,
@@ -880,6 +1180,8 @@ class PlayerScrubTest {
         seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
         seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
         chapters: List<PlaybackChapter> = emptyList(),
+        segments: List<MediaSegment> = emptyList(),
+        segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
     ): PlayerController {
         val context = ApplicationProvider.getApplicationContext<Context>()
         return PlayerController(
@@ -888,10 +1190,12 @@ class PlayerScrubTest {
                 resumePositionMs = resumePositionMs,
                 durationMs = durationMs,
                 chapters = chapters,
+                segments = segments,
             ),
             dispatch = { events.add(it) },
             seekBackSeconds = seekBackSeconds,
             seekForwardSeconds = seekForwardSeconds,
+            segmentSkipPreferences = segmentSkipPreferences,
         )
     }
 
@@ -931,6 +1235,7 @@ private fun scrubTestPlan(
     resumePositionMs: Long,
     durationMs: Long,
     chapters: List<PlaybackChapter> = emptyList(),
+    segments: List<MediaSegment> = emptyList(),
 ): PlaybackPlan = PlaybackPlan(
     itemId = "mov-scrub",
     mediaSourceId = "src-scrub",
@@ -965,4 +1270,5 @@ private fun scrubTestPlan(
     ),
     trickplay = null,
     chapters = chapters,
+    segments = segments,
 )

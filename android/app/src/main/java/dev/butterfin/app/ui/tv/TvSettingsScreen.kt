@@ -37,7 +37,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Icon
@@ -55,11 +54,17 @@ import dev.butterfin.app.ui.player.subtitlePositionLabel
 import dev.butterfin.app.ui.player.subtitleSizeLabel
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
+import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.butterfinColors
+import dev.butterfin.app.ui.shared.modeFor
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
+import dev.butterfin.app.ui.shared.segmentSkipModeLabel
+import dev.butterfin.app.ui.shared.withMode
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
@@ -181,6 +186,49 @@ internal fun TvSettingsScreen(
                 }
             }
 
+            item(key = "settings-skip-segments") {
+                TvSettingsSection(title = stringResource(R.string.settings_skip_segments_section)) {
+                    val segmentRowPadding = remember {
+                        PaddingValues(start = 6.dp, end = 44.dp, top = 6.dp, bottom = 6.dp)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (kind in SEGMENT_SKIP_KINDS) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 32.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = segmentKindSettingsLabel(kind),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = colors.mutedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.width(124.dp),
+                                )
+                                TvSettingsChipRow(
+                                    items = SEGMENT_SKIP_MODES,
+                                    selectedItem = settings.segmentSkipPreferences.modeFor(kind),
+                                    key = { it.name },
+                                    label = { segmentSkipModeLabel(it) },
+                                    onSelect = { mode ->
+                                        dispatch(
+                                            AppEvent.SetSegmentSkipPreferences(
+                                                settings.segmentSkipPreferences.withMode(kind, mode),
+                                            ),
+                                        )
+                                    },
+                                    railFocus = railFocus,
+                                    contentPadding = segmentRowPadding,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item(key = "settings-subtitles") {
                 val subtitleStyle = settings.subtitleStyle
                 TvSettingsSection(title = stringResource(R.string.settings_subtitles_section)) {
@@ -259,7 +307,6 @@ internal fun TvSettingsScreen(
                     }
                 }
             }
-
             item(key = "settings-account") {
                 TvSettingsSection(title = stringResource(R.string.settings_account_section)) {
                     val shape = RoundedCornerShape(12.dp)
@@ -360,22 +407,22 @@ private fun <T> TvSettingsChipRow(
     label: @Composable (T) -> String,
     onSelect: (T) -> Unit,
     railFocus: FocusRequester,
-    endPadding: Dp = 44.dp,
-    verticalPadding: Dp = 6.dp,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(
+        start = 32.dp,
+        end = 44.dp,
+        top = 6.dp,
+        bottom = 6.dp,
+    ),
 ) {
     val leftToRail = remember(railFocus) {
         Modifier.focusProperties { left = railFocus }
     }
     LazyRow(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .focusRestorer(),
-        contentPadding = PaddingValues(
-            start = 32.dp,
-            end = endPadding,
-            top = verticalPadding,
-            bottom = verticalPadding,
-        ),
+        contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         itemsIndexed(
@@ -411,6 +458,9 @@ private fun <T> TvSubtitleSettingRow(
             color = colors.mutedText,
             modifier = Modifier.padding(start = 32.dp, end = 12.dp),
         )
+        val subtitleRowPadding = remember {
+            PaddingValues(start = 32.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+        }
         TvSettingsChipRow(
             items = items,
             selectedItem = selectedItem,
@@ -418,8 +468,7 @@ private fun <T> TvSubtitleSettingRow(
             label = itemLabel,
             onSelect = onSelect,
             railFocus = railFocus,
-            endPadding = 12.dp,
-            verticalPadding = 4.dp,
+            contentPadding = subtitleRowPadding,
         )
     }
 }

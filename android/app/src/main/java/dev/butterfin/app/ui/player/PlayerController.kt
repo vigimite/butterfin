@@ -47,6 +47,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
+import dev.butterfin.app.ui.shared.modeFor
 import java.util.Locale
 import java.util.MissingResourceException
 import kotlin.math.pow
@@ -54,11 +56,15 @@ import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.MediaSegment
+import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.SegmentSkipMode
+import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SubtitleTrack
 
 private const val AUTH_HEADER_NAME = "Authorization"
@@ -71,6 +77,8 @@ private const val SCRUB_SETTLE_MS = 500L
 private const val POLL_INTERVAL_MS = 500L
 private const val HEARTBEAT_POLL_TICKS = 20
 private const val HUD_AUTO_HIDE_MS = 4_000L
+private const val SEGMENT_END_MARGIN_MS = 1_000L
+private const val AUTO_SKIP_NOTICE_MS = 2_500L
 private const val EXTERNAL_SUBTITLE_ID_PREFIX = "jf-sub-"
 
 internal fun resolveActiveChapterIndex(
@@ -165,6 +173,8 @@ internal data class PlayerHudState(
     val selectedAudioIndex: UInt? = null,
     val selectedSubtitleIndex: Int? = null,
     val telemetry: PlayerTelemetry = PlayerTelemetry(),
+    val activeSegment: MediaSegment? = null,
+    val autoSkippedNotice: MediaSegmentKind? = null,
 )
 
 private data class TrackCandidate(
@@ -191,6 +201,7 @@ internal class PlayerController(
     private val dispatch: (AppEvent) -> Unit,
     seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
+    segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
 ) {
     private val appContext: Context = context.applicationContext
     private val httpFactory: DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory()
@@ -226,8 +237,13 @@ internal class PlayerController(
     internal var isTouchScrubbing: Boolean by mutableStateOf(false)
         private set
 
+    internal var autoSkippedNoticeGeneration: Long by mutableLongStateOf(0L)
+        private set
+
     private var seekBackMs: Long = seekBackSeconds.coerceAtLeast(1) * MS_PER_SECOND
     private var seekForwardMs: Long = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
+    private var segmentSkipPreferences: SegmentSkipPreferences = segmentSkipPreferences
+    private val handledSegmentIds = mutableSetOf<String>()
     private var reportedStart: Boolean = false
     private var closed: Boolean = false
     private var externallyPaused: Boolean = false
@@ -271,6 +287,8 @@ internal class PlayerController(
         autoAdvanceDispatchedForSession = null
         isTouchScrubbing = false
         swallowKeyCodeUntilUp = null
+        handledSegmentIds.clear()
+        autoSkippedNoticeGeneration += 1
         resetScrubStreak()
         subtitleCues.cues = emptyList()
         subtitleCues.videoAspectRatio = plan.mediaInfo.aspectRatioOrNull()
@@ -288,6 +306,8 @@ internal class PlayerController(
             selectedAudioIndex = plan.selectedAudioIndex,
             selectedSubtitleIndex = plan.selectedSubtitleIndex,
             telemetry = PlayerTelemetry(),
+            activeSegment = null,
+            autoSkippedNotice = null,
         )
         hudGeneration += 1
         loadPlanIntoPlayer(plan)
@@ -311,6 +331,89 @@ internal class PlayerController(
     fun updateSeekIntervals(seekBackSeconds: Int, seekForwardSeconds: Int) {
         seekBackMs = seekBackSeconds.coerceAtLeast(1) * MS_PER_SECOND
         seekForwardMs = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
+    }
+
+    fun updateSegmentSkipPreferences(preferences: SegmentSkipPreferences) {
+        if (segmentSkipPreferences == preferences) return
+        segmentSkipPreferences = preferences
+        evaluateSegments()
+    }
+
+    fun skipActiveSegment() {
+        val segment = hudState.activeSegment ?: return
+        val target = clampPosition(segment.endPositionMs.toLong(), effectiveDurationMs())
+        handledSegmentIds.add(segment.id)
+        player.seekTo(target)
+        val willBePlaying = !externallyPaused && (player.playWhenReady || player.isPlaying)
+        report(target, if (willBePlaying) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
+        if (hudState.showHud) {
+            hudState = hudState.copy(
+                positionMs = target,
+                bufferedPositionMs = player.bufferedPosition.coerceAtLeast(target),
+                activeSegment = null,
+            )
+            hudGeneration += 1
+        } else {
+            hudState = hudState.copy(activeSegment = null)
+        }
+    }
+
+    fun dismissActiveSegment() {
+        val segment = hudState.activeSegment ?: return
+        handledSegmentIds.add(segment.id)
+        hudState = hudState.copy(activeSegment = null)
+    }
+
+    internal fun clearAutoSkippedNotice(generation: Long) {
+        if (autoSkippedNoticeGeneration == generation && hudState.autoSkippedNotice != null) {
+            hudState = hudState.copy(autoSkippedNotice = null)
+        }
+    }
+
+    internal fun evaluateSegments(
+        positionMs: Long = currentPositionMs(),
+        playbackActive: Boolean = isPlaybackActiveForAutoSkip(),
+    ): Boolean {
+        if (
+            closed ||
+            hudState.playbackError != null ||
+            hudState.scrubPreviewMs != null ||
+            hudState.activePicker != null
+        ) {
+            setActiveSegmentIfChanged(null)
+            return false
+        }
+        val match = findActiveSegment(
+            segments = activePlan.segments,
+            positionMs = positionMs,
+            handledSegmentIds = handledSegmentIds,
+            preferences = segmentSkipPreferences,
+        )
+        if (match == null) {
+            setActiveSegmentIfChanged(null)
+            return false
+        }
+        return when (segmentSkipPreferences.modeFor(match.kind)) {
+            SegmentSkipMode.OFF -> {
+                setActiveSegmentIfChanged(null)
+                false
+            }
+
+            SegmentSkipMode.ASK -> {
+                setActiveSegmentIfChanged(match)
+                false
+            }
+
+            SegmentSkipMode.AUTO_SKIP -> {
+                if (playbackActive) {
+                    performAutoSkip(match)
+                    true
+                } else {
+                    setActiveSegmentIfChanged(null)
+                    false
+                }
+            }
+        }
     }
 
     fun seekBack() {
@@ -344,8 +447,10 @@ internal class PlayerController(
             player.play()
         }
         val willBePlaying = shouldResume || (!externallyPaused && (player.playWhenReady || player.isPlaying))
-        report(target, if (willBePlaying) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
         bumpHud(positionOverrideMs = target)
+        if (!evaluateSegments(positionMs = target, playbackActive = willBePlaying)) {
+            report(target, if (willBePlaying) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
+        }
     }
 
     fun stepScrub(direction: Int) {
@@ -388,6 +493,7 @@ internal class PlayerController(
             scrubDeltaMs = nextPreview - scrubAnchorMs,
             scrubDirection = stepDirection,
             showHud = true,
+            activeSegment = null,
         )
         scrubGeneration += 1
         hudGeneration += 1
@@ -417,6 +523,7 @@ internal class PlayerController(
             scrubDeltaMs = clamped - scrubAnchorMs,
             scrubDirection = direction,
             showHud = true,
+            activeSegment = null,
         )
         hudGeneration += 1
         if (pauseForScrub) {
@@ -468,8 +575,10 @@ internal class PlayerController(
         if (shouldResume) {
             player.play()
         }
-        report(clamped, if (shouldResume) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
         bumpHud(positionOverrideMs = clamped)
+        if (!evaluateSegments(positionMs = clamped, playbackActive = shouldResume)) {
+            report(clamped, if (shouldResume) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
+        }
         return true
     }
 
@@ -483,6 +592,7 @@ internal class PlayerController(
             suppressNextUnpausedReport = true
             player.play()
         }
+        evaluateSegments(playbackActive = shouldResume)
     }
 
     fun toggleStatsForNerds() {
@@ -506,6 +616,7 @@ internal class PlayerController(
         hudState = hudState.copy(
             activePicker = picker,
             showHud = true,
+            activeSegment = null,
         )
         hudGeneration += 1
     }
@@ -514,6 +625,7 @@ internal class PlayerController(
         if (hudState.activePicker != null) {
             hudState = hudState.copy(activePicker = null)
             hudGeneration += 1
+            evaluateSegments()
         }
     }
 
@@ -749,7 +861,7 @@ internal class PlayerController(
                 true
             }
 
-            !hudVisible && isConfirmKeyCode(code) -> {
+            !hudVisible && hudState.activeSegment == null && isConfirmKeyCode(code) -> {
                 togglePlayPause()
                 swallowKeyCodeUntilUp = code
                 true
@@ -802,6 +914,7 @@ internal class PlayerController(
                 hudState = hudState.copy(
                     isBuffering = buffering,
                     durationMs = knownDuration,
+                    playbackError = if (playbackState == Player.STATE_READY) null else hudState.playbackError,
                 )
                 when (playbackState) {
                     Player.STATE_READY -> {
@@ -809,6 +922,7 @@ internal class PlayerController(
                             reportedStart = true
                             report(currentPositionMs(), PlaybackEvent.STARTED)
                         }
+                        evaluateSegments()
                     }
 
                     Player.STATE_ENDED -> {
@@ -831,12 +945,17 @@ internal class PlayerController(
             override fun onIsPlayingChanged(playing: Boolean) {
                 hudState = hudState.copy(isPlaying = playing)
                 if (hudState.scrubPreviewMs != null) return
-                if (!playing && player.playWhenReady && player.playbackState == Player.STATE_BUFFERING) {
+                if (
+                    !playing &&
+                    player.playWhenReady &&
+                    (player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_ENDED)
+                ) {
                     suppressNextUnpausedReport = true
                     return
                 }
                 if (playing && suppressNextUnpausedReport) {
                     suppressNextUnpausedReport = false
+                    evaluateSegments(playbackActive = !externallyPaused)
                     return
                 }
                 if (!playing) {
@@ -848,6 +967,9 @@ internal class PlayerController(
                 }
                 if (!playing && !closed && !externallyPaused) {
                     bumpHud()
+                }
+                if (playing) {
+                    evaluateSegments(playbackActive = !externallyPaused)
                 }
             }
 
@@ -881,6 +1003,8 @@ internal class PlayerController(
                     isBuffering = false,
                     playbackError = error.localizedMessage ?: error.errorCodeName,
                     showHud = true,
+                    activeSegment = null,
+                    autoSkippedNotice = null,
                 )
             }
         }
@@ -929,14 +1053,16 @@ internal class PlayerController(
             delay(POLL_INTERVAL_MS)
             if (closed) break
             val current = currentPositionMs()
+            val skipped = evaluateSegments(current)
+            val positionAfterCheck = if (skipped) currentPositionMs() else current
             if (hudState.showHud || hudState.showStatsForNerds) {
-                syncTimelineAndTelemetry(current)
+                syncTimelineAndTelemetry(positionAfterCheck)
             }
             if (player.isPlaying) {
                 ticksSinceReport += 1
                 if (ticksSinceReport >= HEARTBEAT_POLL_TICKS) {
                     ticksSinceReport = 0
-                    report(current, PlaybackEvent.PROGRESS)
+                    report(positionAfterCheck, PlaybackEvent.PROGRESS)
                 }
             }
         }
@@ -1170,6 +1296,36 @@ internal class PlayerController(
         lastScrubStepTimeMs = 0L
     }
 
+    private fun setActiveSegmentIfChanged(segment: MediaSegment?) {
+        if (hudState.activeSegment != segment) {
+            hudState = hudState.copy(activeSegment = segment)
+        }
+    }
+
+    private fun performAutoSkip(segment: MediaSegment) {
+        val target = clampPosition(segment.endPositionMs.toLong(), effectiveDurationMs())
+        handledSegmentIds.add(segment.id)
+        player.seekTo(target)
+        report(target, PlaybackEvent.PROGRESS)
+        autoSkippedNoticeGeneration += 1
+        hudState = if (hudState.showHud) {
+            hudState.copy(
+                positionMs = target,
+                bufferedPositionMs = player.bufferedPosition.coerceAtLeast(target),
+                activeSegment = null,
+                autoSkippedNotice = segment.kind,
+            )
+        } else {
+            hudState.copy(
+                activeSegment = null,
+                autoSkippedNotice = segment.kind,
+            )
+        }
+    }
+
+    private fun isPlaybackActiveForAutoSkip(): Boolean =
+        !externallyPaused && player.isPlaying
+
     private fun effectiveDurationMs(): Long =
         player.duration.takeIf { it > 0L } ?: hudState.durationMs
 
@@ -1185,6 +1341,25 @@ internal class PlayerController(
     }
 }
 
+internal fun findActiveSegment(
+    segments: List<MediaSegment>,
+    positionMs: Long,
+    handledSegmentIds: Set<String>,
+    preferences: SegmentSkipPreferences,
+): MediaSegment? {
+    if (segments.isEmpty()) return null
+    for (segment in segments) {
+        if (segment.id in handledSegmentIds) continue
+        if (preferences.modeFor(segment.kind) == SegmentSkipMode.OFF) continue
+        val startMs = segment.startPositionMs.toLong()
+        val endCutoffMs = segment.endPositionMs.toLong() - SEGMENT_END_MARGIN_MS
+        if (positionMs in startMs until endCutoffMs) {
+            return segment
+        }
+    }
+    return null
+}
+
 @Composable
 internal fun rememberPlayerController(
     plan: PlaybackPlan,
@@ -1192,6 +1367,7 @@ internal fun rememberPlayerController(
     dispatch: (AppEvent) -> Unit,
     seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
+    segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
 ): PlayerController {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1204,11 +1380,16 @@ internal fun rememberPlayerController(
             dispatch = { event -> currentDispatch.value(event) },
             seekBackSeconds = seekBackSeconds,
             seekForwardSeconds = seekForwardSeconds,
+            segmentSkipPreferences = segmentSkipPreferences,
         )
     }
 
     LaunchedEffect(controller, seekBackSeconds, seekForwardSeconds) {
         controller.updateSeekIntervals(seekBackSeconds, seekForwardSeconds)
+    }
+
+    LaunchedEffect(controller, segmentSkipPreferences) {
+        controller.updateSegmentSkipPreferences(segmentSkipPreferences)
     }
 
     LaunchedEffect(controller, plan) {
@@ -1245,6 +1426,18 @@ internal fun rememberPlayerController(
     }
 
     val hudState = controller.hudState
+    LaunchedEffect(
+        controller,
+        hudState.autoSkippedNotice,
+        controller.autoSkippedNoticeGeneration,
+    ) {
+        if (hudState.autoSkippedNotice != null) {
+            val generation = controller.autoSkippedNoticeGeneration
+            delay(AUTO_SKIP_NOTICE_MS)
+            controller.clearAutoSkippedNotice(generation)
+        }
+    }
+
     LaunchedEffect(
         controller,
         hudState.scrubPreviewMs,

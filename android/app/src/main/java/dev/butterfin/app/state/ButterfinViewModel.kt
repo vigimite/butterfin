@@ -52,6 +52,7 @@ import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackOptions
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SearchScope
+import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.bitratePresets
@@ -101,6 +102,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             is AppEvent.SetSeekBackSeconds -> setSeekBackSeconds(event.seconds)
             is AppEvent.SetSeekForwardSeconds -> setSeekForwardSeconds(event.seconds)
             is AppEvent.SetSubtitleStyle -> setSubtitleStyle(event.style)
+            is AppEvent.SetSegmentSkipPreferences -> setSegmentSkipPreferences(event.preferences)
             is AppEvent.SelectNav -> selectNav(event.nav)
             AppEvent.NavigateBack -> navigateBack()
             AppEvent.RefreshHome -> refreshHome()
@@ -298,6 +300,11 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         persist = { it.setSubtitleStyle(style) },
     )
 
+    private fun setSegmentSkipPreferences(preferences: SegmentSkipPreferences) = updateSetting(
+        isUnchanged = { it.segmentSkipPreferences == preferences },
+        optimistic = { it.copy(segmentSkipPreferences = preferences) },
+        persist = { it.setSegmentSkipPreferences(preferences) },
+    )
     private fun updateSetting(
         isUnchanged: (AppSettings) -> Boolean,
         optimistic: (AppSettings) -> AppSettings,

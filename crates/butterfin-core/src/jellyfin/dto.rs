@@ -429,6 +429,38 @@ pub(super) struct RawQueryFilters {
     pub(super) tags: Option<Vec<String>>,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub(super) enum RawMediaSegmentType {
+    Intro,
+    Outro,
+    Recap,
+    Preview,
+    Commercial,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawMediaSegmentsResponse {
+    #[serde(default)]
+    pub(super) items: Option<Vec<RawMediaSegment>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawMediaSegment {
+    #[serde(default)]
+    pub(super) id: Option<String>,
+    #[serde(rename = "Type", default)]
+    pub(super) segment_type: Option<RawMediaSegmentType>,
+    #[serde(default)]
+    pub(super) start_ticks: Option<i64>,
+    #[serde(default)]
+    pub(super) end_ticks: Option<i64>,
+}
+
 pub(super) fn decode<T: DeserializeOwned>(body: &str) -> Result<T, ButterfinError> {
     serde_json::from_str(body).map_err(|err| ButterfinError::Decode {
         reason: err.to_string(),

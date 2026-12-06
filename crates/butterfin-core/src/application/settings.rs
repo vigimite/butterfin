@@ -3,7 +3,9 @@ use std::sync::Arc;
 use crate::domain::presentation::{
     MAX_SEEK_INTERVAL_SECONDS, MIN_SEEK_INTERVAL_SECONDS, is_valid_seek_interval,
 };
-use crate::domain::{AccentPalette, AppSettings, ButterfinError, LocalStore, SubtitleStyle};
+use crate::domain::{
+    AccentPalette, AppSettings, ButterfinError, LocalStore, SegmentSkipPreferences, SubtitleStyle,
+};
 
 pub(crate) struct SettingsService<S> {
     store: Arc<S>,
@@ -57,6 +59,12 @@ where
         self.update(|settings| settings.subtitle_style = subtitle_style)
     }
 
+    pub(crate) fn set_segment_skip_preferences(
+        &self,
+        preferences: SegmentSkipPreferences,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.update(|settings| settings.segment_skip_preferences = preferences)
+    }
     fn update(&self, mutate: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, ButterfinError> {
         let mut current = self.store.settings()?;
         mutate(&mut current);

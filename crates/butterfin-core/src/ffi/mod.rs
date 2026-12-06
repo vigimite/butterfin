@@ -11,11 +11,12 @@ pub use crate::domain::{
     ButterfinError, CardAspect, CardBadge, CardClickAction, DisplayProfile, EpisodeItem,
     HdrCapabilities, HomeFeed, ItemDetail, ItemMetadata, ItemSubtitle, LibraryFilterOptions,
     LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibrarySortBy, LibrarySummary,
-    LibraryViewPreferences, MediaBadges, MediaCard, MediaKind, MediaRail, MediaStreamInfo,
-    PersonCredit, PersonKind, PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions,
-    PlaybackPlan, RailKind, SearchScope, SeasonSummary, SeriesOverview, ServerInfo, SessionSummary,
-    SortOrder, SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize,
-    SubtitleStyle, SubtitleTrack, TrickplayTrack, WatchStatusFilter,
+    LibraryViewPreferences, MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment,
+    MediaSegmentKind, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod, PlaybackChapter,
+    PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope, SeasonSummary,
+    SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo, SessionSummary, SortOrder,
+    SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
+    SubtitleTrack, TrickplayTrack, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -113,6 +114,12 @@ impl ButterfinClient {
         self.settings.set_subtitle_style(subtitle_style)
     }
 
+    pub fn set_segment_skip_preferences(
+        &self,
+        preferences: SegmentSkipPreferences,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_segment_skip_preferences(preferences)
+    }
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
         self.catalog.cached_home()
     }
@@ -294,6 +301,20 @@ mod tests {
                 .subtitle_style,
             custom_subtitle_style
         );
+        let custom_segments = SegmentSkipPreferences {
+            intro: SegmentSkipMode::AutoSkip,
+            recap: SegmentSkipMode::Off,
+            outro: SegmentSkipMode::Ask,
+            preview: SegmentSkipMode::AutoSkip,
+            commercial: SegmentSkipMode::Off,
+        };
+        assert_eq!(
+            client
+                .set_segment_skip_preferences(custom_segments)
+                .unwrap()
+                .segment_skip_preferences,
+            custom_segments
+        );
         assert_eq!(bitrate_presets().first().unwrap().max_bitrate_bps, None);
         assert_eq!(seek_interval_presets(), vec![5, 10, 15, 20, 30, 45, 60]);
         client.sign_out().unwrap();
@@ -305,6 +326,7 @@ mod tests {
                 seek_back_seconds: 15,
                 seek_forward_seconds: 45,
                 subtitle_style: custom_subtitle_style,
+                segment_skip_preferences: custom_segments,
             }
         );
     }

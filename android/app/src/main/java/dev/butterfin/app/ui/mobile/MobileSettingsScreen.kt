@@ -44,9 +44,15 @@ import dev.butterfin.app.ui.player.subtitlePositionLabel
 import dev.butterfin.app.ui.player.subtitleSizeLabel
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
+import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinColors
+import dev.butterfin.app.ui.shared.modeFor
+import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
+import dev.butterfin.app.ui.shared.segmentSkipModeLabel
+import dev.butterfin.app.ui.shared.withMode
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
@@ -123,6 +129,34 @@ internal fun MobileSettingsScreen(
             }
         }
 
+        item(key = "settings-skip-segments") {
+            MobileSettingsSection(title = stringResource(R.string.settings_skip_segments_section)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (kind in SEGMENT_SKIP_KINDS) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = segmentKindSettingsLabel(kind),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.mutedText,
+                            )
+                            MobileSettingsChipRow(
+                                items = SEGMENT_SKIP_MODES,
+                                selectedItem = settings.segmentSkipPreferences.modeFor(kind),
+                                label = { segmentSkipModeLabel(it) },
+                                onSelect = { mode ->
+                                    dispatch(
+                                        AppEvent.SetSegmentSkipPreferences(
+                                            settings.segmentSkipPreferences.withMode(kind, mode),
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "settings-subtitles") {
             val subtitleStyle = settings.subtitleStyle
             MobileSettingsSection(title = stringResource(R.string.settings_subtitles_section)) {
@@ -178,7 +212,6 @@ internal fun MobileSettingsScreen(
                 )
             }
         }
-
         item(key = "settings-account") {
             MobileSettingsSection(title = stringResource(R.string.settings_account_section)) {
                 val shape = RoundedCornerShape(12.dp)

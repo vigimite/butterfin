@@ -14,8 +14,8 @@ use crate::domain::presentation::{
 };
 use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences,
-    LocalStore, ServerUrl, SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition,
-    SubtitleSize, SubtitleStyle,
+    LocalStore, SegmentSkipMode, SegmentSkipPreferences, ServerUrl, SubtitleBackground,
+    SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
 };
 
 const DEVICE_ID_KEY: &str = "device_id";
@@ -28,6 +28,11 @@ const SUBTITLE_COLOR_KEY: &str = "subtitle_color";
 const SUBTITLE_BACKGROUND_KEY: &str = "subtitle_background";
 const SUBTITLE_EDGE_KEY: &str = "subtitle_edge";
 const SUBTITLE_POSITION_KEY: &str = "subtitle_position";
+const SEGMENT_SKIP_INTRO_KEY: &str = "segment_skip_intro";
+const SEGMENT_SKIP_RECAP_KEY: &str = "segment_skip_recap";
+const SEGMENT_SKIP_OUTRO_KEY: &str = "segment_skip_outro";
+const SEGMENT_SKIP_PREVIEW_KEY: &str = "segment_skip_preview";
+const SEGMENT_SKIP_COMMERCIAL_KEY: &str = "segment_skip_commercial";
 
 pub(crate) struct SqliteStore {
     conn: Mutex<Connection>,
@@ -224,12 +229,20 @@ impl LocalStore for SqliteStore {
                 .and_then(|raw| SubtitlePosition::from_key(&raw))
                 .unwrap_or_default(),
         };
+        let segment_skip_preferences = SegmentSkipPreferences {
+            intro: segment_skip_mode_meta(&conn, SEGMENT_SKIP_INTRO_KEY)?,
+            recap: segment_skip_mode_meta(&conn, SEGMENT_SKIP_RECAP_KEY)?,
+            outro: segment_skip_mode_meta(&conn, SEGMENT_SKIP_OUTRO_KEY)?,
+            preview: segment_skip_mode_meta(&conn, SEGMENT_SKIP_PREVIEW_KEY)?,
+            commercial: segment_skip_mode_meta(&conn, SEGMENT_SKIP_COMMERCIAL_KEY)?,
+        };
         Ok(AppSettings {
             accent,
             max_bitrate_bps,
             seek_back_seconds,
             seek_forward_seconds,
             subtitle_style,
+            segment_skip_preferences,
         })
     }
 
@@ -275,6 +288,31 @@ impl LocalStore for SqliteStore {
             &tx,
             SUBTITLE_POSITION_KEY,
             settings.subtitle_style.position.as_key(),
+        )?;
+        upsert_meta(
+            &tx,
+            SEGMENT_SKIP_INTRO_KEY,
+            settings.segment_skip_preferences.intro.as_key(),
+        )?;
+        upsert_meta(
+            &tx,
+            SEGMENT_SKIP_RECAP_KEY,
+            settings.segment_skip_preferences.recap.as_key(),
+        )?;
+        upsert_meta(
+            &tx,
+            SEGMENT_SKIP_OUTRO_KEY,
+            settings.segment_skip_preferences.outro.as_key(),
+        )?;
+        upsert_meta(
+            &tx,
+            SEGMENT_SKIP_PREVIEW_KEY,
+            settings.segment_skip_preferences.preview.as_key(),
+        )?;
+        upsert_meta(
+            &tx,
+            SEGMENT_SKIP_COMMERCIAL_KEY,
+            settings.segment_skip_preferences.commercial.as_key(),
         )?;
 
         tx.commit().map_err(storage_err)
@@ -367,6 +405,12 @@ fn seek_interval_meta(conn: &Connection, key: &str, default: u32) -> Result<u32,
         .and_then(|raw| raw.trim().parse::<u32>().ok())
         .filter(|&seconds| is_valid_seek_interval(seconds))
         .unwrap_or(default))
+}
+
+fn segment_skip_mode_meta(conn: &Connection, key: &str) -> Result<SegmentSkipMode, ButterfinError> {
+    Ok(meta_value(conn, key)?
+        .and_then(|raw| SegmentSkipMode::from_key(&raw))
+        .unwrap_or_default())
 }
 
 fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>, ButterfinError> {
@@ -617,6 +661,7 @@ mod tests {
                 seek_back_seconds: 15,
                 seek_forward_seconds: 45,
                 subtitle_style: SubtitleStyle::default(),
+                segment_skip_preferences: SegmentSkipPreferences::default(),
             }
         );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
@@ -712,6 +757,7 @@ mod tests {
             seek_back_seconds: 10,
             seek_forward_seconds: 30,
             subtitle_style: SubtitleStyle::default(),
+            segment_skip_preferences: SegmentSkipPreferences::default(),
         };
         let feed = sample_home_feed();
         store.save_session(&session).unwrap();
@@ -843,6 +889,13 @@ mod tests {
                 edge: SubtitleEdge::Outline,
                 position: SubtitlePosition::Raised,
             },
+            segment_skip_preferences: SegmentSkipPreferences {
+                intro: SegmentSkipMode::AutoSkip,
+                recap: SegmentSkipMode::Off,
+                outro: SegmentSkipMode::Ask,
+                preview: SegmentSkipMode::AutoSkip,
+                commercial: SegmentSkipMode::Off,
+            },
         };
         store1.save_settings(&custom).unwrap();
         store1.delete_session().unwrap();
@@ -862,6 +915,13 @@ mod tests {
                 background: SubtitleBackground::None,
                 edge: SubtitleEdge::None,
                 position: SubtitlePosition::Low,
+            },
+            segment_skip_preferences: SegmentSkipPreferences {
+                intro: SegmentSkipMode::Off,
+                recap: SegmentSkipMode::AutoSkip,
+                outro: SegmentSkipMode::AutoSkip,
+                preview: SegmentSkipMode::Ask,
+                commercial: SegmentSkipMode::AutoSkip,
             },
         };
         store2.save_settings(&cleared_bitrate).unwrap();
@@ -900,6 +960,11 @@ mod tests {
         upsert_meta(&conn, SUBTITLE_BACKGROUND_KEY, "glass").unwrap();
         upsert_meta(&conn, SUBTITLE_EDGE_KEY, "bevel").unwrap();
         upsert_meta(&conn, SUBTITLE_POSITION_KEY, "center").unwrap();
+        upsert_meta(&conn, SEGMENT_SKIP_INTRO_KEY, "always").unwrap();
+        upsert_meta(&conn, SEGMENT_SKIP_RECAP_KEY, "123").unwrap();
+        upsert_meta(&conn, SEGMENT_SKIP_OUTRO_KEY, "").unwrap();
+        upsert_meta(&conn, SEGMENT_SKIP_PREVIEW_KEY, "skip").unwrap();
+        upsert_meta(&conn, SEGMENT_SKIP_COMMERCIAL_KEY, "invalid").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();

@@ -385,4 +385,5 @@ private fun subtitleTestPlan(
     ),
     trickplay = null,
     chapters = emptyList(),
+    segments = emptyList(),
 )

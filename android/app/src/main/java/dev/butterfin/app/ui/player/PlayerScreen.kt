@@ -39,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -82,6 +83,7 @@ import androidx.tv.material3.Text as TvText
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.state.DEFAULT_SUBTITLE_STYLE
 import dev.butterfin.app.ui.shared.AnchorBoundsRef
 import dev.butterfin.app.ui.shared.ButterfinIcons
@@ -92,6 +94,7 @@ import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.TrickplayTrack
 
@@ -106,6 +109,7 @@ fun PlayerScreen(
     seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE,
+    segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
     suspendPlayback: Boolean = false,
     onRegisterExitStopper: ((() -> Pair<PlaybackPlan, Long>?)?) -> Unit = {},
 ) {
@@ -115,6 +119,7 @@ fun PlayerScreen(
         dispatch = dispatch,
         seekBackSeconds = seekBackSeconds,
         seekForwardSeconds = seekForwardSeconds,
+        segmentSkipPreferences = segmentSkipPreferences,
     )
     PlayerScreenContent(
         plan = plan,
@@ -161,11 +166,28 @@ internal fun PlayerScreenContent(
     val qualityFocus = remember { FocusRequester() }
     val audioFocus = remember { FocusRequester() }
     val subtitlesFocus = remember { FocusRequester() }
+    val skipPillFocus = remember { FocusRequester() }
+
+    val activeSegment = hudState.activeSegment
+    val showSkipPill = activeSegment != null &&
+        hudState.activePicker == null &&
+        hudState.scrubPreviewMs == null &&
+        hudState.playbackError == null &&
+        !isReloading
+    val autoSkippedNotice = hudState.autoSkippedNotice
+    val showAutoSkippedNotice = !showSkipPill &&
+        autoSkippedNotice != null &&
+        hudState.activePicker == null &&
+        hudState.scrubPreviewMs == null &&
+        hudState.playbackError == null &&
+        !isReloading
+    val currentShowSkipPill by rememberUpdatedState(showSkipPill)
 
     BackHandler(enabled = !suspendPlayback) {
         when {
             hudState.activePicker != null -> controller.closePicker()
             hudState.scrubPreviewMs != null -> controller.cancelScrub()
+            !hudState.showHud && showSkipPill -> controller.dismissActiveSegment()
             else -> controller.finish()
         }
     }
@@ -190,6 +212,7 @@ internal fun PlayerScreenContent(
     var wasHudVisible by remember { mutableStateOf(false) }
     var previousPicker by remember { mutableStateOf<PlayerPicker?>(null) }
     var activePickerAnchor by remember { mutableStateOf<AnchorBounds?>(null) }
+    var skipPillHadFocus by remember { mutableStateOf(false) }
     val onOpenPicker = remember(controller) {
         { picker: PlayerPicker, anchor: AnchorBounds? ->
             activePickerAnchor = anchor
@@ -203,7 +226,14 @@ internal fun PlayerScreenContent(
         }
     }
 
-    LaunchedEffect(hudState.showHud, hudState.activePicker, isTv, suspendPlayback) {
+    LaunchedEffect(
+        hudState.showHud,
+        hudState.activePicker,
+        showSkipPill,
+        activeSegment?.id,
+        isTv,
+        suspendPlayback,
+    ) {
         if (!isTv || suspendPlayback) return@LaunchedEffect
 
         val prevHud = wasHudVisible
@@ -211,7 +241,19 @@ internal fun PlayerScreenContent(
         wasHudVisible = hudState.showHud
         previousPicker = hudState.activePicker
 
-        if (hudState.activePicker != null || !hudState.showHud) return@LaunchedEffect
+        if (hudState.activePicker != null) return@LaunchedEffect
+
+        if (!hudState.showHud) {
+            if (showSkipPill) {
+                if (!skipPillFocus.requestFocusSafely()) {
+                    withFrameNanos {}
+                    skipPillFocus.requestFocusSafely()
+                }
+            } else {
+                skipPillHadFocus = false
+            }
+            return@LaunchedEffect
+        }
 
         if (prevPicker != null) {
             when (prevPicker) {
@@ -226,6 +268,12 @@ internal fun PlayerScreenContent(
                 PlayerPicker.Subtitles -> subtitlesFocus.requestFocusSafely()
             }
         } else if (!prevHud) {
+            if (!timelineFocus.requestFocusSafely()) {
+                withFrameNanos {}
+                timelineFocus.requestFocusSafely()
+            }
+        } else if (!showSkipPill && skipPillHadFocus) {
+            skipPillHadFocus = false
             if (!timelineFocus.requestFocusSafely()) {
                 withFrameNanos {}
                 timelineFocus.requestFocusSafely()
@@ -266,7 +314,7 @@ internal fun PlayerScreenContent(
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (isTv && !hudState.showHud && hudState.activePicker == null) {
+        if (isTv && !hudState.showHud && hudState.activePicker == null && !showSkipPill) {
             HiddenHudFocusSink(suspendPlayback = suspendPlayback)
         }
 
@@ -309,6 +357,7 @@ internal fun PlayerScreenContent(
                 backFocus = backFocus,
                 infoFocus = infoFocus,
                 timelineFocus = timelineFocus,
+                skipPillFocus = if (showSkipPill) skipPillFocus else null,
                 onBack = controller::finish,
                 onToggleStats = controller::toggleStatsForNerds,
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -344,6 +393,62 @@ internal fun PlayerScreenContent(
                 onOpenPicker = onOpenPicker,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+        }
+
+        val displayedSegment = activeSegment.takeIf { showSkipPill }
+        val displayedNotice = autoSkippedNotice.takeIf { showAutoSkippedNotice }
+        if (displayedSegment != null || displayedNotice != null) {
+            val segmentOverlayModifier = Modifier
+                .align(Alignment.BottomEnd)
+                .then(if (isTv) Modifier else Modifier.navigationBarsPadding())
+                .padding(
+                    end = if (isTv) 48.dp else 16.dp,
+                    bottom = when {
+                        isTv && hudState.showHud -> 168.dp
+                        isTv -> 44.dp
+                        hudState.showHud -> 140.dp
+                        else -> 24.dp
+                    },
+                )
+            if (displayedSegment != null) {
+                SkipSegmentPill(
+                    kind = displayedSegment.kind,
+                    isTv = isTv,
+                    onSkip = controller::skipActiveSegment,
+                    modifier = if (isTv) {
+                        segmentOverlayModifier
+                            .focusRequester(skipPillFocus)
+                            .onFocusChanged { state ->
+                                if (state.isFocused) {
+                                    skipPillHadFocus = true
+                                } else if (currentShowSkipPill) {
+                                    skipPillHadFocus = false
+                                }
+                            }
+                            .focusProperties {
+                                if (hudState.showHud) {
+                                    down = timelineFocus
+                                    up = infoFocus
+                                    left = timelineFocus
+                                    right = FocusRequester.Cancel
+                                } else {
+                                    left = FocusRequester.Cancel
+                                    right = FocusRequester.Cancel
+                                    up = FocusRequester.Cancel
+                                    down = FocusRequester.Cancel
+                                }
+                            }
+                    } else {
+                        segmentOverlayModifier
+                    },
+                )
+            } else if (displayedNotice != null) {
+                AutoSkippedSegmentNotice(
+                    kind = displayedNotice,
+                    isTv = isTv,
+                    modifier = segmentOverlayModifier,
+                )
+            }
         }
 
         if (hudState.showStatsForNerds) {
@@ -420,6 +525,7 @@ private fun PlayerTopBar(
     backFocus: FocusRequester,
     infoFocus: FocusRequester,
     timelineFocus: FocusRequester,
+    skipPillFocus: FocusRequester?,
     onBack: () -> Unit,
     onToggleStats: () -> Unit,
     modifier: Modifier = Modifier,
@@ -487,7 +593,7 @@ private fun PlayerTopBar(
             modifier = Modifier
                 .focusRequester(infoFocus)
                 .focusProperties {
-                    down = timelineFocus
+                    down = skipPillFocus ?: timelineFocus
                     left = backFocus
                 },
         )

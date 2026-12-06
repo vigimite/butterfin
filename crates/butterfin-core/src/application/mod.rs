@@ -22,8 +22,9 @@ mod tests {
         LibrarySummary, LibraryViewPreferences, LocalStore, MediaBadges, MediaCard, MediaKind,
         MediaRail, MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
         PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope,
-        SeriesOverview, ServerInfo, ServerUrl, SortOrder, SubtitleBackground, SubtitleColor,
-        SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle, WatchStatusFilter,
+        SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo, ServerUrl, SortOrder,
+        SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize,
+        SubtitleStyle, WatchStatusFilter,
     };
 
     #[derive(Default)]
@@ -343,6 +344,7 @@ mod tests {
                     media_info: MediaStreamInfo::default(),
                     trickplay: None,
                     chapters: Vec::new(),
+                    segments: Vec::new(),
                 }))
         }
 
@@ -795,6 +797,7 @@ mod tests {
                 seek_back_seconds: 10,
                 seek_forward_seconds: 30,
                 subtitle_style: SubtitleStyle::default(),
+                segment_skip_preferences: SegmentSkipPreferences::default(),
             }
         );
 
@@ -807,6 +810,7 @@ mod tests {
                 seek_back_seconds: 10,
                 seek_forward_seconds: 30,
                 subtitle_style: SubtitleStyle::default(),
+                segment_skip_preferences: SegmentSkipPreferences::default(),
             }
         );
 
@@ -819,6 +823,7 @@ mod tests {
                 seek_back_seconds: 10,
                 seek_forward_seconds: 30,
                 subtitle_style: SubtitleStyle::default(),
+                segment_skip_preferences: SegmentSkipPreferences::default(),
             }
         );
 
@@ -837,6 +842,7 @@ mod tests {
                 seek_back_seconds: 10,
                 seek_forward_seconds: 30,
                 subtitle_style: SubtitleStyle::default(),
+                segment_skip_preferences: SegmentSkipPreferences::default(),
             }
         );
 
@@ -862,7 +868,6 @@ mod tests {
             ));
         }
         assert_eq!(service.get().unwrap(), min_back);
-
         let custom_style = SubtitleStyle {
             size: SubtitleSize::Large,
             color: SubtitleColor::Yellow,
@@ -873,5 +878,18 @@ mod tests {
         let styled = service.set_subtitle_style(custom_style).unwrap();
         assert_eq!(styled.subtitle_style, custom_style);
         assert_eq!(service.get().unwrap().subtitle_style, custom_style);
+
+        let custom_segments = SegmentSkipPreferences {
+            intro: SegmentSkipMode::AutoSkip,
+            recap: SegmentSkipMode::Ask,
+            outro: SegmentSkipMode::Off,
+            preview: SegmentSkipMode::AutoSkip,
+            commercial: SegmentSkipMode::Off,
+        };
+        let with_segments = service
+            .set_segment_skip_preferences(custom_segments)
+            .unwrap();
+        assert_eq!(with_segments.segment_skip_preferences, custom_segments);
+        assert_eq!(service.get().unwrap(), with_segments);
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,7 @@ import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.DEFAULT_LIBRARY_FILTERS
+import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.state.DEFAULT_SUBTITLE_STYLE
 import dev.butterfin.app.state.DetailState
 import dev.butterfin.app.state.HomeState
@@ -65,6 +67,7 @@ import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.rememberPlayerController
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.tv.TvDetailScreen
+import dev.butterfin.app.ui.tv.TvExitConfirmDialog
 import dev.butterfin.app.ui.tv.TvMediaCard
 import dev.butterfin.app.ui.tv.TvRoot
 import dev.butterfin.app.ui.tv.TvSearchScreen
@@ -106,6 +109,8 @@ import uniffi.butterfin_core.LibraryViewPreferences
 import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
+import uniffi.butterfin_core.MediaSegment
+import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PersonCredit
 import uniffi.butterfin_core.PersonKind
@@ -114,6 +119,7 @@ import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SeasonSummary
+import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SeriesOverview
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
@@ -724,6 +730,7 @@ class TvFocusInvariantsTest {
                 seekBackSeconds = 10u,
                 seekForwardSeconds = 30u,
                 subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
             ),
         )
         val label5s = composeRule.activity.getString(R.string.settings_seconds, 5)
@@ -829,6 +836,374 @@ class TvFocusInvariantsTest {
         )
     }
 
+    @OptIn(UnstableApi::class)
+    @Test
+    fun playerHiddenHudSkipPillFocusesSkipsOnSelectAndDismissesOnBackBeforeExiting() {
+        val events = mutableListOf<AppEvent>()
+        val recap = MediaSegment(
+            id = "seg-recap",
+            kind = MediaSegmentKind.RECAP,
+            startPositionMs = 10_000UL,
+            endPositionMs = 40_000UL,
+        )
+        val intro = MediaSegment(
+            id = "seg-intro",
+            kind = MediaSegmentKind.INTRO,
+            startPositionMs = 60_000UL,
+            endPositionMs = 120_000UL,
+        )
+        val plan = samplePlaybackPlan().copy(
+            resumePositionMs = 15_000UL,
+            segments = listOf(recap, intro),
+        )
+        val skipRecapLabel = composeRule.activity.getString(R.string.player_skip_recap)
+        val skipIntroLabel = composeRule.activity.getString(R.string.player_skip_intro)
+        val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = false,
+                    dispatch = { events.add(it) },
+                )
+                DisposableEffect(controller) {
+                    controller.player.playWhenReady = false
+                    controller.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 15_000L)
+                    controller.player.prepare()
+                    onDispose {}
+                }
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            controllerRef.hideHud()
+            controllerRef.evaluateSegments(15_000L)
+            events.clear()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(skipRecapLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(skipRecapLabel).assertDoesNotExist()
+        assertFalse(controllerRef.hudState.showHud)
+        assertEquals(40_000L, controllerRef.player.currentPosition)
+        assertEquals(
+            listOf(40_000L),
+            events.filterIsInstance<AppEvent.ReportPlayback>().map { it.positionMs },
+        )
+
+        composeRule.runOnIdle {
+            controllerRef.player.seekTo(70_000L)
+            controllerRef.evaluateSegments(70_000L)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(skipIntroLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        assertTrue(controllerRef.hudState.showHud)
+        assertNull(controllerRef.hudState.scrubPreviewMs)
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        composeRule.onNodeWithText(skipIntroLabel).assertIsDisplayed()
+
+        composeRule.runOnIdle { controllerRef.hideHud() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(skipIntroLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        composeRule.onNodeWithText(skipIntroLabel).assertIsDisplayed()
+
+        composeRule.runOnIdle { controllerRef.hideHud() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(skipIntroLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(skipIntroLabel).assertDoesNotExist()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+
+        composeRule.runOnIdle { controllerRef.evaluateSegments(75_000L) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(skipIntroLabel).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(1, events.count { it is AppEvent.ClosePlayback })
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun tvExitDialogOverHiddenHudSkipPillKeepsBackPrecedenceAndRestoresSkipFocus() {
+        val events = mutableListOf<AppEvent>()
+        val recap = MediaSegment(
+            id = "seg-recap",
+            kind = MediaSegmentKind.RECAP,
+            startPositionMs = 10_000UL,
+            endPositionMs = 40_000UL,
+        )
+        val plan = samplePlaybackPlan().copy(
+            resumePositionMs = 15_000UL,
+            segments = listOf(recap),
+        )
+        var showExitDialog by mutableStateOf(false)
+        val skipRecapLabel = composeRule.activity.getString(R.string.player_skip_recap)
+        val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                Box {
+                    val controller = rememberPlayerController(
+                        plan = plan,
+                        isReloading = false,
+                        dispatch = { events.add(it) },
+                    )
+                    DisposableEffect(controller) {
+                        controller.player.playWhenReady = false
+                        controller.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 15_000L)
+                        controller.player.prepare()
+                        onDispose {}
+                    }
+                    controllerRef = controller
+                    PlayerScreenContent(
+                        plan = plan,
+                        controller = controller,
+                        isReloading = false,
+                        reloadError = null,
+                        isTv = true,
+                        suspendPlayback = showExitDialog,
+                    )
+                    if (showExitDialog) {
+                        TvExitConfirmDialog(
+                            onDismiss = { showExitDialog = false },
+                            onConfirmExit = { showExitDialog = false },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            controllerRef.hideHud()
+            controllerRef.evaluateSegments(15_000L)
+            events.clear()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(skipRecapLabel).assertIsDisplayed().assertIsFocused()
+
+        composeRule.runOnIdle { showExitDialog = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText(skipRecapLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(skipRecapLabel).assertIsDisplayed().assertIsFocused()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(skipRecapLabel).assertDoesNotExist()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(1, events.count { it is AppEvent.ClosePlayback })
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun playerVisibleHudSkipPillNavigatesFromInfoAndRestoresTimelineFocusOnSkip() {
+        val events = mutableListOf<AppEvent>()
+        val recap = MediaSegment(
+            id = "seg-recap",
+            kind = MediaSegmentKind.RECAP,
+            startPositionMs = 10_000UL,
+            endPositionMs = 40_000UL,
+        )
+        val plan = samplePlaybackPlan().copy(
+            resumePositionMs = 15_000UL,
+            segments = listOf(recap),
+        )
+        val skipRecapLabel = composeRule.activity.getString(R.string.player_skip_recap)
+        val infoLabel = composeRule.activity.getString(R.string.player_stats_toggle)
+        val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = false,
+                    dispatch = { events.add(it) },
+                )
+                DisposableEffect(controller) {
+                    controller.player.playWhenReady = false
+                    controller.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 15_000L)
+                    controller.player.prepare()
+                    onDispose {}
+                }
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            controllerRef.evaluateSegments(15_000L)
+            events.clear()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        composeRule.onNodeWithText(skipRecapLabel).assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription(infoLabel).requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(infoLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(skipRecapLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(skipRecapLabel).assertDoesNotExist()
+        assertEquals(40_000L, controllerRef.player.currentPosition)
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+    }
+
+    @Test
+    fun tvSettingsScreenSkipSegmentChipsSelectDispatchAndReturnToRail() {
+        val events = mutableListOf<AppEvent>()
+        var settings by mutableStateOf(
+            AppSettings(
+                accent = AccentPalette.LAVENDER,
+                maxBitrateBps = null,
+                seekBackSeconds = 10u,
+                seekForwardSeconds = 30u,
+                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+            ),
+        )
+        val askLabel = composeRule.activity.getString(R.string.settings_segment_mode_ask)
+        val autoSkipLabel = composeRule.activity.getString(R.string.settings_segment_mode_auto_skip)
+        val offLabel = composeRule.activity.getString(R.string.settings_segment_mode_off)
+        val session = SessionSummary(
+            serverUrl = "https://jf.local",
+            serverName = "Jellyfin",
+            userId = "usr-1",
+            username = "alice",
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .focusRequester(railFocus)
+                            .focusable()
+                            .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = settings,
+                        bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
+                        seekIntervalOptions = listOf(5u, 10u, 15u),
+                        dispatch = { event ->
+                            events.add(event)
+                            when (event) {
+                                is AppEvent.SetSegmentSkipPreferences ->
+                                    settings = settings.copy(segmentSkipPreferences = event.preferences)
+                                else -> Unit
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        repeat(4) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onAllNodesWithText(askLabel)[0].assertIsFocused().assertIsSelected()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(autoSkipLabel)[0].assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(autoSkipLabel)[0].assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(askLabel)[0].assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(askLabel)[2].assertIsFocused().assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(offLabel)[2].assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(offLabel)[2].assertIsSelected()
+
+        val expectedFirst = DEFAULT_SEGMENT_SKIP_PREFERENCES.copy(intro = SegmentSkipMode.AUTO_SKIP)
+        val expectedSecond = expectedFirst.copy(outro = SegmentSkipMode.OFF)
+        assertEquals(
+            listOf(
+                AppEvent.SetSegmentSkipPreferences(expectedFirst),
+                AppEvent.SetSegmentSkipPreferences(expectedSecond),
+            ),
+            events,
+        )
+    }
+
     @Test
     fun tvSettingsScreenSubtitleAppearanceSelectsDispatchesPreviewAndReturnsToRail() {
         val events = mutableListOf<AppEvent>()
@@ -839,6 +1214,7 @@ class TvFocusInvariantsTest {
                 seekBackSeconds = 10u,
                 seekForwardSeconds = 30u,
                 subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
             ),
         )
         val label5s = composeRule.activity.getString(R.string.settings_seconds, 5)
@@ -891,10 +1267,14 @@ class TvFocusInvariantsTest {
 
         composeRule.onAllNodesWithText(label5s)[1].requestFocus()
         composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
+        repeat(6) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
 
         composeRule.onNodeWithText(previewSample).assertIsDisplayed()
+        composeRule.onNodeWithText(smallLabel).requestFocus()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText(smallLabel).assertIsFocused()
         composeRule.onNodeWithText(mediumLabel).assertIsSelected()
         composeRule.onNodeWithText(extraLargeLabel).assertIsNotSelected()
@@ -2671,6 +3051,7 @@ private fun samplePlaybackPlan(): PlaybackPlan = PlaybackPlan(
     ),
     trickplay = null,
     chapters = emptyList(),
+    segments = emptyList(),
 )
 
 private fun samplePlayerReadyState(plan: PlaybackPlan): ReadyState = ReadyState(

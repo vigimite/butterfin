@@ -188,6 +188,16 @@
     <string name="player_stats_buffer_seconds">%1$.1fs</string>
     <string name="player_stats_dropped_frames">Dropped frames</string>
     <string name="player_stats_unknown">—</string>
+    <string name="player_skip_intro">Skip Intro</string>
+    <string name="player_skip_recap">Skip Recap</string>
+    <string name="player_skip_outro">Skip Credits</string>
+    <string name="player_skip_preview">Skip Preview</string>
+    <string name="player_skip_commercial">Skip Ad</string>
+    <string name="player_skipped_intro">Skipped Intro</string>
+    <string name="player_skipped_recap">Skipped Recap</string>
+    <string name="player_skipped_outro">Skipped Credits</string>
+    <string name="player_skipped_preview">Skipped Preview</string>
+    <string name="player_skipped_commercial">Skipped Ad</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
@@ -220,6 +230,15 @@
     <string name="settings_subtitle_position_low">Low</string>
     <string name="settings_subtitle_position_default">Default</string>
     <string name="settings_subtitle_position_raised">Raised</string>
+    <string name="settings_skip_segments_section">Skip segments</string>
+    <string name="settings_segment_intro">Intro</string>
+    <string name="settings_segment_recap">Recap</string>
+    <string name="settings_segment_outro">Credits</string>
+    <string name="settings_segment_preview">Preview</string>
+    <string name="settings_segment_commercial">Commercial</string>
+    <string name="settings_segment_mode_ask">Ask</string>
+    <string name="settings_segment_mode_auto_skip">Auto-skip</string>
+    <string name="settings_segment_mode_off">Off</string>
     <string name="settings_account_section">Account</string>
     <string name="settings_server_label">Server</string>
     <string name="settings_server_url_label">Server URL</string>

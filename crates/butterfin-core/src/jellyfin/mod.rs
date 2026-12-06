@@ -8,15 +8,15 @@ use crate::domain::presentation;
 use crate::domain::{
     ActiveSession, AdjacentEpisode, AudioCodec, ButterfinError, CardAspect, DeviceIdentity,
     EpisodeItem, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, LibraryFilterOptions,
-    LibraryPage, LibraryQuery, LibrarySortBy, MediaCard, MediaRail, MediaServer, PlayMethod,
-    PlaybackEvent, PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery,
-    SearchScope, SeriesOverview, ServerInfo, ServerUrl, SortOrder, WatchStatusFilter,
+    LibraryPage, LibraryQuery, LibrarySortBy, MediaCard, MediaRail, MediaSegment, MediaServer,
+    PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind,
+    SearchQuery, SearchScope, SeriesOverview, ServerInfo, ServerUrl, SortOrder, WatchStatusFilter,
 };
 
 use client::{HttpClient, append_query, build_auth_header};
 use dto::{
     AuthByNameRequest, RawAuthResponse, RawBaseItem, RawCollectionType, RawItemType,
-    RawItemsResponse, decode,
+    RawItemsResponse, RawMediaSegmentsResponse, decode,
 };
 
 const HOME_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryImageAspectRatio";
@@ -129,6 +129,12 @@ impl JellyfinServer {
             .get_text_with_query(&url, &query, Some(auth))
             .await;
         parse_adjacent_episodes_response(&item.id, response)
+    }
+
+    async fn media_segments(&self, base: &str, item_id: &str, auth: &str) -> Vec<MediaSegment> {
+        let url = build_media_segments_url(base, item_id);
+        let response = self.client.get_text(&url, Some(auth)).await;
+        parse_media_segments_response(response)
     }
 }
 
@@ -532,10 +538,11 @@ impl MediaServer for JellyfinServer {
         );
         let request_body = build_android_playback_request(uid, request);
 
-        let (playback_result, (previous_episode, next_episode)) = tokio::join!(
+        let (playback_result, (previous_episode, next_episode), segments) = tokio::join!(
             self.client
                 .post_json_text(&playback_url, &auth, &request_body),
             self.adjacent_episodes(base, uid, &item, &auth),
+            self.media_segments(base, &item.id, &auth),
         );
         let playback_json = playback_result?;
         let playback_info = decode(&playback_json)?;
@@ -550,6 +557,7 @@ impl MediaServer for JellyfinServer {
                 subtitle_stream_index: request.subtitle_stream_index,
                 previous_episode,
                 next_episode,
+                segments,
             },
             &item,
             playback_info,
@@ -1188,6 +1196,20 @@ fn parse_adjacent_episodes_response(
     }
 }
 
+fn build_media_segments_url(base: &str, item_id: &str) -> String {
+    format!("{base}/MediaSegments/{item_id}")
+}
+
+fn parse_media_segments_response(response: Result<String, ButterfinError>) -> Vec<MediaSegment> {
+    match response {
+        Ok(body) => match decode::<RawMediaSegmentsResponse>(&body) {
+            Ok(envelope) => mapper::map_media_segments(envelope.items.unwrap_or_default()),
+            Err(_) => Vec::new(),
+        },
+        Err(_) => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -1667,5 +1689,81 @@ mod tests {
             build_series_first_episode_request("https://jf.local", "usr-1", "ser-1");
         assert_eq!(episodes_url, "https://jf.local/Shows/ser-1/Episodes");
         assert!(episodes_query.contains(&("Fields", "Chapters,Trickplay")));
+    }
+
+    #[test]
+    fn media_segments_builds_url_parses_payload_and_degrades_on_errors() {
+        use crate::domain::MediaSegmentKind;
+
+        assert_eq!(
+            build_media_segments_url("https://jf.local", "ep-42"),
+            "https://jf.local/MediaSegments/ep-42"
+        );
+
+        let ok_body = json!({
+            "Items": [
+                {
+                    "Id": "seg-2",
+                    "Type": "Intro",
+                    "StartTicks": 300_000_000_u64,
+                    "EndTicks": 950_000_000_u64
+                },
+                {
+                    "Id": "seg-1",
+                    "Type": "Recap",
+                    "StartTicks": 0_u64,
+                    "EndTicks": 250_000_000_u64
+                }
+            ]
+        })
+        .to_string();
+        assert_eq!(
+            parse_media_segments_response(Ok(ok_body)),
+            vec![
+                MediaSegment {
+                    id: "seg-1".into(),
+                    kind: MediaSegmentKind::Recap,
+                    start_position_ms: 0,
+                    end_position_ms: 25_000,
+                },
+                MediaSegment {
+                    id: "seg-2".into(),
+                    kind: MediaSegmentKind::Intro,
+                    start_position_ms: 30_000,
+                    end_position_ms: 95_000,
+                },
+            ]
+        );
+
+        assert!(parse_media_segments_response(Ok(json!({ "Items": [] }).to_string())).is_empty());
+        assert!(parse_media_segments_response(Ok(json!({ "Items": null }).to_string())).is_empty());
+        assert!(parse_media_segments_response(Ok("not-json".into())).is_empty());
+        assert!(
+            parse_media_segments_response(Err(ButterfinError::Http {
+                status: 404,
+                reason: "Not Found".into(),
+            }))
+            .is_empty()
+        );
+        assert!(
+            parse_media_segments_response(Err(ButterfinError::Http {
+                status: 405,
+                reason: "Method Not Allowed".into(),
+            }))
+            .is_empty()
+        );
+        assert!(
+            parse_media_segments_response(Err(ButterfinError::Http {
+                status: 500,
+                reason: "Internal Server Error".into(),
+            }))
+            .is_empty()
+        );
+        assert!(
+            parse_media_segments_response(Err(ButterfinError::Network {
+                reason: "connection reset".into(),
+            }))
+            .is_empty()
+        );
     }
 }

@@ -274,6 +274,50 @@ pub struct SubtitleStyle {
     pub position: SubtitlePosition,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MediaSegmentKind {
+    Intro,
+    Outro,
+    Recap,
+    Preview,
+    Commercial,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SegmentSkipMode {
+    #[default]
+    Ask,
+    AutoSkip,
+    Off,
+}
+
+impl SegmentSkipMode {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::AutoSkip => "auto_skip",
+            Self::Off => "off",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "ask" => Some(Self::Ask),
+            "auto_skip" => Some(Self::AutoSkip),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SegmentSkipPreferences {
+    pub intro: SegmentSkipMode,
+    pub recap: SegmentSkipMode,
+    pub outro: SegmentSkipMode,
+    pub preview: SegmentSkipMode,
+    pub commercial: SegmentSkipMode,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct AppSettings {
     pub accent: AccentPalette,
@@ -281,6 +325,7 @@ pub struct AppSettings {
     pub seek_back_seconds: u32,
     pub seek_forward_seconds: u32,
     pub subtitle_style: SubtitleStyle,
+    pub segment_skip_preferences: SegmentSkipPreferences,
 }
 
 impl Default for AppSettings {
@@ -291,6 +336,7 @@ impl Default for AppSettings {
             seek_back_seconds: DEFAULT_SEEK_BACK_SECONDS,
             seek_forward_seconds: DEFAULT_SEEK_FORWARD_SECONDS,
             subtitle_style: SubtitleStyle::default(),
+            segment_skip_preferences: SegmentSkipPreferences::default(),
         }
     }
 }
@@ -892,6 +938,13 @@ pub struct PlaybackChapter {
     pub image_url: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MediaSegment {
+    pub id: String,
+    pub kind: MediaSegmentKind,
+    pub start_position_ms: u64,
+    pub end_position_ms: u64,
+}
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PlaybackPlan {
     pub item_id: String,
@@ -916,6 +969,7 @@ pub struct PlaybackPlan {
     pub media_info: MediaStreamInfo,
     pub trickplay: Option<TrickplayTrack>,
     pub chapters: Vec<PlaybackChapter>,
+    pub segments: Vec<MediaSegment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1185,6 +1239,13 @@ mod tests {
                 seek_back_seconds: DEFAULT_SEEK_BACK_SECONDS,
                 seek_forward_seconds: DEFAULT_SEEK_FORWARD_SECONDS,
                 subtitle_style: SubtitleStyle::default(),
+                segment_skip_preferences: SegmentSkipPreferences {
+                    intro: SegmentSkipMode::Ask,
+                    recap: SegmentSkipMode::Ask,
+                    outro: SegmentSkipMode::Ask,
+                    preview: SegmentSkipMode::Ask,
+                    commercial: SegmentSkipMode::Ask,
+                },
             }
         );
     }
@@ -1275,5 +1336,25 @@ mod tests {
                 position: SubtitlePosition::Default,
             }
         );
+    }
+
+    #[test]
+    fn segment_skip_mode_keys_round_trip_and_reject_unknown() {
+        let all = [
+            SegmentSkipMode::Ask,
+            SegmentSkipMode::AutoSkip,
+            SegmentSkipMode::Off,
+        ];
+        for mode in all {
+            assert_eq!(SegmentSkipMode::from_key(mode.as_key()), Some(mode));
+        }
+
+        assert_eq!(
+            SegmentSkipMode::from_key("  AUTO_SKIP \n"),
+            Some(SegmentSkipMode::AutoSkip)
+        );
+        assert_eq!(SegmentSkipMode::from_key("unknown"), None);
+        assert_eq!(SegmentSkipMode::from_key(""), None);
+        assert_eq!(SegmentSkipMode::default(), SegmentSkipMode::Ask);
     }
 }

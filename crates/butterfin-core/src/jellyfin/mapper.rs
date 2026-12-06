@@ -5,16 +5,17 @@ use crate::domain::presentation;
 use crate::domain::{
     AdjacentEpisode, AudioTrack, ButterfinError, CardAspect, CardBadge, EpisodeItem, ImageWidths,
     ItemDetail, ItemMetadata, ItemSubtitle, LibraryFilterOptions, LibraryKind, LibrarySummary,
-    MediaBadges, MediaCard, MediaKind, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod,
-    PlaybackChapter, PlaybackPlan, SeasonSummary, SeriesOverview, ServerInfo, SubtitleTrack,
-    TrickplayTrack,
+    MediaBadges, MediaCard, MediaKind, MediaSegment, MediaSegmentKind, MediaStreamInfo,
+    PersonCredit, PersonKind, PlayMethod, PlaybackChapter, PlaybackPlan, SeasonSummary,
+    SeriesOverview, ServerInfo, SubtitleTrack, TrickplayTrack,
 };
 
 use super::client::append_query;
 use super::dto::{
-    RawBaseItem, RawChapterInfo, RawCollectionType, RawDeliveryMethod, RawItemType, RawMediaSource,
-    RawMediaStream, RawPerson, RawPlaybackInfoResponse, RawPublicServerInfo, RawQueryFilters,
-    RawStreamType, RawTrickplayInfo, RawTrickplayMap,
+    RawBaseItem, RawChapterInfo, RawCollectionType, RawDeliveryMethod, RawItemType,
+    RawMediaSegment, RawMediaSegmentType, RawMediaSource, RawMediaStream, RawPerson,
+    RawPlaybackInfoResponse, RawPublicServerInfo, RawQueryFilters, RawStreamType, RawTrickplayInfo,
+    RawTrickplayMap,
 };
 
 const MAX_DETAIL_GENRES: usize = 5;
@@ -492,6 +493,54 @@ pub(super) struct PlaybackContext<'a> {
     pub(super) subtitle_stream_index: Option<i32>,
     pub(super) previous_episode: Option<AdjacentEpisode>,
     pub(super) next_episode: Option<AdjacentEpisode>,
+    pub(super) segments: Vec<MediaSegment>,
+}
+
+pub(super) fn map_media_segments(raw_items: Vec<RawMediaSegment>) -> Vec<MediaSegment> {
+    let mut segments: Vec<MediaSegment> = raw_items
+        .into_iter()
+        .filter_map(|raw| {
+            let kind = match raw.segment_type? {
+                RawMediaSegmentType::Intro => MediaSegmentKind::Intro,
+                RawMediaSegmentType::Outro => MediaSegmentKind::Outro,
+                RawMediaSegmentType::Recap => MediaSegmentKind::Recap,
+                RawMediaSegmentType::Preview => MediaSegmentKind::Preview,
+                RawMediaSegmentType::Commercial => MediaSegmentKind::Commercial,
+                RawMediaSegmentType::Unknown => return None,
+            };
+            let start_ticks = u64::try_from(raw.start_ticks?).ok()?;
+            let end_ticks = u64::try_from(raw.end_ticks?).ok()?;
+            let start_position_ms = presentation::ticks_to_ms(start_ticks);
+            let end_position_ms = presentation::ticks_to_ms(end_ticks);
+            if end_position_ms <= start_position_ms {
+                return None;
+            }
+            let id = non_empty_trimmed(raw.id.as_deref()).unwrap_or_else(|| {
+                format!(
+                    "{}-{start_position_ms}-{end_position_ms}",
+                    segment_kind_id_prefix(kind)
+                )
+            });
+            Some(MediaSegment {
+                id,
+                kind,
+                start_position_ms,
+                end_position_ms,
+            })
+        })
+        .collect();
+    segments.sort_by_key(|segment| (segment.start_position_ms, segment.end_position_ms));
+    segments
+}
+
+fn segment_kind_id_prefix(kind: MediaSegmentKind) -> &'static str {
+    match kind {
+        MediaSegmentKind::Intro => "intro",
+        MediaSegmentKind::Outro => "outro",
+        MediaSegmentKind::Recap => "recap",
+        MediaSegmentKind::Preview => "preview",
+        MediaSegmentKind::Commercial => "commercial",
+    }
 }
 
 pub(super) fn extract_adjacent_episodes(
@@ -672,6 +721,7 @@ pub(super) fn map_playback_plan(
         media_info,
         trickplay,
         chapters,
+        segments: ctx.segments,
     })
 }
 
@@ -1696,6 +1746,7 @@ mod tests {
             subtitle_stream_index: None,
             previous_episode: None,
             next_episode: None,
+            segments: Vec::new(),
         }
     }
 
@@ -2811,6 +2862,184 @@ mod tests {
                     name: None,
                     start_position_ms: 120_000,
                     image_url: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn maps_media_segments_filtering_unknown_invalid_ranges_and_sorting() {
+        use super::super::dto::RawMediaSegmentsResponse;
+
+        let raw_json = json!({
+            "Items": [
+                {
+                    "Id": "seg-outro",
+                    "Type": "Outro",
+                    "StartTicks": 25_000_000_000_u64,
+                    "EndTicks": 26_500_000_000_u64
+                },
+                {
+                    "Id": "seg-unknown-explicit",
+                    "Type": "Unknown",
+                    "StartTicks": 100_000_000_u64,
+                    "EndTicks": 200_000_000_u64
+                },
+                {
+                    "Id": "seg-future-kind",
+                    "Type": "Sponsor",
+                    "StartTicks": 300_000_000_u64,
+                    "EndTicks": 400_000_000_u64
+                },
+                {
+                    "Id": "seg-zero-len",
+                    "Type": "Intro",
+                    "StartTicks": 500_000_000_u64,
+                    "EndTicks": 500_000_000_u64
+                },
+                {
+                    "Id": "seg-inverted",
+                    "Type": "Recap",
+                    "StartTicks": 900_000_000_u64,
+                    "EndTicks": 400_000_000_u64
+                },
+                {
+                    "Id": "seg-sub-ms",
+                    "Type": "Commercial",
+                    "StartTicks": 5_000_u64,
+                    "EndTicks": 9_999_u64
+                },
+                {
+                    "Id": "  seg-intro  ",
+                    "Type": "Intro",
+                    "StartTicks": 1_200_000_000_u64,
+                    "EndTicks": 2_100_000_000_u64
+                },
+                {
+                    "Id": "seg-recap",
+                    "Type": "Recap",
+                    "StartTicks": 0_u64,
+                    "EndTicks": 450_000_000_u64
+                },
+                {
+                    "Id": "seg-commercial",
+                    "Type": "Commercial",
+                    "StartTicks": 12_000_000_000_u64,
+                    "EndTicks": 12_300_000_000_u64
+                },
+                {
+                    "Id": "",
+                    "Type": "Preview",
+                    "StartTicks": 26_500_000_000_u64,
+                    "EndTicks": 27_000_000_000_u64
+                }
+            ]
+        })
+        .to_string();
+
+        let parsed: RawMediaSegmentsResponse = decode(&raw_json).unwrap();
+        let segments = map_media_segments(parsed.items.unwrap_or_default());
+        assert_eq!(
+            segments,
+            vec![
+                MediaSegment {
+                    id: "seg-recap".into(),
+                    kind: MediaSegmentKind::Recap,
+                    start_position_ms: 0,
+                    end_position_ms: 45_000,
+                },
+                MediaSegment {
+                    id: "seg-intro".into(),
+                    kind: MediaSegmentKind::Intro,
+                    start_position_ms: 120_000,
+                    end_position_ms: 210_000,
+                },
+                MediaSegment {
+                    id: "seg-commercial".into(),
+                    kind: MediaSegmentKind::Commercial,
+                    start_position_ms: 1_200_000,
+                    end_position_ms: 1_230_000,
+                },
+                MediaSegment {
+                    id: "seg-outro".into(),
+                    kind: MediaSegmentKind::Outro,
+                    start_position_ms: 2_500_000,
+                    end_position_ms: 2_650_000,
+                },
+                MediaSegment {
+                    id: "preview-2650000-2700000".into(),
+                    kind: MediaSegmentKind::Preview,
+                    start_position_ms: 2_650_000,
+                    end_position_ms: 2_700_000,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn maps_media_segments_tolerating_null_items_null_fields_and_negative_ticks() {
+        use super::super::dto::RawMediaSegmentsResponse;
+
+        let null_items: RawMediaSegmentsResponse = decode(&json!({ "Items": null }).to_string()).unwrap();
+        assert!(map_media_segments(null_items.items.unwrap_or_default()).is_empty());
+
+        let mixed_json = json!({
+            "Items": [
+                {
+                    "Id": null,
+                    "Type": "Intro",
+                    "StartTicks": 100_000_000_i64,
+                    "EndTicks": 500_000_000_i64
+                },
+                {
+                    "Id": "seg-null-type",
+                    "Type": null,
+                    "StartTicks": 100_000_000_i64,
+                    "EndTicks": 500_000_000_i64
+                },
+                {
+                    "Id": "seg-neg-start",
+                    "Type": "Recap",
+                    "StartTicks": -1_i64,
+                    "EndTicks": 500_000_000_i64
+                },
+                {
+                    "Id": "seg-neg-end",
+                    "Type": "Outro",
+                    "StartTicks": 100_000_000_i64,
+                    "EndTicks": -5_i64
+                },
+                {
+                    "Id": "seg-null-ticks",
+                    "Type": "Preview",
+                    "StartTicks": null,
+                    "EndTicks": 500_000_000_i64
+                },
+                {
+                    "Id": "seg-valid",
+                    "Type": "Commercial",
+                    "StartTicks": 600_000_000_i64,
+                    "EndTicks": 900_000_000_i64
+                }
+            ]
+        })
+        .to_string();
+
+        let parsed: RawMediaSegmentsResponse = decode(&mixed_json).unwrap();
+        assert_eq!(
+            map_media_segments(parsed.items.unwrap_or_default()),
+            vec![
+                MediaSegment {
+                    id: "intro-10000-50000".into(),
+                    kind: MediaSegmentKind::Intro,
+                    start_position_ms: 10_000,
+                    end_position_ms: 50_000,
+                },
+                MediaSegment {
+                    id: "seg-valid".into(),
+                    kind: MediaSegmentKind::Commercial,
+                    start_position_ms: 60_000,
+                    end_position_ms: 90_000,
                 },
             ]
         );
