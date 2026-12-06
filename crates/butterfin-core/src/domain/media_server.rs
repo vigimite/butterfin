@@ -68,6 +68,14 @@ pub(crate) trait MediaServer: Send + Sync {
         played: bool,
     ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
 
+    fn set_favorite(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_id: &ItemId,
+        favorite: bool,
+    ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+
     fn search(
         &self,
         session: &ActiveSession,

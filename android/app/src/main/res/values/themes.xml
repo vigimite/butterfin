@@ -1,5 +1,5 @@
 <resources>
     <style name="Theme.Butterfin" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#12100C</item>
+        <item name="android:windowBackground">#100D17</item>
     </style>
 </resources>

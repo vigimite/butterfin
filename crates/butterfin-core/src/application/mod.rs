@@ -15,12 +15,13 @@ mod tests {
 
     use super::*;
     use crate::domain::{
-        AccentPalette, ActiveSession, AppSettings, ButterfinError, CardAspect, CardClickAction,
+        AccentPalette, ActiveSession, AppSettings, AudioCodec, ButterfinError, CardAspect,
+        CardClickAction,
         DeviceIdentity, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed, ImageWidths,
         ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage, LibraryQuery,
         LibrarySort, LibrarySummary, LocalStore, MediaCard, MediaKind, MediaRail, MediaServer,
         MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
-        PlaybackRequest, RailKind, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
+        PlaybackRequest, RailKind, SearchQuery, SearchScope, SeriesOverview, ServerInfo, ServerUrl,
     };
 
     #[derive(Default)]
@@ -81,6 +82,7 @@ mod tests {
         playback_requests: Mutex<Vec<PlaybackRequest>>,
         reported: Mutex<Vec<PlaybackReport>>,
         played_updates: Mutex<Vec<(String, bool)>>,
+        favorite_updates: Mutex<Vec<(String, bool)>>,
     }
 
     impl MediaServer for FakeServer {
@@ -206,6 +208,7 @@ mod tests {
                 series_name: None,
                 can_start_over: false,
                 is_played: false,
+                is_favorite: false,
                 resume_position_ms: 0,
             })
         }
@@ -221,6 +224,20 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((item_id.as_str().to_string(), played));
+            Ok(())
+        }
+
+        async fn set_favorite(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            item_id: &ItemId,
+            favorite: bool,
+        ) -> Result<(), ButterfinError> {
+            self.favorite_updates
+                .lock()
+                .unwrap()
+                .push((item_id.as_str().to_string(), favorite));
             Ok(())
         }
 
@@ -298,9 +315,12 @@ mod tests {
             kind: MediaKind::Movie,
             aspect: CardAspect::Poster,
             click_action: CardClickAction::Play,
+            series_id: None,
             image_url: None,
             backdrop_url: None,
             progress_fraction: None,
+            is_played: false,
+            is_favorite: false,
         }
     }
 
@@ -354,26 +374,18 @@ mod tests {
 
         assert!(
             catalog
-                .search("   ".into(), None, 20)
+                .search("   ".into(), SearchScope::All, 20)
                 .await
                 .unwrap()
                 .is_empty()
         );
         assert!(
             catalog
-                .search("   ".into(), Some("lib-1".into()), 20)
+                .search("   ".into(), SearchScope::Movies, 20)
                 .await
                 .unwrap()
                 .is_empty()
         );
-        assert!(matches!(
-            catalog.search("dune".into(), Some("   ".into()), 20).await,
-            Err(ButterfinError::InvalidInput { .. })
-        ));
-        assert!(matches!(
-            catalog.search("   ".into(), Some("".into()), 20).await,
-            Err(ButterfinError::InvalidInput { .. })
-        ));
         assert!(server.search_queries.lock().unwrap().is_empty());
 
         auth.sign_in("https://jf.local", "alice", "pw")
@@ -390,18 +402,21 @@ mod tests {
         );
         assert_eq!(catalog.cached_home().unwrap(), Some(refreshed));
 
-        let hits = catalog.search("  dune  ".into(), None, 999).await.unwrap();
+        let hits = catalog
+            .search("  dune  ".into(), SearchScope::All, 999)
+            .await
+            .unwrap();
         assert_eq!(hits.len(), 1);
         let scoped_hits = catalog
-            .search("  andor  ".into(), Some("  lib-1 ".into()), 0)
+            .search("  andor  ".into(), SearchScope::Shows, 0)
             .await
             .unwrap();
         assert_eq!(scoped_hits.len(), 1);
         assert_eq!(
             *server.search_queries.lock().unwrap(),
             vec![
-                SearchQuery::new("dune", None, 100).unwrap(),
-                SearchQuery::new("andor", Some(ItemId::parse("lib-1").unwrap()), 1).unwrap(),
+                SearchQuery::new("dune", SearchScope::All, 100).unwrap(),
+                SearchQuery::new("andor", SearchScope::Shows, 1).unwrap(),
             ]
         );
 
@@ -414,6 +429,12 @@ mod tests {
         catalog.set_played("mov-1".into(), true).await.unwrap();
         assert_eq!(
             *server.played_updates.lock().unwrap(),
+            vec![("mov-1".to_string(), true)]
+        );
+
+        catalog.set_favorite("mov-1".into(), true).await.unwrap();
+        assert_eq!(
+            *server.favorite_updates.lock().unwrap(),
             vec![("mov-1".to_string(), true)]
         );
 
@@ -439,7 +460,7 @@ mod tests {
             ..PlaybackOptions::default()
         };
         assert_eq!(
-            playback.resolve("mov-1".into(), resume_default).await,
+            playback.resolve("mov-1".into(), resume_default.clone()).await,
             Err(ButterfinError::NotSignedIn)
         );
 
@@ -471,6 +492,7 @@ mod tests {
                     max_bitrate_bps: None,
                     audio_stream_index: Some(1),
                     subtitle_stream_index: Some(-1),
+                    audio_codecs: vec![AudioCodec::Aac, AudioCodec::Ac3],
                 },
             )
             .await
@@ -487,6 +509,7 @@ mod tests {
                     max_bitrate_bps: Some(4_000_000),
                     audio_stream_index: Some(2),
                     subtitle_stream_index: Some(5),
+                    audio_codecs: vec![AudioCodec::Aac],
                 },
             )
             .await
@@ -513,9 +536,14 @@ mod tests {
             assert_eq!(requests[2].max_bitrate_bps, Some(10_000_000));
             assert_eq!(requests[2].audio_stream_index, Some(1));
             assert_eq!(requests[2].subtitle_stream_index, Some(-1));
+            assert_eq!(
+                requests[2].audio_codecs,
+                vec![AudioCodec::Aac, AudioCodec::Ac3]
+            );
             assert_eq!(requests[3].max_bitrate_bps, Some(4_000_000));
             assert_eq!(requests[3].audio_stream_index, Some(2));
             assert_eq!(requests[3].subtitle_stream_index, Some(5));
+            assert_eq!(requests[3].audio_codecs, vec![AudioCodec::Aac]);
         }
 
         playback
@@ -543,7 +571,7 @@ mod tests {
         assert_eq!(
             service.get().unwrap(),
             AppSettings {
-                accent: AccentPalette::Butter,
+                accent: AccentPalette::Lavender,
                 max_bitrate_bps: None,
             }
         );

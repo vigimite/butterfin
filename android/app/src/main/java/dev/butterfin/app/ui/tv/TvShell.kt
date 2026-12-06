@@ -24,11 +24,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,35 +62,94 @@ import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinMark
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import uniffi.butterfin_core.LibrarySummary
+import uniffi.butterfin_core.PlaybackPlan
+
+private val RAIL_ITEM_SHAPE = RoundedCornerShape(8.dp)
+private val RAIL_INDICATOR_SHAPE = RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)
+private val EXIT_DIALOG_SHAPE = RoundedCornerShape(14.dp)
+
+private class FocusFlag(var isFocused: Boolean = false)
+
+private class PlaybackStopperRef(var stop: (() -> Pair<PlaybackPlan, Long>?)? = null)
+
+private suspend fun restoreFocusGroup(focusRequester: FocusRequester) {
+    if (focusRequester.restoreFocusedChild()) return
+    withFrameNanos {}
+    if (!focusRequester.restoreFocusedChild()) {
+        focusRequester.requestFocusSafely()
+    }
+}
 
 @Composable
 fun TvRoot(
     state: AppUiState,
     dispatch: (AppEvent) -> Unit,
+    showExitDialog: Boolean = false,
+    onDismissExitDialog: () -> Unit = {},
+    onConfirmExit: (Pair<PlaybackPlan, Long>?) -> Unit = {},
 ) {
-    when (state) {
-        is AppUiState.Booting -> Box(
+    val rootContentFocus = remember { FocusRequester() }
+    val playbackStopper = remember { PlaybackStopperRef() }
+    val registerExitStopper = remember(playbackStopper) {
+        { stopper: (() -> Pair<PlaybackPlan, Long>?)? -> playbackStopper.stop = stopper }
+    }
+    var wasExitDialogOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showExitDialog) {
+        if (showExitDialog) {
+            if (!wasExitDialogOpen) {
+                rootContentFocus.saveFocusedChild()
+            }
+            wasExitDialogOpen = true
+        } else if (wasExitDialogOpen) {
+            wasExitDialogOpen = false
+            restoreFocusGroup(rootContentFocus)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(ButterfinTheme.colors.background),
-            contentAlignment = Alignment.Center,
+                .focusRequester(rootContentFocus)
+                .focusRestorer()
+                .focusGroup(),
         ) {
-            Text(
-                text = stringResource(R.string.boot_loading),
-                style = MaterialTheme.typography.titleLarge,
-                color = Color.White,
-            )
+            when (state) {
+                is AppUiState.Booting -> Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ButterfinTheme.colors.background),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.boot_loading),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                    )
+                }
+
+                is AppUiState.SignIn -> TvSignInScreen(
+                    state = state,
+                    dispatch = dispatch,
+                )
+
+                is AppUiState.Ready -> TvReadyContent(
+                    ready = state.ready,
+                    dispatch = dispatch,
+                    exitDialogOpen = showExitDialog,
+                    onRegisterExitStopper = registerExitStopper,
+                )
+            }
         }
 
-        is AppUiState.SignIn -> TvSignInScreen(
-            state = state,
-            dispatch = dispatch,
-        )
-
-        is AppUiState.Ready -> TvReadyContent(
-            ready = state.ready,
-            dispatch = dispatch,
-        )
+        if (showExitDialog) {
+            TvExitConfirmDialog(
+                onDismiss = onDismissExitDialog,
+                onConfirmExit = { onConfirmExit(playbackStopper.stop?.invoke()) },
+            )
+        }
     }
 }
 
@@ -96,55 +157,96 @@ fun TvRoot(
 private fun TvReadyContent(
     ready: ReadyState,
     dispatch: (AppEvent) -> Unit,
+    exitDialogOpen: Boolean,
+    onRegisterExitStopper: ((() -> Pair<PlaybackPlan, Long>?)?) -> Unit,
 ) {
+    val dest = ready.currentDestination
+    val screenFocus = remember(dest) { FocusRequester() }
+    var previousMenuDest by remember { mutableStateOf<AppDestination?>(null) }
+
+    LaunchedEffect(ready.contextMenu != null, dest) {
+        if (ready.contextMenu != null) {
+            if (previousMenuDest == null && dest !is AppDestination.Player) {
+                screenFocus.saveFocusedChild()
+            }
+            previousMenuDest = dest
+        } else if (previousMenuDest != null) {
+            val shouldRestore = previousMenuDest == dest && dest !is AppDestination.Player
+            previousMenuDest = null
+            if (shouldRestore) {
+                restoreFocusGroup(screenFocus)
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ButterfinTheme.colors.background),
     ) {
-        val dest = ready.currentDestination
-        when (dest) {
-            is AppDestination.Player -> PlayerScreen(
+        if (dest is AppDestination.Player) {
+            PlayerScreen(
                 plan = dest.plan,
                 isReloading = dest.isReloading,
                 reloadError = ready.transientError,
                 isTv = true,
                 dispatch = dispatch,
+                suspendPlayback = exitDialogOpen,
+                onRegisterExitStopper = onRegisterExitStopper,
             )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusRequester(screenFocus)
+                    .focusRestorer()
+                    .focusGroup(),
+            ) {
+                when (dest) {
+                    is AppDestination.Series -> {
+                        BackHandler(enabled = !exitDialogOpen) { dispatch(AppEvent.NavigateBack) }
+                        TvSeriesScreen(
+                            state = ready.seriesState(dest.seriesId, dest.titleHint),
+                            dispatch = dispatch,
+                        )
+                    }
 
-            is AppDestination.Series -> {
-                BackHandler { dispatch(AppEvent.NavigateBack) }
-                TvSeriesScreen(
-                    state = ready.seriesState(dest.seriesId, dest.titleHint),
-                    dispatch = dispatch,
-                )
-            }
+                    is AppDestination.Detail -> {
+                        BackHandler(enabled = !exitDialogOpen) { dispatch(AppEvent.NavigateBack) }
+                        TvDetailScreen(
+                            state = ready.detailState(dest.itemId, dest.titleHint),
+                            dispatch = dispatch,
+                        )
+                    }
 
-            is AppDestination.Detail -> {
-                BackHandler { dispatch(AppEvent.NavigateBack) }
-                TvDetailScreen(
-                    state = ready.detailState(dest.itemId, dest.titleHint),
-                    dispatch = dispatch,
-                )
-            }
+                    AppDestination.Search -> {
+                        BackHandler(enabled = !exitDialogOpen) { dispatch(AppEvent.NavigateBack) }
+                        TvSearchScreen(
+                            state = ready.search,
+                            dispatch = dispatch,
+                        )
+                    }
 
-            AppDestination.Search -> {
-                BackHandler { dispatch(AppEvent.NavigateBack) }
-                TvSearchScreen(
-                    state = ready.search,
-                    libraries = ready.home.libraries,
-                    dispatch = dispatch,
-                )
-            }
-
-            AppDestination.Home,
-            is AppDestination.Library,
-            AppDestination.Settings -> {
-                BackHandler(enabled = dest !is AppDestination.Home) {
-                    dispatch(AppEvent.SelectNav(NavDestination.Home))
+                    AppDestination.Home,
+                    is AppDestination.Library,
+                    AppDestination.Settings -> {
+                        TvBrowseShell(
+                            ready = ready,
+                            exitDialogOpen = exitDialogOpen,
+                            dispatch = dispatch,
+                        )
+                    }
                 }
-                TvBrowseShell(ready = ready, dispatch = dispatch)
             }
+        }
+
+        val contextMenu = ready.contextMenu
+        if (contextMenu != null && dest !is AppDestination.Player) {
+            TvContextMenuOverlay(
+                menu = contextMenu,
+                dispatch = dispatch,
+                backEnabled = !exitDialogOpen,
+            )
         }
 
         if (dest !is AppDestination.Player) {
@@ -162,18 +264,25 @@ private fun TvReadyContent(
 @Composable
 private fun TvBrowseShell(
     ready: ReadyState,
+    exitDialogOpen: Boolean,
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    var railHasFocus by remember { mutableStateOf(false) }
     val railFocus = remember { FocusRequester() }
-    val selectedRailFocus = remember { FocusRequester() }
+    val railFocusFlag = remember { FocusFlag() }
+    val onRailFocusChanged = remember(railFocusFlag) {
+        { focused: Boolean -> railFocusFlag.isFocused = focused }
+    }
     val contentFocus = remember(ready.activeNav) { FocusRequester() }
     val initialContentFocus = remember(ready.activeNav) { FocusRequester() }
-    val railWidth by animateDpAsState(
-        targetValue = if (railHasFocus) 172.dp else 48.dp,
-        label = "tvRailWidth",
-    )
+
+    BackHandler(enabled = !exitDialogOpen) {
+        if (railFocusFlag.isFocused) {
+            contentFocus.requestFocusSafely()
+        } else {
+            railFocus.requestFocusSafely()
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -199,6 +308,7 @@ private fun TvBrowseShell(
 
                     is NavDestination.Library -> TvLibraryScreen(
                         library = ready.libraryState(nav.libraryId, nav.name),
+                        searchScope = ready.defaultSearchScope(nav.libraryId),
                         dispatch = dispatch,
                         railFocus = railFocus,
                         initialFocus = initialContentFocus,
@@ -215,104 +325,138 @@ private fun TvBrowseShell(
             }
         }
 
-        Row(
+        TvOverlayRail(
+            activeNav = ready.activeNav,
+            libraries = ready.home.libraries,
+            railFocus = railFocus,
+            contentFocus = contentFocus,
+            onRailFocusChanged = onRailFocusChanged,
+            dispatch = dispatch,
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxHeight(),
+        )
+    }
+}
+
+@Composable
+private fun TvOverlayRail(
+    activeNav: NavDestination,
+    libraries: List<LibrarySummary>,
+    railFocus: FocusRequester,
+    contentFocus: FocusRequester,
+    onRailFocusChanged: (Boolean) -> Unit,
+    dispatch: (AppEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    var railHasFocus by remember { mutableStateOf(false) }
+    val selectedRailFocus = remember { FocusRequester() }
+    val railWidth by animateDpAsState(
+        targetValue = if (railHasFocus) 172.dp else 48.dp,
+        label = "tvRailWidth",
+    )
+    val contentRightModifier = remember(contentFocus) {
+        Modifier.focusProperties { right = contentFocus }
+    }
+
+    Row(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .width(railWidth)
+                .fillMaxHeight()
+                .background(colors.railSurface)
+                .clipToBounds()
+                .onFocusChanged {
+                    val hasFocus = it.hasFocus
+                    railHasFocus = hasFocus
+                    onRailFocusChanged(hasFocus)
+                }
+                .focusRequester(railFocus)
+                .focusProperties {
+                    onEnter = {
+                        selectedRailFocus.requestFocusSafely()
+                    }
+                }
+                .focusGroup()
+                .padding(horizontal = 6.dp, vertical = 14.dp),
         ) {
-            Column(
+            Row(
                 modifier = Modifier
-                    .width(railWidth)
-                    .fillMaxHeight()
-                    .background(colors.railSurface)
-                    .clipToBounds()
-                    .onFocusChanged { railHasFocus = it.hasFocus }
-                    .focusRequester(railFocus)
-                    .focusProperties {
-                        onEnter = {
-                            selectedRailFocus.requestFocusSafely()
-                        }
-                    }
-                    .focusGroup()
-                    .padding(horizontal = 6.dp, vertical = 14.dp),
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 6.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 6.dp, end = 6.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ButterfinMark(size = 24.dp)
-                    if (railHasFocus) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                ButterfinMark(size = 24.dp)
+                if (railHasFocus) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    item(key = "nav-home") {
-                        TvRailItem(
-                            icon = ButterfinIcons.Home,
-                            label = stringResource(R.string.nav_home),
-                            selected = ready.activeNav == NavDestination.Home,
-                            expanded = railHasFocus,
-                            onClick = { dispatch(AppEvent.SelectNav(NavDestination.Home)) },
-                            contentFocus = contentFocus,
-                            focusRequester = if (ready.activeNav == NavDestination.Home) selectedRailFocus else null,
-                        )
-                    }
-                    items(
-                        items = ready.home.libraries,
-                        key = { lib -> "nav-lib-${lib.id}" },
-                    ) { lib ->
-                        val activeLib = ready.activeNav as? NavDestination.Library
-                        val isSelected = activeLib?.libraryId == lib.id
-                        TvRailItem(
-                            icon = ButterfinIcons.forLibrary(lib.kind),
-                            label = lib.name,
-                            selected = isSelected,
-                            expanded = railHasFocus,
-                            onClick = {
-                                dispatch(AppEvent.SelectNav(NavDestination.Library(lib.id, lib.name)))
-                            },
-                            contentFocus = contentFocus,
-                            focusRequester = if (isSelected) selectedRailFocus else null,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(6.dp))
-
-                val isSettingsSelected = ready.activeNav == NavDestination.Settings
-                TvRailItem(
-                    icon = ButterfinIcons.Settings,
-                    label = stringResource(R.string.settings_title),
-                    selected = isSettingsSelected,
-                    expanded = railHasFocus,
-                    onClick = { dispatch(AppEvent.SelectNav(NavDestination.Settings)) },
-                    contentFocus = contentFocus,
-                    focusRequester = if (isSettingsSelected) selectedRailFocus else null,
-                )
             }
 
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .fillMaxHeight()
-                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                item(key = "nav-home") {
+                    TvRailItem(
+                        icon = ButterfinIcons.Home,
+                        label = stringResource(R.string.nav_home),
+                        selected = activeNav == NavDestination.Home,
+                        expanded = railHasFocus,
+                        onClick = { dispatch(AppEvent.SelectNav(NavDestination.Home)) },
+                        modifier = contentRightModifier,
+                        focusRequester = if (activeNav == NavDestination.Home) selectedRailFocus else null,
+                    )
+                }
+                items(
+                    items = libraries,
+                    key = { lib -> "nav-lib-${lib.id}" },
+                ) { lib ->
+                    val activeLib = activeNav as? NavDestination.Library
+                    val isSelected = activeLib?.libraryId == lib.id
+                    TvRailItem(
+                        icon = ButterfinIcons.forLibrary(lib.kind),
+                        label = lib.name,
+                        selected = isSelected,
+                        expanded = railHasFocus,
+                        onClick = {
+                            dispatch(AppEvent.SelectNav(NavDestination.Library(lib.id, lib.name)))
+                        },
+                        modifier = contentRightModifier,
+                        focusRequester = if (isSelected) selectedRailFocus else null,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            val isSettingsSelected = activeNav == NavDestination.Settings
+            TvRailItem(
+                icon = ButterfinIcons.Settings,
+                label = stringResource(R.string.settings_title),
+                selected = isSettingsSelected,
+                expanded = railHasFocus,
+                onClick = { dispatch(AppEvent.SelectNav(NavDestination.Settings)) },
+                modifier = contentRightModifier,
+                focusRequester = if (isSettingsSelected) selectedRailFocus else null,
             )
         }
+
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(colors.subtleBorder.copy(alpha = 0.45f)),
+        )
     }
 }
 
@@ -323,15 +467,17 @@ private fun TvRailItem(
     selected: Boolean,
     expanded: Boolean,
     onClick: () -> Unit,
-    contentFocus: FocusRequester,
+    modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
 ) {
     val colors = ButterfinTheme.colors
-    val shape = RoundedCornerShape(8.dp)
+    val focusedBorder = remember(colors.accent) {
+        Border(BorderStroke(2.dp, colors.accent), shape = RAIL_ITEM_SHAPE)
+    }
     Surface(
         selected = selected,
         onClick = onClick,
-        shape = SelectableSurfaceDefaults.shape(shape = shape),
+        shape = SelectableSurfaceDefaults.shape(shape = RAIL_ITEM_SHAPE),
         colors = SelectableSurfaceDefaults.colors(
             containerColor = Color.Transparent,
             contentColor = colors.mutedText,
@@ -347,16 +493,13 @@ private fun TvRailItem(
             focusedSelectedScale = 1.0f,
         ),
         border = SelectableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
-            focusedSelectedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
+            focusedBorder = focusedBorder,
+            focusedSelectedBorder = focusedBorder,
         ),
         glow = SelectableSurfaceDefaults.glow(),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(34.dp)
-            .focusProperties {
-                right = contentFocus
-            }
             .then(
                 if (focusRequester != null) {
                     Modifier.focusRequester(focusRequester)
@@ -372,7 +515,7 @@ private fun TvRailItem(
                         .align(Alignment.CenterStart)
                         .width(3.dp)
                         .height(16.dp)
-                        .clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
+                        .clip(RAIL_INDICATOR_SHAPE)
                         .background(colors.accent),
                 )
             }
@@ -397,6 +540,90 @@ private fun TvRailItem(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvExitConfirmDialog(
+    onDismiss: () -> Unit,
+    onConfirmExit: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val cancelFocus = remember { FocusRequester() }
+    val exitFocus = remember { FocusRequester() }
+    val confirmKeyGuard = rememberConfirmKeyGuard(Unit)
+
+    BackHandler(onBack = onDismiss)
+
+    LaunchedEffect(Unit) {
+        withFrameNanos {}
+        cancelFocus.requestFocusSafely()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.64f))
+            .confirmKeyGuard(confirmKeyGuard)
+            .padding(horizontal = 48.dp, vertical = 36.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 340.dp, max = 440.dp)
+                .clip(EXIT_DIALOG_SHAPE)
+                .background(colors.railSurface.copy(alpha = 0.96f))
+                .border(1.dp, colors.subtleBorder.copy(alpha = 0.75f), EXIT_DIALOG_SHAPE)
+                .focusGroup()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.exit_confirm_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                )
+                Text(
+                    text = stringResource(R.string.exit_confirm_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.mutedText,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvActionButton(
+                    label = stringResource(R.string.action_cancel),
+                    onClick = onDismiss,
+                    primary = false,
+                    modifier = Modifier
+                        .focusRequester(cancelFocus)
+                        .focusProperties {
+                            left = FocusRequester.Cancel
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                            right = exitFocus
+                        },
+                )
+                TvActionButton(
+                    label = stringResource(R.string.action_exit),
+                    onClick = onConfirmExit,
+                    primary = true,
+                    modifier = Modifier
+                        .focusRequester(exitFocus)
+                        .focusProperties {
+                            left = cancelFocus
+                            right = FocusRequester.Cancel
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                        },
+                )
             }
         }
     }

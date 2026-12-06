@@ -88,34 +88,34 @@ impl DeviceIdentity {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AccentPalette {
     #[default]
-    Butter,
-    Sky,
-    Coral,
-    Sage,
     Lavender,
+    Sky,
+    Sage,
+    Butter,
     Amber,
+    Coral,
 }
 
 impl AccentPalette {
     pub(crate) const fn as_key(self) -> &'static str {
         match self {
-            Self::Butter => "butter",
-            Self::Sky => "sky",
-            Self::Coral => "coral",
-            Self::Sage => "sage",
             Self::Lavender => "lavender",
+            Self::Sky => "sky",
+            Self::Sage => "sage",
+            Self::Butter => "butter",
             Self::Amber => "amber",
+            Self::Coral => "coral",
         }
     }
 
     pub(crate) fn from_key(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "butter" => Some(Self::Butter),
-            "sky" => Some(Self::Sky),
-            "coral" => Some(Self::Coral),
-            "sage" => Some(Self::Sage),
             "lavender" => Some(Self::Lavender),
+            "sky" => Some(Self::Sky),
+            "sage" => Some(Self::Sage),
+            "butter" => Some(Self::Butter),
             "amber" => Some(Self::Amber),
+            "coral" => Some(Self::Coral),
             _ => None,
         }
     }
@@ -300,9 +300,12 @@ pub struct MediaCard {
     pub kind: MediaKind,
     pub aspect: CardAspect,
     pub click_action: CardClickAction,
+    pub series_id: Option<String>,
     pub image_url: Option<String>,
     pub backdrop_url: Option<String>,
     pub progress_fraction: Option<f32>,
+    pub is_played: bool,
+    pub is_favorite: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
@@ -378,17 +381,25 @@ impl LibraryQuery {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SearchScope {
+    All,
+    Movies,
+    Shows,
+    Episodes,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SearchQuery {
     pub(crate) term: String,
-    pub(crate) library_id: Option<ItemId>,
+    pub(crate) scope: SearchScope,
     pub(crate) limit: u32,
 }
 
 impl SearchQuery {
     pub(crate) fn new(
         term: impl Into<String>,
-        library_id: Option<ItemId>,
+        scope: SearchScope,
         limit: u32,
     ) -> Result<Self, ButterfinError> {
         let raw = term.into();
@@ -400,7 +411,7 @@ impl SearchQuery {
         }
         Ok(Self {
             term: trimmed.to_string(),
-            library_id,
+            scope,
             limit: limit.clamp(1, 100),
         })
     }
@@ -432,6 +443,7 @@ pub struct EpisodeItem {
     pub image_url: Option<String>,
     pub progress_fraction: Option<f32>,
     pub is_played: bool,
+    pub is_favorite: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -460,6 +472,7 @@ pub struct ItemDetail {
     pub series_name: Option<String>,
     pub can_start_over: bool,
     pub is_played: bool,
+    pub is_favorite: bool,
     pub resume_position_ms: u64,
 }
 
@@ -478,19 +491,34 @@ pub enum PlaybackEvent {
     Stopped,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum AudioCodec {
+    Aac,
+    Mp3,
+    Ac3,
+    Eac3,
+    Opus,
+    Flac,
+    Vorbis,
+    Dts,
+    TrueHd,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PlaybackOptions {
     pub resume: bool,
     pub start_position_ms: Option<u64>,
     pub max_bitrate_bps: Option<u32>,
     pub audio_stream_index: Option<u32>,
     pub subtitle_stream_index: Option<i32>,
+    pub audio_codecs: Vec<AudioCodec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PlaybackRequest {
     pub(crate) item_id: ItemId,
     pub(crate) hdr: HdrCapabilities,
+    pub(crate) audio_codecs: Vec<AudioCodec>,
     pub(crate) max_bitrate_bps: Option<u32>,
     pub(crate) audio_stream_index: Option<u32>,
     pub(crate) subtitle_stream_index: Option<i32>,
@@ -671,26 +699,26 @@ mod tests {
 
     #[test]
     fn search_query_trims_validates_and_clamps_limit() {
-        let global = SearchQuery::new("  dune  ", None, 500).unwrap();
+        let global = SearchQuery::new("  dune  ", SearchScope::All, 500).unwrap();
         assert_eq!(global.term, "dune");
-        assert_eq!(global.library_id, None);
+        assert_eq!(global.scope, SearchScope::All);
         assert_eq!(global.limit, 100);
 
-        let library_id = ItemId::parse("lib-movies").unwrap();
-        let scoped = SearchQuery::new("andor", Some(library_id.clone()), 0).unwrap();
+        let scoped = SearchQuery::new("andor", SearchScope::Shows, 0).unwrap();
         assert_eq!(scoped.term, "andor");
-        assert_eq!(scoped.library_id, Some(library_id));
+        assert_eq!(scoped.scope, SearchScope::Shows);
         assert_eq!(scoped.limit, 1);
 
-        let normal = SearchQuery::new("arrival", None, 40).unwrap();
+        let normal = SearchQuery::new("arrival", SearchScope::Movies, 40).unwrap();
+        assert_eq!(normal.scope, SearchScope::Movies);
         assert_eq!(normal.limit, 40);
 
         assert!(matches!(
-            SearchQuery::new("", None, 20),
+            SearchQuery::new("", SearchScope::All, 20),
             Err(ButterfinError::InvalidInput { .. })
         ));
         assert!(matches!(
-            SearchQuery::new("   \t\n  ", None, 20),
+            SearchQuery::new("   \t\n  ", SearchScope::Episodes, 20),
             Err(ButterfinError::InvalidInput { .. })
         ));
     }
@@ -698,12 +726,12 @@ mod tests {
     #[test]
     fn accent_palette_keys_round_trip_and_reject_unknown() {
         let all = [
-            AccentPalette::Butter,
-            AccentPalette::Sky,
-            AccentPalette::Coral,
-            AccentPalette::Sage,
             AccentPalette::Lavender,
+            AccentPalette::Sky,
+            AccentPalette::Sage,
+            AccentPalette::Butter,
             AccentPalette::Amber,
+            AccentPalette::Coral,
         ];
         for palette in all {
             assert_eq!(AccentPalette::from_key(palette.as_key()), Some(palette));
@@ -715,11 +743,11 @@ mod tests {
         );
         assert_eq!(AccentPalette::from_key("unknown"), None);
         assert_eq!(AccentPalette::from_key(""), None);
-        assert_eq!(AccentPalette::default(), AccentPalette::Butter);
+        assert_eq!(AccentPalette::default(), AccentPalette::Lavender);
         assert_eq!(
             AppSettings::default(),
             AppSettings {
-                accent: AccentPalette::Butter,
+                accent: AccentPalette::Lavender,
                 max_bitrate_bps: None,
             }
         );

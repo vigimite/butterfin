@@ -50,6 +50,7 @@ where
         let request = PlaybackRequest {
             item_id,
             hdr: self.hdr,
+            audio_codecs: options.audio_codecs,
             max_bitrate_bps,
             audio_stream_index: options.audio_stream_index,
             subtitle_stream_index: options.subtitle_stream_index,

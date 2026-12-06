@@ -3,19 +3,24 @@ package dev.butterfin.app.state
 import androidx.compose.runtime.Immutable
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
+import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.ItemDetail
+import uniffi.butterfin_core.ItemSubtitle
+import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.LibrarySort
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaCard
+import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SeriesOverview
 import uniffi.butterfin_core.SessionSummary
 
 internal const val DEFAULT_SERVER_URL = "https://"
 internal val DEFAULT_APP_SETTINGS = AppSettings(
-    accent = AccentPalette.BUTTER,
+    accent = AccentPalette.LAVENDER,
     maxBitrateBps = null,
 )
 
@@ -58,18 +63,27 @@ data class DetailState(
     val detail: ItemDetail? = null,
     val isLoading: Boolean = false,
     val isUpdatingPlayed: Boolean = false,
+    val isUpdatingFavorite: Boolean = false,
     val error: String? = null,
 )
 
 @Immutable
-sealed interface SearchScope {
-    data object All : SearchScope
-    data class Library(val libraryId: String, val name: String) : SearchScope
-}
+data class ItemContextMenu(
+    val itemId: String,
+    val title: String,
+    val subtitle: ItemSubtitle? = null,
+    val kind: MediaKind,
+    val seriesId: String? = null,
+    val seriesName: String? = null,
+    val canResume: Boolean = false,
+    val isPlayed: Boolean = false,
+    val isFavorite: Boolean = false,
+    val showGoToSeries: Boolean = false,
+)
 
 @Immutable
 data class SearchState(
-    val scope: SearchScope = SearchScope.All,
+    val scope: SearchScope = SearchScope.ALL,
     val query: String = "",
     val results: List<MediaCard> = emptyList(),
     val isSearching: Boolean = false,
@@ -87,6 +101,7 @@ data class ReadyState(
     val seriesById: Map<String, SeriesState> = emptyMap(),
     val detailById: Map<String, DetailState> = emptyMap(),
     val search: SearchState = SearchState(),
+    val contextMenu: ItemContextMenu? = null,
     val isOpeningPlayback: Boolean = false,
     val transientError: String? = null,
 ) {
@@ -126,6 +141,13 @@ data class ReadyState(
             name = name,
             isLoading = true,
         )
+
+    fun defaultSearchScope(libraryId: String): SearchScope =
+        when (home.libraries.firstOrNull { it.id == libraryId }?.kind) {
+            LibraryKind.MOVIES -> SearchScope.MOVIES
+            LibraryKind.TV_SHOWS -> SearchScope.SHOWS
+            LibraryKind.OTHER, null -> SearchScope.ALL
+        }
 }
 
 @Immutable
@@ -164,6 +186,8 @@ sealed interface AppEvent {
     data object RefreshHome : AppEvent
     data class CardClick(val card: MediaCard) : AppEvent
     data class CardLongPress(val card: MediaCard) : AppEvent
+    data class EpisodeLongPress(val seriesId: String, val episode: EpisodeItem) : AppEvent
+    data object DismissContextMenu : AppEvent
     data class LibrarySortChange(val sort: LibrarySort) : AppEvent
     data class LibraryJumpLetter(val letter: String?) : AppEvent
     data object LibraryLoadMore : AppEvent
@@ -172,6 +196,7 @@ sealed interface AppEvent {
     data class OpenSeries(val seriesId: String, val titleHint: String?) : AppEvent
     data class OpenDetail(val itemId: String, val titleHint: String?) : AppEvent
     data class TogglePlayed(val itemId: String, val played: Boolean) : AppEvent
+    data class ToggleFavorite(val itemId: String, val favorite: Boolean) : AppEvent
     data class OpenSearch(val scope: SearchScope) : AppEvent
     data class SearchScopeChange(val scope: SearchScope) : AppEvent
     data class SearchQueryChange(val query: String) : AppEvent
@@ -184,6 +209,7 @@ sealed interface AppEvent {
         val audioStreamIndex: UInt?,
         val subtitleStreamIndex: Int?,
         val persistBitrate: Boolean,
+        val forceSafeAudio: Boolean = false,
     ) : AppEvent
     data class SwitchEpisode(
         val currentPlan: PlaybackPlan,

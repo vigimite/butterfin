@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,6 +115,7 @@ internal fun PlayerPickerOverlay(
         if (entries.isNotEmpty()) {
             listState.scrollToItem(focusIndex)
             if (isTv) {
+                withFrameNanos {}
                 activeItemFocus.requestFocusSafely()
             }
         }
@@ -124,10 +126,16 @@ internal fun PlayerPickerOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.52f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
+            .then(
+                if (!isTv) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    )
+                } else {
+                    Modifier
+                },
             )
             .padding(
                 horizontal = if (isTv) 48.dp else 20.dp,
@@ -150,10 +158,16 @@ internal fun PlayerPickerOverlay(
                 .clip(sheetShape)
                 .background(colors.railSurface.copy(alpha = 0.96f))
                 .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), sheetShape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
+                .then(
+                    if (!isTv) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        )
+                    } else {
+                        Modifier
+                    },
                 )
                 .focusGroup()
                 .padding(16.dp),

@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -46,7 +47,8 @@ internal fun TvDetailScreen(
     val colors = ButterfinTheme.colors
     val detail = state.detail
     val primaryFocus = remember(state.itemId) { FocusRequester() }
-    val errorBackFocus = remember(state.itemId) { FocusRequester() }
+    val backFocus = remember(state.itemId) { FocusRequester() }
+    val confirmKeyGuard = rememberConfirmKeyGuard(state.itemId)
 
     LaunchedEffect(detail?.id) {
         if (detail != null) {
@@ -54,16 +56,17 @@ internal fun TvDetailScreen(
         }
     }
 
-    LaunchedEffect(state.itemId, state.error, detail == null, state.isLoading) {
+    LaunchedEffect(state.itemId, detail == null, state.isLoading) {
         if (detail == null && !state.isLoading) {
-            errorBackFocus.requestFocusSafely()
+            backFocus.requestFocusSafely()
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.background),
+            .background(colors.background)
+            .confirmKeyGuard(confirmKeyGuard),
     ) {
         if (detail != null) {
             TvBackdropScrim(
@@ -75,7 +78,7 @@ internal fun TvDetailScreen(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 58.dp, vertical = 44.dp),
+                    .padding(start = 58.dp, end = 58.dp, top = 76.dp, bottom = 44.dp),
                 horizontalArrangement = Arrangement.spacedBy(32.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -150,7 +153,9 @@ internal fun TvDetailScreen(
                             label = playActionLabel(detail.resumePositionMs),
                             onClick = { dispatch(AppEvent.PlayItem(detail.id, true)) },
                             primary = true,
-                            modifier = Modifier.focusRequester(primaryFocus),
+                            modifier = Modifier
+                                .focusRequester(primaryFocus)
+                                .focusProperties { up = backFocus },
                         )
 
                         if (detail.canStartOver) {
@@ -192,8 +197,11 @@ internal fun TvDetailScreen(
                         )
 
                         TvActionButton(
-                            label = stringResource(R.string.action_back),
-                            onClick = { dispatch(AppEvent.NavigateBack) },
+                            label = stringResource(
+                                if (detail.isFavorite) R.string.action_remove_favorite else R.string.action_add_favorite,
+                            ),
+                            onClick = { dispatch(AppEvent.ToggleFavorite(detail.id, !detail.isFavorite)) },
+                            enabled = !state.isUpdatingFavorite,
                         )
                     }
                 }
@@ -237,12 +245,20 @@ internal fun TvDetailScreen(
                         )
                     }
                 }
-                TvActionButton(
-                    label = stringResource(R.string.action_back),
-                    onClick = { dispatch(AppEvent.NavigateBack) },
-                    modifier = Modifier.focusRequester(errorBackFocus),
-                )
             }
         }
+
+        TvBackButton(
+            onClick = { dispatch(AppEvent.NavigateBack) },
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 48.dp, top = 24.dp)
+                .focusRequester(backFocus)
+                .focusProperties {
+                    if (detail != null) {
+                        down = primaryFocus
+                    }
+                },
+        )
     }
 }

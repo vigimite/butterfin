@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -24,7 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -45,25 +43,32 @@ import androidx.tv.material3.Text
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.LibraryState
-import dev.butterfin.app.state.SearchScope
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.LibraryAlphabet
 import dev.butterfin.app.ui.shared.LibraryPaginationEffect
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
+import dev.butterfin.app.ui.shared.searchScopeLabel
 import dev.butterfin.app.ui.shared.sortLabel
 import uniffi.butterfin_core.LibrarySort
+import uniffi.butterfin_core.SearchScope
 
 private const val LIBRARY_GRID_COLUMNS = 6
+private val ALPHABET_ITEM_SHAPE = RoundedCornerShape(6.dp)
+private val ALPHABET_FOCUSED_BORDER = Border(BorderStroke(1.5.dp, Color.White), shape = ALPHABET_ITEM_SHAPE)
 
 @Composable
 internal fun TvLibraryScreen(
     library: LibraryState,
+    searchScope: SearchScope,
     dispatch: (AppEvent) -> Unit,
     railFocus: FocusRequester,
     initialFocus: FocusRequester,
 ) {
     val colors = ButterfinTheme.colors
     val gridState = rememberLazyGridState()
+    val railLeftModifier = remember(railFocus) {
+        Modifier.focusProperties { left = railFocus }
+    }
 
     LaunchedEffect(library.libraryId, library.sort, library.startsWith) {
         gridState.scrollToItem(0)
@@ -78,206 +83,233 @@ internal fun TvLibraryScreen(
         onLoadMore = { dispatch(AppEvent.LibraryLoadMore) },
     )
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxSize()
             .butterfinAmbientBackground(colors),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
+        ProvideTvPivotScroll(parentFraction = 0.22f) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(LIBRARY_GRID_COLUMNS),
+                state = gridState,
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 12.dp,
+                    top = 16.dp,
+                    bottom = 64.dp,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Bottom,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    text = library.name,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val totalCount = library.totalCount.toInt()
-                Text(
-                    text = pluralStringResource(
-                        R.plurals.library_item_count,
-                        totalCount,
-                        totalCount,
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.mutedText,
-                    maxLines = 1,
-                )
-            }
-
-            Row(
+                verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier
-                    .focusRestorer()
-                    .focusGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .focusRestorer(),
             ) {
-                val activeLetter = library.startsWith
-                val attachInitialToHeader = library.items.isEmpty()
-                TvSearchTrigger(
-                    placeholder = stringResource(R.string.search_trigger_library, library.name),
-                    onClick = {
-                        dispatch(
-                            AppEvent.OpenSearch(
-                                SearchScope.Library(library.libraryId, library.name),
-                            ),
+                item(
+                    key = "library-header",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
+                    val activeLetter = library.startsWith
+                    val attachInitialToHeader = library.items.isEmpty()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRestorer()
+                            .focusGroup(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                Text(
+                                    text = library.name,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val totalCount = library.totalCount.toInt()
+                                Text(
+                                    text = pluralStringResource(
+                                        R.plurals.library_item_count,
+                                        totalCount,
+                                        totalCount,
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.mutedText,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+
+                        val triggerPlaceholder = when (searchScope) {
+                            SearchScope.ALL -> stringResource(R.string.search_trigger_all)
+                            SearchScope.MOVIES,
+                            SearchScope.SHOWS,
+                            SearchScope.EPISODES -> stringResource(
+                                R.string.search_trigger_scope,
+                                searchScopeLabel(searchScope),
+                            )
+                        }
+                        TvSearchTrigger(
+                            placeholder = triggerPlaceholder,
+                            onClick = { dispatch(AppEvent.OpenSearch(searchScope)) },
+                            modifier = Modifier
+                                .width(280.dp)
+                                .then(railLeftModifier)
+                                .then(
+                                    if (attachInitialToHeader) {
+                                        Modifier.focusRequester(initialFocus)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         )
-                    },
-                    modifier = Modifier
-                        .widthIn(max = 240.dp)
-                        .focusProperties { left = railFocus }
-                        .then(
-                            if (attachInitialToHeader) {
-                                Modifier.focusRequester(initialFocus)
-                            } else {
-                                Modifier
-                            },
-                        ),
-                )
-                if (activeLetter != null) {
-                    TvFilterChip(
-                        label = stringResource(R.string.library_active_letter, activeLetter),
-                        selected = true,
-                        onClick = { dispatch(AppEvent.LibraryJumpLetter(null)) },
-                    )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 12.dp),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (activeLetter != null) {
+                                    TvFilterChip(
+                                        label = stringResource(R.string.library_active_letter, activeLetter),
+                                        selected = true,
+                                        onClick = { dispatch(AppEvent.LibraryJumpLetter(null)) },
+                                    )
+                                }
+                                val nextSort = LibrarySort.entries[
+                                    (library.sort.ordinal + 1) % LibrarySort.entries.size,
+                                ]
+                                TvFilterChip(
+                                    label = sortLabel(library.sort),
+                                    selected = library.sort != LibrarySort.TITLE_ASC,
+                                    onClick = { dispatch(AppEvent.LibrarySortChange(nextSort)) },
+                                )
+                            }
+                        }
+                    }
                 }
-                LibrarySort.entries.forEach { option ->
-                    key(option) {
-                        TvFilterChip(
-                            label = sortLabel(option),
-                            selected = library.sort == option,
-                            onClick = { dispatch(AppEvent.LibrarySortChange(option)) },
+
+                val error = library.error
+                if (error != null) {
+                    item(
+                        key = "library-error",
+                        span = { GridItemSpan(maxLineSpan) },
+                    ) {
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-            }
-        }
 
-        val error = library.error
-        if (error != null) {
-            Text(
-                text = error,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-            ) {
                 when {
                     library.isLoading && library.items.isEmpty() -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = stringResource(R.string.library_loading, library.name),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.mutedText,
-                            )
+                        item(
+                            key = "library-loading",
+                            span = { GridItemSpan(maxLineSpan) },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 120.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.library_loading, library.name),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = colors.mutedText,
+                                )
+                            }
                         }
                     }
 
                     !library.isLoading && library.items.isEmpty() -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            val startsWith = library.startsWith
-                            val emptyMessage = if (startsWith != null) {
-                                stringResource(R.string.library_empty_starts_with, startsWith)
-                            } else {
-                                stringResource(R.string.library_empty_in, library.name)
+                        item(
+                            key = "library-empty",
+                            span = { GridItemSpan(maxLineSpan) },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 120.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val startsWith = library.startsWith
+                                val emptyMessage = if (startsWith != null) {
+                                    stringResource(R.string.library_empty_starts_with, startsWith)
+                                } else {
+                                    stringResource(R.string.library_empty_in, library.name)
+                                }
+                                Text(
+                                    text = emptyMessage,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = colors.mutedText,
+                                )
                             }
-                            Text(
-                                text = emptyMessage,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.mutedText,
-                            )
                         }
                     }
 
                     else -> {
-                        ProvideTvPivotScroll(parentFraction = 0.22f) {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(LIBRARY_GRID_COLUMNS),
-                                state = gridState,
-                                contentPadding = PaddingValues(
-                                    start = 20.dp,
-                                    end = 12.dp,
-                                    top = 8.dp,
-                                    bottom = 48.dp,
-                                ),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .focusRestorer(),
-                            ) {
-                                itemsIndexed(
-                                    items = library.items,
-                                    key = { _, card -> card.id },
-                                    contentType = { _, card -> card.aspect },
-                                ) { index, card ->
-                                    TvMediaCard(
-                                        card = card,
-                                        onClick = { dispatch(AppEvent.CardClick(card)) },
-                                        onLongClick = { dispatch(AppEvent.CardLongPress(card)) },
-                                        forcePoster = true,
-                                        modifier = if (index % LIBRARY_GRID_COLUMNS == 0) {
-                                            Modifier.focusProperties { left = railFocus }
-                                        } else {
-                                            Modifier
-                                        },
-                                        focusRequester = if (index == 0) initialFocus else null,
-                                    )
-                                }
+                        itemsIndexed(
+                            items = library.items,
+                            key = { _, card -> card.id },
+                            contentType = { _, card -> card.aspect },
+                        ) { index, card ->
+                            TvMediaCard(
+                                card = card,
+                                onClick = { dispatch(AppEvent.CardClick(card)) },
+                                onLongClick = { dispatch(AppEvent.CardLongPress(card)) },
+                                forcePoster = true,
+                                modifier = if (index % LIBRARY_GRID_COLUMNS == 0) railLeftModifier else Modifier,
+                                focusRequester = if (index == 0) initialFocus else null,
+                            )
+                        }
 
-                                if (library.isLoadingMore) {
-                                    item(
-                                        key = "library-loading-more",
-                                        span = { GridItemSpan(maxLineSpan) },
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 16.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.library_loading_more),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = colors.mutedText,
-                                            )
-                                        }
-                                    }
+                        if (library.isLoadingMore) {
+                            item(
+                                key = "library-loading-more",
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.library_loading_more),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.mutedText,
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
-
-            TvAlphabetJumpBar(
-                activeLetter = library.startsWith,
-                onSelectLetter = { letter -> dispatch(AppEvent.LibraryJumpLetter(letter)) },
-            )
         }
+
+        TvAlphabetJumpBar(
+            activeLetter = library.startsWith,
+            onSelectLetter = { letter -> dispatch(AppEvent.LibraryJumpLetter(letter)) },
+        )
     }
 }
 
@@ -287,6 +319,26 @@ private fun TvAlphabetJumpBar(
     onSelectLetter: (String) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
+    val itemShape = SelectableSurfaceDefaults.shape(shape = ALPHABET_ITEM_SHAPE)
+    val itemColors = SelectableSurfaceDefaults.colors(
+        containerColor = Color.Transparent,
+        contentColor = colors.mutedText,
+        focusedContainerColor = colors.accent,
+        focusedContentColor = colors.onAccent,
+        selectedContainerColor = colors.accent.copy(alpha = 0.25f),
+        selectedContentColor = colors.accent,
+        focusedSelectedContainerColor = colors.accent,
+        focusedSelectedContentColor = colors.onAccent,
+    )
+    val itemScale = SelectableSurfaceDefaults.scale(
+        focusedScale = 1.08f,
+        focusedSelectedScale = 1.08f,
+    )
+    val itemBorder = SelectableSurfaceDefaults.border(
+        focusedBorder = ALPHABET_FOCUSED_BORDER,
+        focusedSelectedBorder = ALPHABET_FOCUSED_BORDER,
+    )
+    val itemGlow = SelectableSurfaceDefaults.glow()
     ProvideTvPivotScroll(parentFraction = 0.35f) {
         LazyColumn(
             modifier = Modifier
@@ -299,30 +351,14 @@ private fun TvAlphabetJumpBar(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             items(items = LibraryAlphabet, key = { it }) { letter ->
-                val shape = RoundedCornerShape(6.dp)
                 Surface(
                     selected = activeLetter == letter,
                     onClick = { onSelectLetter(letter) },
-                    shape = SelectableSurfaceDefaults.shape(shape = shape),
-                    colors = SelectableSurfaceDefaults.colors(
-                        containerColor = Color.Transparent,
-                        contentColor = colors.mutedText,
-                        focusedContainerColor = colors.accent,
-                        focusedContentColor = colors.onAccent,
-                        selectedContainerColor = colors.accent.copy(alpha = 0.25f),
-                        selectedContentColor = colors.accent,
-                        focusedSelectedContainerColor = colors.accent,
-                        focusedSelectedContentColor = colors.onAccent,
-                    ),
-                    scale = SelectableSurfaceDefaults.scale(
-                        focusedScale = 1.08f,
-                        focusedSelectedScale = 1.08f,
-                    ),
-                    border = SelectableSurfaceDefaults.border(
-                        focusedBorder = Border(BorderStroke(1.5.dp, Color.White), shape = shape),
-                        focusedSelectedBorder = Border(BorderStroke(1.5.dp, Color.White), shape = shape),
-                    ),
-                    glow = SelectableSurfaceDefaults.glow(),
+                    shape = itemShape,
+                    colors = itemColors,
+                    scale = itemScale,
+                    border = itemBorder,
+                    glow = itemGlow,
                     modifier = Modifier
                         .width(32.dp)
                         .height(24.dp),

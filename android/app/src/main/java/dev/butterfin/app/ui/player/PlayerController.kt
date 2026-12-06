@@ -37,6 +37,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -109,7 +110,6 @@ private data class TrackCandidate(
 internal class PlayerController(
     context: Context,
     initialPlan: PlaybackPlan,
-    isTv: Boolean,
     private val dispatch: (AppEvent) -> Unit,
 ) {
     private val appContext: Context = context.applicationContext
@@ -117,7 +117,7 @@ internal class PlayerController(
         .setDefaultRequestProperties(mapOf(AUTH_HEADER_NAME to initialPlan.authHeader))
         .setAllowCrossProtocolRedirects(true)
 
-    val player: ExoPlayer = buildExoPlayer(appContext, httpFactory, isTv)
+    val player: ExoPlayer = buildExoPlayer(appContext, httpFactory)
 
     var activePlan: PlaybackPlan = initialPlan
         private set
@@ -146,7 +146,10 @@ internal class PlayerController(
 
     private var reportedStart: Boolean = false
     private var closed: Boolean = false
+    private var externallyPaused: Boolean = false
+    private var resumeAfterExternalPause: Boolean = false
     private var appliedInitialTracksForSession: String? = null
+    private var safeAudioFallbackAttemptedForItem: String? = null
     private var autoAdvanceDispatchedForSession: String? = null
     private var scrubAnchorMs: Long = 0L
     private var scrubStreakDirection: Int = 0
@@ -166,8 +169,12 @@ internal class PlayerController(
         ) {
             return
         }
+        if (plan.itemId != activePlan.itemId) {
+            safeAudioFallbackAttemptedForItem = null
+        }
         activePlan = plan
         reportedStart = false
+        resumeAfterExternalPause = externallyPaused
         appliedInitialTracksForSession = null
         autoAdvanceDispatchedForSession = null
         isTouchScrubbing = false
@@ -366,6 +373,7 @@ internal class PlayerController(
                         audioStreamIndex = track.index,
                         subtitleStreamIndex = hudState.selectedSubtitleIndex,
                         persistBitrate = false,
+                        forceSafeAudio = true,
                     )
                 }
             }
@@ -469,8 +477,35 @@ internal class PlayerController(
     fun finish() {
         if (closed) return
         closed = true
+        externallyPaused = false
+        resumeAfterExternalPause = false
         cancelScrub()
         dispatch(AppEvent.ClosePlayback(activePlan, currentPositionMs()))
+    }
+
+    internal fun setExternallyPaused(paused: Boolean) {
+        if (closed) return
+        externallyPaused = paused
+        if (paused) {
+            if (!resumeAfterExternalPause && (player.playWhenReady || player.isPlaying)) {
+                resumeAfterExternalPause = true
+                player.pause()
+            }
+        } else if (resumeAfterExternalPause) {
+            resumeAfterExternalPause = false
+            player.play()
+        }
+    }
+
+    internal fun stopForExit(): Pair<PlaybackPlan, Long>? {
+        if (closed) return null
+        closed = true
+        externallyPaused = false
+        resumeAfterExternalPause = false
+        cancelScrub()
+        val pos = currentPositionMs()
+        player.stop()
+        return activePlan to pos
     }
 
     fun handleKeyEvent(keyEvent: KeyEvent): Boolean {
@@ -594,7 +629,7 @@ internal class PlayerController(
                     val event = if (playing) PlaybackEvent.UNPAUSED else PlaybackEvent.PAUSED
                     report(currentPositionMs(), event)
                 }
-                if (!playing && !closed) {
+                if (!playing && !closed && !externallyPaused) {
                     bumpHud()
                 }
             }
@@ -705,7 +740,7 @@ internal class PlayerController(
         }
 
         player.setMediaItem(itemBuilder.build(), plan.resumePositionMs.toLong())
-        player.playWhenReady = true
+        player.playWhenReady = !externallyPaused
         player.prepare()
     }
 
@@ -715,6 +750,21 @@ internal class PlayerController(
         if (tracks.groups.isEmpty()) return
 
         appliedInitialTracksForSession = activePlan.playSessionId
+        val hasAudioGroups = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
+        if (hasAudioGroups && collectSupportedCandidates(tracks, C.TRACK_TYPE_AUDIO).isEmpty()) {
+            if (safeAudioFallbackAttemptedForItem != activePlan.itemId) {
+                safeAudioFallbackAttemptedForItem = activePlan.itemId
+                reloadCurrent(
+                    maxBitrateBps = activePlan.maxBitrateBps,
+                    audioStreamIndex = activePlan.selectedAudioIndex,
+                    subtitleStreamIndex = hudState.selectedSubtitleIndex,
+                    persistBitrate = false,
+                    forceSafeAudio = true,
+                )
+            }
+            return
+        }
+
         val initialAudio = activePlan.selectedAudioIndex
         if (initialAudio != null) {
             val audioTrack = activePlan.audioTracks.firstOrNull { it.index == initialAudio }
@@ -768,6 +818,7 @@ internal class PlayerController(
         audioStreamIndex: UInt?,
         subtitleStreamIndex: Int?,
         persistBitrate: Boolean,
+        forceSafeAudio: Boolean = false,
     ) {
         cancelScrub()
         dispatch(
@@ -778,6 +829,7 @@ internal class PlayerController(
                 audioStreamIndex = audioStreamIndex,
                 subtitleStreamIndex = subtitleStreamIndex,
                 persistBitrate = persistBitrate,
+                forceSafeAudio = forceSafeAudio,
             ),
         )
     }
@@ -860,7 +912,6 @@ internal class PlayerController(
 internal fun rememberPlayerController(
     plan: PlaybackPlan,
     isReloading: Boolean,
-    isTv: Boolean,
     dispatch: (AppEvent) -> Unit,
 ): PlayerController {
     val context = LocalContext.current
@@ -871,7 +922,6 @@ internal fun rememberPlayerController(
         PlayerController(
             context = context,
             initialPlan = plan,
-            isTv = isTv,
             dispatch = { event -> currentDispatch.value(event) },
         )
     }
@@ -952,14 +1002,16 @@ internal fun rememberPlayerController(
 private fun buildExoPlayer(
     context: Context,
     httpFactory: DefaultHttpDataSource.Factory,
-    isTv: Boolean,
 ): ExoPlayer {
     val mediaSourceFactory = DefaultMediaSourceFactory(context)
         .setDataSourceFactory(httpFactory)
 
+    val renderersFactory = DefaultRenderersFactory(context)
+        .setEnableDecoderFallback(true)
+
     val trackSelector = DefaultTrackSelector(context).apply {
         parameters = buildUponParameters()
-            .setTunnelingEnabled(isTv)
+            .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
             .build()
     }
 
@@ -969,6 +1021,7 @@ private fun buildExoPlayer(
         .build()
 
     return ExoPlayer.Builder(context)
+        .setRenderersFactory(renderersFactory)
         .setTrackSelector(trackSelector)
         .setMediaSourceFactory(mediaSourceFactory)
         .setAudioAttributes(audioAttributes, true)

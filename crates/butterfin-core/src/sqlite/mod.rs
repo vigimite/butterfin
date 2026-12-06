@@ -10,7 +10,7 @@ use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LocalStore, ServerUrl,
 };
 
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 const DEVICE_ID_KEY: &str = "device_id";
 const ACCENT_PALETTE_KEY: &str = "accent_palette";
 const MAX_BITRATE_BPS_KEY: &str = "max_bitrate_bps";
@@ -314,6 +314,7 @@ mod tests {
                         kind: MediaKind::Episode,
                         aspect: CardAspect::Backdrop,
                         click_action: CardClickAction::Play,
+                        series_id: Some("ser-1".into()),
                         image_url: Some(
                             "https://jellyfin.example.com/Items/item-1/Images/Backdrop/0?maxWidth=480"
                                 .into(),
@@ -323,6 +324,8 @@ mod tests {
                                 .into(),
                         ),
                         progress_fraction: Some(0.5),
+                        is_played: false,
+                        is_favorite: true,
                     }],
                 },
                 MediaRail {

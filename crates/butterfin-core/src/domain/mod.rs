@@ -12,10 +12,11 @@ pub(crate) use model::{
     PlaybackRequest, SearchQuery, ServerUrl,
 };
 pub use model::{
-    AccentPalette, AdjacentEpisode, AppSettings, AudioTrack, BitrateOption, CardAspect, CardBadge,
+    AccentPalette, AdjacentEpisode, AppSettings, AudioCodec, AudioTrack, BitrateOption, CardAspect,
+    CardBadge,
     CardClickAction, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed, ItemDetail,
     ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage, LibrarySort, LibrarySummary, MediaCard,
     MediaKind, MediaRail, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
-    PlaybackPlan, RailKind, SeasonSummary, SeriesOverview, ServerInfo, SessionSummary,
+    PlaybackPlan, RailKind, SearchScope, SeasonSummary, SeriesOverview, ServerInfo, SessionSummary,
     SubtitleTrack,
 };

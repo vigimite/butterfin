@@ -10,22 +10,28 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
@@ -39,6 +45,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaArtwork
@@ -47,6 +54,8 @@ import dev.butterfin.app.ui.shared.cardBadgeText
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
+
+private val PILL_SHAPE = RoundedCornerShape(999.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -81,6 +90,9 @@ internal fun TvMediaCard(
     focusRequester: FocusRequester? = null,
 ) {
     val colors = ButterfinTheme.colors
+    val focusedBorder = remember(colors.accent) {
+        Border(BorderStroke(2.dp, colors.accent))
+    }
     val usePoster = forcePoster || when (card.aspect) {
         CardAspect.POSTER -> true
         CardAspect.BACKDROP -> false
@@ -93,13 +105,12 @@ internal fun TvMediaCard(
             onClick = onClick,
             onLongClick = onLongClick,
             scale = CardDefaults.scale(focusedScale = 1.04f),
-            border = CardDefaults.border(
-                focusedBorder = Border(BorderStroke(2.dp, colors.accent)),
-            ),
+            border = CardDefaults.border(focusedBorder = focusedBorder),
             glow = CardDefaults.glow(),
             modifier = Modifier
                 .width(cardWidth)
                 .height(imageHeight)
+                .semantics { contentDescription = card.title }
                 .then(
                     if (focusRequester != null) {
                         Modifier.focusRequester(focusRequester)
@@ -151,7 +162,7 @@ internal fun TvActionButton(
     enabled: Boolean = true,
 ) {
     val colors = ButterfinTheme.colors
-    val shape = RoundedCornerShape(999.dp)
+    val shape = PILL_SHAPE
     val buttonColors = if (primary) {
         ButtonDefaults.colors(
             containerColor = colors.accent,
@@ -196,6 +207,42 @@ internal fun TvActionButton(
 }
 
 @Composable
+internal fun TvBackButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = colors.railSurface.copy(alpha = 0.86f),
+            contentColor = Color.White,
+            focusedContainerColor = colors.accent,
+            focusedContentColor = colors.onAccent,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.85f)), shape = CircleShape),
+            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
+        ),
+        glow = ClickableSurfaceDefaults.glow(),
+        modifier = modifier.size(40.dp),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = ButterfinIcons.ArrowBack,
+                contentDescription = stringResource(R.string.action_back),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
 internal fun TvFilterChip(
     label: String,
     selected: Boolean,
@@ -203,7 +250,7 @@ internal fun TvFilterChip(
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
-    val shape = RoundedCornerShape(999.dp)
+    val shape = PILL_SHAPE
     Surface(
         selected = selected,
         onClick = onClick,
@@ -248,7 +295,7 @@ internal fun TvSearchTrigger(
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
-    val shape = RoundedCornerShape(999.dp)
+    val shape = PILL_SHAPE
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape = shape),
@@ -264,10 +311,12 @@ internal fun TvSearchTrigger(
             focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
         ),
         glow = ClickableSurfaceDefaults.glow(),
-        modifier = modifier,
+        modifier = modifier.height(40.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -302,28 +351,26 @@ internal fun TvBackdropScrim(
                 modifier = Modifier.fillMaxSize(),
                 crossfadeMs = crossfadeMs,
             )
-            Box(
+            Spacer(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
+                    .drawWithCache {
+                        val horizontal = Brush.horizontalGradient(
                             0.0f to background,
                             0.36f to background.copy(alpha = 0.94f),
                             0.68f to background.copy(alpha = 0.52f),
                             1.0f to background.copy(alpha = 0.20f),
-                        ),
-                    ),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
+                        )
+                        val vertical = Brush.verticalGradient(
                             0.0f to background.copy(alpha = 0.18f),
                             0.55f to background.copy(alpha = 0.32f),
                             1.0f to background,
-                        ),
-                    ),
+                        )
+                        onDrawBehind {
+                            drawRect(brush = horizontal)
+                            drawRect(brush = vertical)
+                        }
+                    },
             )
         }
     }

@@ -1,11 +1,20 @@
 package dev.butterfin.app.ui.mobile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -15,13 +24,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,13 +42,19 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
+import dev.butterfin.app.state.ItemContextMenu
 import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.state.ReadyState
-import dev.butterfin.app.state.SearchScope
 import dev.butterfin.app.ui.player.PlayerScreen
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.buildContextMenuActions
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
+import dev.butterfin.app.ui.shared.itemSubtitleText
+import uniffi.butterfin_core.SearchScope
+
+private val MOBILE_MENU_SHEET_SHAPE = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+private val MOBILE_MENU_ROW_SHAPE = RoundedCornerShape(10.dp)
 
 @Composable
 fun MobileRoot(
@@ -72,57 +90,161 @@ private fun MobileReadyShell(
     ready: ReadyState,
     dispatch: (AppEvent) -> Unit,
 ) {
-    when (val dest = ready.currentDestination) {
-        is AppDestination.Player -> PlayerScreen(
-            plan = dest.plan,
-            isReloading = dest.isReloading,
-            reloadError = ready.transientError,
-            isTv = false,
-            dispatch = dispatch,
-        )
-
-        is AppDestination.Series -> {
-            BackHandler { dispatch(AppEvent.NavigateBack) }
-            MobileSeriesScreen(
-                series = ready.seriesState(dest.seriesId, dest.titleHint),
-                isOpeningPlayback = ready.isOpeningPlayback,
-                transientError = ready.transientError,
+    val dest = ready.currentDestination
+    Box(modifier = Modifier.fillMaxSize()) {
+        when (dest) {
+            is AppDestination.Player -> PlayerScreen(
+                plan = dest.plan,
+                isReloading = dest.isReloading,
+                reloadError = ready.transientError,
+                isTv = false,
                 dispatch = dispatch,
             )
-        }
 
-        is AppDestination.Detail -> {
-            BackHandler { dispatch(AppEvent.NavigateBack) }
-            MobileDetailScreen(
-                detailState = ready.detailState(dest.itemId, dest.titleHint),
-                isOpeningPlayback = ready.isOpeningPlayback,
-                transientError = ready.transientError,
-                dispatch = dispatch,
-            )
-        }
-
-        AppDestination.Search -> {
-            BackHandler { dispatch(AppEvent.NavigateBack) }
-            MobileSearchScreen(
-                search = ready.search,
-                libraries = ready.home.libraries,
-                isOpeningPlayback = ready.isOpeningPlayback,
-                transientError = ready.transientError,
-                dispatch = dispatch,
-            )
-        }
-
-        AppDestination.Home,
-        is AppDestination.Library,
-        AppDestination.Settings -> {
-            BackHandler(enabled = dest !is AppDestination.Home) {
-                dispatch(AppEvent.SelectNav(NavDestination.Home))
+            is AppDestination.Series -> {
+                BackHandler { dispatch(AppEvent.NavigateBack) }
+                MobileSeriesScreen(
+                    series = ready.seriesState(dest.seriesId, dest.titleHint),
+                    isOpeningPlayback = ready.isOpeningPlayback,
+                    transientError = ready.transientError,
+                    dispatch = dispatch,
+                )
             }
-            MobileTabbedScaffold(
-                activeNav = ready.activeNav,
-                ready = ready,
+
+            is AppDestination.Detail -> {
+                BackHandler { dispatch(AppEvent.NavigateBack) }
+                MobileDetailScreen(
+                    detailState = ready.detailState(dest.itemId, dest.titleHint),
+                    isOpeningPlayback = ready.isOpeningPlayback,
+                    transientError = ready.transientError,
+                    dispatch = dispatch,
+                )
+            }
+
+            AppDestination.Search -> {
+                BackHandler { dispatch(AppEvent.NavigateBack) }
+                MobileSearchScreen(
+                    search = ready.search,
+                    isOpeningPlayback = ready.isOpeningPlayback,
+                    transientError = ready.transientError,
+                    dispatch = dispatch,
+                )
+            }
+
+            AppDestination.Home,
+            is AppDestination.Library,
+            AppDestination.Settings -> {
+                BackHandler(enabled = dest !is AppDestination.Home) {
+                    dispatch(AppEvent.SelectNav(NavDestination.Home))
+                }
+                MobileTabbedScaffold(
+                    activeNav = ready.activeNav,
+                    ready = ready,
+                    dispatch = dispatch,
+                )
+            }
+        }
+
+        val contextMenu = ready.contextMenu
+        if (contextMenu != null && dest !is AppDestination.Player) {
+            MobileContextMenuOverlay(
+                menu = contextMenu,
                 dispatch = dispatch,
             )
+        }
+    }
+}
+
+@Composable
+private fun MobileContextMenuOverlay(
+    menu: ItemContextMenu,
+    dispatch: (AppEvent) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val actions = buildContextMenuActions(menu, dispatch)
+    val dismiss = { dispatch(AppEvent.DismissContextMenu) }
+
+    BackHandler(onBack = dismiss)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.56f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = dismiss,
+            ),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .clip(MOBILE_MENU_SHEET_SHAPE)
+                .background(colors.railSurface)
+                .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), MOBILE_MENU_SHEET_SHAPE)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = menu.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val subtitle = itemSubtitleText(menu.subtitle)
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            for (action in actions) {
+                Surface(
+                    onClick = action.onSelect,
+                    shape = MOBILE_MENU_ROW_SHAPE,
+                    color = Color.Transparent,
+                    contentColor = Color.White,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = action.icon,
+                            contentDescription = null,
+                            tint = if (action.accented) colors.accent else Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = action.label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -188,7 +310,7 @@ private fun MobileTabbedScaffold(
                 actions = {
                     when (activeNav) {
                         NavDestination.Home -> {
-                            IconButton(onClick = { dispatch(AppEvent.OpenSearch(SearchScope.All)) }) {
+                            IconButton(onClick = { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) }) {
                                 Icon(
                                     imageVector = ButterfinIcons.Search,
                                     contentDescription = stringResource(R.string.search_title),
@@ -207,7 +329,7 @@ private fun MobileTabbedScaffold(
                                 onClick = {
                                     dispatch(
                                         AppEvent.OpenSearch(
-                                            SearchScope.Library(activeNav.libraryId, activeNav.name),
+                                            ready.defaultSearchScope(activeNav.libraryId),
                                         ),
                                     )
                                 },

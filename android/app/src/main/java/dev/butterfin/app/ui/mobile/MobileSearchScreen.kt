@@ -19,7 +19,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -42,19 +41,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
-import dev.butterfin.app.state.SearchScope
 import dev.butterfin.app.state.SearchState
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.requestFocusSafely
-import uniffi.butterfin_core.LibrarySummary
+import dev.butterfin.app.ui.shared.searchScopeLabel
+import dev.butterfin.app.ui.shared.searchScopePlaceholder
+import uniffi.butterfin_core.SearchScope
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobileSearchScreen(
     search: SearchState,
-    libraries: List<LibrarySummary>,
     isOpeningPlayback: Boolean,
     transientError: String?,
     dispatch: (AppEvent) -> Unit,
@@ -67,10 +66,7 @@ internal fun MobileSearchScreen(
         inputFocus.requestFocusSafely()
     }
 
-    val placeholder = when (val scope = search.scope) {
-        SearchScope.All -> stringResource(R.string.search_placeholder_all)
-        is SearchScope.Library -> stringResource(R.string.search_trigger_library, scope.name)
-    }
+    val placeholder = searchScopePlaceholder(search.scope)
 
     Scaffold(
         modifier = modifier
@@ -83,12 +79,7 @@ internal fun MobileSearchScreen(
                     containerColor = Color.Transparent,
                 ),
                 navigationIcon = {
-                    IconButton(onClick = { dispatch(AppEvent.NavigateBack) }) {
-                        Icon(
-                            imageVector = ButterfinIcons.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
-                        )
-                    }
+                    MobileBackButton(onClick = { dispatch(AppEvent.NavigateBack) })
                 },
                 title = {
                     Text(
@@ -134,26 +125,16 @@ internal fun MobileSearchScreen(
                     .focusRequester(inputFocus),
             )
 
-            if (libraries.size > 1) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item(key = "scope-all") {
-                        FilterChip(
-                            selected = search.scope == SearchScope.All,
-                            onClick = { dispatch(AppEvent.SearchScopeChange(SearchScope.All)) },
-                            label = { Text(stringResource(R.string.search_scope_all)) },
-                        )
-                    }
-                    items(items = libraries, key = { it.id }) { library ->
-                        val scope = SearchScope.Library(library.id, library.name)
-                        FilterChip(
-                            selected = search.scope is SearchScope.Library && search.scope.libraryId == library.id,
-                            onClick = { dispatch(AppEvent.SearchScopeChange(scope)) },
-                            label = { Text(library.name) },
-                        )
-                    }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(items = SearchScope.entries, key = { it.name }) { scope ->
+                    FilterChip(
+                        selected = search.scope == scope,
+                        onClick = { dispatch(AppEvent.SearchScopeChange(scope)) },
+                        label = { Text(searchScopeLabel(scope)) },
+                    )
                 }
             }
 
@@ -226,15 +207,17 @@ internal fun MobileSearchScreen(
                     }
 
                     search.hasSearched && search.query.isNotBlank() -> {
-                        val emptyText = when (val scope = search.scope) {
-                            SearchScope.All -> stringResource(
+                        val emptyText = when (search.scope) {
+                            SearchScope.ALL -> stringResource(
                                 R.string.search_no_results_all,
                                 search.query.trim(),
                             )
-                            is SearchScope.Library -> stringResource(
-                                R.string.search_no_results_library,
+                            SearchScope.MOVIES,
+                            SearchScope.SHOWS,
+                            SearchScope.EPISODES -> stringResource(
+                                R.string.search_no_results_scope,
                                 search.query.trim(),
-                                scope.name,
+                                searchScopeLabel(search.scope),
                             )
                         }
                         Column(
@@ -250,22 +233,24 @@ internal fun MobileSearchScreen(
                                 color = colors.mutedText,
                                 textAlign = TextAlign.Center,
                             )
-                            if (search.scope is SearchScope.Library) {
+                            if (search.scope != SearchScope.ALL) {
                                 FilledTonalButton(
-                                    onClick = { dispatch(AppEvent.SearchScopeChange(SearchScope.All)) },
+                                    onClick = { dispatch(AppEvent.SearchScopeChange(SearchScope.ALL)) },
                                 ) {
-                                    Text(stringResource(R.string.search_all_libraries))
+                                    Text(stringResource(R.string.search_all))
                                 }
                             }
                         }
                     }
 
                     else -> {
-                        val prompt = when (val scope = search.scope) {
-                            SearchScope.All -> stringResource(R.string.search_prompt_all)
-                            is SearchScope.Library -> stringResource(
-                                R.string.search_prompt_library,
-                                scope.name,
+                        val prompt = when (search.scope) {
+                            SearchScope.ALL -> stringResource(R.string.search_prompt_all)
+                            SearchScope.MOVIES,
+                            SearchScope.SHOWS,
+                            SearchScope.EPISODES -> stringResource(
+                                R.string.search_prompt_scope,
+                                searchScopeLabel(search.scope),
                             )
                         }
                         Text(

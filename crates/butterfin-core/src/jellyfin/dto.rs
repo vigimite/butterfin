@@ -138,6 +138,8 @@ pub(super) struct RawUserData {
     pub(super) unplayed_item_count: Option<u32>,
     #[serde(default)]
     pub(super) played: bool,
+    #[serde(default)]
+    pub(super) is_favorite: bool,
 }
 
 #[derive(Debug, Deserialize)]

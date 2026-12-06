@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -32,11 +33,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface as M3Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -88,16 +91,40 @@ fun PlayerScreen(
     reloadError: String?,
     isTv: Boolean,
     dispatch: (AppEvent) -> Unit,
+    suspendPlayback: Boolean = false,
+    onRegisterExitStopper: ((() -> Pair<PlaybackPlan, Long>?)?) -> Unit = {},
 ) {
     val controller = rememberPlayerController(
         plan = plan,
         isReloading = isReloading,
-        isTv = isTv,
         dispatch = dispatch,
     )
+    PlayerScreenContent(
+        plan = plan,
+        controller = controller,
+        isReloading = isReloading,
+        reloadError = reloadError,
+        isTv = isTv,
+        suspendPlayback = suspendPlayback,
+        onRegisterExitStopper = onRegisterExitStopper,
+    )
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+internal fun PlayerScreenContent(
+    plan: PlaybackPlan,
+    controller: PlayerController,
+    isReloading: Boolean,
+    reloadError: String?,
+    isTv: Boolean,
+    suspendPlayback: Boolean = false,
+    onRegisterExitStopper: ((() -> Pair<PlaybackPlan, Long>?)?) -> Unit = {},
+) {
     val hudState = controller.hudState
     val colors = ButterfinTheme.colors
 
+    val hiddenHudFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
     val infoFocus = remember { FocusRequester() }
     val timelineFocus = remember { FocusRequester() }
@@ -107,12 +134,23 @@ fun PlayerScreen(
     val audioFocus = remember { FocusRequester() }
     val subtitlesFocus = remember { FocusRequester() }
 
-    BackHandler {
-        if (hudState.activePicker != null) {
-            controller.closePicker()
-        } else {
-            controller.finish()
+    BackHandler(enabled = !suspendPlayback) {
+        when {
+            hudState.activePicker != null -> controller.closePicker()
+            hudState.scrubPreviewMs != null -> controller.cancelScrub()
+            else -> controller.finish()
         }
+    }
+
+    DisposableEffect(controller, onRegisterExitStopper) {
+        onRegisterExitStopper(controller::stopForExit)
+        onDispose {
+            onRegisterExitStopper(null)
+        }
+    }
+
+    LaunchedEffect(controller, suspendPlayback) {
+        controller.setExternallyPaused(suspendPlayback)
     }
 
     LaunchedEffect(reloadError) {
@@ -124,13 +162,23 @@ fun PlayerScreen(
     var wasHudVisible by remember { mutableStateOf(false) }
     var previousPicker by remember { mutableStateOf<PlayerPicker?>(null) }
 
-    LaunchedEffect(hudState.showHud, hudState.activePicker, isTv) {
+    LaunchedEffect(hudState.showHud, hudState.activePicker, isTv, suspendPlayback) {
+        if (!isTv || suspendPlayback) return@LaunchedEffect
+
         val prevHud = wasHudVisible
         val prevPicker = previousPicker
         wasHudVisible = hudState.showHud
         previousPicker = hudState.activePicker
 
-        if (!isTv || !hudState.showHud || hudState.activePicker != null) return@LaunchedEffect
+        if (hudState.activePicker != null) return@LaunchedEffect
+
+        if (!hudState.showHud) {
+            if (!hiddenHudFocus.requestFocusSafely()) {
+                withFrameNanos {}
+                hiddenHudFocus.requestFocusSafely()
+            }
+            return@LaunchedEffect
+        }
 
         if (prevPicker != null) {
             when (prevPicker) {
@@ -139,7 +187,10 @@ fun PlayerScreen(
                 PlayerPicker.Subtitles -> subtitlesFocus.requestFocusSafely()
             }
         } else if (!prevHud) {
-            timelineFocus.requestFocusSafely()
+            if (!timelineFocus.requestFocusSafely()) {
+                withFrameNanos {}
+                timelineFocus.requestFocusSafely()
+            }
         }
     }
 
@@ -148,12 +199,18 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .onPreviewKeyEvent(controller::handleKeyEvent)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) {
-                controller.toggleHudVisibility()
-            },
+            .then(
+                if (!isTv) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        controller.toggleHudVisibility()
+                    }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         ContentFrame(
             player = controller.player,
@@ -161,6 +218,15 @@ fun PlayerScreen(
             surfaceType = SURFACE_TYPE_SURFACE_VIEW,
             contentScale = ContentScale.Fit,
         )
+
+        if (isTv && !hudState.showHud) {
+            Box(
+                modifier = Modifier
+                    .size(1.dp)
+                    .focusRequester(hiddenHudFocus)
+                    .focusable(),
+            )
+        }
 
         if ((hudState.isBuffering || isReloading) && hudState.playbackError == null) {
             CircularProgressIndicator(

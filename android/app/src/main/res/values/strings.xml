@@ -5,16 +5,23 @@
 
     <!-- Common actions and badges -->
     <string name="action_back">Back</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_exit">Exit</string>
     <string name="action_refresh">Refresh</string>
     <string name="action_clear">Clear</string>
     <string name="action_play">Play</string>
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume %1$s</string>
+    <string name="action_resume_plain">Resume</string>
     <string name="action_start_over">Start Over</string>
+    <string name="action_details">Details</string>
     <string name="action_episodes">Episodes</string>
     <string name="action_go_to_series">Go to %1$s</string>
+    <string name="action_go_to_series_generic">Go to Series</string>
     <string name="action_mark_watched">Mark Watched</string>
     <string name="action_mark_unwatched">Mark Unwatched</string>
+    <string name="action_add_favorite">Add to Favorites</string>
+    <string name="action_remove_favorite">Remove from Favorites</string>
     <string name="badge_watched">Watched</string>
     <string name="badge_remaining">%1$s left</string>
     <plurals name="badge_unwatched">
@@ -28,6 +35,8 @@
     <string name="boot_loading">Loading Butterfin…</string>
     <string name="playback_starting">Starting playback…</string>
     <string name="home_session_header">%1$s · %2$s</string>
+    <string name="exit_confirm_title">Exit Butterfin?</string>
+    <string name="exit_confirm_body">Are you sure you want to leave the app?</string>
 
     <!-- Sign-in -->
     <string name="sign_in_server_url_label">Server URL</string>
@@ -43,8 +52,8 @@
     <string name="home_loading_libraries">Loading your libraries…</string>
     <string name="home_no_libraries">No video libraries found for this user.</string>
     <string name="home_refreshing">Refreshing…</string>
-    <string name="home_hint_play">Select to play · Hold Select for details</string>
-    <string name="home_hint_series">Select for episodes · Hold Select for details</string>
+    <string name="home_hint_play">Select to play · Hold Select for options</string>
+    <string name="home_hint_series">Select for episodes · Hold Select for options</string>
 
     <!-- Library -->
     <string name="sort_title_asc">A–Z</string>
@@ -63,17 +72,20 @@
 
     <!-- Search -->
     <string name="search_title">Search</string>
-    <string name="search_trigger_all">Search all libraries…</string>
-    <string name="search_trigger_library">Search %1$s…</string>
+    <string name="search_trigger_all">Search movies, shows…</string>
+    <string name="search_trigger_scope">Search %1$s…</string>
     <string name="search_placeholder_all">Search movies, shows, and episodes…</string>
     <string name="search_scope_all">All</string>
+    <string name="search_scope_movies">Movies</string>
+    <string name="search_scope_shows">Shows</string>
+    <string name="search_scope_episodes">Episodes</string>
     <string name="search_submit">Search</string>
     <string name="search_submitting">Searching…</string>
     <string name="search_no_results_all">No results for “%1$s”.</string>
-    <string name="search_no_results_library">No results for “%1$s” in %2$s.</string>
-    <string name="search_prompt_all">Search across all your Jellyfin libraries.</string>
-    <string name="search_prompt_library">Search in %1$s.</string>
-    <string name="search_all_libraries">Search all libraries</string>
+    <string name="search_no_results_scope">No results for “%1$s” in %2$s.</string>
+    <string name="search_prompt_all">Search movies, shows, and episodes.</string>
+    <string name="search_prompt_scope">Search in %1$s.</string>
+    <string name="search_all">Search all</string>
 
     <!-- Series and detail -->
     <string name="series_fallback_title">Series</string>

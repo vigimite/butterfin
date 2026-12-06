@@ -6,11 +6,12 @@ use crate::jellyfin::JellyfinServer;
 use crate::sqlite::SqliteStore;
 
 pub use crate::domain::{
-    AccentPalette, AdjacentEpisode, AppSettings, AudioTrack, BitrateOption, ButterfinError,
+    AccentPalette, AdjacentEpisode, AppSettings, AudioCodec, AudioTrack, BitrateOption,
+    ButterfinError,
     CardAspect, CardBadge, CardClickAction, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed,
     ItemDetail, ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage, LibrarySort, LibrarySummary,
     MediaCard, MediaKind, MediaRail, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
-    PlaybackPlan, RailKind, SeasonSummary, SeriesOverview, ServerInfo, SessionSummary,
+    PlaybackPlan, RailKind, SearchScope, SeasonSummary, SeriesOverview, ServerInfo, SessionSummary,
     SubtitleTrack,
 };
 
@@ -135,13 +136,21 @@ impl ButterfinClient {
         self.catalog.set_played(item_id, played).await
     }
 
+    pub async fn set_favorite(
+        &self,
+        item_id: String,
+        favorite: bool,
+    ) -> Result<(), ButterfinError> {
+        self.catalog.set_favorite(item_id, favorite).await
+    }
+
     pub async fn search(
         &self,
         query: String,
-        library_id: Option<String>,
+        scope: SearchScope,
         limit: u32,
     ) -> Result<Vec<MediaCard>, ButterfinError> {
-        self.catalog.search(query, library_id, limit).await
+        self.catalog.search(query, scope, limit).await
     }
 
     pub async fn resolve_playback(

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,7 +43,6 @@ import androidx.tv.material3.Text
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.HomeState
-import dev.butterfin.app.state.SearchScope
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.metadataLineText
@@ -51,6 +52,12 @@ import kotlinx.coroutines.delay
 import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaRail
+import uniffi.butterfin_core.SearchScope
+
+@Stable
+private class HomeHeroSelection(initial: MediaCard?) {
+    var card: MediaCard? by mutableStateOf(initial)
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -61,9 +68,22 @@ internal fun TvHomeScreen(
     initialFocus: FocusRequester,
 ) {
     val colors = ButterfinTheme.colors
-    var focusedCardId by remember { mutableStateOf<String?>(null) }
     val firstNonEmptyRailIndex = home.rails.indexOfFirst { it.items.isNotEmpty() }
+    val fallbackCard = home.rails.getOrNull(firstNonEmptyRailIndex)?.items?.firstOrNull()
+    val heroSelection = remember { HomeHeroSelection(fallbackCard) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
+
+    LaunchedEffect(home.rails) {
+        val currentId = heroSelection.card?.id
+        val refreshed = if (currentId != null) {
+            home.rails.firstNotNullOfOrNull { rail ->
+                rail.items.firstOrNull { it.id == currentId }
+            }
+        } else {
+            null
+        }
+        heroSelection.card = refreshed ?: fallbackCard
+    }
 
     LaunchedEffect(firstNonEmptyRailIndex) {
         if (!hasRequestedInitialFocus && firstNonEmptyRailIndex >= 0) {
@@ -72,20 +92,20 @@ internal fun TvHomeScreen(
         }
     }
 
-    val focusedCard = home.rails.firstNotNullOfOrNull { rail ->
-        rail.items.firstOrNull { it.id == focusedCardId }
-    } ?: home.rails.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()
-
-    val targetBackdrop = focusedCard?.backdropUrl ?: focusedCard?.imageUrl
-    var settledBackdrop by remember { mutableStateOf(targetBackdrop) }
-
-    LaunchedEffect(focusedCard?.id, targetBackdrop) {
-        if (settledBackdrop == null) {
-            settledBackdrop = targetBackdrop
-        } else if (settledBackdrop != targetBackdrop) {
-            delay(150)
-            settledBackdrop = targetBackdrop
-        }
+    val railLeftModifier = remember(railFocus) {
+        Modifier.focusProperties { left = railFocus }
+    }
+    val onSearchClick = remember(dispatch) {
+        { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) }
+    }
+    val onCardClick = remember(dispatch) {
+        { card: MediaCard -> dispatch(AppEvent.CardClick(card)) }
+    }
+    val onCardLongClick = remember(dispatch) {
+        { card: MediaCard -> dispatch(AppEvent.CardLongPress(card)) }
+    }
+    val onCardFocused = remember(heroSelection) {
+        { card: MediaCard -> heroSelection.card = card }
     }
 
     Column(
@@ -93,17 +113,27 @@ internal fun TvHomeScreen(
             .fillMaxSize()
             .background(colors.background),
     ) {
-        TvHomeHero(
-            card = focusedCard,
-            backdropUrl = settledBackdrop,
-            isRefreshing = home.isRefreshing,
-            error = home.error,
-            railFocus = railFocus,
-            onSearchClick = { dispatch(AppEvent.OpenSearch(SearchScope.All)) },
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(0.37f),
-        )
+        ) {
+            TvHomeHero(
+                selection = heroSelection,
+                isRefreshing = home.isRefreshing,
+                error = home.error,
+                modifier = Modifier.fillMaxSize(),
+            )
+            TvSearchTrigger(
+                placeholder = stringResource(R.string.search_trigger_all),
+                onClick = onSearchClick,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 16.dp)
+                    .width(280.dp)
+                    .then(railLeftModifier),
+            )
+        }
 
         val horizontalBringIntoView = LocalBringIntoViewSpec.current
         ProvideTvPivotScroll(parentFraction = 0.14f) {
@@ -138,7 +168,7 @@ internal fun TvHomeScreen(
                                     onClick = { dispatch(AppEvent.RefreshHome) },
                                     modifier = Modifier
                                         .focusRequester(initialFocus)
-                                        .focusProperties { left = railFocus },
+                                        .then(railLeftModifier),
                                 )
                             }
                         }
@@ -151,11 +181,11 @@ internal fun TvHomeScreen(
                 ) { index, rail ->
                     TvHomeRail(
                         rail = rail,
-                        onCardClick = { card -> dispatch(AppEvent.CardClick(card)) },
-                        onCardLongClick = { card -> dispatch(AppEvent.CardLongPress(card)) },
-                        onCardFocused = { card -> focusedCardId = card.id },
+                        onCardClick = onCardClick,
+                        onCardLongClick = onCardLongClick,
+                        onCardFocused = onCardFocused,
                         horizontalBringIntoView = horizontalBringIntoView,
-                        railFocus = railFocus,
+                        railLeftModifier = railLeftModifier,
                         firstCardFocus = if (index == firstNonEmptyRailIndex) initialFocus else null,
                     )
                 }
@@ -166,30 +196,31 @@ internal fun TvHomeScreen(
 
 @Composable
 private fun TvHomeHero(
-    card: MediaCard?,
-    backdropUrl: String?,
+    selection: HomeHeroSelection,
     isRefreshing: Boolean,
     error: String?,
-    railFocus: FocusRequester,
-    onSearchClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
+    val card = selection.card
+    val targetBackdrop = card?.backdropUrl ?: card?.imageUrl
+    var settledBackdrop by remember { mutableStateOf(targetBackdrop) }
+
+    LaunchedEffect(card?.id, targetBackdrop) {
+        if (settledBackdrop == null) {
+            settledBackdrop = targetBackdrop
+        } else if (settledBackdrop != targetBackdrop) {
+            delay(150)
+            settledBackdrop = targetBackdrop
+        }
+    }
+
     Box(modifier = modifier) {
         TvBackdropScrim(
-            backdropUrl = backdropUrl,
+            backdropUrl = settledBackdrop,
             contentDescription = card?.title.orEmpty(),
             crossfadeMs = 220,
             modifier = Modifier.fillMaxSize(),
-        )
-
-        TvSearchTrigger(
-            placeholder = stringResource(R.string.search_trigger_all),
-            onClick = onSearchClick,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 28.dp, top = 14.dp)
-                .focusProperties { left = railFocus },
         )
 
         if (isRefreshing || error != null) {
@@ -223,7 +254,7 @@ private fun TvHomeHero(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth(0.58f)
-                    .padding(start = 28.dp, end = 24.dp, top = 56.dp, bottom = 10.dp),
+                    .padding(start = 28.dp, end = 24.dp, top = 62.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
@@ -285,8 +316,8 @@ private fun TvHomeRail(
     onCardLongClick: (MediaCard) -> Unit,
     onCardFocused: (MediaCard) -> Unit,
     horizontalBringIntoView: BringIntoViewSpec,
-    railFocus: FocusRequester,
     modifier: Modifier = Modifier,
+    railLeftModifier: Modifier = Modifier,
     firstCardFocus: FocusRequester? = null,
 ) {
     Column(
@@ -317,11 +348,7 @@ private fun TvHomeRail(
                         onClick = { onCardClick(card) },
                         onLongClick = { onCardLongClick(card) },
                         onFocused = { onCardFocused(card) },
-                        modifier = if (cardIndex == 0) {
-                            Modifier.focusProperties { left = railFocus }
-                        } else {
-                            Modifier
-                        },
+                        modifier = if (cardIndex == 0) railLeftModifier else Modifier,
                         focusRequester = if (cardIndex == 0) firstCardFocus else null,
                     )
                 }

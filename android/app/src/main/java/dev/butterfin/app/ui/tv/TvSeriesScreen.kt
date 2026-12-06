@@ -2,7 +2,6 @@ package dev.butterfin.app.ui.tv
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,17 +15,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
@@ -57,10 +57,26 @@ internal fun TvSeriesScreen(
     val overview = state.overview
     val heroTitle = overview?.title ?: state.titleHint ?: stringResource(R.string.series_fallback_title)
     val firstEpisodeFocus = remember(state.seriesId) { FocusRequester() }
+    val firstSeasonFocus = remember(state.seriesId) { FocusRequester() }
+    val backFocus = remember(state.seriesId) { FocusRequester() }
 
     LaunchedEffect(overview?.id) {
-        if (overview != null && overview.episodes.isNotEmpty()) {
-            firstEpisodeFocus.requestFocusSafely()
+        if (overview != null) {
+            val target = when {
+                overview.episodes.isNotEmpty() -> firstEpisodeFocus
+                overview.seasons.isNotEmpty() -> firstSeasonFocus
+                else -> backFocus
+            }
+            if (!target.requestFocusSafely()) {
+                withFrameNanos {}
+                target.requestFocusSafely()
+            }
+        }
+    }
+
+    LaunchedEffect(state.seriesId, overview == null, state.isLoading) {
+        if (overview == null && !state.isLoading) {
+            backFocus.requestFocusSafely()
         }
     }
 
@@ -82,14 +98,16 @@ internal fun TvSeriesScreen(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 56.dp, vertical = 20.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom,
+                    .padding(start = 48.dp, end = 56.dp, top = 20.dp, bottom = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.Top,
             ) {
+                TvBackButton(
+                    onClick = { dispatch(AppEvent.NavigateBack) },
+                    modifier = Modifier.focusRequester(backFocus),
+                )
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 24.dp),
+                    modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
@@ -120,27 +138,32 @@ internal fun TvSeriesScreen(
                         )
                     }
                 }
-                TvActionButton(
-                    label = stringResource(R.string.action_back),
-                    onClick = { dispatch(AppEvent.NavigateBack) },
-                    modifier = Modifier.align(Alignment.Top),
-                )
             }
         }
 
         if (overview != null && overview.seasons.isNotEmpty()) {
+            val seasonChipModifier = remember(backFocus) {
+                Modifier.focusProperties { up = backFocus }
+            }
+            val firstSeasonModifier = remember(backFocus, firstSeasonFocus) {
+                Modifier
+                    .focusRequester(firstSeasonFocus)
+                    .focusProperties { up = backFocus }
+            }
             LazyRow(
-                modifier = Modifier
-                    .focusRestorer()
-                    .focusGroup(),
+                modifier = Modifier.focusRestorer(firstSeasonFocus),
                 contentPadding = PaddingValues(horizontal = 56.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(items = overview.seasons, key = { it.id }) { season ->
+                itemsIndexed(
+                    items = overview.seasons,
+                    key = { _, season -> season.id },
+                ) { index, season ->
                     TvFilterChip(
                         label = season.name,
                         selected = season.id == overview.selectedSeasonId,
                         onClick = { dispatch(AppEvent.SelectSeason(overview.id, season.id)) },
+                        modifier = if (index == 0) firstSeasonModifier else seasonChipModifier,
                     )
                 }
             }
@@ -191,7 +214,9 @@ internal fun TvSeriesScreen(
                 overview != null -> {
                     ProvideTvPivotScroll(parentFraction = 0.22f) {
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .focusRestorer(),
                             contentPadding = PaddingValues(
                                 start = 56.dp,
                                 end = 56.dp,
@@ -216,7 +241,7 @@ internal fun TvSeriesScreen(
                                 TvEpisodeRow(
                                     episode = ep,
                                     onClick = { dispatch(AppEvent.PlayItem(ep.id, true)) },
-                                    onLongClick = { dispatch(AppEvent.OpenDetail(ep.id, ep.title)) },
+                                    onLongClick = { dispatch(AppEvent.EpisodeLongPress(overview.id, ep)) },
                                     modifier = if (index == 0) {
                                         Modifier.focusRequester(firstEpisodeFocus)
                                     } else {

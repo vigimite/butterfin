@@ -1,0 +1,1011 @@
+package dev.butterfin.app.ui
+
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.isFocusable
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.requestFocus
+import dev.butterfin.app.R
+import dev.butterfin.app.TvBackPressHandler
+import dev.butterfin.app.state.AppDestination
+import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.state.AppUiState
+import dev.butterfin.app.state.DetailState
+import dev.butterfin.app.state.HomeState
+import dev.butterfin.app.state.ItemContextMenu
+import dev.butterfin.app.state.LibraryState
+import dev.butterfin.app.state.ReadyState
+import dev.butterfin.app.state.SearchState
+import dev.butterfin.app.state.SeriesState
+import dev.butterfin.app.ui.player.PlayerController
+import dev.butterfin.app.ui.player.PlayerScreenContent
+import dev.butterfin.app.ui.player.rememberPlayerController
+import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.tv.TvDetailScreen
+import dev.butterfin.app.ui.tv.TvRoot
+import dev.butterfin.app.ui.tv.TvSearchScreen
+import dev.butterfin.app.ui.tv.TvSeriesScreen
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import uniffi.butterfin_core.AudioTrack
+import uniffi.butterfin_core.CardAspect
+import uniffi.butterfin_core.CardClickAction
+import uniffi.butterfin_core.EpisodeItem
+import uniffi.butterfin_core.ItemDetail
+import uniffi.butterfin_core.ItemMetadata
+import uniffi.butterfin_core.LibraryKind
+import uniffi.butterfin_core.LibrarySummary
+import uniffi.butterfin_core.MediaCard
+import uniffi.butterfin_core.MediaKind
+import uniffi.butterfin_core.MediaStreamInfo
+import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.SeasonSummary
+import uniffi.butterfin_core.SeriesOverview
+import uniffi.butterfin_core.SessionSummary
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+class TvFocusInvariantsTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun playerPickerClosesOnSingleBackPressAndRestoresAudioFocus() {
+        val events = mutableListOf<AppEvent>()
+        val audioLabel = composeRule.activity.getString(R.string.player_audio)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = samplePlaybackPlan(),
+                    isReloading = false,
+                    dispatch = { events.add(it) },
+                )
+                PlayerScreenContent(
+                    plan = samplePlaybackPlan(),
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(audioLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("English").assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText("German").assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("German").assertDoesNotExist()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+        composeRule.onNodeWithContentDescription(audioLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        assertEquals(1, events.count { it is AppEvent.ClosePlayback })
+    }
+
+    @Test
+    fun playerHiddenHudReopensOnDpadAndExitsOnSingleBackPress() {
+        val events = mutableListOf<AppEvent>()
+        val audioLabel = composeRule.activity.getString(R.string.player_audio)
+        val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = samplePlaybackPlan(),
+                    isReloading = false,
+                    dispatch = { events.add(it) },
+                )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = samplePlaybackPlan(),
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle { controllerRef.hideHud() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(audioLabel).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(audioLabel).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+
+        composeRule.runOnIdle { controllerRef.hideHud() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(audioLabel).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(1, events.count { it is AppEvent.ClosePlayback })
+    }
+
+    @Test
+    fun tvBrowseShellRestoresActiveRailAndGridFocusOnHorizontalNavigation() {
+        val ready = sampleLibraryReadyState()
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(ready),
+                    dispatch = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Movie 1").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Movie 1").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Movie 7").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Movies").filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Movie 7").assertIsFocused()
+    }
+
+    @Test
+    fun tvContextMenuIgnoresHeldLongPressReleaseAndRestoresCardFocusOnBack() {
+        val events = mutableListOf<AppEvent>()
+        var readyState by mutableStateOf(sampleLibraryReadyState())
+        val playLabel = composeRule.activity.getString(R.string.action_play)
+        val detailsLabel = composeRule.activity.getString(R.string.action_details)
+        val favoriteLabel = composeRule.activity.getString(R.string.action_add_favorite)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(readyState),
+                    dispatch = { event ->
+                        events.add(event)
+                        when (event) {
+                            is AppEvent.CardLongPress -> {
+                                readyState = readyState.copy(
+                                    contextMenu = ItemContextMenu(
+                                        itemId = event.card.id,
+                                        title = event.card.title,
+                                        subtitle = event.card.subtitle,
+                                        kind = event.card.kind,
+                                        seriesId = event.card.seriesId,
+                                        canResume = (event.card.progressFraction ?: 0f) > 0f,
+                                        isPlayed = event.card.isPlayed,
+                                        isFavorite = event.card.isFavorite,
+                                    ),
+                                )
+                            }
+
+                            AppEvent.DismissContextMenu,
+                            is AppEvent.PlayItem,
+                            is AppEvent.OpenDetail,
+                            is AppEvent.TogglePlayed,
+                            is AppEvent.ToggleFavorite -> {
+                                readyState = readyState.copy(contextMenu = null)
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Movie 1").requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Movie 7").assertIsFocused()
+
+        val card7 = readyState.library!!.items[6]
+        composeRule.runOnIdle {
+            readyState = readyState.copy(
+                contextMenu = ItemContextMenu(
+                    itemId = card7.id,
+                    title = card7.title,
+                    kind = card7.kind,
+                    isPlayed = card7.isPlayed,
+                    isFavorite = card7.isFavorite,
+                ),
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(playLabel).assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText(detailsLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(favoriteLabel).assertIsDisplayed()
+
+        composeRule.runOnUiThread {
+            val activity = composeRule.activity
+            activity.dispatchKeyEvent(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 1),
+            )
+            activity.dispatchKeyEvent(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0),
+            )
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(events.none { it is AppEvent.PlayItem })
+        composeRule.onNodeWithText(playLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(detailsLabel).assertDoesNotExist()
+        assertEquals(1, events.count { it is AppEvent.DismissContextMenu })
+        composeRule.onNodeWithContentDescription("Movie 7").assertIsFocused()
+
+        composeRule.runOnIdle {
+            readyState = readyState.copy(
+                contextMenu = ItemContextMenu(
+                    itemId = card7.id,
+                    title = card7.title,
+                    kind = card7.kind,
+                    isPlayed = card7.isPlayed,
+                    isFavorite = card7.isFavorite,
+                ),
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(AppEvent.PlayItem("mov-7", false)), events.filterIsInstance<AppEvent.PlayItem>())
+    }
+
+    @Test
+    fun tvBackPressHandlerDistinguishesShortAndLongBackPresses() {
+        var scheduled: Runnable? = null
+        var scheduledDelay: Long? = null
+        var shortCount = 0
+        var longCount = 0
+        val handler = TvBackPressHandler(
+            longPressTimeoutMs = 400L,
+            scheduleTimeout = { delay, runnable ->
+                scheduledDelay = delay
+                scheduled = runnable
+            },
+            cancelTimeout = { runnable ->
+                if (scheduled === runnable) {
+                    scheduled = null
+                }
+            },
+            onShortBackPress = { shortCount += 1 },
+            onLongBackPress = { longCount += 1 },
+        )
+
+        assertFalse(handler.handle(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)))
+        assertNull(scheduled)
+
+        assertTrue(handler.handle(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        assertEquals(400L, scheduledDelay)
+        assertNotNull(scheduled)
+        assertTrue(handler.handle(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
+        assertNull(scheduled)
+        assertEquals(1, shortCount)
+        assertEquals(0, longCount)
+
+        assertTrue(handler.handle(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        scheduled!!.run()
+        assertEquals(1, longCount)
+        assertEquals(1, shortCount)
+        assertTrue(
+            handler.handle(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 1),
+            ),
+        )
+        assertTrue(
+            handler.handle(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 2, 0, -1, 0, KeyEvent.FLAG_LONG_PRESS),
+            ),
+        )
+        assertTrue(handler.handle(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
+        assertEquals(1, longCount)
+        assertEquals(1, shortCount)
+
+        assertTrue(handler.handle(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        assertNotNull(scheduled)
+        assertTrue(
+            handler.handle(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 1, 0, -1, 0, KeyEvent.FLAG_LONG_PRESS),
+            ),
+        )
+        assertNull(scheduled)
+        assertEquals(2, longCount)
+        assertTrue(handler.handle(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
+        assertEquals(2, longCount)
+        assertEquals(1, shortCount)
+
+        assertTrue(handler.handle(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        assertNotNull(scheduled)
+        handler.cancel()
+        assertNull(scheduled)
+        assertTrue(
+            handler.handle(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 1),
+            ),
+        )
+        assertFalse(handler.handle(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
+        assertEquals(2, longCount)
+        assertEquals(1, shortCount)
+
+        assertTrue(handler.handle(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        assertTrue(
+            handler.handle(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0, 0, -1, 0, KeyEvent.FLAG_CANCELED),
+            ),
+        )
+        assertEquals(2, longCount)
+        assertEquals(1, shortCount)
+
+        assertTrue(handler.handle(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        scheduled!!.run()
+        assertEquals(3, longCount)
+        assertTrue(handler.handle(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        assertNotNull(scheduled)
+        assertTrue(handler.handle(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
+        assertNull(scheduled)
+        assertEquals(3, longCount)
+        assertEquals(2, shortCount)
+    }
+
+    @Test
+    fun tvBrowseBackTogglesBetweenContentAndActiveRailWithoutLeavingLibrary() {
+        val events = mutableListOf<AppEvent>()
+        val ready = sampleLibraryReadyState()
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(ready),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Movie 1").requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Movie 7").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Movies").filterToOne(isFocusable()).assertIsFocused()
+        assertTrue(events.isEmpty())
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Movie 7").assertIsFocused()
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun tvExitDialogDismissRestoresFocusAndConfirmExits() {
+        val ready = sampleLibraryReadyState()
+        var showExitDialog by mutableStateOf(false)
+        val confirmedExits = mutableListOf<Pair<PlaybackPlan, Long>?>()
+        val titleLabel = composeRule.activity.getString(R.string.exit_confirm_title)
+        val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
+        val exitLabel = composeRule.activity.getString(R.string.action_exit)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(ready),
+                    dispatch = {},
+                    showExitDialog = showExitDialog,
+                    onDismissExitDialog = { showExitDialog = false },
+                    onConfirmExit = { stopped ->
+                        confirmedExits.add(stopped)
+                        showExitDialog = false
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Movie 1").requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Movie 7").assertIsFocused()
+
+        composeRule.runOnIdle { showExitDialog = true }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(titleLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(cancelLabel).assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText(exitLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(exitLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(exitLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertDoesNotExist()
+        assertTrue(confirmedExits.isEmpty())
+        composeRule.onNodeWithContentDescription("Movie 7").assertIsFocused()
+
+        composeRule.runOnIdle { showExitDialog = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(exitLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<Pair<PlaybackPlan, Long>?>(null), confirmedExits)
+    }
+
+    @Test
+    fun tvExitDialogOverPlayerRestoresFocusAndStopsPlaybackOnExit() {
+        val plan = samplePlaybackPlan()
+        val events = mutableListOf<AppEvent>()
+        var showExitDialog by mutableStateOf(false)
+        val confirmedExits = mutableListOf<Pair<PlaybackPlan, Long>?>()
+        val audioLabel = composeRule.activity.getString(R.string.player_audio)
+        val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
+        val exitLabel = composeRule.activity.getString(R.string.action_exit)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(samplePlayerReadyState(plan)),
+                    dispatch = { events.add(it) },
+                    showExitDialog = showExitDialog,
+                    onDismissExitDialog = { showExitDialog = false },
+                    onConfirmExit = { stopped ->
+                        confirmedExits.add(stopped)
+                        showExitDialog = false
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(audioLabel).requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(audioLabel).assertIsFocused()
+
+        composeRule.runOnIdle { showExitDialog = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(audioLabel).assertIsFocused()
+        assertTrue(confirmedExits.isEmpty())
+
+        composeRule.runOnIdle { showExitDialog = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(exitLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(1, confirmedExits.size)
+        val stopped = confirmedExits.single()
+        assertNotNull(stopped)
+        assertEquals(plan, stopped!!.first)
+        assertTrue(stopped.second >= 0L)
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+    }
+
+    @Test
+    fun playerSuspendPausesWithoutWakingHiddenHudAndRespectsUserPause() {
+        val plan = samplePlaybackPlan()
+        val events = mutableListOf<AppEvent>()
+        var suspendPlayback by mutableStateOf(false)
+        val audioLabel = composeRule.activity.getString(R.string.player_audio)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = false,
+                    dispatch = { events.add(it) },
+                )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                    suspendPlayback = suspendPlayback,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.player.playWhenReady)
+            controllerRef.hideHud()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(audioLabel).assertDoesNotExist()
+
+        composeRule.runOnIdle { suspendPlayback = true }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertFalse(controllerRef.player.playWhenReady)
+            assertFalse(controllerRef.hudState.showHud)
+            controllerRef.applyPlan(plan.copy(playSessionId = "session-2"))
+            assertFalse(controllerRef.player.playWhenReady)
+        }
+        composeRule.onNodeWithContentDescription(audioLabel).assertDoesNotExist()
+
+        composeRule.runOnIdle { suspendPlayback = false }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.player.playWhenReady)
+            controllerRef.player.pause()
+            assertFalse(controllerRef.player.playWhenReady)
+        }
+
+        composeRule.runOnIdle { suspendPlayback = true }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { suspendPlayback = false }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertFalse(controllerRef.player.playWhenReady)
+        }
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+    }
+
+    @Test
+    fun tvExitDialogKeepsBackPrecedenceWhenPlayerMountsBehindIt() {
+        val plan = samplePlaybackPlan()
+        val events = mutableListOf<AppEvent>()
+        var readyState by mutableStateOf(sampleLibraryReadyState())
+        var showExitDialog by mutableStateOf(true)
+        val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(readyState),
+                    dispatch = { events.add(it) },
+                    showExitDialog = showExitDialog,
+                    onDismissExitDialog = { showExitDialog = false },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertIsDisplayed().assertIsFocused()
+
+        composeRule.runOnIdle {
+            readyState = samplePlayerReadyState(plan)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertDoesNotExist()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(1, events.count { it is AppEvent.ClosePlayback })
+    }
+
+    @Test
+    fun tvSeriesScreenUsesTopLeftBackIconAndFocusesFirstEpisodeInitially() {
+        val events = mutableListOf<AppEvent>()
+        val backLabel = composeRule.activity.getString(R.string.action_back)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvSeriesScreen(
+                    state = sampleSeriesState(),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(backLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsDisplayed()
+        composeRule.onNodeWithText("Pilot").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Season 1").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Season 1").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
+    }
+
+    @Test
+    fun tvSeriesScreenEmptyEpisodesFocusesSeasonOrBackIcon() {
+        val backLabel = composeRule.activity.getString(R.string.action_back)
+        val baseOverview = sampleSeriesState().overview!!
+        var state by mutableStateOf(
+            SeriesState(
+                seriesId = baseOverview.id,
+                overview = baseOverview.copy(episodes = emptyList()),
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvSeriesScreen(
+                    state = state,
+                    dispatch = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Season 1").assertIsFocused()
+
+        composeRule.runOnIdle {
+            state = SeriesState(
+                seriesId = "series-empty",
+                overview = baseOverview.copy(
+                    id = "series-empty",
+                    seasons = emptyList(),
+                    selectedSeasonId = null,
+                    episodes = emptyList(),
+                ),
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+    }
+
+    @Test
+    fun tvDetailScreenUsesTopLeftBackIconAndNavigatesBetweenActionsAndBack() {
+        val events = mutableListOf<AppEvent>()
+        val backLabel = composeRule.activity.getString(R.string.action_back)
+        val playLabel = composeRule.activity.getString(R.string.action_play)
+        val markWatchedLabel = composeRule.activity.getString(R.string.action_mark_watched)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvDetailScreen(
+                    state = sampleDetailState(),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(backLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(playLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(markWatchedLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
+    }
+
+    @Test
+    fun tvDetailScreenErrorFallbackFocusesTopLeftBackIcon() {
+        val events = mutableListOf<AppEvent>()
+        val backLabel = composeRule.activity.getString(R.string.action_back)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvDetailScreen(
+                    state = DetailState(
+                        itemId = "mov-missing",
+                        detail = null,
+                        isLoading = false,
+                        error = "Offline",
+                    ),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(backLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
+    }
+
+    @Test
+    fun tvSearchScreenReachesTopLeftBackIconFromSearchInput() {
+        val events = mutableListOf<AppEvent>()
+        val backLabel = composeRule.activity.getString(R.string.action_back)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvSearchScreen(
+                    state = SearchState(),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(backLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
+    }
+
+    private fun sendKey(keyCode: Int) {
+        composeRule.runOnUiThread {
+            val activity = composeRule.activity
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        }
+    }
+}
+
+private fun samplePlaybackPlan(): PlaybackPlan = PlaybackPlan(
+    itemId = "mov-1",
+    mediaSourceId = "src-1",
+    playSessionId = "session-1",
+    title = "Harry Potter",
+    subtitle = null,
+    streamUrl = "http://127.0.0.1:1/video.mkv",
+    authHeader = "MediaBrowser Token=\"test\"",
+    playMethod = PlayMethod.DIRECT_PLAY,
+    isHls = false,
+    resumePositionMs = 0UL,
+    durationMs = 7_200_000UL,
+    audioTracks = listOf(
+        AudioTrack(
+            index = 1u,
+            title = "English",
+            language = "eng",
+            codec = "aac",
+            channels = 2u,
+            channelLayout = "stereo",
+            isDefault = true,
+        ),
+        AudioTrack(
+            index = 2u,
+            title = "German",
+            language = "ger",
+            codec = "aac",
+            channels = 2u,
+            channelLayout = "stereo",
+            isDefault = false,
+        ),
+    ),
+    subtitleTracks = emptyList(),
+    previousEpisode = null,
+    nextEpisode = null,
+    selectedAudioIndex = 1u,
+    selectedSubtitleIndex = -1,
+    maxBitrateBps = null,
+    bitrateOptions = emptyList(),
+    mediaInfo = MediaStreamInfo(
+        container = "mkv",
+        sourceBitrateBps = 8_000_000u,
+        videoCodec = "h264",
+        videoWidth = 1920u,
+        videoHeight = 1080u,
+        videoFps = 24f,
+        videoRange = "SDR",
+        audioCodec = "aac",
+        audioChannels = 2u,
+        audioLanguage = "eng",
+    ),
+)
+
+private fun samplePlayerReadyState(plan: PlaybackPlan): ReadyState = ReadyState(
+    session = SessionSummary(
+        serverUrl = "https://jf.local",
+        serverName = "Jellyfin",
+        userId = "usr-1",
+        username = "alice",
+    ),
+    backStack = listOf(
+        AppDestination.Home,
+        AppDestination.Player(plan),
+    ),
+)
+
+private fun sampleLibraryReadyState(): ReadyState {
+    val movies = LibrarySummary(id = "lib-movies", name = "Movies", kind = LibraryKind.MOVIES)
+    val shows = LibrarySummary(id = "lib-shows", name = "Shows", kind = LibraryKind.TV_SHOWS)
+    val items = (1..12).map { idx ->
+        MediaCard(
+            id = "mov-$idx",
+            title = "Movie $idx",
+            subtitle = null,
+            metadata = ItemMetadata(year = 2020u, runtimeMinutes = 120u, communityRating = null, officialRating = null),
+            overview = null,
+            badge = null,
+            kind = MediaKind.MOVIE,
+            aspect = CardAspect.POSTER,
+            clickAction = CardClickAction.PLAY,
+            seriesId = null,
+            imageUrl = null,
+            backdropUrl = null,
+            progressFraction = null,
+            isPlayed = false,
+            isFavorite = false,
+        )
+    }
+    return ReadyState(
+        session = SessionSummary(
+            serverUrl = "https://jf.local",
+            serverName = "Jellyfin",
+            userId = "usr-1",
+            username = "alice",
+        ),
+        backStack = listOf(
+            AppDestination.Home,
+            AppDestination.Library(libraryId = movies.id, name = movies.name),
+        ),
+        home = HomeState(libraries = listOf(movies, shows)),
+        library = LibraryState(
+            libraryId = movies.id,
+            name = movies.name,
+            items = items,
+            totalCount = items.size.toUInt(),
+        ),
+    )
+}
+
+private fun sampleSeriesState(): SeriesState = SeriesState(
+    seriesId = "series-1",
+    overview = SeriesOverview(
+        id = "series-1",
+        title = "Andor",
+        metadata = ItemMetadata(year = 2022u, runtimeMinutes = null, communityRating = 8.4f, officialRating = "TV-14"),
+        overview = "Rebellion takes shape.",
+        backdropUrl = null,
+        seasons = listOf(
+            SeasonSummary(id = "season-1", name = "Season 1", indexNumber = 1u, episodeCount = 2u),
+            SeasonSummary(id = "season-2", name = "Season 2", indexNumber = 2u, episodeCount = 2u),
+        ),
+        selectedSeasonId = "season-1",
+        episodes = listOf(
+            EpisodeItem(
+                id = "ep-1",
+                title = "Pilot",
+                seasonNumber = 1u,
+                episodeNumber = 1u,
+                metadata = ItemMetadata(year = 2022u, runtimeMinutes = 42u, communityRating = null, officialRating = null),
+                overview = "Opening chapter.",
+                imageUrl = null,
+                progressFraction = null,
+                isPlayed = false,
+                isFavorite = false,
+            ),
+            EpisodeItem(
+                id = "ep-2",
+                title = "Second Chapter",
+                seasonNumber = 1u,
+                episodeNumber = 2u,
+                metadata = ItemMetadata(year = 2022u, runtimeMinutes = 40u, communityRating = null, officialRating = null),
+                overview = "Follow-up chapter.",
+                imageUrl = null,
+                progressFraction = null,
+                isPlayed = false,
+                isFavorite = false,
+            ),
+        ),
+    ),
+)
+
+private fun sampleDetailState(): DetailState = DetailState(
+    itemId = "mov-1",
+    detail = ItemDetail(
+        id = "mov-1",
+        title = "Arrival",
+        subtitle = null,
+        metadata = ItemMetadata(year = 2016u, runtimeMinutes = 116u, communityRating = 7.9f, officialRating = "PG-13"),
+        overview = "A linguist works with the military to communicate with alien lifeforms.",
+        kind = MediaKind.MOVIE,
+        backdropUrl = null,
+        posterUrl = "http://127.0.0.1:1/poster.jpg",
+        seriesId = null,
+        seriesName = null,
+        canStartOver = false,
+        isPlayed = false,
+        isFavorite = false,
+        resumePositionMs = 0UL,
+    ),
+)

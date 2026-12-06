@@ -115,8 +115,11 @@ pub(super) fn map_card(
     };
     let image_url = resolve_image_url(base_url, &item, widths.card_px, card_slots);
     let backdrop_url = resolve_image_url(base_url, &item, widths.backdrop_px, HERO_BACKDROP_SLOTS);
+    let series_id = non_empty_trimmed(item.series_id.as_deref());
     let progress_fraction =
         presentation::progress_fraction(played_percentage, position_ticks, item.run_time_ticks);
+    let is_played = user_data.is_some_and(|u| u.played);
+    let is_favorite = user_data.is_some_and(|u| u.is_favorite);
 
     MediaCard {
         id: item.id,
@@ -128,9 +131,12 @@ pub(super) fn map_card(
         kind,
         aspect,
         click_action: presentation::click_action_for(kind),
+        series_id,
         image_url,
         backdrop_url,
         progress_fraction,
+        is_played,
+        is_favorite,
     }
 }
 
@@ -168,6 +174,7 @@ pub(super) fn map_episode_item(
         item.run_time_ticks,
     );
     let is_played = user_data.is_some_and(|u| u.played);
+    let is_favorite = user_data.is_some_and(|u| u.is_favorite);
 
     EpisodeItem {
         id: item.id,
@@ -179,6 +186,7 @@ pub(super) fn map_episode_item(
         image_url,
         progress_fraction,
         is_played,
+        is_favorite,
     }
 }
 
@@ -233,6 +241,7 @@ pub(super) fn map_item_detail(
         .map(presentation::ticks_to_ms)
         .unwrap_or(0);
     let is_played = user_data.is_some_and(|u| u.played);
+    let is_favorite = user_data.is_some_and(|u| u.is_favorite);
 
     ItemDetail {
         id: item.id,
@@ -247,6 +256,7 @@ pub(super) fn map_item_detail(
         series_name,
         can_start_over: resume_position_ms > 0,
         is_played,
+        is_favorite,
         resume_position_ms,
     }
 }
@@ -732,7 +742,8 @@ mod tests {
                 "ParentBackdropItemId": "series-1",
                 "ParentBackdropImageTags": ["bdtag"],
                 "UserData": {
-                    "PlaybackPositionTicks": 14_400_000_000_u64
+                    "PlaybackPositionTicks": 14_400_000_000_u64,
+                    "IsFavorite": true
                 }
             }]
         })
@@ -779,6 +790,9 @@ mod tests {
             )
         );
         assert_eq!(card.progress_fraction, Some(0.5));
+        assert_eq!(card.series_id.as_deref(), Some("series-1"));
+        assert!(!card.is_played);
+        assert!(card.is_favorite);
     }
 
     #[test]
@@ -887,7 +901,7 @@ mod tests {
                 "RunTimeTicks": 30_000_000_000_u64,
                 "Overview": "Cassian steals a prototype.",
                 "ImageTags": { "Primary": "epstill" },
-                "UserData": { "Played": false, "PlaybackPositionTicks": 6_000_000_000_u64 }
+                "UserData": { "Played": false, "IsFavorite": true, "PlaybackPositionTicks": 6_000_000_000_u64 }
             }]
         })
         .to_string();
@@ -934,6 +948,7 @@ mod tests {
         );
         assert_eq!(overview.episodes[0].progress_fraction, Some(0.2));
         assert!(!overview.episodes[0].is_played);
+        assert!(overview.episodes[0].is_favorite);
         assert_eq!(
             overview.episodes[0].image_url.as_deref(),
             Some(
@@ -1006,7 +1021,7 @@ mod tests {
             "Overview": "Officer K unearths a long-buried secret.",
             "ImageTags": { "Primary": "p42" },
             "BackdropImageTags": ["b42"],
-            "UserData": { "PlaybackPositionTicks": 12_000_000_000_u64, "Played": false }
+            "UserData": { "PlaybackPositionTicks": 12_000_000_000_u64, "Played": false, "IsFavorite": true }
         })
         .to_string();
         let item: RawBaseItem = decode(&item_json).unwrap();
@@ -1026,6 +1041,7 @@ mod tests {
         assert_eq!(detail.resume_position_ms, 1_200_000);
         assert!(detail.can_start_over);
         assert!(!detail.is_played);
+        assert!(detail.is_favorite);
         assert_eq!(
             detail.poster_url.as_deref(),
             Some("https://jf.local/Items/mov-42/Images/Primary?maxWidth=480&quality=90&tag=p42")

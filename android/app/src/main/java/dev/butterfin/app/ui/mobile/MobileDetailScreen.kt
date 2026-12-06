@@ -21,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -58,9 +57,7 @@ internal fun MobileDetailScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    TextButton(onClick = { dispatch(AppEvent.NavigateBack) }) {
-                        Text(stringResource(R.string.action_back))
-                    }
+                    MobileBackButton(onClick = { dispatch(AppEvent.NavigateBack) })
                 },
                 title = {
                     Text(
@@ -235,6 +232,22 @@ internal fun MobileDetailScreen(
                                         ),
                                     )
                                 }
+
+                                OutlinedButton(
+                                    onClick = { dispatch(AppEvent.ToggleFavorite(detail.id, !detail.isFavorite)) },
+                                    enabled = !detailState.isUpdatingFavorite,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            if (detail.isFavorite) {
+                                                R.string.action_remove_favorite
+                                            } else {
+                                                R.string.action_add_favorite
+                                            },
+                                        ),
+                                    )
+                                }
                             }
 
                             val overview = detail.overview
@@ -249,7 +262,7 @@ internal fun MobileDetailScreen(
                 }
             }
 
-            if (isOpeningPlayback || detailState.isUpdatingPlayed) {
+            if (isOpeningPlayback || detailState.isUpdatingPlayed || detailState.isUpdatingFavorite) {
                 LinearProgressIndicator(
                     modifier = Modifier
                         .align(Alignment.TopCenter)

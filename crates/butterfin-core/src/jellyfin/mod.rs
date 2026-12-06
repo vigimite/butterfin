@@ -6,10 +6,11 @@ use serde::Serialize;
 
 use crate::domain::presentation;
 use crate::domain::{
-    ActiveSession, AdjacentEpisode, ButterfinError, CardAspect, DeviceIdentity, EpisodeItem,
-    HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, LibraryPage, LibraryQuery,
-    LibrarySort, MediaCard, MediaRail, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan,
-    PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
+    ActiveSession, AdjacentEpisode, AudioCodec, ButterfinError, CardAspect, DeviceIdentity,
+    EpisodeItem, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, LibraryPage,
+    LibraryQuery, LibrarySort, MediaCard, MediaRail, MediaServer, PlayMethod, PlaybackEvent,
+    PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope,
+    SeriesOverview, ServerInfo, ServerUrl,
 };
 
 use client::{HttpClient, append_query, build_auth_header};
@@ -465,6 +466,27 @@ impl MediaServer for JellyfinServer {
         }
     }
 
+    async fn set_favorite(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_id: &ItemId,
+        favorite: bool,
+    ) -> Result<(), ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let url = format!(
+            "{}/Users/{}/FavoriteItems/{}",
+            session.server_url.as_str(),
+            session.user_id,
+            item_id.as_str(),
+        );
+        if favorite {
+            self.client.post_empty(&url, &auth).await
+        } else {
+            self.client.delete_empty(&url, &auth).await
+        }
+    }
+
     async fn search(
         &self,
         session: &ActiveSession,
@@ -676,7 +698,7 @@ struct PlaybackInfoRequest<'a> {
 struct DeviceProfilePayload {
     name: &'static str,
     max_streaming_bitrate: u32,
-    direct_play_profiles: &'static [DirectPlayProfile],
+    direct_play_profiles: [DirectPlayProfile; 2],
     codec_profiles: [CodecProfile; 4],
     transcoding_profiles: &'static [TranscodingProfile],
     subtitle_profiles: &'static [SubtitleProfile],
@@ -694,7 +716,7 @@ struct DirectPlayProfile {
     profile_type: ProfileType,
     container: &'static str,
     video_codec: &'static str,
-    audio_codec: &'static str,
+    audio_codec: String,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -759,28 +781,26 @@ struct SubtitleProfile {
     method: SubtitleDeliveryMethod,
 }
 
-const DIRECT_PLAY_PROFILES: &[DirectPlayProfile] = &[
-    DirectPlayProfile {
-        profile_type: ProfileType::Video,
-        container: "mp4,m4v,mov",
-        video_codec: "h264,hevc,vp9,av1",
-        audio_codec: "aac,mp3,ac3,eac3,opus,flac",
-    },
-    DirectPlayProfile {
-        profile_type: ProfileType::Video,
-        container: "mkv,webm",
-        video_codec: "h264,hevc,vp9,av1",
-        audio_codec: "aac,mp3,ac3,eac3,opus,flac,vorbis",
-    },
+const CANONICAL_AUDIO_CODECS: [AudioCodec; 9] = [
+    AudioCodec::Aac,
+    AudioCodec::Mp3,
+    AudioCodec::Ac3,
+    AudioCodec::Eac3,
+    AudioCodec::Opus,
+    AudioCodec::Flac,
+    AudioCodec::Vorbis,
+    AudioCodec::Dts,
+    AudioCodec::TrueHd,
 ];
 
+const FALLBACK_AUDIO_CODECS: &str = "aac,mp3";
 const VIDEO_CODECS: [&str; 4] = ["h264", "hevc", "vp9", "av1"];
 
 const TRANSCODING_PROFILES: &[TranscodingProfile] = &[TranscodingProfile {
     profile_type: ProfileType::Video,
     container: "ts",
     protocol: "hls",
-    video_codec: "h264",
+    video_codec: "h264,hevc",
     audio_codec: "aac,mp3",
     context: TranscodeContext::Streaming,
     min_segments: 1,
@@ -843,6 +863,64 @@ fn video_range_types(hdr: HdrCapabilities) -> String {
     ranges.join("|")
 }
 
+fn jellyfin_audio_codec_name(codec: AudioCodec) -> &'static str {
+    match codec {
+        AudioCodec::Aac => "aac",
+        AudioCodec::Mp3 => "mp3",
+        AudioCodec::Ac3 => "ac3",
+        AudioCodec::Eac3 => "eac3",
+        AudioCodec::Opus => "opus",
+        AudioCodec::Flac => "flac",
+        AudioCodec::Vorbis => "vorbis",
+        AudioCodec::Dts => "dts",
+        AudioCodec::TrueHd => "truehd",
+    }
+}
+
+fn audio_codec_supported_in_mp4(codec: AudioCodec) -> bool {
+    match codec {
+        AudioCodec::Aac
+        | AudioCodec::Mp3
+        | AudioCodec::Ac3
+        | AudioCodec::Eac3
+        | AudioCodec::Opus
+        | AudioCodec::Flac => true,
+        AudioCodec::Vorbis | AudioCodec::Dts | AudioCodec::TrueHd => false,
+    }
+}
+
+fn format_direct_play_audio_codecs(codecs: &[AudioCodec], include_mkv_only: bool) -> String {
+    let names: Vec<&'static str> = CANONICAL_AUDIO_CODECS
+        .into_iter()
+        .filter(|codec| {
+            codecs.contains(codec) && (include_mkv_only || audio_codec_supported_in_mp4(*codec))
+        })
+        .map(jellyfin_audio_codec_name)
+        .collect();
+    if names.is_empty() {
+        FALLBACK_AUDIO_CODECS.to_string()
+    } else {
+        names.join(",")
+    }
+}
+
+fn build_direct_play_profiles(audio_codecs: &[AudioCodec]) -> [DirectPlayProfile; 2] {
+    [
+        DirectPlayProfile {
+            profile_type: ProfileType::Video,
+            container: "mp4,m4v,mov",
+            video_codec: "h264,hevc,vp9,av1",
+            audio_codec: format_direct_play_audio_codecs(audio_codecs, false),
+        },
+        DirectPlayProfile {
+            profile_type: ProfileType::Video,
+            container: "mkv,webm",
+            video_codec: "h264,hevc,vp9,av1",
+            audio_codec: format_direct_play_audio_codecs(audio_codecs, true),
+        },
+    ]
+}
+
 fn build_android_playback_request<'a>(
     user_id: &'a str,
     request: &PlaybackRequest,
@@ -872,11 +950,20 @@ fn build_android_playback_request<'a>(
         device_profile: DeviceProfilePayload {
             name: "Butterfin Android Media3",
             max_streaming_bitrate,
-            direct_play_profiles: DIRECT_PLAY_PROFILES,
+            direct_play_profiles: build_direct_play_profiles(&request.audio_codecs),
             codec_profiles,
             transcoding_profiles: TRANSCODING_PROFILES,
             subtitle_profiles: SUBTITLE_PROFILES,
         },
+    }
+}
+
+fn search_include_item_types(scope: SearchScope) -> &'static str {
+    match scope {
+        SearchScope::All => "Movie,Series,Episode",
+        SearchScope::Movies => "Movie",
+        SearchScope::Shows => "Series",
+        SearchScope::Episodes => "Episode",
     }
 }
 
@@ -886,18 +973,18 @@ fn build_search_request(
     query: &SearchQuery,
 ) -> (String, Vec<(&'static str, String)>) {
     let url = format!("{base}/Users/{user_id}/Items");
-    let mut params: Vec<(&'static str, String)> = vec![
+    let params = vec![
         ("SearchTerm", query.term.clone()),
         ("Recursive", "true".into()),
-        ("IncludeItemTypes", "Movie,Series,Episode".into()),
+        (
+            "IncludeItemTypes",
+            search_include_item_types(query.scope).into(),
+        ),
         ("Fields", LIBRARY_FIELDS.into()),
         ("ImageTypeLimit", "1".into()),
         ("EnableImageTypes", "Primary,Backdrop,Thumb".into()),
         ("Limit", query.limit.to_string()),
     ];
-    if let Some(library_id) = &query.library_id {
-        params.push(("ParentId", library_id.as_str().to_string()));
-    }
     (url, params)
 }
 
@@ -962,6 +1049,7 @@ mod tests {
         let auto_request = PlaybackRequest {
             item_id: ItemId::parse("mov-1").unwrap(),
             hdr: HdrCapabilities::SDR_ONLY,
+            audio_codecs: Vec::new(),
             max_bitrate_bps: None,
             audio_stream_index: None,
             subtitle_stream_index: None,
@@ -980,6 +1068,14 @@ mod tests {
             "Video"
         );
         assert_eq!(
+            value["DeviceProfile"]["DirectPlayProfiles"][0]["AudioCodec"],
+            "aac,mp3"
+        );
+        assert_eq!(
+            value["DeviceProfile"]["DirectPlayProfiles"][1]["AudioCodec"],
+            "aac,mp3"
+        );
+        assert_eq!(
             value["DeviceProfile"]["CodecProfiles"][1],
             json!({
                 "Type": "Video",
@@ -996,6 +1092,10 @@ mod tests {
             value["DeviceProfile"]["TranscodingProfiles"][0]["Context"],
             "Streaming"
         );
+        assert_eq!(
+            value["DeviceProfile"]["TranscodingProfiles"][0]["VideoCodec"],
+            "h264,hevc"
+        );
         let subtitle_profiles = value["DeviceProfile"]["SubtitleProfiles"]
             .as_array()
             .unwrap();
@@ -1009,6 +1109,13 @@ mod tests {
         let override_request = PlaybackRequest {
             item_id: ItemId::parse("mov-1").unwrap(),
             hdr: HdrCapabilities::SDR_ONLY,
+            audio_codecs: vec![
+                AudioCodec::Vorbis,
+                AudioCodec::Eac3,
+                AudioCodec::Aac,
+                AudioCodec::Dts,
+                AudioCodec::Aac,
+            ],
             max_bitrate_bps: Some(10_000_000),
             audio_stream_index: Some(2),
             subtitle_stream_index: Some(-1),
@@ -1020,6 +1127,14 @@ mod tests {
         assert_eq!(
             override_value["DeviceProfile"]["MaxStreamingBitrate"],
             10_000_000
+        );
+        assert_eq!(
+            override_value["DeviceProfile"]["DirectPlayProfiles"][0]["AudioCodec"],
+            "aac,eac3"
+        );
+        assert_eq!(
+            override_value["DeviceProfile"]["DirectPlayProfiles"][1]["AudioCodec"],
+            "aac,eac3,vorbis,dts"
         );
         assert_eq!(override_value["AudioStreamIndex"], 2);
         assert_eq!(override_value["SubtitleStreamIndex"], -1);
@@ -1190,30 +1305,27 @@ mod tests {
     }
 
     #[test]
-    fn builds_search_request_with_or_without_parent_id() {
-        let global_query = SearchQuery::new("dune", None, 40).unwrap();
-        let (url, params) = build_search_request("https://jf.local", "usr-1", &global_query);
-        assert_eq!(url, "https://jf.local/Users/usr-1/Items");
-        assert!(params.contains(&("SearchTerm", "dune".into())));
-        assert!(params.contains(&("Recursive", "true".into())));
-        assert!(params.contains(&("IncludeItemTypes", "Movie,Series,Episode".into())));
-        assert!(params.contains(&("Fields", LIBRARY_FIELDS.into())));
-        assert!(params.contains(&("ImageTypeLimit", "1".into())));
-        assert!(params.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb".into())));
-        assert!(params.contains(&("Limit", "40".into())));
-        assert!(!params.iter().any(|(k, _)| *k == "ParentId"));
-        let global_url = append_query(&url, &params);
-        assert!(!global_url.contains("ParentId="));
-
-        let scoped_query =
-            SearchQuery::new("andor", Some(ItemId::parse("lib-tv").unwrap()), 25).unwrap();
-        let (scoped_url, scoped_params) =
-            build_search_request("https://jf.local", "usr-1", &scoped_query);
-        assert_eq!(scoped_url, "https://jf.local/Users/usr-1/Items");
-        assert!(scoped_params.contains(&("SearchTerm", "andor".into())));
-        assert!(scoped_params.contains(&("Limit", "25".into())));
-        assert!(scoped_params.contains(&("ParentId", "lib-tv".into())));
-        let full_scoped_url = append_query(&scoped_url, &scoped_params);
-        assert!(full_scoped_url.contains("ParentId=lib-tv"));
+    fn builds_search_request_by_scope_without_parent_id() {
+        let cases = [
+            (SearchScope::All, "Movie,Series,Episode"),
+            (SearchScope::Movies, "Movie"),
+            (SearchScope::Shows, "Series"),
+            (SearchScope::Episodes, "Episode"),
+        ];
+        for (scope, expected_types) in cases {
+            let query = SearchQuery::new("harry potter", scope, 40).unwrap();
+            let (url, params) = build_search_request("https://jf.local", "usr-1", &query);
+            assert_eq!(url, "https://jf.local/Users/usr-1/Items");
+            assert!(params.contains(&("SearchTerm", "harry potter".into())));
+            assert!(params.contains(&("Recursive", "true".into())));
+            assert!(params.contains(&("IncludeItemTypes", expected_types.into())));
+            assert!(params.contains(&("Fields", LIBRARY_FIELDS.into())));
+            assert!(params.contains(&("ImageTypeLimit", "1".into())));
+            assert!(params.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb".into())));
+            assert!(params.contains(&("Limit", "40".into())));
+            assert!(!params.iter().any(|(k, _)| *k == "ParentId"));
+            let full_url = append_query(&url, &params);
+            assert!(!full_url.contains("ParentId="));
+        }
     }
 }

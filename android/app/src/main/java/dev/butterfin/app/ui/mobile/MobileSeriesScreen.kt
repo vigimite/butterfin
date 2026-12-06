@@ -22,7 +22,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -59,9 +58,7 @@ internal fun MobileSeriesScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    TextButton(onClick = { dispatch(AppEvent.NavigateBack) }) {
-                        Text(stringResource(R.string.action_back))
-                    }
+                    MobileBackButton(onClick = { dispatch(AppEvent.NavigateBack) })
                 },
                 title = {
                     Text(
@@ -198,7 +195,7 @@ internal fun MobileSeriesScreen(
                                     MobileEpisodeRow(
                                         episode = episode,
                                         onClick = { dispatch(AppEvent.PlayItem(episode.id, true)) },
-                                        onLongClick = { dispatch(AppEvent.OpenDetail(episode.id, episode.title)) },
+                                        onLongClick = { dispatch(AppEvent.EpisodeLongPress(overview.id, episode)) },
                                     )
                                 }
                             }

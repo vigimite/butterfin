@@ -34,12 +34,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -57,7 +58,9 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import dev.butterfin.app.R
+import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
+import dev.butterfin.app.state.ItemContextMenu
 import kotlinx.coroutines.flow.distinctUntilChanged
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.BitrateOption
@@ -65,7 +68,9 @@ import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LibrarySort
+import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.RailKind
+import uniffi.butterfin_core.SearchScope
 
 private const val PAGINATION_PREFETCH_THRESHOLD = 10
 private val BUTTERFIN_MARK_BACKGROUND = Color(0xFFFFF8E1)
@@ -80,13 +85,13 @@ private const val SECONDS_PER_HOUR = 3_600L
 
 @Immutable
 data class ButterfinColors(
-    val background: Color = Color(0xFF12100C),
-    val railSurface: Color = Color(0xFF1C1913),
-    val cardPlaceholder: Color = Color(0xFF2A251C),
-    val accent: Color = Color(0xFFE8C15A),
-    val onAccent: Color = Color(0xFF151107),
-    val mutedText: Color = Color(0xFFB2A99A),
-    val subtleBorder: Color = Color(0xFF443C2E),
+    val background: Color = Color(0xFF100D17),
+    val railSurface: Color = Color(0xFF191525),
+    val cardPlaceholder: Color = Color(0xFF272138),
+    val accent: Color = Color(0xFFA78BFA),
+    val onAccent: Color = Color(0xFF120C21),
+    val mutedText: Color = Color(0xFFA8A0BF),
+    val subtleBorder: Color = Color(0xFF403759),
 )
 
 fun butterfinColors(accent: AccentPalette): ButterfinColors = when (accent) {
@@ -151,19 +156,20 @@ fun butterfinColors(accent: AccentPalette): ButterfinColors = when (accent) {
     )
 }
 
-fun Modifier.butterfinAmbientBackground(colors: ButterfinColors): Modifier = drawBehind {
-    drawRect(colors.background)
-    drawRect(
-        brush = Brush.radialGradient(
-            colorStops = arrayOf(
-                0.0f to colors.accent.copy(alpha = 0.12f),
-                0.45f to colors.accent.copy(alpha = 0.04f),
-                1.0f to Color.Transparent,
-            ),
-            center = Offset(size.width * 0.85f, size.height * 0.08f),
-            radius = size.maxDimension * 0.85f,
+fun Modifier.butterfinAmbientBackground(colors: ButterfinColors): Modifier = drawWithCache {
+    val brush = Brush.radialGradient(
+        colorStops = arrayOf(
+            0.0f to colors.accent.copy(alpha = 0.12f),
+            0.45f to colors.accent.copy(alpha = 0.04f),
+            1.0f to Color.Transparent,
         ),
+        center = Offset(size.width * 0.85f, size.height * 0.08f),
+        radius = size.maxDimension * 0.85f,
     )
+    onDrawBehind {
+        drawRect(colors.background)
+        drawRect(brush = brush)
+    }
 }
 
 @Composable
@@ -205,6 +211,24 @@ fun railTitle(kind: RailKind): String = when (kind) {
     RailKind.ContinueWatching -> stringResource(R.string.rail_continue_watching)
     RailKind.NextUp -> stringResource(R.string.rail_next_up)
     is RailKind.Latest -> stringResource(R.string.rail_latest_in, kind.libraryName)
+}
+
+@Composable
+fun searchScopeLabel(scope: SearchScope): String = stringResource(
+    when (scope) {
+        SearchScope.ALL -> R.string.search_scope_all
+        SearchScope.MOVIES -> R.string.search_scope_movies
+        SearchScope.SHOWS -> R.string.search_scope_shows
+        SearchScope.EPISODES -> R.string.search_scope_episodes
+    },
+)
+
+@Composable
+fun searchScopePlaceholder(scope: SearchScope): String = when (scope) {
+    SearchScope.ALL -> stringResource(R.string.search_placeholder_all)
+    SearchScope.MOVIES,
+    SearchScope.SHOWS,
+    SearchScope.EPISODES -> stringResource(R.string.search_trigger_scope, searchScopeLabel(scope))
 }
 
 @Composable
@@ -271,6 +295,122 @@ fun playActionLabel(resumePositionMs: ULong): String = if (resumePositionMs == 0
     stringResource(R.string.action_resume, formatTimestampMs(resumePositionMs.toLong()))
 }
 
+@Immutable
+data class ContextMenuAction(
+    val key: String,
+    val label: String,
+    val icon: ImageVector,
+    val accented: Boolean = false,
+    val onSelect: () -> Unit,
+)
+
+@Composable
+fun buildContextMenuActions(
+    menu: ItemContextMenu,
+    dispatch: (AppEvent) -> Unit,
+): List<ContextMenuAction> = buildList {
+    when (menu.kind) {
+        MediaKind.SERIES -> {
+            add(
+                ContextMenuAction(
+                    key = "play",
+                    label = stringResource(R.string.action_play),
+                    icon = ButterfinIcons.Play,
+                    accented = true,
+                    onSelect = { dispatch(AppEvent.PlayItem(menu.itemId, true)) },
+                ),
+            )
+            add(
+                ContextMenuAction(
+                    key = "episodes",
+                    label = stringResource(R.string.action_episodes),
+                    icon = ButterfinIcons.TvShows,
+                    onSelect = { dispatch(AppEvent.OpenSeries(menu.itemId, menu.title)) },
+                ),
+            )
+        }
+
+        MediaKind.MOVIE,
+        MediaKind.EPISODE,
+        MediaKind.OTHER -> {
+            if (menu.canResume) {
+                add(
+                    ContextMenuAction(
+                        key = "resume",
+                        label = stringResource(R.string.action_resume_plain),
+                        icon = ButterfinIcons.Play,
+                        accented = true,
+                        onSelect = { dispatch(AppEvent.PlayItem(menu.itemId, true)) },
+                    ),
+                )
+                add(
+                    ContextMenuAction(
+                        key = "start-over",
+                        label = stringResource(R.string.action_start_over),
+                        icon = ButterfinIcons.Replay,
+                        onSelect = { dispatch(AppEvent.PlayItem(menu.itemId, false)) },
+                    ),
+                )
+            } else {
+                add(
+                    ContextMenuAction(
+                        key = "play",
+                        label = stringResource(R.string.action_play),
+                        icon = ButterfinIcons.Play,
+                        accented = true,
+                        onSelect = { dispatch(AppEvent.PlayItem(menu.itemId, false)) },
+                    ),
+                )
+            }
+            val seriesId = menu.seriesId
+            if (menu.showGoToSeries && seriesId != null) {
+                val goToSeriesLabel = if (!menu.seriesName.isNullOrBlank()) {
+                    stringResource(R.string.action_go_to_series, menu.seriesName)
+                } else {
+                    stringResource(R.string.action_go_to_series_generic)
+                }
+                add(
+                    ContextMenuAction(
+                        key = "series",
+                        label = goToSeriesLabel,
+                        icon = ButterfinIcons.TvShows,
+                        onSelect = { dispatch(AppEvent.OpenSeries(seriesId, menu.seriesName)) },
+                    ),
+                )
+            }
+        }
+    }
+
+    add(
+        ContextMenuAction(
+            key = "details",
+            label = stringResource(R.string.action_details),
+            icon = ButterfinIcons.Info,
+            onSelect = { dispatch(AppEvent.OpenDetail(menu.itemId, menu.title)) },
+        ),
+    )
+    add(
+        ContextMenuAction(
+            key = "played",
+            label = stringResource(
+                if (menu.isPlayed) R.string.action_mark_unwatched else R.string.action_mark_watched,
+            ),
+            icon = ButterfinIcons.Check,
+            onSelect = { dispatch(AppEvent.TogglePlayed(menu.itemId, !menu.isPlayed)) },
+        ),
+    )
+    add(
+        ContextMenuAction(
+            key = "favorite",
+            label = stringResource(
+                if (menu.isFavorite) R.string.action_remove_favorite else R.string.action_add_favorite,
+            ),
+            icon = if (menu.isFavorite) ButterfinIcons.Favorite else ButterfinIcons.FavoriteBorder,
+            onSelect = { dispatch(AppEvent.ToggleFavorite(menu.itemId, !menu.isFavorite)) },
+        ),
+    )
+}
+
 fun formatTimestampMs(ms: Long): String {
     val totalSeconds = (ms / MS_PER_SECOND).coerceAtLeast(0L)
     val hours = totalSeconds / SECONDS_PER_HOUR
@@ -332,31 +472,35 @@ fun ButterfinTheme(
     colors: ButterfinColors = ButterfinColors(),
     content: @Composable () -> Unit,
 ) {
+    val m3Scheme = remember(colors) {
+        m3DarkColorScheme(
+            primary = colors.accent,
+            onPrimary = colors.onAccent,
+            secondary = colors.accent,
+            onSecondary = colors.onAccent,
+            secondaryContainer = colors.accent.copy(alpha = 0.22f),
+            onSecondaryContainer = colors.accent,
+            background = colors.background,
+            surface = colors.railSurface,
+            surfaceContainer = colors.railSurface,
+            outline = colors.subtleBorder,
+        )
+    }
+    val tvScheme = remember(colors) {
+        tvDarkColorScheme(
+            primary = colors.accent,
+            onPrimary = colors.onAccent,
+            secondary = colors.accent,
+            onSecondary = colors.onAccent,
+            background = colors.background,
+            surface = colors.railSurface,
+            border = colors.subtleBorder,
+        )
+    }
     CompositionLocalProvider(LocalButterfinColors provides colors) {
-        M3MaterialTheme(
-            colorScheme = m3DarkColorScheme(
-                primary = colors.accent,
-                onPrimary = colors.onAccent,
-                secondary = colors.accent,
-                onSecondary = colors.onAccent,
-                secondaryContainer = colors.accent.copy(alpha = 0.22f),
-                onSecondaryContainer = colors.accent,
-                background = colors.background,
-                surface = colors.railSurface,
-                surfaceContainer = colors.railSurface,
-                outline = colors.subtleBorder,
-            ),
-        ) {
+        M3MaterialTheme(colorScheme = m3Scheme) {
             TvMaterialTheme(
-                colorScheme = tvDarkColorScheme(
-                    primary = colors.accent,
-                    onPrimary = colors.onAccent,
-                    secondary = colors.accent,
-                    onSecondary = colors.onAccent,
-                    background = colors.background,
-                    surface = colors.railSurface,
-                    border = colors.subtleBorder,
-                ),
+                colorScheme = tvScheme,
                 content = content,
             )
         }
