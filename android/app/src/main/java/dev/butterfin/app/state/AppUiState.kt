@@ -370,6 +370,19 @@ data class LanguageSettingsState(
 )
 
 @Immutable
+data class LibraryScanState(
+    val canScan: Boolean = false,
+    val isTriggering: Boolean = false,
+    val isRunning: Boolean = false,
+    val progressPercent: Float? = null,
+    val completedRecently: Boolean = false,
+    val error: String? = null,
+) {
+    val isBusy: Boolean
+        get() = isTriggering || isRunning
+}
+
+@Immutable
 data class PlaybackStopSnapshot(
     val plan: PlaybackPlan,
     val positionMs: Long,
@@ -382,6 +395,7 @@ data class ReadyState(
     val session: SessionSummary,
     val settings: AppSettings = DEFAULT_APP_SETTINGS,
     val languageSettings: LanguageSettingsState = LanguageSettingsState(),
+    val libraryScan: LibraryScanState = LibraryScanState(),
     val bitrateOptions: List<BitrateOption> = emptyList(),
     val seekIntervalOptions: List<UInt> = emptyList(),
     val backStack: List<AppDestination> = listOf(AppDestination.Home),
@@ -569,6 +583,7 @@ sealed interface AppEvent {
     data class SetSegmentSkipPreferences(val preferences: SegmentSkipPreferences) : AppEvent
     data object LoadLanguageSettings : AppEvent
     data class UpdateLanguagePreferences(val preferences: LanguagePreferences) : AppEvent
+    data class TriggerLibraryScan(val libraryId: String?) : AppEvent
     data class SetAutoPlayNextEpisode(val enabled: Boolean) : AppEvent
     data class SelectNav(val nav: NavDestination) : AppEvent
     data object NavigateBack : AppEvent

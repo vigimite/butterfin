@@ -61,6 +61,7 @@ import dev.butterfin.app.state.FavoritesState
 import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.state.ItemContextMenu
 import dev.butterfin.app.state.LanguageSettingsState
+import dev.butterfin.app.state.LibraryScanState
 import dev.butterfin.app.state.LibraryState
 import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.state.PlaybackStopSnapshot
@@ -4546,6 +4547,203 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Movie 3").assertIsFocused()
         composeRule.onNodeWithContentDescription("Movies").assertIsNotFocused()
+    }
+
+    @Test
+    fun tvSettingsLibraryScanControlsRespectAdminVisibilityProgressAndRailFocus() {
+        val events = mutableListOf<AppEvent>()
+        val movies = LibrarySummary(id = "lib-movies", name = "Movies", kind = LibraryKind.MOVIES)
+        val shows = LibrarySummary(id = "lib-shows", name = "Shows", kind = LibraryKind.TV_SHOWS)
+        var libraryScan by mutableStateOf(LibraryScanState(canScan = false))
+        var libraries by mutableStateOf(listOf(movies, shows))
+        val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
+        val rescanAllLabel = composeRule.activity.getString(R.string.settings_rescan_all_libraries)
+        val rescanMoviesLabel = composeRule.activity.getString(R.string.settings_rescan_library, "Movies")
+        val rescanShowsLabel = composeRule.activity.getString(R.string.settings_rescan_library, "Shows")
+        val running42Label = composeRule.activity.getString(R.string.settings_library_scan_progress, 42)
+        val runningLabel = composeRule.activity.getString(R.string.settings_library_scan_running)
+        val completeLabel = composeRule.activity.getString(R.string.settings_library_scan_complete)
+        val session = SessionSummary(
+            serverUrl = "https://jf.local",
+            serverName = "Jellyfin",
+            userId = "usr-1",
+            username = "alice",
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .focusRequester(railFocus)
+                            .focusable()
+                            .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = AppSettings(
+                            accent = AccentPalette.LAVENDER,
+                            maxBitrateBps = null,
+                            seekBackSeconds = 10u,
+                            seekForwardSeconds = 30u,
+                            subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                            segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                            autoPlayNextEpisode = true,
+                        ),
+                        bitrateOptions = listOf(BitrateOption(null)),
+                        seekIntervalOptions = listOf(10u),
+                        dispatch = { events.add(it) },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                        libraryScan = libraryScan,
+                        libraries = libraries,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        repeat(20) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithText(signOutLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(rescanAllLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(rescanMoviesLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(rescanShowsLabel).assertDoesNotExist()
+
+        composeRule.runOnIdle {
+            libraryScan = LibraryScanState(canScan = true)
+        }
+        composeRule.waitForIdle()
+
+        val rescanAllNode = composeRule.onNodeWithText(rescanAllLabel)
+        rescanAllNode.requestFocus()
+        composeRule.waitForIdle()
+        rescanAllNode.assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText(rescanMoviesLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(rescanShowsLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        rescanAllNode.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        val rescanMoviesNode = composeRule.onNodeWithText(rescanMoviesLabel)
+        rescanMoviesNode.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        rescanMoviesNode.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(rescanShowsLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf(
+                AppEvent.TriggerLibraryScan(libraryId = null),
+                AppEvent.TriggerLibraryScan(libraryId = "lib-shows"),
+            ),
+            events,
+        )
+
+        events.clear()
+        composeRule.runOnIdle {
+            libraryScan = LibraryScanState(
+                canScan = true,
+                isRunning = true,
+                progressPercent = 42.4f,
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(running42Label).assertIsDisplayed()
+
+        rescanAllNode.requestFocus()
+        composeRule.waitForIdle()
+        rescanAllNode.assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertTrue(events.isEmpty())
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        rescanAllNode.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(rescanShowsLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertTrue(events.isEmpty())
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        rescanMoviesNode.assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertTrue(events.isEmpty())
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(signOutLabel).assertIsFocused()
+
+        composeRule.runOnIdle {
+            libraryScan = LibraryScanState(
+                canScan = true,
+                isRunning = true,
+                progressPercent = null,
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(runningLabel).assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            libraryScan = LibraryScanState(
+                canScan = true,
+                completedRecently = true,
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(completeLabel).assertIsDisplayed()
+
+        rescanAllNode.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.TriggerLibraryScan(libraryId = null)), events)
+
+        composeRule.runOnIdle {
+            libraryScan = LibraryScanState(
+                canScan = true,
+                error = "Server unreachable",
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Server unreachable").assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            libraries = listOf(movies)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(rescanAllLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(rescanMoviesLabel).assertDoesNotExist()
     }
 }
 

@@ -491,6 +491,41 @@ pub(super) struct RawCulture {
     pub(super) three_letter_iso_language_names: Vec<String>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawUserProfile {
+    #[serde(default)]
+    pub(super) policy: Option<RawUserPolicy>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawUserPolicy {
+    #[serde(default)]
+    pub(super) is_administrator: Option<bool>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub(super) enum RawScheduledTaskState {
+    Running,
+    Idle,
+    Cancelling,
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawScheduledTask {
+    #[serde(default)]
+    pub(super) key: Option<String>,
+    #[serde(default)]
+    pub(super) state: Option<RawScheduledTaskState>,
+    #[serde(default)]
+    pub(super) current_progress_percentage: Option<f32>,
+}
+
 pub(super) fn decode<T: DeserializeOwned>(body: &str) -> Result<T, ButterfinError> {
     serde_json::from_str(body).map_err(|err| ButterfinError::Decode {
         reason: err.to_string(),

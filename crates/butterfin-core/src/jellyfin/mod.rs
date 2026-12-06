@@ -12,16 +12,16 @@ use crate::domain::{
     ActiveSession, AdjacentEpisode, AudioCodec, AudioCodecPreference, ButterfinError, CardAspect,
     DeviceIdentity, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail,
     ItemId, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryPage, LibraryQuery,
-    LibrarySortBy, MediaCard, MediaRail, MediaSegment, MediaServer, PlayMethod, PlaybackEvent,
-    PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope,
-    SearchTarget, SeriesOverview, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
+    LibraryScanStatus, LibrarySortBy, MediaCard, MediaRail, MediaSegment, MediaServer, PlayMethod,
+    PlaybackEvent, PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery,
+    SearchScope, SearchTarget, SeriesOverview, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
     WatchStatusFilter,
 };
 
 use client::{HttpClient, append_query, build_auth_header};
 use dto::{
     AuthByNameRequest, RawAuthResponse, RawBaseItem, RawCollectionType, RawCulture, RawItemType,
-    RawItemsResponse, RawMediaSegmentsResponse, RawPersonsResponse, decode,
+    RawItemsResponse, RawMediaSegmentsResponse, RawPersonsResponse, RawScheduledTask, decode,
 };
 
 const HOME_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryImageAspectRatio";
@@ -699,6 +699,40 @@ impl MediaServer for JellyfinServer {
         let body = self.client.get_text(&url, Some(&auth)).await?;
         let cultures: Vec<RawCulture> = decode(&body)?;
         Ok(mapper::map_language_options(cultures))
+    }
+
+    async fn can_scan_libraries(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+    ) -> Result<bool, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let url = build_user_url(session.server_url.as_str(), &session.user_id);
+        let body = self.client.get_text(&url, Some(&auth)).await?;
+        mapper::parse_user_is_administrator(&body)
+    }
+
+    async fn trigger_library_scan(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        library_id: Option<&ItemId>,
+    ) -> Result<(), ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let url = build_library_scan_url(session.server_url.as_str(), library_id);
+        self.client.post_empty(&url, &auth).await
+    }
+
+    async fn library_scan_status(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+    ) -> Result<LibraryScanStatus, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let url = build_scheduled_tasks_url(session.server_url.as_str());
+        let body = self.client.get_text(&url, Some(&auth)).await?;
+        let tasks: Vec<RawScheduledTask> = decode(&body)?;
+        Ok(mapper::map_library_scan_status(tasks))
     }
 }
 
@@ -1707,6 +1741,26 @@ fn build_user_configuration_url(base: &str, uid: &str) -> String {
 
 fn build_localization_cultures_url(base: &str) -> String {
     format!("{base}/Localization/Cultures")
+}
+
+fn build_library_scan_url(base: &str, library_id: Option<&ItemId>) -> String {
+    match library_id {
+        None => format!("{base}/Library/Refresh"),
+        Some(id) => append_query(
+            &format!("{base}/Items/{}/Refresh", id.as_str()),
+            &[
+                ("Recursive", "true"),
+                ("MetadataRefreshMode", "Default"),
+                ("ImageRefreshMode", "Default"),
+                ("ReplaceAllMetadata", "false"),
+                ("ReplaceAllImages", "false"),
+            ],
+        ),
+    }
+}
+
+fn build_scheduled_tasks_url(base: &str) -> String {
+    format!("{base}/ScheduledTasks")
 }
 
 fn parse_media_segments_response(response: Result<String, ButterfinError>) -> Vec<MediaSegment> {
@@ -2860,6 +2914,23 @@ mod tests {
         assert_eq!(
             pick_season_playback_episode(unplayed_only.items).unwrap().id,
             "ep-2"
+        );
+    }
+
+    #[test]
+    fn builds_library_scan_and_scheduled_tasks_urls() {
+        assert_eq!(
+            build_library_scan_url("https://jf.local", None),
+            "https://jf.local/Library/Refresh"
+        );
+        let lib_id = ItemId::parse("lib-movies-1").unwrap();
+        assert_eq!(
+            build_library_scan_url("https://jf.local", Some(&lib_id)),
+            "https://jf.local/Items/lib-movies-1/Refresh?Recursive=true&MetadataRefreshMode=Default&ImageRefreshMode=Default&ReplaceAllMetadata=false&ReplaceAllImages=false"
+        );
+        assert_eq!(
+            build_scheduled_tasks_url("https://jf.local"),
+            "https://jf.local/ScheduledTasks"
         );
     }
 }

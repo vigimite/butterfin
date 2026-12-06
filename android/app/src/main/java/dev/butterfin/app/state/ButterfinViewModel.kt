@@ -71,6 +71,10 @@ private const val LIBRARY_PAGE_SIZE: UInt = 120u
 private const val SEARCH_LIMIT: UInt = 40u
 private const val SEARCH_DEBOUNCE_MS: Long = 300L
 private const val EXIT_STOP_REPORT_TIMEOUT_MS: Long = 1_500L
+private const val LIBRARY_SCAN_POLL_INTERVAL_MS: Long = 2_000L
+private const val LIBRARY_SCAN_SETTLE_DELAY_MS: Long = 1_500L
+private const val LIBRARY_SCAN_MAX_POLL_ATTEMPTS: Int = 150
+private const val LIBRARY_SCAN_MAX_CONSECUTIVE_ERRORS: Int = 3
 
 private enum class LoadSlot {
     HOME,
@@ -84,6 +88,8 @@ private enum class LoadSlot {
     SEARCH,
     PLAYBACK,
     LANGUAGE_SETTINGS,
+    LIBRARY_SCAN_CHECK,
+    LIBRARY_SCAN,
 }
 
 class ButterfinViewModel(application: Application) : AndroidViewModel(application) {
@@ -119,6 +125,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             is AppEvent.SetSegmentSkipPreferences -> setSegmentSkipPreferences(event.preferences)
             AppEvent.LoadLanguageSettings -> loadLanguageSettings(force = true)
             is AppEvent.UpdateLanguagePreferences -> updateLanguagePreferences(event.preferences)
+            is AppEvent.TriggerLibraryScan -> triggerLibraryScan(event.libraryId)
             is AppEvent.SetAutoPlayNextEpisode -> setAutoPlayNextEpisode(event.enabled)
             is AppEvent.SelectNav -> selectNav(event.nav)
             AppEvent.NavigateBack -> navigateBack()
@@ -534,6 +541,256 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         pending.forEach { it.cancel() }
     }
 
+    private fun loadLibraryScanAvailability() {
+        val core = client ?: return
+        if (currentReady() == null) return
+        if (jobs[LoadSlot.LIBRARY_SCAN]?.isActive == true) return
+        val expectedGeneration = sessionGeneration
+
+        launchSlot(LoadSlot.LIBRARY_SCAN_CHECK) {
+            val canScan = try {
+                withContext(Dispatchers.IO) { core.canScanLibraries() }
+            } catch (e: ButterfinException) {
+                Log.w(TAG, "Failed to check library scan permissions: ${e.displayMessage()}")
+                return@launchSlot
+            }
+            if (sessionGeneration != expectedGeneration) return@launchSlot
+
+            if (!canScan) {
+                updateReady { state ->
+                    if (!state.libraryScan.canScan && !state.libraryScan.isRunning) {
+                        state
+                    } else {
+                        state.copy(libraryScan = LibraryScanState(canScan = false))
+                    }
+                }
+                return@launchSlot
+            }
+
+            val initialStatus = try {
+                withContext(Dispatchers.IO) { core.libraryScanStatus() }
+            } catch (e: ButterfinException) {
+                Log.w(TAG, "Failed to load library scan status: ${e.displayMessage()}")
+                null
+            }
+            if (sessionGeneration != expectedGeneration) return@launchSlot
+            if (jobs[LoadSlot.LIBRARY_SCAN]?.isActive == true) return@launchSlot
+
+            updateReady { state ->
+                state.copy(
+                    libraryScan = state.libraryScan.copy(
+                        canScan = true,
+                        isRunning = initialStatus?.isRunning == true,
+                        progressPercent = initialStatus?.progressPercent,
+                        completedRecently = if (initialStatus?.isRunning == true) {
+                            false
+                        } else {
+                            state.libraryScan.completedRecently
+                        },
+                        error = null,
+                    ),
+                )
+            }
+
+            if (initialStatus?.isRunning == true) {
+                launchSlot(LoadSlot.LIBRARY_SCAN) {
+                    pollLibraryScanUntilFinished(
+                        core = core,
+                        expectedGeneration = expectedGeneration,
+                        sawRunningInitially = true,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun triggerLibraryScan(libraryId: String?) {
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        if (!ready.libraryScan.canScan || ready.libraryScan.isBusy) return
+        val expectedGeneration = sessionGeneration
+        cancelSlot(LoadSlot.LIBRARY_SCAN_CHECK)
+
+        updateReady { state ->
+            state.copy(
+                libraryScan = state.libraryScan.copy(
+                    isTriggering = true,
+                    isRunning = false,
+                    progressPercent = null,
+                    completedRecently = false,
+                    error = null,
+                ),
+            )
+        }
+
+        launchSlot(LoadSlot.LIBRARY_SCAN) {
+            try {
+                withContext(Dispatchers.IO) { core.triggerLibraryScan(libraryId) }
+            } catch (e: ButterfinException) {
+                if (sessionGeneration != expectedGeneration) return@launchSlot
+                updateReady { state ->
+                    state.copy(
+                        libraryScan = state.libraryScan.copy(
+                            isTriggering = false,
+                            isRunning = false,
+                            progressPercent = null,
+                            completedRecently = false,
+                            error = e.displayMessage(),
+                        ),
+                    )
+                }
+                return@launchSlot
+            }
+            if (sessionGeneration != expectedGeneration) return@launchSlot
+
+            updateReady { state ->
+                state.copy(
+                    libraryScan = state.libraryScan.copy(
+                        isTriggering = false,
+                        isRunning = true,
+                        progressPercent = null,
+                        completedRecently = false,
+                        error = null,
+                    ),
+                )
+            }
+            pollLibraryScanUntilFinished(
+                core = core,
+                expectedGeneration = expectedGeneration,
+                sawRunningInitially = false,
+            )
+        }
+    }
+
+    private suspend fun pollLibraryScanUntilFinished(
+        core: ButterfinClient,
+        expectedGeneration: Long,
+        sawRunningInitially: Boolean,
+    ) {
+        var sawRunning = sawRunningInitially
+        var consecutiveErrors = 0
+        delay(if (sawRunningInitially) LIBRARY_SCAN_POLL_INTERVAL_MS else LIBRARY_SCAN_SETTLE_DELAY_MS)
+        var attempt = 0
+        while (attempt < LIBRARY_SCAN_MAX_POLL_ATTEMPTS) {
+            attempt += 1
+            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                return
+            }
+            val status = try {
+                withContext(Dispatchers.IO) { core.libraryScanStatus() }
+            } catch (e: ButterfinException) {
+                if (sessionGeneration != expectedGeneration) return
+                if (e is ButterfinException.Http &&
+                    (e.status == 404.toUShort() || e.status == 405.toUShort()) &&
+                    !sawRunning
+                ) {
+                    finishLibraryScan(completedRecently = true)
+                    return
+                }
+                consecutiveErrors += 1
+                Log.w(TAG, "Failed to poll library scan status: ${e.displayMessage()}")
+                if (consecutiveErrors >= LIBRARY_SCAN_MAX_CONSECUTIVE_ERRORS) {
+                    updateReady { state ->
+                        state.copy(
+                            libraryScan = state.libraryScan.copy(
+                                isTriggering = false,
+                                isRunning = false,
+                                progressPercent = null,
+                                completedRecently = false,
+                                error = e.displayMessage(),
+                            ),
+                        )
+                    }
+                    return
+                }
+                delay(LIBRARY_SCAN_POLL_INTERVAL_MS)
+                continue
+            }
+            if (sessionGeneration != expectedGeneration) return
+            consecutiveErrors = 0
+            if (status.isRunning) {
+                sawRunning = true
+                updateReady { state ->
+                    state.copy(
+                        libraryScan = state.libraryScan.copy(
+                            isTriggering = false,
+                            isRunning = true,
+                            progressPercent = status.progressPercent,
+                            error = null,
+                        ),
+                    )
+                }
+                delay(LIBRARY_SCAN_POLL_INTERVAL_MS)
+            } else {
+                finishLibraryScan(completedRecently = true)
+                return
+            }
+        }
+        if (sessionGeneration != expectedGeneration) return
+        finishLibraryScan(completedRecently = false)
+    }
+
+    private fun finishLibraryScan(completedRecently: Boolean) {
+        val ready = currentReady() ?: return
+        val activeLibrary = ready.backStack.lastOrNull { it is AppDestination.Library } as? AppDestination.Library
+        val reloadLibrary = if (activeLibrary != null) {
+            ready.libraryState(activeLibrary.libraryId, activeLibrary.name)
+        } else {
+            cancelSlot(LoadSlot.LIBRARY)
+            cancelSlot(LoadSlot.LIBRARY_MORE)
+            null
+        }
+        val silentLibraryReload = activeLibrary != null &&
+            ready.library?.libraryId == activeLibrary.libraryId &&
+            ready.library.items.isNotEmpty()
+        val reloadFavorites = ready.backStack.any { it == AppDestination.Favorites } &&
+            !ready.favorites.isLoading &&
+            pendingFavoriteUpdates.isEmpty() &&
+            pendingPlayedUpdates.isEmpty()
+
+        updateReady { state ->
+            state.copy(
+                libraryScan = state.libraryScan.copy(
+                    isTriggering = false,
+                    isRunning = false,
+                    progressPercent = null,
+                    completedRecently = completedRecently,
+                    error = null,
+                ),
+                library = if (activeLibrary != null) {
+                    state.library?.copy(filterOptions = null)
+                } else {
+                    null
+                },
+                cachedLibrariesById = emptyMap(),
+                favorites = if (state.favorites.hasLoaded) {
+                    state.favorites.copy(isStale = true)
+                } else {
+                    state.favorites
+                },
+            )
+        }
+
+        refreshHome()
+        if (reloadLibrary != null) {
+            loadLibraryFirstPage(
+                libraryId = reloadLibrary.libraryId,
+                name = reloadLibrary.name,
+                sortBy = reloadLibrary.sortBy,
+                sortOrder = reloadLibrary.sortOrder,
+                filters = reloadLibrary.filters,
+                silent = silentLibraryReload,
+            )
+        }
+        if (reloadFavorites) {
+            loadFavorites(
+                unwatchedOnly = ready.favorites.unwatchedOnly,
+                resetFeed = false,
+                silent = ready.favorites.hasLoaded,
+            )
+        }
+    }
+
     private fun setAutoPlayNextEpisode(enabled: Boolean) = updateSetting(
         isUnchanged = { it.autoPlayNextEpisode == enabled },
         optimistic = { it.copy(autoPlayNextEpisode = enabled) },
@@ -641,6 +898,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         sessionGeneration += 1
         confirmedLanguagePrefs = null
         cancelSlot(LoadSlot.LANGUAGE_SETTINGS)
+        cancelSlot(LoadSlot.LIBRARY_SCAN_CHECK)
+        cancelSlot(LoadSlot.LIBRARY_SCAN)
         cancelLanguagePrefsWrites()
         viewModelScope.launch {
             try {
@@ -708,6 +967,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     ).pruneOffStackStates()
                 }
                 loadLanguageSettings()
+                loadLibraryScanAvailability()
             }
 
             is NavDestination.Library -> {
@@ -1105,25 +1365,28 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         sortBy: LibrarySortBy,
         sortOrder: SortOrder,
         filters: LibraryFilters,
+        silent: Boolean = false,
     ) {
         val core = client ?: return
         cancelSlot(LoadSlot.LIBRARY_MORE)
-        updateReady { ready ->
-            val sameLibrary = ready.library?.takeIf { it.libraryId == libraryId }
-            val existingOptions = sameLibrary?.filterOptions
-            ready.copy(
-                library = LibraryState(
-                    libraryId = libraryId,
-                    name = name,
-                    sortBy = sortBy,
-                    sortOrder = sortOrder,
-                    filters = filters,
-                    filterOptions = existingOptions,
-                    isLoadingFilterOptions = sameLibrary?.isLoadingFilterOptions == true && existingOptions == null,
-                    isLoading = true,
-                ),
-                cachedLibrariesById = ready.cachedLibrariesById - libraryId,
-            )
+        if (!silent) {
+            updateReady { ready ->
+                val sameLibrary = ready.library?.takeIf { it.libraryId == libraryId }
+                val existingOptions = sameLibrary?.filterOptions
+                ready.copy(
+                    library = LibraryState(
+                        libraryId = libraryId,
+                        name = name,
+                        sortBy = sortBy,
+                        sortOrder = sortOrder,
+                        filters = filters,
+                        filterOptions = existingOptions,
+                        isLoadingFilterOptions = sameLibrary?.isLoadingFilterOptions == true && existingOptions == null,
+                        isLoading = true,
+                    ),
+                    cachedLibrariesById = ready.cachedLibrariesById - libraryId,
+                )
+            }
         }
         launchSlot(LoadSlot.LIBRARY) {
             try {
@@ -1156,18 +1419,22 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             } catch (e: ButterfinException) {
-                updateReady { ready ->
-                    val active = ready.library
-                    if (active == null || !active.matchesQuery(libraryId, sortBy, sortOrder, filters)) {
-                        return@updateReady ready
+                if (silent) {
+                    Log.w(TAG, "Silent library refresh failed for $libraryId: ${e.displayMessage()}")
+                } else {
+                    updateReady { ready ->
+                        val active = ready.library
+                        if (active == null || !active.matchesQuery(libraryId, sortBy, sortOrder, filters)) {
+                            return@updateReady ready
+                        }
+                        ready.copy(
+                            library = active.copy(
+                                isLoading = false,
+                                isLoadingMore = false,
+                                error = e.displayMessage(),
+                            ),
+                        )
                     }
-                    ready.copy(
-                        library = active.copy(
-                            isLoading = false,
-                            isLoadingMore = false,
-                            error = e.displayMessage(),
-                        ),
-                    )
                 }
             }
         }

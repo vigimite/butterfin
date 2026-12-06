@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.LanguageSettingsState
+import dev.butterfin.app.state.LibraryScanState
 import dev.butterfin.app.ui.player.SubtitleStylePreviewBox
 import dev.butterfin.app.ui.player.subtitleBackgroundLabel
 import dev.butterfin.app.ui.player.subtitleColorLabel
@@ -65,6 +66,7 @@ import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinColors
+import dev.butterfin.app.ui.shared.libraryScanStatusText
 import dev.butterfin.app.ui.shared.modeFor
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
@@ -77,6 +79,7 @@ import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.LanguageOption
+import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SubtitleBackground
 import uniffi.butterfin_core.SubtitleColor
@@ -85,6 +88,7 @@ import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSize
 
 private val MOBILE_LANGUAGE_ROW_SHAPE = RoundedCornerShape(10.dp)
+private val MOBILE_ACCOUNT_CARD_SHAPE = RoundedCornerShape(12.dp)
 private val MOBILE_REMEMBER_TRACK_OPTIONS: List<Boolean> = listOf(true, false)
 private val AUTO_PLAY_OPTIONS: List<Boolean> = listOf(true, false)
 
@@ -101,6 +105,8 @@ internal fun MobileSettingsScreen(
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
     languageSettings: LanguageSettingsState = LanguageSettingsState(),
+    libraryScan: LibraryScanState = LibraryScanState(),
+    libraries: List<LibrarySummary> = emptyList(),
 ) {
     val colors = ButterfinTheme.colors
     var activeLanguagePicker by remember { mutableStateOf<MobileLanguagePickerKind?>(null) }
@@ -379,13 +385,12 @@ internal fun MobileSettingsScreen(
 
         item(key = "settings-account") {
             MobileSettingsSection(title = stringResource(R.string.settings_account_section)) {
-                val shape = RoundedCornerShape(12.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(shape)
+                        .clip(MOBILE_ACCOUNT_CARD_SHAPE)
                         .background(colors.railSurface)
-                        .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), shape)
+                        .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), MOBILE_ACCOUNT_CARD_SHAPE)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -401,6 +406,13 @@ internal fun MobileSettingsScreen(
                         label = stringResource(R.string.settings_username_label),
                         value = session.username,
                     )
+                    if (libraryScan.canScan) {
+                        MobileLibraryScanControls(
+                            libraryScan = libraryScan,
+                            libraries = libraries,
+                            dispatch = dispatch,
+                        )
+                    }
                     Spacer(Modifier.height(4.dp))
                     Button(
                         onClick = { dispatch(AppEvent.SignOut) },
@@ -796,6 +808,75 @@ private fun MobileAccountField(
             style = MaterialTheme.typography.bodyLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun MobileLibraryScanControls(
+    libraryScan: LibraryScanState,
+    libraries: List<LibrarySummary>,
+    dispatch: (AppEvent) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val statusText = libraryScanStatusText(libraryScan)
+    val scanBusy = libraryScan.isBusy
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.subtleBorder.copy(alpha = 0.45f)),
+        )
+        Text(
+            text = stringResource(R.string.settings_library_scan_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.mutedText,
+        )
+        OutlinedButton(
+            onClick = { dispatch(AppEvent.TriggerLibraryScan(libraryId = null)) },
+            enabled = !scanBusy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.settings_rescan_all_libraries))
+        }
+        if (statusText != null) {
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.accent,
+            )
+        }
+        if (libraryScan.error != null) {
+            Text(
+                text = libraryScan.error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        if (libraries.size > 1) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for (lib in libraries) {
+                    FilterChip(
+                        selected = false,
+                        enabled = !scanBusy,
+                        onClick = { dispatch(AppEvent.TriggerLibraryScan(libraryId = lib.id)) },
+                        label = {
+                            Text(stringResource(R.string.settings_rescan_library, lib.name))
+                        },
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.subtleBorder.copy(alpha = 0.45f)),
         )
     }
 }

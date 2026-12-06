@@ -533,6 +533,12 @@ pub struct LibrarySummary {
     pub kind: LibraryKind,
 }
 
+#[derive(Debug, Default, Clone, PartialEq, uniffi::Record)]
+pub struct LibraryScanStatus {
+    pub is_running: bool,
+    pub progress_percent: Option<f32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RailKind {
     ContinueWatching,

@@ -19,8 +19,9 @@ mod tests {
         ButterfinError, CardAspect, CardClickAction, DeviceIdentity, DisplayProfile, EpisodeItem,
         FavoritesFeed, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, ItemMetadata,
         ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters,
-        LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery, LibrarySortBy, LibrarySummary,
-        LibraryViewPreferences, LocalStore, MediaBadges, MediaCard, MediaKind, MediaRail,
+        LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery, LibraryScanStatus,
+        LibrarySortBy, LibrarySummary, LibraryViewPreferences, LocalStore, MediaBadges, MediaCard,
+        MediaKind, MediaRail,
         MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan,
         PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope, SegmentSkipMode,
         SegmentSkipPreferences, SeriesOverview, ServerInfo, ServerUrl, SortOrder,
@@ -132,6 +133,12 @@ mod tests {
         languages_requests: Mutex<Vec<(String, String)>>,
         languages_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
         languages_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+        can_scan: Mutex<bool>,
+        can_scan_requests: Mutex<Vec<(String, String)>>,
+        can_scan_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+        can_scan_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+        scan_triggers: Mutex<Vec<Option<String>>>,
+        scan_status: Mutex<LibraryScanStatus>,
     }
 
     impl MediaServer for FakeServer {
@@ -452,6 +459,46 @@ mod tests {
                     display_name: format!("Japanese ({}:{})", session.server_id, session.user_id),
                 },
             ])
+        }
+
+        async fn can_scan_libraries(
+            &self,
+            session: &ActiveSession,
+            _identity: &DeviceIdentity,
+        ) -> Result<bool, ButterfinError> {
+            self.can_scan_requests
+                .lock()
+                .unwrap()
+                .push((session.server_id.clone(), session.user_id.clone()));
+            if let Some(started) = self.can_scan_started.lock().unwrap().take() {
+                started.send(()).unwrap();
+            }
+            let release = self.can_scan_release.lock().unwrap().take();
+            if let Some(rx) = release {
+                rx.await.unwrap();
+            }
+            Ok(*self.can_scan.lock().unwrap())
+        }
+
+        async fn trigger_library_scan(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            library_id: Option<&ItemId>,
+        ) -> Result<(), ButterfinError> {
+            self.scan_triggers
+                .lock()
+                .unwrap()
+                .push(library_id.map(|id| id.as_str().to_string()));
+            Ok(())
+        }
+
+        async fn library_scan_status(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+        ) -> Result<LibraryScanStatus, ButterfinError> {
+            Ok(self.scan_status.lock().unwrap().clone())
         }
     }
 
@@ -1244,5 +1291,129 @@ mod tests {
 
         service.available_languages().await.unwrap();
         assert_eq!(server.languages_requests.lock().unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn catalog_service_caches_scan_permission_validates_target_and_reads_status() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let catalog = Arc::new(CatalogService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+        ));
+
+        assert_eq!(
+            catalog.can_scan_libraries().await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            catalog.trigger_library_scan(None).await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            catalog.library_scan_status().await,
+            Err(ButterfinError::NotSignedIn)
+        );
+
+        auth.sign_in("https://jf.local", "alice", "pw")
+            .await
+            .unwrap();
+        *server.can_scan.lock().unwrap() = true;
+
+        assert!(catalog.can_scan_libraries().await.unwrap());
+        assert!(catalog.can_scan_libraries().await.unwrap());
+        assert_eq!(server.can_scan_requests.lock().unwrap().len(), 1);
+
+        store
+            .save_session(&ActiveSession {
+                server_url: ServerUrl::parse("https://jf.local").unwrap(),
+                server_name: "Home".into(),
+                server_id: "srv-1".into(),
+                user_id: "usr-2".into(),
+                username: "bob".into(),
+                access_token: "tok-456".into(),
+            })
+            .unwrap();
+        *server.can_scan.lock().unwrap() = false;
+        assert!(!catalog.can_scan_libraries().await.unwrap());
+        assert_eq!(server.can_scan_requests.lock().unwrap().len(), 2);
+
+        store
+            .save_session(&ActiveSession {
+                server_url: ServerUrl::parse("https://jf.local").unwrap(),
+                server_name: "Other".into(),
+                server_id: "srv-2".into(),
+                user_id: "usr-1".into(),
+                username: "alice".into(),
+                access_token: "tok-789".into(),
+            })
+            .unwrap();
+        *server.can_scan.lock().unwrap() = true;
+        assert!(catalog.can_scan_libraries().await.unwrap());
+        assert_eq!(server.can_scan_requests.lock().unwrap().len(), 3);
+
+        auth.sign_in("https://jf.local", "alice", "pw")
+            .await
+            .unwrap();
+        assert!(catalog.can_scan_libraries().await.unwrap());
+        assert_eq!(server.can_scan_requests.lock().unwrap().len(), 3);
+
+        catalog.clear_caches().unwrap();
+        *server.can_scan.lock().unwrap() = false;
+        assert!(!catalog.can_scan_libraries().await.unwrap());
+        assert_eq!(server.can_scan_requests.lock().unwrap().len(), 4);
+
+        catalog.clear_caches().unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        *server.can_scan_started.lock().unwrap() = Some(started_tx);
+        *server.can_scan_release.lock().unwrap() = Some(release_rx);
+        let in_flight_catalog = Arc::clone(&catalog);
+        let in_flight =
+            tokio::spawn(async move { in_flight_catalog.can_scan_libraries().await.unwrap() });
+        started_rx.await.unwrap();
+        catalog.clear_caches().unwrap();
+        release_tx.send(()).unwrap();
+        in_flight.await.unwrap();
+        assert_eq!(server.can_scan_requests.lock().unwrap().len(), 5);
+
+        catalog.can_scan_libraries().await.unwrap();
+        assert_eq!(server.can_scan_requests.lock().unwrap().len(), 6);
+
+        catalog.library_filters("lib-1".into()).await.unwrap();
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 1);
+        catalog.trigger_library_scan(None).await.unwrap();
+        catalog.library_filters("lib-1".into()).await.unwrap();
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 2);
+        catalog.can_scan_libraries().await.unwrap();
+        assert_eq!(server.can_scan_requests.lock().unwrap().len(), 6);
+
+        catalog
+            .trigger_library_scan(Some(" lib-movies ".into()))
+            .await
+            .unwrap();
+        assert!(matches!(
+            catalog.trigger_library_scan(Some("   ".into())).await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert_eq!(
+            *server.scan_triggers.lock().unwrap(),
+            vec![None, Some("lib-movies".into())]
+        );
+
+        *server.scan_status.lock().unwrap() = LibraryScanStatus {
+            is_running: true,
+            progress_percent: Some(64.5),
+        };
+        assert_eq!(
+            catalog.library_scan_status().await.unwrap(),
+            LibraryScanStatus {
+                is_running: true,
+                progress_percent: Some(64.5),
+            }
+        );
     }
 }

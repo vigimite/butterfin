@@ -5,19 +5,20 @@ use crate::domain::presentation;
 use crate::domain::{
     AdjacentEpisode, AudioChannelLayout, AudioCodec, AudioTrack, ButterfinError, CardAspect,
     CardBadge, EpisodeItem, FavoritesFeed, ImageWidths, ItemDetail, ItemMetadata, ItemSubtitle,
-    LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind, LibrarySummary,
-    MediaBadges, MediaCard, MediaKind, MediaSegment, MediaSegmentKind, MediaStreamInfo,
-    PersonCredit, PlayMethod, PlaybackChapter, PlaybackPlan, SeasonSummary, SeriesOverview,
-    ServerInfo, SubtitleCodec, SubtitleDelivery, SubtitleMode, SubtitleSelection, SubtitleTrack,
-    TrickplayTrack, VideoResolutionTier,
+    LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryScanStatus,
+    LibrarySummary, MediaBadges, MediaCard, MediaKind, MediaSegment, MediaSegmentKind,
+    MediaStreamInfo, PersonCredit, PlayMethod, PlaybackChapter, PlaybackPlan, SeasonSummary,
+    SeriesOverview, ServerInfo, SubtitleCodec, SubtitleDelivery, SubtitleMode, SubtitleSelection,
+    SubtitleTrack, TrickplayTrack, VideoResolutionTier,
 };
 
 use super::client::append_query;
 use super::dto::{
     RawBaseItem, RawChapterInfo, RawCollectionType, RawCulture, RawDeliveryMethod, RawItemType,
     RawMediaSegment, RawMediaSegmentType, RawMediaSource, RawMediaStream, RawPerson,
-    RawPlaybackInfoResponse, RawPublicServerInfo, RawQueryFilters, RawStreamType, RawTrickplayInfo,
-    RawTrickplayMap,
+    RawPlaybackInfoResponse, RawPublicServerInfo, RawQueryFilters, RawScheduledTask,
+    RawScheduledTaskState, RawStreamType, RawTrickplayInfo, RawTrickplayMap, RawUserProfile,
+    decode,
 };
 
 const MAX_DETAIL_GENRES: usize = 5;
@@ -27,6 +28,7 @@ const PERSON_IMAGE_WIDTH_PX: u32 = 240;
 const CHAPTER_IMAGE_WIDTH_PX: u32 = 320;
 const TRICKPLAY_TARGET_WIDTH: u32 = 320;
 const MAX_TRICKPLAY_TILES: u32 = 2048;
+const REFRESH_LIBRARY_TASK_KEY: &str = "RefreshLibrary";
 
 #[derive(Clone, Copy)]
 enum ImageSlot {
@@ -78,6 +80,46 @@ pub(super) fn map_server_info(raw: RawPublicServerInfo) -> ServerInfo {
         version: raw.version,
         product_name: raw.product_name,
         startup_wizard_completed: raw.startup_wizard_completed,
+    }
+}
+
+pub(super) fn parse_user_is_administrator(body: &str) -> Result<bool, ButterfinError> {
+    let user: RawUserProfile = decode(body)?;
+    Ok(user
+        .policy
+        .and_then(|policy| policy.is_administrator)
+        .unwrap_or(false))
+}
+
+pub(super) fn map_library_scan_status(tasks: Vec<RawScheduledTask>) -> LibraryScanStatus {
+    let Some(task) = tasks
+        .into_iter()
+        .find(|task| task.key.as_deref() == Some(REFRESH_LIBRARY_TASK_KEY))
+    else {
+        return LibraryScanStatus::default();
+    };
+
+    let is_running = match task.state {
+        Some(RawScheduledTaskState::Running) => true,
+        Some(
+            RawScheduledTaskState::Idle
+            | RawScheduledTaskState::Cancelling
+            | RawScheduledTaskState::Other,
+        )
+        | None => false,
+    };
+
+    let progress_percent = if is_running {
+        task.current_progress_percentage
+            .filter(|value| value.is_finite())
+            .map(|value| value.clamp(0.0, 100.0))
+    } else {
+        None
+    };
+
+    LibraryScanStatus {
+        is_running,
+        progress_percent,
     }
 }
 
@@ -4353,5 +4395,180 @@ mod tests {
         assert_eq!(card.series_id.as_deref(), Some("ser-punisher"));
         assert_eq!(card.series_name.as_deref(), Some("The Punisher"));
         assert_eq!(card.badge, Some(CardBadge::UnwatchedCount { count: 13 }));
+    }
+
+    #[test]
+    fn parses_user_administrator_policy_with_safe_defaults() {
+        assert!(parse_user_is_administrator(&json!({
+            "Id": "usr-1",
+            "Policy": { "IsAdministrator": true }
+        }).to_string()).unwrap());
+        assert!(!parse_user_is_administrator(&json!({
+            "Id": "usr-2",
+            "Policy": { "IsAdministrator": false }
+        }).to_string()).unwrap());
+        assert!(!parse_user_is_administrator(&json!({
+            "Id": "usr-3",
+            "Policy": {}
+        }).to_string()).unwrap());
+        assert!(!parse_user_is_administrator(&json!({
+            "Id": "usr-4",
+            "Policy": null
+        }).to_string()).unwrap());
+        assert!(!parse_user_is_administrator(&json!({
+            "Id": "usr-5"
+        }).to_string()).unwrap());
+        assert!(matches!(
+            parse_user_is_administrator("not-json"),
+            Err(ButterfinError::Decode { .. })
+        ));
+    }
+
+    #[test]
+    fn maps_scheduled_tasks_refresh_library_status_clamping_and_absent_fallback() {
+        let running_tasks: Vec<RawScheduledTask> = decode(
+            &json!([
+                {
+                    "Key": "CleanCache",
+                    "State": "Running",
+                    "CurrentProgressPercentage": 99.0
+                },
+                {
+                    "Key": "RefreshLibrary",
+                    "State": "Running",
+                    "CurrentProgressPercentage": 42.5
+                }
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_library_scan_status(running_tasks),
+            LibraryScanStatus {
+                is_running: true,
+                progress_percent: Some(42.5),
+            }
+        );
+
+        let idle_tasks: Vec<RawScheduledTask> = decode(
+            &json!([
+                {
+                    "Key": "RefreshLibrary",
+                    "State": "Idle",
+                    "CurrentProgressPercentage": 100.0
+                }
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_library_scan_status(idle_tasks),
+            LibraryScanStatus {
+                is_running: false,
+                progress_percent: None,
+            }
+        );
+
+        let cancelling_tasks: Vec<RawScheduledTask> = decode(
+            &json!([
+                {
+                    "Key": "RefreshLibrary",
+                    "State": "Cancelling",
+                    "CurrentProgressPercentage": 80.0
+                }
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_library_scan_status(cancelling_tasks),
+            LibraryScanStatus {
+                is_running: false,
+                progress_percent: None,
+            }
+        );
+
+        let unknown_state_tasks: Vec<RawScheduledTask> = decode(
+            &json!([
+                {
+                    "Key": "RefreshLibrary",
+                    "State": "Scheduled",
+                    "CurrentProgressPercentage": 15.0
+                }
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_library_scan_status(unknown_state_tasks),
+            LibraryScanStatus {
+                is_running: false,
+                progress_percent: None,
+            }
+        );
+
+        let absent_tasks: Vec<RawScheduledTask> = decode(
+            &json!([
+                {
+                    "Key": "RefreshGuide",
+                    "State": "Running",
+                    "CurrentProgressPercentage": 50.0
+                }
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_library_scan_status(absent_tasks),
+            LibraryScanStatus {
+                is_running: false,
+                progress_percent: None,
+            }
+        );
+
+        assert_eq!(
+            map_library_scan_status(vec![RawScheduledTask {
+                key: Some("RefreshLibrary".into()),
+                state: Some(RawScheduledTaskState::Running),
+                current_progress_percentage: Some(140.0),
+            }]),
+            LibraryScanStatus {
+                is_running: true,
+                progress_percent: Some(100.0),
+            }
+        );
+        assert_eq!(
+            map_library_scan_status(vec![RawScheduledTask {
+                key: Some("RefreshLibrary".into()),
+                state: Some(RawScheduledTaskState::Running),
+                current_progress_percentage: Some(-12.5),
+            }]),
+            LibraryScanStatus {
+                is_running: true,
+                progress_percent: Some(0.0),
+            }
+        );
+        assert_eq!(
+            map_library_scan_status(vec![RawScheduledTask {
+                key: Some("RefreshLibrary".into()),
+                state: Some(RawScheduledTaskState::Running),
+                current_progress_percentage: Some(f32::NAN),
+            }]),
+            LibraryScanStatus {
+                is_running: true,
+                progress_percent: None,
+            }
+        );
+        assert_eq!(
+            map_library_scan_status(vec![RawScheduledTask {
+                key: Some("RefreshLibrary".into()),
+                state: Some(RawScheduledTaskState::Running),
+                current_progress_percentage: Some(f32::INFINITY),
+            }]),
+            LibraryScanStatus {
+                is_running: true,
+                progress_percent: None,
+            }
+        );
     }
 }

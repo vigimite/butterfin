@@ -287,6 +287,12 @@
     <string name="settings_server_label">Server</string>
     <string name="settings_server_url_label">Server URL</string>
     <string name="settings_username_label">Username</string>
+    <string name="settings_library_scan_label">Library scan</string>
+    <string name="settings_rescan_all_libraries">Rescan all libraries</string>
+    <string name="settings_rescan_library">Rescan %1$s</string>
+    <string name="settings_library_scan_running">Scanning libraries…</string>
+    <string name="settings_library_scan_progress">Scanning libraries… %1$d%%</string>
+    <string name="settings_library_scan_complete">Scan complete</string>
     <string name="settings_sign_out">Sign out</string>
     <string name="accent_butter">Butter</string>
     <string name="accent_sky">Sky</string>

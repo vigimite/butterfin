@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -51,6 +52,7 @@ import androidx.tv.material3.Text
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.LanguageSettingsState
+import dev.butterfin.app.state.LibraryScanState
 import dev.butterfin.app.ui.player.SubtitleStylePreviewBox
 import dev.butterfin.app.ui.player.subtitleBackgroundLabel
 import dev.butterfin.app.ui.player.subtitleColorLabel
@@ -66,6 +68,7 @@ import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.butterfinColors
+import dev.butterfin.app.ui.shared.libraryScanStatusText
 import dev.butterfin.app.ui.shared.modeFor
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
@@ -77,6 +80,7 @@ import dev.butterfin.app.ui.shared.withMode
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SubtitleBackground
 import uniffi.butterfin_core.SubtitleColor
@@ -85,6 +89,8 @@ import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSize
 
 private val LANGUAGE_BUTTON_SHAPE = RoundedCornerShape(10.dp)
+private val ACCOUNT_CARD_SHAPE = RoundedCornerShape(12.dp)
+private val LIBRARY_SCAN_CHIPS_PADDING = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
 private val REMEMBER_TRACK_OPTIONS: List<Boolean> = listOf(true, false)
 private val AUTO_PLAY_OPTIONS: List<Boolean> = listOf(true, false)
 
@@ -102,6 +108,8 @@ internal fun TvSettingsScreen(
     railFocus: FocusRequester,
     initialFocus: FocusRequester,
     languageSettings: LanguageSettingsState = LanguageSettingsState(),
+    libraryScan: LibraryScanState = LibraryScanState(),
+    libraries: List<LibrarySummary> = emptyList(),
     exitDialogOpen: Boolean = false,
 ) {
     val colors = ButterfinTheme.colors
@@ -512,15 +520,14 @@ internal fun TvSettingsScreen(
 
                 item(key = "settings-account") {
                     TvSettingsSection(title = stringResource(R.string.settings_account_section)) {
-                        val shape = RoundedCornerShape(12.dp)
                         Column(
                             modifier = Modifier
                                 .padding(start = 32.dp, end = 44.dp)
                                 .widthIn(max = 640.dp)
                                 .fillMaxWidth()
-                                .clip(shape)
+                                .clip(ACCOUNT_CARD_SHAPE)
                                 .background(colors.railSurface)
-                                .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), shape)
+                                .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), ACCOUNT_CARD_SHAPE)
                                 .padding(20.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
@@ -536,6 +543,14 @@ internal fun TvSettingsScreen(
                                 label = stringResource(R.string.settings_username_label),
                                 value = session.username,
                             )
+                            if (libraryScan.canScan) {
+                                TvLibraryScanControls(
+                                    libraryScan = libraryScan,
+                                    libraries = libraries,
+                                    railFocus = railFocus,
+                                    dispatch = dispatch,
+                                )
+                            }
                             Spacer(Modifier.height(4.dp))
                             TvActionButton(
                                 label = stringResource(R.string.settings_sign_out),
@@ -826,6 +841,97 @@ private fun TvAccountField(
             color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun TvLibraryScanControls(
+    libraryScan: LibraryScanState,
+    libraries: List<LibrarySummary>,
+    railFocus: FocusRequester,
+    dispatch: (AppEvent) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val leftToRail = remember(railFocus) {
+        Modifier.focusProperties { left = railFocus }
+    }
+    val statusText = libraryScanStatusText(libraryScan)
+    val scanBusy = libraryScan.isBusy
+    val busyAlpha = if (scanBusy) 0.55f else 1f
+    val dimModifier = remember(busyAlpha) {
+        Modifier.graphicsLayer { alpha = busyAlpha }
+    }
+    val firstItemModifier = remember(leftToRail, dimModifier) {
+        leftToRail.then(dimModifier)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.subtleBorder.copy(alpha = 0.45f)),
+        )
+        Text(
+            text = stringResource(R.string.settings_library_scan_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.mutedText,
+        )
+        TvActionButton(
+            label = stringResource(R.string.settings_rescan_all_libraries),
+            onClick = {
+                if (!scanBusy) {
+                    dispatch(AppEvent.TriggerLibraryScan(libraryId = null))
+                }
+            },
+            modifier = firstItemModifier,
+        )
+        if (statusText != null) {
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.accent,
+            )
+        }
+        if (libraryScan.error != null) {
+            Text(
+                text = libraryScan.error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        if (libraries.size > 1) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRestorer(),
+                contentPadding = LIBRARY_SCAN_CHIPS_PADDING,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                itemsIndexed(
+                    items = libraries,
+                    key = { _, lib -> "scan-lib-${lib.id}" },
+                    contentType = { _, _ -> "settings-scan-chip" },
+                ) { index, lib ->
+                    TvFilterChip(
+                        label = stringResource(R.string.settings_rescan_library, lib.name),
+                        selected = false,
+                        onClick = {
+                            if (!scanBusy) {
+                                dispatch(AppEvent.TriggerLibraryScan(libraryId = lib.id))
+                            }
+                        },
+                        modifier = if (index == 0) firstItemModifier else dimModifier,
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.subtleBorder.copy(alpha = 0.45f)),
         )
     }
 }

@@ -3,8 +3,8 @@ use std::future::Future;
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, EpisodeItem, FavoritesFeed, HomeFeed,
     ImageWidths, ItemDetail, ItemId, LanguageOption, LanguagePreferences, LibraryFilterOptions,
-    LibraryPage, LibraryQuery, MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest,
-    SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
+    LibraryPage, LibraryQuery, LibraryScanStatus, MediaCard, PlaybackPlan, PlaybackReport,
+    PlaybackRequest, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
 };
 
 pub(crate) trait MediaServer: Send + Sync {
@@ -133,4 +133,23 @@ pub(crate) trait MediaServer: Send + Sync {
         session: &ActiveSession,
         identity: &DeviceIdentity,
     ) -> impl Future<Output = Result<Vec<LanguageOption>, ButterfinError>> + Send;
+
+    fn can_scan_libraries(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+    ) -> impl Future<Output = Result<bool, ButterfinError>> + Send;
+
+    fn trigger_library_scan(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        library_id: Option<&ItemId>,
+    ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+
+    fn library_scan_status(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+    ) -> impl Future<Output = Result<LibraryScanStatus, ButterfinError>> + Send;
 }

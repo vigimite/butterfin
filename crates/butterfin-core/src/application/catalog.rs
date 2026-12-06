@@ -4,16 +4,19 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DisplayProfile, EpisodeItem, FavoritesFeed,
     HomeFeed, ItemDetail, ItemId, LibraryFilterOptions, LibraryPage, LibraryPageRequest,
-    LibraryQuery, LibraryViewPreferences, LocalStore, MediaCard, MediaServer, SearchQuery,
-    SearchScope, SeriesOverview,
+    LibraryQuery, LibraryScanStatus, LibraryViewPreferences, LocalStore, MediaCard, MediaServer,
+    SearchQuery, SearchScope, SeriesOverview,
 };
 
 type FilterOptionsCacheKey = (String, String, String);
+type SessionCacheKey = (String, String);
 
 #[derive(Default)]
-struct FilterOptionsCache {
-    generation: u64,
-    entries: HashMap<FilterOptionsCacheKey, LibraryFilterOptions>,
+struct CatalogCaches {
+    filter_options_generation: u64,
+    filter_options: HashMap<FilterOptionsCacheKey, LibraryFilterOptions>,
+    can_scan_generation: u64,
+    can_scan_libraries: HashMap<SessionCacheKey, bool>,
 }
 
 pub(crate) struct CatalogService<M, S> {
@@ -21,7 +24,7 @@ pub(crate) struct CatalogService<M, S> {
     store: Arc<S>,
     identity: DeviceIdentity,
     profile: DisplayProfile,
-    filter_options_cache: Mutex<FilterOptionsCache>,
+    caches: Mutex<CatalogCaches>,
 }
 
 impl<M, S> CatalogService<M, S>
@@ -40,14 +43,16 @@ where
             store,
             identity,
             profile,
-            filter_options_cache: Mutex::new(FilterOptionsCache::default()),
+            caches: Mutex::new(CatalogCaches::default()),
         }
     }
 
     pub(crate) fn clear_caches(&self) -> Result<(), ButterfinError> {
-        let mut cache = self.lock_filter_options_cache()?;
-        cache.generation = cache.generation.wrapping_add(1);
-        cache.entries.clear();
+        let mut cache = self.lock_caches()?;
+        cache.filter_options_generation = cache.filter_options_generation.wrapping_add(1);
+        cache.filter_options.clear();
+        cache.can_scan_generation = cache.can_scan_generation.wrapping_add(1);
+        cache.can_scan_libraries.clear();
         Ok(())
     }
 
@@ -108,33 +113,79 @@ where
             library_id.as_str().to_string(),
         );
         let generation = {
-            let cache = self.lock_filter_options_cache()?;
-            if let Some(cached) = cache.entries.get(&cache_key) {
+            let cache = self.lock_caches()?;
+            if let Some(cached) = cache.filter_options.get(&cache_key) {
                 return Ok(cached.clone());
             }
-            cache.generation
+            cache.filter_options_generation
         };
         let options = self
             .media_server
             .library_filters(&session, &self.identity, &library_id)
             .await?;
         {
-            let mut cache = self.lock_filter_options_cache()?;
-            if cache.generation == generation {
-                cache.entries.insert(cache_key, options.clone());
+            let mut cache = self.lock_caches()?;
+            if cache.filter_options_generation == generation {
+                cache.filter_options.insert(cache_key, options.clone());
             }
         }
         Ok(options)
     }
 
-    fn lock_filter_options_cache(
+    pub(crate) async fn can_scan_libraries(&self) -> Result<bool, ButterfinError> {
+        let session = self.store.require_session()?;
+        let cache_key = (session.server_id.clone(), session.user_id.clone());
+        let generation = {
+            let cache = self.lock_caches()?;
+            if let Some(&cached) = cache.can_scan_libraries.get(&cache_key) {
+                return Ok(cached);
+            }
+            cache.can_scan_generation
+        };
+        let can_scan = self
+            .media_server
+            .can_scan_libraries(&session, &self.identity)
+            .await?;
+        {
+            let mut cache = self.lock_caches()?;
+            if cache.can_scan_generation == generation {
+                cache.can_scan_libraries.insert(cache_key, can_scan);
+            }
+        }
+        Ok(can_scan)
+    }
+
+    pub(crate) async fn trigger_library_scan(
         &self,
-    ) -> Result<MutexGuard<'_, FilterOptionsCache>, ButterfinError> {
-        self.filter_options_cache
-            .lock()
-            .map_err(|_| ButterfinError::Storage {
-                reason: "filter options cache lock poisoned".into(),
-            })
+        library_id: Option<String>,
+    ) -> Result<(), ButterfinError> {
+        let session = self.store.require_session()?;
+        let library_id = library_id.map(ItemId::parse).transpose()?;
+        self.media_server
+            .trigger_library_scan(&session, &self.identity, library_id.as_ref())
+            .await?;
+        self.clear_filter_options_cache()?;
+        Ok(())
+    }
+
+    pub(crate) async fn library_scan_status(&self) -> Result<LibraryScanStatus, ButterfinError> {
+        let session = self.store.require_session()?;
+        self.media_server
+            .library_scan_status(&session, &self.identity)
+            .await
+    }
+
+    fn clear_filter_options_cache(&self) -> Result<(), ButterfinError> {
+        let mut cache = self.lock_caches()?;
+        cache.filter_options_generation = cache.filter_options_generation.wrapping_add(1);
+        cache.filter_options.clear();
+        Ok(())
+    }
+
+    fn lock_caches(&self) -> Result<MutexGuard<'_, CatalogCaches>, ButterfinError> {
+        self.caches.lock().map_err(|_| ButterfinError::Storage {
+            reason: "catalog cache lock poisoned".into(),
+        })
     }
 
     pub(crate) fn library_view_preferences(

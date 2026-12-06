@@ -12,7 +12,8 @@ pub use crate::domain::{
     CardClickAction, DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed,
     ItemDetail, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
     LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
-    LibrarySortBy, LibrarySummary, LibraryViewPreferences, MediaBadges, MediaCard, MediaKind,
+    LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences, MediaBadges,
+    MediaCard, MediaKind,
     MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, PersonCredit, PlayMethod,
     PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope,
     SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo,
@@ -173,6 +174,21 @@ impl ButterfinClient {
         library_id: String,
     ) -> Result<LibraryFilterOptions, ButterfinError> {
         self.catalog.library_filters(library_id).await
+    }
+
+    pub async fn can_scan_libraries(&self) -> Result<bool, ButterfinError> {
+        self.catalog.can_scan_libraries().await
+    }
+
+    pub async fn trigger_library_scan(
+        &self,
+        library_id: Option<String>,
+    ) -> Result<(), ButterfinError> {
+        self.catalog.trigger_library_scan(library_id).await
+    }
+
+    pub async fn library_scan_status(&self) -> Result<LibraryScanStatus, ButterfinError> {
+        self.catalog.library_scan_status().await
     }
 
     pub fn library_view_preferences(

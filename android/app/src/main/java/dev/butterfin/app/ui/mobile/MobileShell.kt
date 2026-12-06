@@ -462,6 +462,8 @@ private fun MobileTabbedScaffold(
                     dispatch = dispatch,
                     modifier = Modifier.weight(1f),
                     languageSettings = ready.languageSettings,
+                    libraryScan = ready.libraryScan,
+                    libraries = ready.home.libraries,
                 )
             }
         }

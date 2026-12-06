@@ -424,6 +424,8 @@ private fun TvBrowseShell(
                         railFocus = railFocus,
                         initialFocus = initialContentFocus,
                         languageSettings = ready.languageSettings,
+                        libraryScan = ready.libraryScan,
+                        libraries = ready.home.libraries,
                         exitDialogOpen = exitDialogOpen,
                     )
                 }

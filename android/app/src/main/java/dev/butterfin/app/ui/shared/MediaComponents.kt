@@ -67,7 +67,9 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.ItemContextMenu
+import dev.butterfin.app.state.LibraryScanState
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AudioChannelLayout
@@ -1207,6 +1209,27 @@ fun SignInFormFields(
             )
         }
     }
+}
+
+@Composable
+fun libraryScanStatusText(scan: LibraryScanState): String? = when {
+    scan.isRunning -> {
+        val percent = scan.progressPercent
+            ?.takeIf { it.isFinite() }
+            ?.roundToInt()
+            ?.coerceIn(0, 100)
+        if (percent != null) {
+            stringResource(R.string.settings_library_scan_progress, percent)
+        } else {
+            stringResource(R.string.settings_library_scan_running)
+        }
+    }
+
+    scan.isTriggering -> stringResource(R.string.settings_library_scan_running)
+
+    scan.completedRecently -> stringResource(R.string.settings_library_scan_complete)
+
+    else -> null
 }
 
 @Composable
