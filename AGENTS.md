@@ -18,7 +18,8 @@ Lint once at the end of a change (`just check`), not between intermediate edits.
 - Structure the Rust core into `domain/`, `application/`, `jellyfin/`, `sqlite/`, and `ffi/`. Use domain-aligned names (`MediaServer`, `LocalStore`, `JellyfinServer`, `SqliteStore`) — never `ports` or `adapters`.
 - Model workflows as structs with dependency injection (`AuthService<M, S>`, `CatalogService<M, S>`, `PlaybackService<M, S>`, `SettingsService<S>`) wired in `ButterfinClient`, not loose free functions.
 - Keep internal Rust modules and items `pub(crate)` or private; only UniFFI exports are `pub`.
-- Put formatting, metadata lines, badges, track/bitrate labels, sorting, and validation in Rust; keep Kotlin UI thin and reactive.
+- Keep business logic, sorting, validation, and typed domain models in Rust; keep Kotlin UI thin and reactive.
+- **Localization & UI text:** Never return user-facing UI text from Rust (only server-provided metadata and unexpected/error diagnostics). Return typed enums and structured values from Rust and render all UI copy via standard Android string resources (`android/app/src/main/res/values/strings.xml`, `stringResource` / `pluralStringResource`).
 
 ## Code Style
 
