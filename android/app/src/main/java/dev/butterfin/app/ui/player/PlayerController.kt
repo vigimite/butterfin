@@ -46,6 +46,8 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import java.util.Locale
 import java.util.MissingResourceException
+import kotlin.math.pow
+import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
@@ -58,19 +60,65 @@ private const val AUTH_HEADER_NAME = "Authorization"
 internal const val SEEK_BACK_MS = -10_000L
 internal const val SEEK_FORWARD_MS = 30_000L
 internal const val SUBTITLE_OFF_INDEX = -1
-private const val SCRUB_STEP_BASE_MS = 10_000L
-private const val SCRUB_STEP_MEDIUM_MS = 30_000L
-private const val SCRUB_STEP_FAST_MS = 60_000L
-private const val SCRUB_MEDIUM_REPEATS = 5
-private const val SCRUB_FAST_REPEATS = 12
-private const val SCRUB_MEDIUM_ELAPSED_MS = 1_500L
-private const val SCRUB_FAST_ELAPSED_MS = 3_500L
 private const val SCRUB_STREAK_GAP_MS = 600L
-private const val SCRUB_SETTLE_MS = 350L
+private const val SCRUB_SETTLE_MS = 500L
 private const val POLL_INTERVAL_MS = 500L
 private const val HEARTBEAT_POLL_TICKS = 20
 private const val HUD_AUTO_HIDE_MS = 4_000L
 private const val EXTERNAL_SUBTITLE_ID_PREFIX = "jf-sub-"
+
+internal object ScrubAccelerator {
+    private val STEP_LADDER_MS = longArrayOf(
+        10_000L,
+        15_000L,
+        20_000L,
+        30_000L,
+        45_000L,
+        60_000L,
+        90_000L,
+        120_000L,
+        180_000L,
+        240_000L,
+        300_000L,
+    )
+    private const val CONTENT_CAP_DIVISOR = 25L
+    private const val UNKNOWN_DURATION_CAP_MS = 60_000L
+    private const val RAMP_ELAPSED_MS = 6_000.0
+    private const val RAMP_REPEATS = 45.0
+    private const val TIME_WEIGHT = 0.65
+    private const val REPEAT_WEIGHT = 0.35
+
+    fun stepMs(elapsedHoldMs: Long, streakCount: Int, durationMs: Long): Long {
+        val minStep = STEP_LADDER_MS.first()
+        if (streakCount <= 1 || elapsedHoldMs <= 0L) {
+            return minStep
+        }
+        val maxStep = STEP_LADDER_MS.last()
+        val capMs = if (durationMs <= 0L) {
+            UNKNOWN_DURATION_CAP_MS
+        } else {
+            (durationMs / CONTENT_CAP_DIVISOR).coerceIn(minStep, maxStep)
+        }
+        val timeProgress = (elapsedHoldMs.toDouble() / RAMP_ELAPSED_MS).coerceIn(0.0, 1.0)
+        val repeatProgress = ((streakCount - 1).toDouble() / RAMP_REPEATS).coerceIn(0.0, 1.0)
+        val progress = timeProgress * TIME_WEIGHT + repeatProgress * REPEAT_WEIGHT
+        val ratio = maxStep.toDouble() / minStep.toDouble()
+        val rawStepMs = (minStep.toDouble() * ratio.pow(progress)).roundToLong()
+        return snapDown(rawStepMs.coerceAtMost(capMs))
+    }
+
+    private fun snapDown(targetMs: Long): Long {
+        var snapped = STEP_LADDER_MS[0]
+        for (step in STEP_LADDER_MS) {
+            if (step <= targetMs) {
+                snapped = step
+            } else {
+                break
+            }
+        }
+        return snapped
+    }
+}
 
 @Immutable
 internal data class PlayerTelemetry(
@@ -148,6 +196,8 @@ internal class PlayerController(
     private var closed: Boolean = false
     private var externallyPaused: Boolean = false
     private var resumeAfterExternalPause: Boolean = false
+    private var resumeAfterScrub: Boolean = false
+    private var suppressNextUnpausedReport: Boolean = false
     private var appliedInitialTracksForSession: String? = null
     private var safeAudioFallbackAttemptedForItem: String? = null
     private var autoAdvanceDispatchedForSession: String? = null
@@ -175,6 +225,8 @@ internal class PlayerController(
         activePlan = plan
         reportedStart = false
         resumeAfterExternalPause = externallyPaused
+        resumeAfterScrub = false
+        suppressNextUnpausedReport = false
         appliedInitialTracksForSession = null
         autoAdvanceDispatchedForSession = null
         isTouchScrubbing = false
@@ -198,7 +250,13 @@ internal class PlayerController(
     }
 
     fun togglePlayPause() {
+        if (hudState.scrubPreviewMs != null) {
+            resumeAfterScrub = !resumeAfterScrub
+            commitPendingScrub()
+            return
+        }
         if (player.isPlaying) {
+            suppressNextUnpausedReport = false
             player.pause()
         } else {
             player.play()
@@ -207,27 +265,40 @@ internal class PlayerController(
     }
 
     fun seekBy(deltaMs: Long) {
-        cancelScrub()
+        val shouldResume = resumeAfterScrub && !externallyPaused
+        resumeAfterScrub = false
+        clearScrubState()
         val duration = effectiveDurationMs()
         val target = clampPosition(currentPositionMs() + deltaMs, duration)
+        if (shouldResume) {
+            suppressNextUnpausedReport = true
+        }
         player.seekTo(target)
-        report(target, if (player.isPlaying) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
+        if (shouldResume) {
+            player.play()
+        }
+        val willBePlaying = shouldResume || (!externallyPaused && (player.playWhenReady || player.isPlaying))
+        report(target, if (willBePlaying) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
         bumpHud(positionOverrideMs = target)
     }
 
     fun stepScrub(direction: Int) {
         if (direction == 0) return
+        val stepDirection = if (direction > 0) 1 else -1
         val now = SystemClock.elapsedRealtime()
         val duration = effectiveDurationMs()
         val currentPos = currentPositionMs()
         val existingPreview = hudState.scrubPreviewMs
+        var pauseForScrub = false
         if (existingPreview == null) {
+            pauseForScrub = !externallyPaused && (player.playWhenReady || player.isPlaying)
+            resumeAfterScrub = pauseForScrub
             scrubAnchorMs = currentPos
-            scrubStreakDirection = direction
+            scrubStreakDirection = stepDirection
             scrubStreakCount = 1
             scrubStreakStartMs = now
-        } else if (direction != scrubStreakDirection || now - lastScrubStepTimeMs > SCRUB_STREAK_GAP_MS) {
-            scrubStreakDirection = direction
+        } else if (stepDirection != scrubStreakDirection || now - lastScrubStepTimeMs > SCRUB_STREAK_GAP_MS) {
+            scrubStreakDirection = stepDirection
             scrubStreakCount = 1
             scrubStreakStartMs = now
         } else {
@@ -236,13 +307,13 @@ internal class PlayerController(
         lastScrubStepTimeMs = now
 
         val elapsed = now - scrubStreakStartMs
-        val stepMs = when {
-            scrubStreakCount >= SCRUB_FAST_REPEATS || elapsed >= SCRUB_FAST_ELAPSED_MS -> SCRUB_STEP_FAST_MS
-            scrubStreakCount >= SCRUB_MEDIUM_REPEATS || elapsed >= SCRUB_MEDIUM_ELAPSED_MS -> SCRUB_STEP_MEDIUM_MS
-            else -> SCRUB_STEP_BASE_MS
-        }
+        val stepMs = ScrubAccelerator.stepMs(
+            elapsedHoldMs = elapsed,
+            streakCount = scrubStreakCount,
+            durationMs = duration,
+        )
         val base = existingPreview ?: currentPos
-        val nextPreview = clampPosition(base + direction * stepMs, duration)
+        val nextPreview = clampPosition(base + stepDirection * stepMs, duration)
         isTouchScrubbing = false
         hudState = hudState.copy(
             positionMs = currentPos,
@@ -253,12 +324,20 @@ internal class PlayerController(
         )
         scrubGeneration += 1
         hudGeneration += 1
+        if (pauseForScrub) {
+            player.pause()
+        }
     }
 
     fun beginTouchScrub(targetMs: Long) {
         val currentPos = currentPositionMs()
         val duration = effectiveDurationMs()
-        scrubAnchorMs = currentPos
+        val enteringScrub = hudState.scrubPreviewMs == null
+        val pauseForScrub = enteringScrub && !externallyPaused && (player.playWhenReady || player.isPlaying)
+        if (enteringScrub) {
+            resumeAfterScrub = pauseForScrub
+            scrubAnchorMs = currentPos
+        }
         resetScrubStreak()
         isTouchScrubbing = true
         val clamped = clampPosition(targetMs, duration)
@@ -270,9 +349,13 @@ internal class PlayerController(
             showHud = true,
         )
         hudGeneration += 1
+        if (pauseForScrub) {
+            player.pause()
+        }
     }
 
     fun updateTouchScrub(targetMs: Long) {
+        if (!isTouchScrubbing) return
         val duration = effectiveDurationMs()
         val clamped = clampPosition(targetMs, duration)
         hudState = hudState.copy(
@@ -292,28 +375,35 @@ internal class PlayerController(
 
     fun commitPendingScrub(): Boolean {
         val target = hudState.scrubPreviewMs ?: return false
+        val shouldResume = resumeAfterScrub && !externallyPaused
+        resumeAfterScrub = false
         isTouchScrubbing = false
         resetScrubStreak()
         val clamped = clampPosition(target, effectiveDurationMs())
-        player.seekTo(clamped)
         hudState = hudState.copy(
             positionMs = clamped,
             scrubPreviewMs = null,
             scrubDeltaMs = 0L,
         )
-        report(clamped, if (player.isPlaying) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
+        suppressNextUnpausedReport = shouldResume
+        player.seekTo(clamped)
+        if (shouldResume) {
+            player.play()
+        }
+        report(clamped, if (shouldResume) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
         bumpHud(positionOverrideMs = clamped)
         return true
     }
 
     fun cancelScrub() {
-        isTouchScrubbing = false
-        resetScrubStreak()
-        if (hudState.scrubPreviewMs != null || hudState.scrubDeltaMs != 0L) {
-            hudState = hudState.copy(
-                scrubPreviewMs = null,
-                scrubDeltaMs = 0L,
-            )
+        val wasScrubbing = hudState.scrubPreviewMs != null || resumeAfterScrub
+        val shouldResume = resumeAfterScrub && !externallyPaused
+        resumeAfterScrub = false
+        clearScrubState()
+        if (!wasScrubbing) return
+        if (shouldResume) {
+            suppressNextUnpausedReport = true
+            player.play()
         }
     }
 
@@ -479,7 +569,9 @@ internal class PlayerController(
         closed = true
         externallyPaused = false
         resumeAfterExternalPause = false
-        cancelScrub()
+        resumeAfterScrub = false
+        suppressNextUnpausedReport = false
+        clearScrubState()
         dispatch(AppEvent.ClosePlayback(activePlan, currentPositionMs()))
     }
 
@@ -487,9 +579,17 @@ internal class PlayerController(
         if (closed) return
         externallyPaused = paused
         if (paused) {
-            if (!resumeAfterExternalPause && (player.playWhenReady || player.isPlaying)) {
+            val wasPausedForScrub = resumeAfterScrub
+            val wasPlayingOrPendingResume = wasPausedForScrub || player.playWhenReady || player.isPlaying
+            resumeAfterScrub = false
+            suppressNextUnpausedReport = false
+            clearScrubState()
+            if (!resumeAfterExternalPause && wasPlayingOrPendingResume) {
                 resumeAfterExternalPause = true
                 player.pause()
+            }
+            if (wasPausedForScrub && reportedStart && !closed) {
+                report(currentPositionMs(), PlaybackEvent.PAUSED)
             }
         } else if (resumeAfterExternalPause) {
             resumeAfterExternalPause = false
@@ -502,7 +602,9 @@ internal class PlayerController(
         closed = true
         externallyPaused = false
         resumeAfterExternalPause = false
-        cancelScrub()
+        resumeAfterScrub = false
+        suppressNextUnpausedReport = false
+        clearScrubState()
         val pos = currentPositionMs()
         player.stop()
         return activePlan to pos
@@ -580,8 +682,15 @@ internal class PlayerController(
     }
 
     internal fun pauseIfPlaying() {
-        if (player.isPlaying) {
+        val wasPausedForScrub = resumeAfterScrub
+        resumeAfterScrub = false
+        suppressNextUnpausedReport = false
+        clearScrubState()
+        if (player.playWhenReady || player.isPlaying) {
             player.pause()
+        }
+        if (wasPausedForScrub && reportedStart && !closed) {
+            report(currentPositionMs(), PlaybackEvent.PAUSED)
         }
     }
 
@@ -625,6 +734,14 @@ internal class PlayerController(
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 hudState = hudState.copy(isPlaying = playing)
+                if (hudState.scrubPreviewMs != null) return
+                if (playing && suppressNextUnpausedReport) {
+                    suppressNextUnpausedReport = false
+                    return
+                }
+                if (!playing) {
+                    suppressNextUnpausedReport = false
+                }
                 if (reportedStart && !closed) {
                     val event = if (playing) PlaybackEvent.UNPAUSED else PlaybackEvent.PAUSED
                     report(currentPositionMs(), event)
@@ -639,6 +756,9 @@ internal class PlayerController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                resumeAfterScrub = false
+                suppressNextUnpausedReport = false
+                clearScrubState()
                 hudState = hudState.copy(
                     isBuffering = false,
                     playbackError = error.localizedMessage ?: error.errorCodeName,
@@ -820,7 +940,9 @@ internal class PlayerController(
         persistBitrate: Boolean,
         forceSafeAudio: Boolean = false,
     ) {
-        cancelScrub()
+        resumeAfterScrub = false
+        suppressNextUnpausedReport = false
+        clearScrubState()
         dispatch(
             AppEvent.ReloadPlayback(
                 currentPlan = activePlan,
@@ -835,7 +957,9 @@ internal class PlayerController(
     }
 
     private fun switchEpisode(targetEpisodeId: String, positionMs: Long) {
-        cancelScrub()
+        resumeAfterScrub = false
+        suppressNextUnpausedReport = false
+        clearScrubState()
         closePicker()
         dispatch(
             AppEvent.SwitchEpisode(
@@ -883,6 +1007,17 @@ internal class PlayerController(
 
         if (nextState != hudState) {
             hudState = nextState
+        }
+    }
+
+    private fun clearScrubState() {
+        isTouchScrubbing = false
+        resetScrubStreak()
+        if (hudState.scrubPreviewMs != null || hudState.scrubDeltaMs != 0L) {
+            hudState = hudState.copy(
+                scrubPreviewMs = null,
+                scrubDeltaMs = 0L,
+            )
         }
     }
 
