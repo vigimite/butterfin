@@ -57,8 +57,9 @@ import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SubtitleTrack
 
 private const val AUTH_HEADER_NAME = "Authorization"
-internal const val SEEK_BACK_MS = -10_000L
-internal const val SEEK_FORWARD_MS = 30_000L
+internal const val DEFAULT_SEEK_BACK_SECONDS = 10
+internal const val DEFAULT_SEEK_FORWARD_SECONDS = 30
+private const val MS_PER_SECOND = 1_000L
 internal const val SUBTITLE_OFF_INDEX = -1
 private const val SCRUB_STREAK_GAP_MS = 600L
 private const val SCRUB_SETTLE_MS = 500L
@@ -159,6 +160,8 @@ internal class PlayerController(
     context: Context,
     initialPlan: PlaybackPlan,
     private val dispatch: (AppEvent) -> Unit,
+    seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
+    seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
 ) {
     private val appContext: Context = context.applicationContext
     private val httpFactory: DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory()
@@ -192,6 +195,8 @@ internal class PlayerController(
     internal var isTouchScrubbing: Boolean by mutableStateOf(false)
         private set
 
+    private var seekBackMs: Long = seekBackSeconds.coerceAtLeast(1) * MS_PER_SECOND
+    private var seekForwardMs: Long = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
     private var reportedStart: Boolean = false
     private var closed: Boolean = false
     private var externallyPaused: Boolean = false
@@ -262,6 +267,19 @@ internal class PlayerController(
             player.play()
         }
         bumpHud()
+    }
+
+    fun updateSeekIntervals(seekBackSeconds: Int, seekForwardSeconds: Int) {
+        seekBackMs = seekBackSeconds.coerceAtLeast(1) * MS_PER_SECOND
+        seekForwardMs = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
+    }
+
+    fun seekBack() {
+        seekBy(-seekBackMs)
+    }
+
+    fun seekForward() {
+        seekBy(seekForwardMs)
     }
 
     fun seekBy(deltaMs: Long) {
@@ -627,12 +645,12 @@ internal class PlayerController(
             }
 
             code == AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
-                seekBy(SEEK_BACK_MS)
+                seekBack()
                 true
             }
 
             code == AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                seekBy(SEEK_FORWARD_MS)
+                seekForward()
                 true
             }
 
@@ -1048,6 +1066,8 @@ internal fun rememberPlayerController(
     plan: PlaybackPlan,
     isReloading: Boolean,
     dispatch: (AppEvent) -> Unit,
+    seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
+    seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
 ): PlayerController {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1058,7 +1078,13 @@ internal fun rememberPlayerController(
             context = context,
             initialPlan = plan,
             dispatch = { event -> currentDispatch.value(event) },
+            seekBackSeconds = seekBackSeconds,
+            seekForwardSeconds = seekForwardSeconds,
         )
+    }
+
+    LaunchedEffect(controller, seekBackSeconds, seekForwardSeconds) {
+        controller.updateSeekIntervals(seekBackSeconds, seekForwardSeconds)
     }
 
     LaunchedEffect(controller, plan) {

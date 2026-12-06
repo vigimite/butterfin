@@ -2,6 +2,11 @@ use crate::domain::{BitrateOption, CardClickAction, MediaKind};
 
 const TICKS_PER_MS: u64 = 10_000;
 const TICKS_PER_MINUTE: u64 = 600_000_000;
+pub(crate) const DEFAULT_SEEK_BACK_SECONDS: u32 = 10;
+pub(crate) const DEFAULT_SEEK_FORWARD_SECONDS: u32 = 30;
+pub(crate) const MIN_SEEK_INTERVAL_SECONDS: u32 = 5;
+pub(crate) const MAX_SEEK_INTERVAL_SECONDS: u32 = 120;
+const SEEK_INTERVAL_PRESETS: [u32; 7] = [5, 10, 15, 20, 30, 45, 60];
 const BITRATE_PRESETS_BPS: [u32; 7] = [
     20_000_000,
     10_000_000,
@@ -11,6 +16,14 @@ const BITRATE_PRESETS_BPS: [u32; 7] = [
     2_000_000,
     1_000_000,
 ];
+
+pub(crate) fn is_valid_seek_interval(seconds: u32) -> bool {
+    (MIN_SEEK_INTERVAL_SECONDS..=MAX_SEEK_INTERVAL_SECONDS).contains(&seconds)
+}
+
+pub(crate) fn seek_interval_presets() -> Vec<u32> {
+    SEEK_INTERVAL_PRESETS.to_vec()
+}
 
 pub(crate) fn default_bitrate_options() -> Vec<BitrateOption> {
     bitrate_options_for(None, None)
@@ -259,5 +272,20 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn validates_seek_interval_bounds_and_presets() {
+        assert!(!is_valid_seek_interval(0));
+        assert!(!is_valid_seek_interval(4));
+        assert!(is_valid_seek_interval(5));
+        assert!(is_valid_seek_interval(DEFAULT_SEEK_BACK_SECONDS));
+        assert!(is_valid_seek_interval(DEFAULT_SEEK_FORWARD_SECONDS));
+        assert!(is_valid_seek_interval(120));
+        assert!(!is_valid_seek_interval(121));
+
+        let presets = seek_interval_presets();
+        assert_eq!(presets, vec![5, 10, 15, 20, 30, 45, 60]);
+        assert!(presets.into_iter().all(is_valid_seek_interval));
     }
 }

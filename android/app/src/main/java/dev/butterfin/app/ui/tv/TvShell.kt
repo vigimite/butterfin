@@ -191,6 +191,8 @@ private fun TvReadyContent(
                 reloadError = ready.transientError,
                 isTv = true,
                 dispatch = dispatch,
+                seekBackSeconds = ready.settings.seekBackSeconds.toInt(),
+                seekForwardSeconds = ready.settings.seekForwardSeconds.toInt(),
                 suspendPlayback = exitDialogOpen,
                 onRegisterExitStopper = onRegisterExitStopper,
             )
@@ -325,6 +327,8 @@ private fun TvBrowseShell(
                     NavDestination.Settings -> TvSettingsScreen(
                         session = ready.session,
                         settings = ready.settings,
+                        bitrateOptions = ready.bitrateOptions,
+                        seekIntervalOptions = ready.seekIntervalOptions,
                         dispatch = dispatch,
                         railFocus = railFocus,
                         initialFocus = initialContentFocus,

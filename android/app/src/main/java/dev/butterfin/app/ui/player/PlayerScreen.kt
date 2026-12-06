@@ -60,9 +60,13 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -73,6 +77,7 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon as TvIcon
 import androidx.tv.material3.Surface
+import androidx.tv.material3.Text as TvText
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
@@ -94,6 +99,8 @@ fun PlayerScreen(
     reloadError: String?,
     isTv: Boolean,
     dispatch: (AppEvent) -> Unit,
+    seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
+    seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     suspendPlayback: Boolean = false,
     onRegisterExitStopper: ((() -> Pair<PlaybackPlan, Long>?)?) -> Unit = {},
 ) {
@@ -101,6 +108,8 @@ fun PlayerScreen(
         plan = plan,
         isReloading = isReloading,
         dispatch = dispatch,
+        seekBackSeconds = seekBackSeconds,
+        seekForwardSeconds = seekForwardSeconds,
     )
     PlayerScreenContent(
         plan = plan,
@@ -108,6 +117,8 @@ fun PlayerScreen(
         isReloading = isReloading,
         reloadError = reloadError,
         isTv = isTv,
+        seekBackSeconds = seekBackSeconds,
+        seekForwardSeconds = seekForwardSeconds,
         suspendPlayback = suspendPlayback,
         onRegisterExitStopper = onRegisterExitStopper,
     )
@@ -121,6 +132,8 @@ internal fun PlayerScreenContent(
     isReloading: Boolean,
     reloadError: String?,
     isTv: Boolean,
+    seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
+    seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     suspendPlayback: Boolean = false,
     onRegisterExitStopper: ((() -> Pair<PlaybackPlan, Long>?)?) -> Unit = {},
 ) {
@@ -293,6 +306,8 @@ internal fun PlayerScreenContent(
                 hudState = hudState,
                 reloadError = reloadError,
                 isTv = isTv,
+                seekBackSeconds = seekBackSeconds,
+                seekForwardSeconds = seekForwardSeconds,
                 backFocus = backFocus,
                 timelineFocus = timelineFocus,
                 playPauseFocus = playPauseFocus,
@@ -307,9 +322,9 @@ internal fun PlayerScreenContent(
                 onCancelScrub = controller::cancelScrub,
                 onTimelineActivate = controller::onTimelineActivate,
                 onPreviousEpisode = controller::switchToPreviousEpisode,
-                onSeekBack = { controller.seekBy(SEEK_BACK_MS) },
+                onSeekBack = controller::seekBack,
                 onTogglePlayPause = controller::togglePlayPause,
-                onSeekForward = { controller.seekBy(SEEK_FORWARD_MS) },
+                onSeekForward = controller::seekForward,
                 onNextEpisode = controller::switchToNextEpisode,
                 onOpenPicker = onOpenPicker,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -443,6 +458,8 @@ private fun PlayerBottomHud(
     hudState: PlayerHudState,
     reloadError: String?,
     isTv: Boolean,
+    seekBackSeconds: Int,
+    seekForwardSeconds: Int,
     backFocus: FocusRequester,
     timelineFocus: FocusRequester,
     playPauseFocus: FocusRequester,
@@ -539,10 +556,13 @@ private fun PlayerBottomHud(
                         modifier = Modifier.focusProperties { up = timelineFocus },
                     )
                 }
+                val seekIconSize = if (isTv) 30.dp else 26.dp
                 PlayerIconButton(
-                    icon = ButterfinIcons.Replay10,
-                    contentDescription = stringResource(R.string.player_seek_back_10s),
+                    icon = ButterfinIcons.SeekBack,
+                    contentDescription = stringResource(R.string.player_seek_back, seekBackSeconds),
                     isTv = isTv,
+                    badgeLabel = seekBackSeconds.toString(),
+                    iconSize = seekIconSize,
                     onClick = onSeekBack,
                     modifier = Modifier.focusProperties { up = timelineFocus },
                 )
@@ -562,9 +582,11 @@ private fun PlayerBottomHud(
                 )
                 val hasNext = plan.nextEpisode != null
                 PlayerIconButton(
-                    icon = ButterfinIcons.Forward30,
-                    contentDescription = stringResource(R.string.player_seek_forward_30s),
+                    icon = ButterfinIcons.SeekForward,
+                    contentDescription = stringResource(R.string.player_seek_forward, seekForwardSeconds),
                     isTv = isTv,
+                    badgeLabel = seekForwardSeconds.toString(),
+                    iconSize = seekIconSize,
                     onClick = onSeekForward,
                     modifier = if (!hasNext) {
                         Modifier
@@ -925,10 +947,33 @@ private fun PlayerIconButton(
     primary: Boolean = false,
     active: Boolean = false,
     highlighted: Boolean = false,
+    badgeLabel: String? = null,
     size: Dp = if (isTv) 44.dp else 36.dp,
     iconSize: Dp = if (isTv) 22.dp else 20.dp,
 ) {
     val colors = ButterfinTheme.colors
+    val density = LocalDensity.current
+    val isCompactBadge = badgeLabel != null && badgeLabel.length >= 3
+    val badgeStyle = if (badgeLabel != null) {
+        remember(density, isTv, isCompactBadge) {
+            val sizeSp = with(density) {
+                when {
+                    isTv && isCompactBadge -> 8.dp.toSp()
+                    isTv -> 9.5.dp.toSp()
+                    isCompactBadge -> 7.dp.toSp()
+                    else -> 8.dp.toSp()
+                }
+            }
+            TextStyle(
+                fontSize = sizeSp,
+                lineHeight = sizeSp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    } else {
+        null
+    }
+    val badgeTopPadding = if (isTv) 2.5.dp else 2.dp
     if (isTv) {
         val containerColor = when {
             primary -> Color.White.copy(alpha = 0.22f)
@@ -967,6 +1012,17 @@ private fun PlayerIconButton(
                     contentDescription = contentDescription,
                     modifier = Modifier.size(iconSize),
                 )
+                if (badgeLabel != null && badgeStyle != null) {
+                    TvText(
+                        text = badgeLabel,
+                        style = badgeStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .padding(top = badgeTopPadding)
+                            .clearAndSetSemantics {},
+                    )
+                }
             }
         }
     } else {
@@ -1003,6 +1059,17 @@ private fun PlayerIconButton(
                     contentDescription = contentDescription,
                     modifier = Modifier.size(iconSize),
                 )
+                if (badgeLabel != null && badgeStyle != null) {
+                    Text(
+                        text = badgeLabel,
+                        style = badgeStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .padding(top = badgeTopPadding)
+                            .clearAndSetSemantics {},
+                    )
+                }
             }
         }
     }

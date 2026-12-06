@@ -53,19 +53,20 @@ import dev.butterfin.app.ui.shared.butterfinColors
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
+import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.SessionSummary
-import uniffi.butterfin_core.bitratePresets
 
 @Composable
 internal fun TvSettingsScreen(
     session: SessionSummary,
     settings: AppSettings,
+    bitrateOptions: List<BitrateOption>,
+    seekIntervalOptions: List<UInt>,
     dispatch: (AppEvent) -> Unit,
     railFocus: FocusRequester,
     initialFocus: FocusRequester,
 ) {
     val colors = ButterfinTheme.colors
-    val presets = remember { bitratePresets() }
 
     LaunchedEffect(Unit) {
         initialFocus.requestFocusSafely()
@@ -129,34 +130,40 @@ internal fun TvSettingsScreen(
 
             item(key = "settings-bitrate") {
                 TvSettingsSection(title = stringResource(R.string.settings_max_bitrate_section)) {
-                    LazyRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRestorer(),
-                        contentPadding = PaddingValues(
-                            start = 32.dp,
-                            end = 44.dp,
-                            top = 6.dp,
-                            bottom = 6.dp,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        itemsIndexed(
-                            items = presets,
-                            key = { _, option -> option.maxBitrateBps?.toLong() ?: -1L },
-                        ) { index, option ->
-                            TvFilterChip(
-                                label = bitrateOptionLabel(option),
-                                selected = settings.maxBitrateBps == option.maxBitrateBps,
-                                onClick = { dispatch(AppEvent.SetMaxBitrate(option.maxBitrateBps)) },
-                                modifier = if (index == 0) {
-                                    Modifier.focusProperties { left = railFocus }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                        }
-                    }
+                    TvSettingsChipRow(
+                        items = bitrateOptions,
+                        selectedItem = BitrateOption(settings.maxBitrateBps),
+                        key = { it.maxBitrateBps?.toLong() ?: -1L },
+                        label = { bitrateOptionLabel(it) },
+                        onSelect = { dispatch(AppEvent.SetMaxBitrate(it.maxBitrateBps)) },
+                        railFocus = railFocus,
+                    )
+                }
+            }
+
+            item(key = "settings-seek-back") {
+                TvSettingsSection(title = stringResource(R.string.settings_seek_back_section)) {
+                    TvSettingsChipRow(
+                        items = seekIntervalOptions,
+                        selectedItem = settings.seekBackSeconds,
+                        key = { it.toInt() },
+                        label = { stringResource(R.string.settings_seconds, it.toInt()) },
+                        onSelect = { dispatch(AppEvent.SetSeekBackSeconds(it)) },
+                        railFocus = railFocus,
+                    )
+                }
+            }
+
+            item(key = "settings-seek-forward") {
+                TvSettingsSection(title = stringResource(R.string.settings_seek_forward_section)) {
+                    TvSettingsChipRow(
+                        items = seekIntervalOptions,
+                        selectedItem = settings.seekForwardSeconds,
+                        key = { it.toInt() },
+                        label = { stringResource(R.string.settings_seconds, it.toInt()) },
+                        onSelect = { dispatch(AppEvent.SetSeekForwardSeconds(it)) },
+                        railFocus = railFocus,
+                    )
                 }
             }
 
@@ -248,6 +255,45 @@ private fun TvAccentSwatch(
                     modifier = Modifier.size(18.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun <T> TvSettingsChipRow(
+    items: List<T>,
+    selectedItem: T,
+    key: (T) -> Any,
+    label: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+    railFocus: FocusRequester,
+) {
+    val leftToRail = remember(railFocus) {
+        Modifier.focusProperties { left = railFocus }
+    }
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRestorer(),
+        contentPadding = PaddingValues(
+            start = 32.dp,
+            end = 44.dp,
+            top = 6.dp,
+            bottom = 6.dp,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        itemsIndexed(
+            items = items,
+            key = { _, item -> key(item) },
+            contentType = { _, _ -> "settings-chip" },
+        ) { index, item ->
+            TvFilterChip(
+                label = label(item),
+                selected = item == selectedItem,
+                onClick = { onSelect(item) },
+                modifier = if (index == 0) leftToRail else Modifier,
+            )
         }
     }
 }

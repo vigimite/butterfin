@@ -30,6 +30,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.AudioCodec
+import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.ButterfinClient
 import uniffi.butterfin_core.ButterfinException
 import uniffi.butterfin_core.CardBadge
@@ -50,6 +51,8 @@ import uniffi.butterfin_core.PlaybackOptions
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.bitratePresets
+import uniffi.butterfin_core.seekIntervalPresets
 
 private const val TAG = "ButterfinViewModel"
 private const val LIBRARY_PAGE_SIZE: UInt = 60u
@@ -71,10 +74,12 @@ private enum class LoadSlot {
 
 class ButterfinViewModel(application: Application) : AndroidViewModel(application) {
     private var client: ButterfinClient? = null
+    private var presetOptions: Pair<List<BitrateOption>, List<UInt>>? = null
     private var bootstrapped = false
     private var isTvProfile = false
     private val jobs = mutableMapOf<LoadSlot, Job>()
     private val settingsMutex = Mutex()
+    private var pendingSettingUpdates = 0
     private val pendingPlayedUpdates = mutableSetOf<String>()
     private val pendingFavoriteUpdates = mutableSetOf<String>()
     private val filterOptionsByLibraryId = mutableMapOf<String, LibraryFilterOptions>()
@@ -88,6 +93,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             AppEvent.SignOut -> signOut()
             is AppEvent.SetAccent -> setAccent(event.accent)
             is AppEvent.SetMaxBitrate -> setMaxBitrate(event.maxBitrateBps)
+            is AppEvent.SetSeekBackSeconds -> setSeekBackSeconds(event.seconds)
+            is AppEvent.SetSeekForwardSeconds -> setSeekForwardSeconds(event.seconds)
             is AppEvent.SelectNav -> selectNav(event.nav)
             AppEvent.NavigateBack -> navigateBack()
             AppEvent.RefreshHome -> refreshHome()
@@ -160,6 +167,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
 
+            val (bitrateOptions, seekIntervalOptions) = loadPresetOptions()
             var cacheError: String? = null
             val cached = try {
                 withContext(Dispatchers.IO) { created.cachedHome() }
@@ -172,6 +180,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 ReadyState(
                     session = session,
                     settings = loadedSettings,
+                    bitrateOptions = bitrateOptions,
+                    seekIntervalOptions = seekIntervalOptions,
                     home = HomeState(
                         libraries = cached?.libraries.orEmpty(),
                         rails = cached?.rails.orEmpty(),
@@ -190,6 +200,15 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         withTimeoutOrNull(EXIT_STOP_REPORT_TIMEOUT_MS) {
             reportPlaybackStoppedSilently(core, plan, positionMs)
         }
+    }
+
+    private suspend fun loadPresetOptions(): Pair<List<BitrateOption>, List<UInt>> {
+        presetOptions?.let { return it }
+        val loaded = withContext(Dispatchers.IO) {
+            bitratePresets() to seekIntervalPresets()
+        }
+        presetOptions = loaded
+        return loaded
     }
 
     private suspend fun ensureClient(): ButterfinClient {
@@ -240,42 +259,65 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun setAccent(accent: AccentPalette) {
-        val core = client ?: return
-        if (_state.value.settings.accent == accent) return
-        updateSettings { it.copy(accent = accent) }
-        viewModelScope.launch {
-            settingsMutex.withLock {
-                try {
-                    withContext(Dispatchers.IO) { core.setAccent(accent) }
-                } catch (e: ButterfinException) {
-                    reloadSettingsAfterError(core, e)
-                }
-            }
-        }
-    }
+    private fun setAccent(accent: AccentPalette) = updateSetting(
+        isUnchanged = { it.accent == accent },
+        optimistic = { it.copy(accent = accent) },
+        persist = { it.setAccent(accent) },
+    )
 
-    private fun setMaxBitrate(maxBitrateBps: UInt?) {
+    private fun setMaxBitrate(maxBitrateBps: UInt?) = updateSetting(
+        isUnchanged = { it.maxBitrateBps == maxBitrateBps },
+        optimistic = { it.copy(maxBitrateBps = maxBitrateBps) },
+        persist = { it.setMaxBitrate(maxBitrateBps) },
+    )
+
+    private fun setSeekBackSeconds(seconds: UInt) = updateSetting(
+        isUnchanged = { it.seekBackSeconds == seconds },
+        optimistic = { it.copy(seekBackSeconds = seconds) },
+        persist = { it.setSeekBackSeconds(seconds) },
+    )
+
+    private fun setSeekForwardSeconds(seconds: UInt) = updateSetting(
+        isUnchanged = { it.seekForwardSeconds == seconds },
+        optimistic = { it.copy(seekForwardSeconds = seconds) },
+        persist = { it.setSeekForwardSeconds(seconds) },
+    )
+
+    private fun updateSetting(
+        isUnchanged: (AppSettings) -> Boolean,
+        optimistic: (AppSettings) -> AppSettings,
+        persist: (ButterfinClient) -> AppSettings,
+    ) {
         val core = client ?: return
-        if (_state.value.settings.maxBitrateBps == maxBitrateBps) return
-        updateSettings { it.copy(maxBitrateBps = maxBitrateBps) }
+        if (isUnchanged(_state.value.settings)) return
+        updateSettings(optimistic)
+        pendingSettingUpdates += 1
         viewModelScope.launch {
             settingsMutex.withLock {
                 try {
-                    withContext(Dispatchers.IO) { core.setMaxBitrate(maxBitrateBps) }
+                    val persisted = withContext(Dispatchers.IO) { persist(core) }
+                    if (pendingSettingUpdates == 1) {
+                        updateSettings { persisted }
+                    }
                 } catch (e: ButterfinException) {
                     reloadSettingsAfterError(core, e)
+                } finally {
+                    pendingSettingUpdates -= 1
                 }
             }
         }
     }
 
     private suspend fun reloadSettingsAfterError(core: ButterfinClient, error: ButterfinException) {
-        try {
-            val persisted = withContext(Dispatchers.IO) { core.settings() }
-            updateSettings { persisted }
-        } catch (reloadError: ButterfinException) {
-            Log.w(TAG, "Failed to reload settings after error: ${reloadError.displayMessage()}")
+        if (pendingSettingUpdates == 1) {
+            try {
+                val persisted = withContext(Dispatchers.IO) { core.settings() }
+                if (pendingSettingUpdates == 1) {
+                    updateSettings { persisted }
+                }
+            } catch (reloadError: ButterfinException) {
+                Log.w(TAG, "Failed to reload settings after error: ${reloadError.displayMessage()}")
+            }
         }
         updateReady { it.copy(transientError = error.displayMessage()) }
     }
@@ -303,11 +345,14 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         initialSettings
                     }
                 }
+                val (bitrateOptions, seekIntervalOptions) = loadPresetOptions()
                 val session = core.signIn(serverUrl, username, password)
                 _state.value = AppUiState.Ready(
                     ReadyState(
                         session = session,
                         settings = activeSettings,
+                        bitrateOptions = bitrateOptions,
+                        seekIntervalOptions = seekIntervalOptions,
                         home = HomeState(isRefreshing = true),
                     ),
                 )
@@ -1230,7 +1275,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     val persisted = settingsMutex.withLock {
                         withContext(Dispatchers.IO) { core.setMaxBitrate(event.maxBitrateBps) }
                     }
-                    updateSettings { persisted }
+                    if (pendingSettingUpdates == 0) {
+                        updateSettings { persisted }
+                    }
                 } catch (e: ButterfinException) {
                     Log.w(TAG, "Failed to persist max bitrate during reload: ${e.displayMessage()}")
                 }

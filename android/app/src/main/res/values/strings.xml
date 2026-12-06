@@ -149,8 +149,8 @@
 
     <!-- Player -->
     <string name="player_playback_failed">Playback failed</string>
-    <string name="player_seek_back_10s">-10s</string>
-    <string name="player_seek_forward_30s">+30s</string>
+    <string name="player_seek_back">-%1$ds</string>
+    <string name="player_seek_forward">+%1$ds</string>
     <string name="player_previous_episode">Previous episode</string>
     <string name="player_next_episode">Next episode</string>
     <string name="player_timeline">Playback timeline</string>
@@ -190,6 +190,9 @@
     <string name="settings_title">Settings</string>
     <string name="settings_accent_section">Accent</string>
     <string name="settings_max_bitrate_section">Max bitrate</string>
+    <string name="settings_seek_back_section">Skip back</string>
+    <string name="settings_seek_forward_section">Skip forward</string>
+    <string name="settings_seconds">%1$ds</string>
     <string name="settings_account_section">Account</string>
     <string name="settings_server_label">Server</string>
     <string name="settings_server_url_label">Server URL</string>

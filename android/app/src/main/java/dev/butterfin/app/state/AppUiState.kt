@@ -3,6 +3,7 @@ package dev.butterfin.app.state
 import androidx.compose.runtime.Immutable
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
+import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemSubtitle
@@ -26,6 +27,8 @@ internal const val DEFAULT_SERVER_URL = "https://"
 internal val DEFAULT_APP_SETTINGS = AppSettings(
     accent = AccentPalette.LAVENDER,
     maxBitrateBps = null,
+    seekBackSeconds = 10u,
+    seekForwardSeconds = 30u,
 )
 internal val DEFAULT_LIBRARY_FILTERS = LibraryFilters(
     watchStatus = WatchStatusFilter.ALL,
@@ -140,6 +143,8 @@ data class SearchState(
 data class ReadyState(
     val session: SessionSummary,
     val settings: AppSettings = DEFAULT_APP_SETTINGS,
+    val bitrateOptions: List<BitrateOption> = emptyList(),
+    val seekIntervalOptions: List<UInt> = emptyList(),
     val backStack: List<AppDestination> = listOf(AppDestination.Home),
     val home: HomeState = HomeState(),
     val library: LibraryState? = null,
@@ -226,6 +231,8 @@ sealed interface AppEvent {
     data object SignOut : AppEvent
     data class SetAccent(val accent: AccentPalette) : AppEvent
     data class SetMaxBitrate(val maxBitrateBps: UInt?) : AppEvent
+    data class SetSeekBackSeconds(val seconds: UInt) : AppEvent
+    data class SetSeekForwardSeconds(val seconds: UInt) : AppEvent
     data class SelectNav(val nav: NavDestination) : AppEvent
     data object NavigateBack : AppEvent
     data object RefreshHome : AppEvent

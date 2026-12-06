@@ -603,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_service_updates_accent_and_validates_max_bitrate() {
+    fn settings_service_updates_accent_bitrate_and_seek_intervals() {
         let store = Arc::new(FakeStore::default());
         let service = SettingsService::new(store);
 
@@ -612,6 +612,8 @@ mod tests {
             AppSettings {
                 accent: AccentPalette::Lavender,
                 max_bitrate_bps: None,
+                seek_back_seconds: 10,
+                seek_forward_seconds: 30,
             }
         );
 
@@ -621,6 +623,8 @@ mod tests {
             AppSettings {
                 accent: AccentPalette::Coral,
                 max_bitrate_bps: None,
+                seek_back_seconds: 10,
+                seek_forward_seconds: 30,
             }
         );
 
@@ -630,6 +634,8 @@ mod tests {
             AppSettings {
                 accent: AccentPalette::Coral,
                 max_bitrate_bps: Some(10_000_000),
+                seek_back_seconds: 10,
+                seek_forward_seconds: 30,
             }
         );
 
@@ -645,7 +651,32 @@ mod tests {
             AppSettings {
                 accent: AccentPalette::Coral,
                 max_bitrate_bps: None,
+                seek_back_seconds: 10,
+                seek_forward_seconds: 30,
             }
         );
+
+        let back = service.set_seek_back_seconds(15).unwrap();
+        assert_eq!(back.seek_back_seconds, 15);
+        assert_eq!(back.seek_forward_seconds, 30);
+
+        let forward = service.set_seek_forward_seconds(120).unwrap();
+        assert_eq!(forward.seek_back_seconds, 15);
+        assert_eq!(forward.seek_forward_seconds, 120);
+
+        let min_back = service.set_seek_back_seconds(5).unwrap();
+        assert_eq!(min_back.seek_back_seconds, 5);
+
+        for invalid in [0, 4, 121] {
+            assert!(matches!(
+                service.set_seek_back_seconds(invalid),
+                Err(ButterfinError::InvalidInput { .. })
+            ));
+            assert!(matches!(
+                service.set_seek_forward_seconds(invalid),
+                Err(ButterfinError::InvalidInput { .. })
+            ));
+        }
+        assert_eq!(service.get().unwrap(), min_back);
     }
 }

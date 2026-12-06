@@ -99,6 +99,8 @@ private fun MobileReadyShell(
                 reloadError = ready.transientError,
                 isTv = false,
                 dispatch = dispatch,
+                seekBackSeconds = ready.settings.seekBackSeconds.toInt(),
+                seekForwardSeconds = ready.settings.seekForwardSeconds.toInt(),
             )
 
             is AppDestination.Series -> {
@@ -416,6 +418,8 @@ private fun MobileTabbedScaffold(
                 NavDestination.Settings -> MobileSettingsScreen(
                     session = ready.session,
                     settings = ready.settings,
+                    bitrateOptions = ready.bitrateOptions,
+                    seekIntervalOptions = ready.seekIntervalOptions,
                     dispatch = dispatch,
                     modifier = Modifier.weight(1f),
                 )

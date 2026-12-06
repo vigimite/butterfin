@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+use crate::domain::presentation::{
+    MAX_SEEK_INTERVAL_SECONDS, MIN_SEEK_INTERVAL_SECONDS, is_valid_seek_interval,
+};
 use crate::domain::{AccentPalette, AppSettings, ButterfinError, LocalStore};
 
 pub(crate) struct SettingsService<S> {
@@ -19,10 +22,7 @@ where
     }
 
     pub(crate) fn set_accent(&self, accent: AccentPalette) -> Result<AppSettings, ButterfinError> {
-        let mut current = self.store.settings()?;
-        current.accent = accent;
-        self.store.save_settings(&current)?;
-        Ok(current)
+        self.update(|settings| settings.accent = accent)
     }
 
     pub(crate) fn set_max_bitrate(
@@ -34,9 +34,37 @@ where
                 reason: "max bitrate must be greater than zero".into(),
             });
         }
+        self.update(|settings| settings.max_bitrate_bps = max_bitrate_bps)
+    }
+
+    pub(crate) fn set_seek_back_seconds(&self, seconds: u32) -> Result<AppSettings, ButterfinError> {
+        validate_seek_interval(seconds)?;
+        self.update(|settings| settings.seek_back_seconds = seconds)
+    }
+
+    pub(crate) fn set_seek_forward_seconds(
+        &self,
+        seconds: u32,
+    ) -> Result<AppSettings, ButterfinError> {
+        validate_seek_interval(seconds)?;
+        self.update(|settings| settings.seek_forward_seconds = seconds)
+    }
+
+    fn update(&self, mutate: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, ButterfinError> {
         let mut current = self.store.settings()?;
-        current.max_bitrate_bps = max_bitrate_bps;
+        mutate(&mut current);
         self.store.save_settings(&current)?;
         Ok(current)
     }
+}
+
+fn validate_seek_interval(seconds: u32) -> Result<(), ButterfinError> {
+    if !is_valid_seek_interval(seconds) {
+        return Err(ButterfinError::InvalidInput {
+            reason: format!(
+                "seek interval must be between {MIN_SEEK_INTERVAL_SECONDS} and {MAX_SEEK_INTERVAL_SECONDS} seconds"
+            ),
+        });
+    }
+    Ok(())
 }

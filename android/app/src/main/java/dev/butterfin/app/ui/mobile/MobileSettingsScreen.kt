@@ -25,7 +25,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,18 +43,19 @@ import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinColors
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
+import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.SessionSummary
-import uniffi.butterfin_core.bitratePresets
 
 @Composable
 internal fun MobileSettingsScreen(
     session: SessionSummary,
     settings: AppSettings,
+    bitrateOptions: List<BitrateOption>,
+    seekIntervalOptions: List<UInt>,
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
-    val presets = remember { bitratePresets() }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -81,18 +81,34 @@ internal fun MobileSettingsScreen(
 
         item(key = "settings-bitrate") {
             MobileSettingsSection(title = stringResource(R.string.settings_max_bitrate_section)) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for (option in presets) {
-                        FilterChip(
-                            selected = settings.maxBitrateBps == option.maxBitrateBps,
-                            onClick = { dispatch(AppEvent.SetMaxBitrate(option.maxBitrateBps)) },
-                            label = { Text(bitrateOptionLabel(option)) },
-                        )
-                    }
-                }
+                MobileSettingsChipRow(
+                    items = bitrateOptions,
+                    selectedItem = BitrateOption(settings.maxBitrateBps),
+                    label = { bitrateOptionLabel(it) },
+                    onSelect = { dispatch(AppEvent.SetMaxBitrate(it.maxBitrateBps)) },
+                )
+            }
+        }
+
+        item(key = "settings-seek-back") {
+            MobileSettingsSection(title = stringResource(R.string.settings_seek_back_section)) {
+                MobileSettingsChipRow(
+                    items = seekIntervalOptions,
+                    selectedItem = settings.seekBackSeconds,
+                    label = { stringResource(R.string.settings_seconds, it.toInt()) },
+                    onSelect = { dispatch(AppEvent.SetSeekBackSeconds(it)) },
+                )
+            }
+        }
+
+        item(key = "settings-seek-forward") {
+            MobileSettingsSection(title = stringResource(R.string.settings_seek_forward_section)) {
+                MobileSettingsChipRow(
+                    items = seekIntervalOptions,
+                    selectedItem = settings.seekForwardSeconds,
+                    label = { stringResource(R.string.settings_seconds, it.toInt()) },
+                    onSelect = { dispatch(AppEvent.SetSeekForwardSeconds(it)) },
+                )
             }
         }
 
@@ -166,6 +182,27 @@ private fun MobileAccentSwatch(
                     modifier = Modifier.size(20.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun <T> MobileSettingsChipRow(
+    items: List<T>,
+    selectedItem: T,
+    label: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (item in items) {
+            FilterChip(
+                selected = item == selectedItem,
+                onClick = { onSelect(item) },
+                label = { Text(label(item)) },
+            )
         }
     }
 }

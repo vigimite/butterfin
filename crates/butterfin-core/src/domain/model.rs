@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::ButterfinError;
+use crate::domain::presentation::{DEFAULT_SEEK_BACK_SECONDS, DEFAULT_SEEK_FORWARD_SECONDS};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ServerUrl(String);
@@ -123,10 +124,23 @@ impl AccentPalette {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct AppSettings {
     pub accent: AccentPalette,
     pub max_bitrate_bps: Option<u32>,
+    pub seek_back_seconds: u32,
+    pub seek_forward_seconds: u32,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            accent: AccentPalette::default(),
+            max_bitrate_bps: None,
+            seek_back_seconds: DEFAULT_SEEK_BACK_SECONDS,
+            seek_forward_seconds: DEFAULT_SEEK_FORWARD_SECONDS,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -913,6 +927,8 @@ mod tests {
             AppSettings {
                 accent: AccentPalette::Lavender,
                 max_bitrate_bps: None,
+                seek_back_seconds: DEFAULT_SEEK_BACK_SECONDS,
+                seek_forward_seconds: DEFAULT_SEEK_FORWARD_SECONDS,
             }
         );
     }

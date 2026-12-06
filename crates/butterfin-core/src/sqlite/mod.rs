@@ -6,6 +6,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::domain::presentation::{
+    DEFAULT_SEEK_BACK_SECONDS, DEFAULT_SEEK_FORWARD_SECONDS, is_valid_seek_interval,
+};
 use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LocalStore, ServerUrl,
 };
@@ -14,6 +17,8 @@ const SCHEMA_VERSION: u32 = 4;
 const DEVICE_ID_KEY: &str = "device_id";
 const ACCENT_PALETTE_KEY: &str = "accent_palette";
 const MAX_BITRATE_BPS_KEY: &str = "max_bitrate_bps";
+const SEEK_BACK_SECONDS_KEY: &str = "seek_back_seconds";
+const SEEK_FORWARD_SECONDS_KEY: &str = "seek_forward_seconds";
 
 pub(crate) struct SqliteStore {
     conn: Mutex<Connection>,
@@ -217,31 +222,25 @@ impl LocalStore for SqliteStore {
         let max_bitrate_bps = meta_value(&conn, MAX_BITRATE_BPS_KEY)?
             .and_then(|raw| raw.trim().parse::<u32>().ok())
             .filter(|&bps| bps > 0);
+        let seek_back_seconds =
+            seek_interval_meta(&conn, SEEK_BACK_SECONDS_KEY, DEFAULT_SEEK_BACK_SECONDS)?;
+        let seek_forward_seconds =
+            seek_interval_meta(&conn, SEEK_FORWARD_SECONDS_KEY, DEFAULT_SEEK_FORWARD_SECONDS)?;
         Ok(AppSettings {
             accent,
             max_bitrate_bps,
+            seek_back_seconds,
+            seek_forward_seconds,
         })
     }
 
     fn save_settings(&self, settings: &AppSettings) -> Result<(), ButterfinError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction().map_err(storage_err)?;
-        tx.execute(
-            "INSERT INTO meta (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![ACCENT_PALETTE_KEY, settings.accent.as_key()],
-        )
-        .map_err(storage_err)?;
+        upsert_meta(&tx, ACCENT_PALETTE_KEY, settings.accent.as_key())?;
 
         match settings.max_bitrate_bps {
-            Some(bps) => {
-                tx.execute(
-                    "INSERT INTO meta (key, value) VALUES (?1, ?2)
-                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    params![MAX_BITRATE_BPS_KEY, bps.to_string()],
-                )
-                .map_err(storage_err)?;
-            }
+            Some(bps) => upsert_meta(&tx, MAX_BITRATE_BPS_KEY, &bps.to_string())?,
             None => {
                 tx.execute(
                     "DELETE FROM meta WHERE key = ?1",
@@ -251,8 +250,36 @@ impl LocalStore for SqliteStore {
             }
         }
 
+        upsert_meta(
+            &tx,
+            SEEK_BACK_SECONDS_KEY,
+            &settings.seek_back_seconds.to_string(),
+        )?;
+        upsert_meta(
+            &tx,
+            SEEK_FORWARD_SECONDS_KEY,
+            &settings.seek_forward_seconds.to_string(),
+        )?;
+
         tx.commit().map_err(storage_err)
     }
+}
+
+fn upsert_meta(conn: &Connection, key: &str, value: &str) -> Result<(), ButterfinError> {
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )
+    .map_err(storage_err)?;
+    Ok(())
+}
+
+fn seek_interval_meta(conn: &Connection, key: &str, default: u32) -> Result<u32, ButterfinError> {
+    Ok(meta_value(conn, key)?
+        .and_then(|raw| raw.trim().parse::<u32>().ok())
+        .filter(|&seconds| is_valid_seek_interval(seconds))
+        .unwrap_or(default))
 }
 
 fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>, ButterfinError> {
@@ -438,6 +465,8 @@ mod tests {
         let custom = AppSettings {
             accent: AccentPalette::Sage,
             max_bitrate_bps: Some(20_000_000),
+            seek_back_seconds: 15,
+            seek_forward_seconds: 45,
         };
         store1.save_settings(&custom).unwrap();
         store1.delete_session().unwrap();
@@ -449,6 +478,8 @@ mod tests {
         let cleared_bitrate = AppSettings {
             accent: AccentPalette::Lavender,
             max_bitrate_bps: None,
+            seek_back_seconds: 5,
+            seek_forward_seconds: 60,
         };
         store2.save_settings(&cleared_bitrate).unwrap();
         drop(store2);
@@ -477,18 +508,10 @@ mod tests {
         drop(store);
 
         let conn = Connection::open(&db_path).unwrap();
-        conn.execute(
-            "INSERT INTO meta (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![ACCENT_PALETTE_KEY, "neon-invalid"],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO meta (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![MAX_BITRATE_BPS_KEY, "not-a-number"],
-        )
-        .unwrap();
+        upsert_meta(&conn, ACCENT_PALETTE_KEY, "neon-invalid").unwrap();
+        upsert_meta(&conn, MAX_BITRATE_BPS_KEY, "not-a-number").unwrap();
+        upsert_meta(&conn, SEEK_BACK_SECONDS_KEY, "bad").unwrap();
+        upsert_meta(&conn, SEEK_FORWARD_SECONDS_KEY, "-5").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -496,11 +519,9 @@ mod tests {
         drop(reopened);
 
         let conn = Connection::open(&db_path).unwrap();
-        conn.execute(
-            "UPDATE meta SET value = '0' WHERE key = ?1",
-            params![MAX_BITRATE_BPS_KEY],
-        )
-        .unwrap();
+        upsert_meta(&conn, MAX_BITRATE_BPS_KEY, "0").unwrap();
+        upsert_meta(&conn, SEEK_BACK_SECONDS_KEY, "4").unwrap();
+        upsert_meta(&conn, SEEK_FORWARD_SECONDS_KEY, "121").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();

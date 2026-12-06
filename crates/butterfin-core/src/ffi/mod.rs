@@ -95,6 +95,14 @@ impl ButterfinClient {
         self.settings.set_max_bitrate(max_bitrate_bps)
     }
 
+    pub fn set_seek_back_seconds(&self, seconds: u32) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_seek_back_seconds(seconds)
+    }
+
+    pub fn set_seek_forward_seconds(&self, seconds: u32) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_seek_forward_seconds(seconds)
+    }
+
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
         self.catalog.cached_home()
     }
@@ -189,6 +197,11 @@ pub fn bitrate_presets() -> Vec<BitrateOption> {
     crate::domain::presentation::default_bitrate_options()
 }
 
+#[uniffi::export]
+pub fn seek_interval_presets() -> Vec<u32> {
+    crate::domain::presentation::seek_interval_presets()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,13 +237,27 @@ mod tests {
                 .max_bitrate_bps,
             Some(4_000_000)
         );
+        assert_eq!(
+            client.set_seek_back_seconds(15).unwrap().seek_back_seconds,
+            15
+        );
+        assert_eq!(
+            client
+                .set_seek_forward_seconds(45)
+                .unwrap()
+                .seek_forward_seconds,
+            45
+        );
         assert_eq!(bitrate_presets().first().unwrap().max_bitrate_bps, None);
+        assert_eq!(seek_interval_presets(), vec![5, 10, 15, 20, 30, 45, 60]);
         client.sign_out().unwrap();
         assert_eq!(
             client.settings().unwrap(),
             AppSettings {
                 accent: AccentPalette::Amber,
                 max_bitrate_bps: Some(4_000_000),
+                seek_back_seconds: 15,
+                seek_forward_seconds: 45,
             }
         );
     }

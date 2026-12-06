@@ -2,11 +2,15 @@ package dev.butterfin.app.ui
 
 import android.content.Context
 import android.os.Looper
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.annotation.OptIn
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.test.core.app.ApplicationProvider
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.ui.player.DEFAULT_SEEK_BACK_SECONDS
+import dev.butterfin.app.ui.player.DEFAULT_SEEK_FORWARD_SECONDS
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.ScrubAccelerator
 import java.time.Duration
@@ -348,16 +352,74 @@ class PlayerScrubTest {
         }
     }
 
+    @Test
+    fun remoteRewindAndFastForwardUseConfiguredSeekIntervals() {
+        val events = mutableListOf<AppEvent>()
+        val controller = createController(
+            resumePositionMs = 120_000L,
+            durationMs = 3_600_000L,
+            events = events,
+            seekBackSeconds = 15,
+            seekForwardSeconds = 45,
+        )
+        val detach = controller.attach()
+        try {
+            controller.player.pause()
+            events.clear()
+
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_MEDIA_REWIND)),
+                ),
+            )
+            assertEquals(105_000L, controller.player.currentPosition)
+
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)),
+                ),
+            )
+            assertEquals(150_000L, controller.player.currentPosition)
+
+            controller.updateSeekIntervals(seekBackSeconds = 5, seekForwardSeconds = 60)
+
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_MEDIA_REWIND)),
+                ),
+            )
+            assertEquals(145_000L, controller.player.currentPosition)
+
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)),
+                ),
+            )
+            assertEquals(205_000L, controller.player.currentPosition)
+
+            assertEquals(
+                listOf(105_000L, 150_000L, 145_000L, 205_000L),
+                events.filterIsInstance<AppEvent.ReportPlayback>().map { it.positionMs },
+            )
+        } finally {
+            detach()
+        }
+    }
+
     private fun createController(
         resumePositionMs: Long,
         durationMs: Long,
         events: MutableList<AppEvent> = mutableListOf(),
+        seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
+        seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     ): PlayerController {
         val context = ApplicationProvider.getApplicationContext<Context>()
         return PlayerController(
             context = context,
             initialPlan = scrubTestPlan(resumePositionMs = resumePositionMs, durationMs = durationMs),
             dispatch = { events.add(it) },
+            seekBackSeconds = seekBackSeconds,
+            seekForwardSeconds = seekForwardSeconds,
         )
     }
 

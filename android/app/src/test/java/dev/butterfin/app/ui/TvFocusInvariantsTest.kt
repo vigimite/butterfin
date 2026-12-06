@@ -2,12 +2,24 @@ package dev.butterfin.app.ui
 
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
@@ -42,6 +54,7 @@ import dev.butterfin.app.ui.tv.TvMediaCard
 import dev.butterfin.app.ui.tv.TvRoot
 import dev.butterfin.app.ui.tv.TvSearchScreen
 import dev.butterfin.app.ui.tv.TvSeriesScreen
+import dev.butterfin.app.ui.tv.TvSettingsScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -52,7 +65,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import uniffi.butterfin_core.AccentPalette
+import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.AudioTrack
+import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.CardClickAction
@@ -173,6 +189,194 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
         assertEquals(1, events.count { it is AppEvent.ClosePlayback })
+    }
+
+    @Test
+    fun playerRendersConfiguredSeekIntervalsAndAppliesOffsetsOnHudClicks() {
+        val events = mutableListOf<AppEvent>()
+        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
+        var seekBackSeconds by mutableStateOf(15)
+        var seekForwardSeconds by mutableStateOf(45)
+        val back15Label = composeRule.activity.getString(R.string.player_seek_back, 15)
+        val forward45Label = composeRule.activity.getString(R.string.player_seek_forward, 45)
+        val back5Label = composeRule.activity.getString(R.string.player_seek_back, 5)
+        val forward60Label = composeRule.activity.getString(R.string.player_seek_forward, 60)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = false,
+                    dispatch = { events.add(it) },
+                    seekBackSeconds = seekBackSeconds,
+                    seekForwardSeconds = seekForwardSeconds,
+                )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                    seekBackSeconds = seekBackSeconds,
+                    seekForwardSeconds = seekForwardSeconds,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            controllerRef.player.pause()
+            events.clear()
+        }
+
+        composeRule.onNodeWithText("15").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(back15Label).assertIsDisplayed().requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(forward45Label).assertIsDisplayed().requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            seekBackSeconds = 5
+            seekForwardSeconds = 60
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(back15Label).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(forward45Label).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(back5Label).assertIsDisplayed().requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(forward60Label).assertIsDisplayed().requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf(105_000L, 150_000L, 145_000L, 205_000L),
+            events.filterIsInstance<AppEvent.ReportPlayback>().map { it.positionMs },
+        )
+    }
+
+    @Test
+    fun tvSettingsScreenSeekIntervalChipsSelectDispatchAndReturnToRail() {
+        val events = mutableListOf<AppEvent>()
+        var settings by mutableStateOf(
+            AppSettings(
+                accent = AccentPalette.LAVENDER,
+                maxBitrateBps = null,
+                seekBackSeconds = 10u,
+                seekForwardSeconds = 30u,
+            ),
+        )
+        val label5s = composeRule.activity.getString(R.string.settings_seconds, 5)
+        val label10s = composeRule.activity.getString(R.string.settings_seconds, 10)
+        val label15s = composeRule.activity.getString(R.string.settings_seconds, 15)
+        val label30s = composeRule.activity.getString(R.string.settings_seconds, 30)
+        val label45s = composeRule.activity.getString(R.string.settings_seconds, 45)
+        val session = SessionSummary(
+            serverUrl = "https://jf.local",
+            serverName = "Jellyfin",
+            userId = "usr-1",
+            username = "alice",
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .focusRequester(railFocus)
+                            .focusable()
+                            .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = settings,
+                        bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
+                        seekIntervalOptions = listOf(5u, 10u, 15u, 30u, 45u),
+                        dispatch = { event ->
+                            events.add(event)
+                            when (event) {
+                                is AppEvent.SetSeekBackSeconds ->
+                                    settings = settings.copy(seekBackSeconds = event.seconds)
+                                is AppEvent.SetSeekForwardSeconds ->
+                                    settings = settings.copy(seekForwardSeconds = event.seconds)
+                                else -> Unit
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithText(label10s)[0].assertIsSelected()
+        composeRule.onAllNodesWithText(label15s)[0].assertIsNotSelected()
+        composeRule.onAllNodesWithText(label30s)[1].assertIsSelected()
+        composeRule.onAllNodesWithText(label45s)[1].assertIsNotSelected()
+
+        composeRule.onAllNodesWithText(label5s)[0].requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(label15s)[0].assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(label15s)[0].assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(label5s)[0].assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(label5s)[0].assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(label5s)[1].assertIsFocused()
+        repeat(4) {
+            sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+            composeRule.waitForIdle()
+        }
+        composeRule.onAllNodesWithText(label45s)[1].assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(label45s)[1].assertIsSelected()
+
+        repeat(4) {
+            sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+            composeRule.waitForIdle()
+        }
+        composeRule.onAllNodesWithText(label5s)[1].assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        assertEquals(
+            listOf(
+                AppEvent.SetSeekBackSeconds(15u),
+                AppEvent.SetSeekForwardSeconds(45u),
+            ),
+            events,
+        )
     }
 
     @Test
