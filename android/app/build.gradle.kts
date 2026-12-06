@@ -3,6 +3,22 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val gitSha = try {
+    val exec = providers.exec {
+        commandLine("git", "rev-parse", "--short", "HEAD")
+        isIgnoreExitValue = true
+    }
+    if (exec.result.get().exitValue == 0) {
+        exec.standardOutput.asText.get()
+            .trim()
+            .filter { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    } else {
+        ""
+    }
+} catch (_: Exception) {
+    ""
+}
+
 android {
     namespace = "dev.butterfin.app"
     compileSdk = 37
@@ -14,6 +30,7 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -43,6 +60,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

@@ -1,8 +1,10 @@
 package dev.butterfin.app.ui.tv
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +41,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -60,8 +65,12 @@ import dev.butterfin.app.ui.player.subtitleColorLabel
 import dev.butterfin.app.ui.player.subtitleEdgeLabel
 import dev.butterfin.app.ui.player.subtitlePositionLabel
 import dev.butterfin.app.ui.player.subtitleSizeLabel
+import dev.butterfin.app.ui.shared.AppAboutInfo
+import dev.butterfin.app.ui.shared.BUTTERFIN_LICENSE
+import dev.butterfin.app.ui.shared.BUTTERFIN_PROJECT_LINKS
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
 import dev.butterfin.app.ui.shared.SUBTITLE_MODES
@@ -69,8 +78,13 @@ import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.butterfinColors
+import dev.butterfin.app.ui.shared.formatAndroidVersion
+import dev.butterfin.app.ui.shared.formatAppVersion
+import dev.butterfin.app.ui.shared.formatHdrSummary
+import dev.butterfin.app.ui.shared.formatServerVersion
 import dev.butterfin.app.ui.shared.libraryScanStatusText
 import dev.butterfin.app.ui.shared.modeFor
+import dev.butterfin.app.ui.shared.projectLinkLabel
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
@@ -92,9 +106,12 @@ import uniffi.butterfin_core.SubtitleSize
 
 private val LANGUAGE_BUTTON_SHAPE = RoundedCornerShape(10.dp)
 private val ACCOUNT_CARD_SHAPE = RoundedCornerShape(12.dp)
+private val LICENSES_DIALOG_SHAPE = RoundedCornerShape(14.dp)
+private val LICENSES_ROW_SHAPE = RoundedCornerShape(10.dp)
 private val LIBRARY_SCAN_CHIPS_PADDING = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
 private val REMEMBER_TRACK_OPTIONS: List<Boolean> = listOf(true, false)
 private val AUTO_PLAY_OPTIONS: List<Boolean> = listOf(true, false)
+internal const val OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG = "tv-open-source-licenses-overlay"
 
 private enum class TvLanguagePickerKind {
     Audio,
@@ -114,13 +131,16 @@ internal fun TvSettingsScreen(
     libraryScan: LibraryScanState = LibraryScanState(),
     libraries: List<LibrarySummary> = emptyList(),
     lastCrashLog: String? = null,
+    aboutInfo: AppAboutInfo? = null,
     autoFocusContent: Boolean = true,
 ) {
     val colors = ButterfinTheme.colors
     val audioLanguageFocus = remember { FocusRequester() }
     val subtitleLanguageFocus = remember { FocusRequester() }
     val subtitleModeFirstFocus = remember { FocusRequester() }
+    val openSourceLicensesFocus = remember { FocusRequester() }
     var activeLanguagePicker by remember { mutableStateOf<TvLanguagePickerKind?>(null) }
+    var showLicensesOverlay by remember { mutableStateOf(false) }
 
     val openLanguagePicker: (TvLanguagePickerKind) -> Unit = { kind ->
         if (languageSettings.availableLanguages.isEmpty() && !languageSettings.isLoading) {
@@ -136,6 +156,11 @@ internal fun TvSettingsScreen(
             null -> Unit
         }
         activeLanguagePicker = null
+    }
+
+    val dismissLicensesOverlay = {
+        openSourceLicensesFocus.requestFocusSafely()
+        showLicensesOverlay = false
     }
 
     LaunchedEffect(Unit) {
@@ -622,6 +647,17 @@ internal fun TvSettingsScreen(
                         }
                     }
                 }
+
+                if (aboutInfo != null) {
+                    item(key = "settings-about") {
+                        TvAboutSection(
+                            aboutInfo = aboutInfo,
+                            railFocus = railFocus,
+                            licensesButtonFocus = openSourceLicensesFocus,
+                            onOpenLicenses = { showLicensesOverlay = true },
+                        )
+                    }
+                }
             }
         }
 
@@ -657,6 +693,12 @@ internal fun TvSettingsScreen(
                     dismissLanguagePicker()
                 },
                 onDismiss = dismissLanguagePicker,
+            )
+        }
+
+        if (showLicensesOverlay) {
+            TvOpenSourceLicensesOverlay(
+                onDismiss = dismissLicensesOverlay,
             )
         }
     }
@@ -888,9 +930,14 @@ private fun TvSettingsSection(
 private fun TvAccountField(
     label: String,
     value: String,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 1,
 ) {
     val colors = ButterfinTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
@@ -900,7 +947,7 @@ private fun TvAccountField(
             text = value,
             style = MaterialTheme.typography.bodyLarge,
             color = Color.White,
-            maxLines = 1,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -994,5 +1041,308 @@ private fun TvLibraryScanControls(
                 .height(1.dp)
                 .background(colors.subtleBorder.copy(alpha = 0.45f)),
         )
+    }
+}
+
+@Composable
+private fun TvAboutSection(
+    aboutInfo: AppAboutInfo,
+    railFocus: FocusRequester,
+    licensesButtonFocus: FocusRequester,
+    onOpenLicenses: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val debugTag = stringResource(R.string.settings_about_debug_tag)
+    val unavailableLabel = stringResource(R.string.settings_about_unavailable)
+    val sdrLabel = stringResource(R.string.settings_about_hdr_sdr)
+    val linkRows = remember { BUTTERFIN_PROJECT_LINKS.chunked(2) }
+
+    TvSettingsSection(title = stringResource(R.string.settings_about_section)) {
+        Column(
+            modifier = Modifier
+                .padding(start = 32.dp, end = 44.dp)
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
+                .clip(ACCOUNT_CARD_SHAPE)
+                .background(colors.railSurface)
+                .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), ACCOUNT_CARD_SHAPE)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                TvAccountField(
+                    label = stringResource(R.string.settings_about_app_version_label),
+                    value = formatAppVersion(aboutInfo, debugTag),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                )
+                TvAccountField(
+                    label = stringResource(R.string.settings_about_core_version_label),
+                    value = aboutInfo.coreVersion.trim().ifEmpty { unavailableLabel },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                TvAccountField(
+                    label = stringResource(R.string.settings_about_server_version_label),
+                    value = formatServerVersion(aboutInfo, unavailableLabel),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                )
+                TvAccountField(
+                    label = stringResource(R.string.settings_about_license_label),
+                    value = BUTTERFIN_LICENSE,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                TvAccountField(
+                    label = stringResource(R.string.settings_about_device_label),
+                    value = aboutInfo.deviceModel.trim().ifEmpty { unavailableLabel },
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                )
+                TvAccountField(
+                    label = stringResource(R.string.settings_about_android_label),
+                    value = formatAndroidVersion(aboutInfo.androidVersion, aboutInfo.apiLevel),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                TvAccountField(
+                    label = stringResource(R.string.settings_about_abi_label),
+                    value = aboutInfo.primaryAbi?.trim().orEmpty().ifEmpty { unavailableLabel },
+                    modifier = Modifier.weight(1f),
+                )
+                TvAccountField(
+                    label = stringResource(R.string.settings_about_hdr_label),
+                    value = formatHdrSummary(aboutInfo.hdrCapabilities, sdrLabel),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
+            )
+
+            for (rowLinks in linkRows) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    for (link in rowLinks) {
+                        TvAccountField(
+                            label = projectLinkLabel(link.kind),
+                            value = link.displayHost,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                        )
+                    }
+                    if (rowLinks.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            TvActionButton(
+                label = stringResource(R.string.settings_about_open_source_licenses),
+                onClick = onOpenLicenses,
+                modifier = Modifier
+                    .focusRequester(licensesButtonFocus)
+                    .focusProperties { left = railFocus },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TvOpenSourceLicensesOverlay(
+    onDismiss: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val closeFocus = remember { FocusRequester() }
+    val focusedRowBorder = remember(colors.accent) {
+        Border(BorderStroke(2.dp, colors.accent), shape = LICENSES_ROW_SHAPE)
+    }
+    val rowShape = ClickableSurfaceDefaults.shape(shape = LICENSES_ROW_SHAPE)
+    val rowColors = ClickableSurfaceDefaults.colors(
+        containerColor = Color.Transparent,
+        contentColor = Color.White,
+        focusedContainerColor = colors.cardPlaceholder,
+        focusedContentColor = Color.White,
+    )
+    val rowScale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
+    val rowBorder = ClickableSurfaceDefaults.border(focusedBorder = focusedRowBorder)
+    val rowGlow = ClickableSurfaceDefaults.glow()
+    val sideLockedFocus = remember {
+        Modifier.focusProperties {
+            left = FocusRequester.Cancel
+            right = FocusRequester.Cancel
+        }
+    }
+    val firstRowFocus = remember {
+        Modifier.focusProperties {
+            left = FocusRequester.Cancel
+            right = FocusRequester.Cancel
+            up = FocusRequester.Cancel
+        }
+    }
+    val lastRowFocus = remember(closeFocus) {
+        Modifier.focusProperties {
+            left = FocusRequester.Cancel
+            right = FocusRequester.Cancel
+            down = closeFocus
+        }
+    }
+    val singleRowFocus = remember(closeFocus) {
+        Modifier.focusProperties {
+            left = FocusRequester.Cancel
+            right = FocusRequester.Cancel
+            up = FocusRequester.Cancel
+            down = closeFocus
+        }
+    }
+
+    BackHandler(onBack = onDismiss)
+
+    LaunchedEffect(Unit) {
+        if (!closeFocus.requestFocusSafely()) {
+            withFrameNanos {}
+            closeFocus.requestFocusSafely()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.60f))
+            .padding(horizontal = 48.dp, vertical = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(480.dp)
+                .heightIn(max = 460.dp)
+                .testTag(OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG)
+                .clip(LICENSES_DIALOG_SHAPE)
+                .background(colors.railSurface.copy(alpha = 0.96f))
+                .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), LICENSES_DIALOG_SHAPE)
+                .focusGroup()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.settings_about_open_source_licenses),
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            ProvideTvPivotScroll(parentFraction = 0.35f) {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .focusRestorer()
+                        .focusGroup(),
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    itemsIndexed(
+                        items = OPEN_SOURCE_ATTRIBUTIONS,
+                        key = { _, item -> item.id },
+                        contentType = { _, _ -> "license-row" },
+                    ) { index, attribution ->
+                        val isFirst = index == 0
+                        val isLast = index == OPEN_SOURCE_ATTRIBUTIONS.lastIndex
+                        val focusModifier = when {
+                            isFirst && isLast -> singleRowFocus
+                            isFirst -> firstRowFocus
+                            isLast -> lastRowFocus
+                            else -> sideLockedFocus
+                        }
+                        Surface(
+                            onClick = {},
+                            shape = rowShape,
+                            colors = rowColors,
+                            scale = rowScale,
+                            border = rowBorder,
+                            glow = rowGlow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(focusModifier),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = attribution.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
+                                )
+                                Text(
+                                    text = attribution.license,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.mutedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TvActionButton(
+                    label = stringResource(R.string.action_close),
+                    onClick = onDismiss,
+                    primary = true,
+                    modifier = Modifier
+                        .focusRequester(closeFocus)
+                        .focusProperties {
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                        },
+                )
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 package dev.butterfin.app.state
 
 import androidx.compose.runtime.Immutable
+import dev.butterfin.app.ui.shared.AppAboutInfo
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
@@ -431,6 +432,7 @@ data class ReadyState(
     val isOpeningPlayback: Boolean = false,
     val transientError: String? = null,
     val lastCrashLog: String? = null,
+    val aboutInfo: AppAboutInfo? = null,
 ) {
     val currentDestination: AppDestination
         get() = backStack.lastOrNull() ?: AppDestination.Home

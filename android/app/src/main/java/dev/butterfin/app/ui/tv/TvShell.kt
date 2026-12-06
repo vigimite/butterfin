@@ -499,6 +499,7 @@ private fun TvBrowseShell(
                         libraryScan = ready.libraryScan,
                         libraries = ready.home.libraries,
                         lastCrashLog = ready.lastCrashLog,
+                        aboutInfo = ready.aboutInfo,
                         autoFocusContent = autoFocusContent,
                     )
                 }

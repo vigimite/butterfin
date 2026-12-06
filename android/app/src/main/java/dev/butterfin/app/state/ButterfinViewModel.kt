@@ -16,6 +16,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import dev.butterfin.app.CrashLog
+import dev.butterfin.app.ui.shared.AppAboutInfo
+import dev.butterfin.app.ui.shared.currentAppAboutInfo
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -72,6 +74,7 @@ import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.bitratePresets
+import uniffi.butterfin_core.coreVersion
 import uniffi.butterfin_core.idleTimeoutPresets
 import uniffi.butterfin_core.seekIntervalPresets
 
@@ -115,11 +118,14 @@ private enum class LoadSlot {
     LANGUAGE_SETTINGS,
     LIBRARY_SCAN_CHECK,
     LIBRARY_SCAN,
+    SERVER_INFO,
 }
 
 class ButterfinViewModel(application: Application) : AndroidViewModel(application) {
     private var client: ButterfinClient? = null
     private var presetOptions: PresetOptions? = null
+    private var cachedHdrCapabilities: HdrCapabilities? = null
+    private var baseAboutInfo: AppAboutInfo? = null
     private var cachedCrashLog: String? = null
     private var bootstrapped = false
     private var isTvProfile = false
@@ -273,6 +279,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             val savedLibraryPrefs = loadLibraryViewPreferences(created)
+            val aboutInfo = loadBaseAboutInfo()
             sessionGeneration += 1
             confirmedLanguagePrefs = null
             cancelLanguagePrefsWrites()
@@ -301,6 +308,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     ),
                     libraryPrefsById = savedLibraryPrefs,
                     lastCrashLog = cachedCrashLog,
+                    aboutInfo = aboutInfo,
                 ),
             )
             refreshHome(clearError = cacheError == null)
@@ -331,11 +339,37 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         return loaded
     }
 
+    private suspend fun resolveHdrCapabilities(): HdrCapabilities {
+        cachedHdrCapabilities?.let { return it }
+        val app = getApplication<Application>()
+        val detected = withContext(Dispatchers.Default) { detectHdrCapabilities(app) }
+        cachedHdrCapabilities = detected
+        return detected
+    }
+
+    private suspend fun loadBaseAboutInfo(): AppAboutInfo {
+        baseAboutInfo?.let { return it }
+        val hdr = resolveHdrCapabilities()
+        val rustVersion = try {
+            withContext(Dispatchers.IO) { coreVersion() }
+        } catch (t: Throwable) {
+            val e = t.asCoreErrorOrRethrow()
+            Log.w(TAG, "Failed to load Rust core version: ${e.displayMessage()}")
+            ""
+        }
+        val loaded = currentAppAboutInfo(
+            coreVersion = rustVersion,
+            hdrCapabilities = hdr,
+        )
+        baseAboutInfo = loaded
+        return loaded
+    }
+
     private suspend fun ensureClient(): ButterfinClient {
         client?.let { return it }
         val app = getApplication<Application>()
         val profile = if (isTvProfile) DisplayProfile.TV else DisplayProfile.MOBILE
-        val hdr = detectHdrCapabilities(app)
+        val hdr = resolveHdrCapabilities()
         val created = withContext(Dispatchers.IO) {
             ButterfinClient(
                 dataDir = app.filesDir.absolutePath,
@@ -674,6 +708,35 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         sawRunningInitially = true,
                     )
                 }
+            }
+        }
+    }
+
+    private fun loadServerInfo() {
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        val currentAbout = ready.aboutInfo ?: return
+        if (currentAbout.serverVersion != null || currentAbout.serverProductName != null) return
+        if (jobs[LoadSlot.SERVER_INFO]?.isActive == true) return
+        val expectedGeneration = sessionGeneration
+
+        launchSlot(LoadSlot.SERVER_INFO) {
+            val info = try {
+                withContext(Dispatchers.IO) { core.serverInfo() }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                Log.w(TAG, "Failed to load server info: ${e.displayMessage()}")
+                return@launchSlot
+            }
+            if (sessionGeneration != expectedGeneration) return@launchSlot
+            updateReady { state ->
+                val about = state.aboutInfo ?: return@updateReady state
+                state.copy(
+                    aboutInfo = about.copy(
+                        serverProductName = info.productName.trim().ifEmpty { null },
+                        serverVersion = info.version.trim().ifEmpty { null },
+                    ),
+                )
             }
         }
     }
@@ -1333,6 +1396,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         val savedLibraryPrefs = loadLibraryViewPreferences(core)
+        val aboutInfo = loadBaseAboutInfo()
         if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return
         sessionGeneration += 1
         confirmedLanguagePrefs = null
@@ -1350,6 +1414,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 home = HomeState(isRefreshing = true),
                 libraryPrefsById = savedLibraryPrefs,
                 lastCrashLog = cachedCrashLog,
+                aboutInfo = aboutInfo,
             ),
         )
         refreshHome()
@@ -1364,6 +1429,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         cancelSlot(LoadSlot.LANGUAGE_SETTINGS)
         cancelSlot(LoadSlot.LIBRARY_SCAN_CHECK)
         cancelSlot(LoadSlot.LIBRARY_SCAN)
+        cancelSlot(LoadSlot.SERVER_INFO)
         cancelLanguagePrefsWrites()
         viewModelScope.launch {
             try {
@@ -1437,6 +1503,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 loadLanguageSettings()
                 loadLibraryScanAvailability()
+                loadServerInfo()
             }
 
             is NavDestination.Library -> {

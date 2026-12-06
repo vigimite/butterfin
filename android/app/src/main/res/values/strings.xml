@@ -6,6 +6,7 @@
     <!-- Common actions and badges -->
     <string name="action_back">Back</string>
     <string name="action_cancel">Cancel</string>
+    <string name="action_close">Close</string>
     <string name="action_refresh">Refresh</string>
     <string name="action_retry">Retry</string>
     <string name="action_clear">Clear</string>
@@ -345,6 +346,26 @@
     <string name="settings_diagnostics_section">Diagnostics</string>
     <string name="settings_last_crash_label">Last crash report</string>
     <string name="settings_clear_crash_log">Clear crash report</string>
+    <string name="settings_about_section">About</string>
+    <string name="settings_about_app_version_label">App version</string>
+    <string name="settings_about_core_version_label">Core version</string>
+    <string name="settings_about_server_version_label">Server version</string>
+    <string name="settings_about_device_label">Device</string>
+    <string name="settings_about_android_label">Android</string>
+    <string name="settings_about_abi_label">ABI</string>
+    <string name="settings_about_hdr_label">HDR</string>
+    <string name="settings_about_license_label">License</string>
+    <string name="settings_about_debug_tag">Debug</string>
+    <string name="settings_about_unavailable">Unavailable</string>
+    <string name="settings_about_hdr_sdr">SDR</string>
+    <string name="settings_about_link_website">Website</string>
+    <string name="settings_about_link_source">Source code</string>
+    <string name="settings_about_link_privacy">Privacy policy</string>
+    <string name="settings_about_link_support">Support</string>
+    <string name="settings_about_copy_debug_info">Copy debug info</string>
+    <string name="settings_about_copied_debug_info">Debug info copied to clipboard</string>
+    <string name="settings_about_debug_info_clip_label">Butterfin debug info</string>
+    <string name="settings_about_open_source_licenses">Open-Source Licenses</string>
     <string name="accent_butter">Butter</string>
     <string name="accent_sky">Sky</string>
     <string name="accent_coral">Coral</string>

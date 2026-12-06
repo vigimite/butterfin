@@ -37,6 +37,11 @@ where
         self.media_server.ping(&server_url).await
     }
 
+    pub(crate) async fn server_info(&self) -> Result<ServerInfo, ButterfinError> {
+        let session = self.store.session()?.ok_or(ButterfinError::NotSignedIn)?;
+        self.media_server.ping(&session.server_url).await
+    }
+
     pub(crate) async fn connect_server(
         &self,
         server_url: &str,

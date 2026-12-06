@@ -1,5 +1,11 @@
 package dev.butterfin.app.ui.mobile
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,9 +26,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -36,7 +45,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,12 +55,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.LanguageSettingsState
@@ -60,16 +73,28 @@ import dev.butterfin.app.ui.player.subtitleColorLabel
 import dev.butterfin.app.ui.player.subtitleEdgeLabel
 import dev.butterfin.app.ui.player.subtitlePositionLabel
 import dev.butterfin.app.ui.player.subtitleSizeLabel
+import dev.butterfin.app.ui.shared.AppAboutInfo
+import dev.butterfin.app.ui.shared.BUTTERFIN_LICENSE
+import dev.butterfin.app.ui.shared.BUTTERFIN_PROJECT_LINKS
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.DebugDiagnosticsLabels
+import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
+import dev.butterfin.app.ui.shared.ProjectLink
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
 import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinColors
+import dev.butterfin.app.ui.shared.formatAndroidVersion
+import dev.butterfin.app.ui.shared.formatAppVersion
+import dev.butterfin.app.ui.shared.formatDebugDiagnostics
+import dev.butterfin.app.ui.shared.formatHdrSummary
+import dev.butterfin.app.ui.shared.formatServerVersion
 import dev.butterfin.app.ui.shared.libraryScanStatusText
 import dev.butterfin.app.ui.shared.modeFor
+import dev.butterfin.app.ui.shared.projectLinkLabel
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
@@ -77,6 +102,7 @@ import dev.butterfin.app.ui.shared.subtitleModeDescription
 import dev.butterfin.app.ui.shared.subtitleModeLabel
 import dev.butterfin.app.ui.shared.withMode
 import java.util.Locale
+import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
@@ -93,6 +119,7 @@ private val MOBILE_LANGUAGE_ROW_SHAPE = RoundedCornerShape(10.dp)
 private val MOBILE_ACCOUNT_CARD_SHAPE = RoundedCornerShape(12.dp)
 private val MOBILE_REMEMBER_TRACK_OPTIONS: List<Boolean> = listOf(true, false)
 private val AUTO_PLAY_OPTIONS: List<Boolean> = listOf(true, false)
+private const val COPIED_FEEDBACK_DURATION_MS = 2_500L
 
 private enum class MobileLanguagePickerKind {
     Audio,
@@ -110,9 +137,11 @@ internal fun MobileSettingsScreen(
     libraryScan: LibraryScanState = LibraryScanState(),
     libraries: List<LibrarySummary> = emptyList(),
     lastCrashLog: String? = null,
+    aboutInfo: AppAboutInfo? = null,
 ) {
     val colors = ButterfinTheme.colors
     var activeLanguagePicker by remember { mutableStateOf<MobileLanguagePickerKind?>(null) }
+    var showLicensesDialog by remember { mutableStateOf(false) }
     val openLanguagePicker: (MobileLanguagePickerKind) -> Unit = { kind ->
         if (languageSettings.availableLanguages.isEmpty() && !languageSettings.isLoading) {
             dispatch(AppEvent.LoadLanguageSettings)
@@ -463,6 +492,15 @@ internal fun MobileSettingsScreen(
                 }
             }
         }
+
+        if (aboutInfo != null) {
+            item(key = "settings-about") {
+                MobileAboutSection(
+                    aboutInfo = aboutInfo,
+                    onOpenLicenses = { showLicensesDialog = true },
+                )
+            }
+        }
     }
 
     val activePicker = activeLanguagePicker
@@ -497,6 +535,12 @@ internal fun MobileSettingsScreen(
                 activeLanguagePicker = null
             },
             onDismiss = { activeLanguagePicker = null },
+        )
+    }
+
+    if (showLicensesDialog) {
+        MobileOpenSourceLicensesDialog(
+            onDismiss = { showLicensesDialog = false },
         )
     }
 }
@@ -835,6 +879,7 @@ private fun MobileSettingsSection(
 private fun MobileAccountField(
     label: String,
     value: String,
+    maxLines: Int = 1,
 ) {
     val colors = ButterfinTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -846,7 +891,7 @@ private fun MobileAccountField(
         Text(
             text = value,
             style = MaterialTheme.typography.bodyLarge,
-            maxLines = 1,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -918,5 +963,260 @@ private fun MobileLibraryScanControls(
                 .height(1.dp)
                 .background(colors.subtleBorder.copy(alpha = 0.45f)),
         )
+    }
+}
+
+@Composable
+private fun MobileAboutSection(
+    aboutInfo: AppAboutInfo,
+    onOpenLicenses: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val context = LocalContext.current
+    var copiedFeedbackVersion by remember { mutableIntStateOf(0) }
+    var showCopiedFeedback by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copiedFeedbackVersion) {
+        if (copiedFeedbackVersion > 0) {
+            showCopiedFeedback = true
+            delay(COPIED_FEEDBACK_DURATION_MS)
+            showCopiedFeedback = false
+        }
+    }
+
+    val appVersionLabel = stringResource(R.string.settings_about_app_version_label)
+    val coreVersionLabel = stringResource(R.string.settings_about_core_version_label)
+    val serverVersionLabel = stringResource(R.string.settings_about_server_version_label)
+    val deviceLabel = stringResource(R.string.settings_about_device_label)
+    val androidLabel = stringResource(R.string.settings_about_android_label)
+    val abiLabel = stringResource(R.string.settings_about_abi_label)
+    val hdrLabel = stringResource(R.string.settings_about_hdr_label)
+    val licenseLabel = stringResource(R.string.settings_about_license_label)
+    val debugTag = stringResource(R.string.settings_about_debug_tag)
+    val unavailableLabel = stringResource(R.string.settings_about_unavailable)
+    val sdrLabel = stringResource(R.string.settings_about_hdr_sdr)
+    val clipLabel = stringResource(R.string.settings_about_debug_info_clip_label)
+
+    val diagnosticsLabels = DebugDiagnosticsLabels(
+        appVersion = appVersionLabel,
+        coreVersion = coreVersionLabel,
+        serverVersion = serverVersionLabel,
+        device = deviceLabel,
+        android = androidLabel,
+        abi = abiLabel,
+        hdr = hdrLabel,
+        debugTag = debugTag,
+        unavailable = unavailableLabel,
+        sdr = sdrLabel,
+    )
+
+    MobileSettingsSection(title = stringResource(R.string.settings_about_section)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MOBILE_ACCOUNT_CARD_SHAPE)
+                .background(colors.railSurface)
+                .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), MOBILE_ACCOUNT_CARD_SHAPE)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            MobileAccountField(
+                label = appVersionLabel,
+                value = formatAppVersion(aboutInfo, debugTag),
+                maxLines = 2,
+            )
+            MobileAccountField(
+                label = coreVersionLabel,
+                value = aboutInfo.coreVersion.trim().ifEmpty { unavailableLabel },
+            )
+            MobileAccountField(
+                label = serverVersionLabel,
+                value = formatServerVersion(aboutInfo, unavailableLabel),
+                maxLines = 2,
+            )
+            MobileAccountField(
+                label = deviceLabel,
+                value = aboutInfo.deviceModel.trim().ifEmpty { unavailableLabel },
+                maxLines = 2,
+            )
+            MobileAccountField(
+                label = androidLabel,
+                value = formatAndroidVersion(aboutInfo.androidVersion, aboutInfo.apiLevel),
+            )
+            MobileAccountField(
+                label = abiLabel,
+                value = aboutInfo.primaryAbi?.trim().orEmpty().ifEmpty { unavailableLabel },
+            )
+            MobileAccountField(
+                label = hdrLabel,
+                value = formatHdrSummary(aboutInfo.hdrCapabilities, sdrLabel),
+                maxLines = 2,
+            )
+            MobileAccountField(
+                label = licenseLabel,
+                value = BUTTERFIN_LICENSE,
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (link in BUTTERFIN_PROJECT_LINKS) {
+                    MobileAboutLinkRow(
+                        link = link,
+                        onClick = { openExternalUrl(context, link.url) },
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
+            )
+
+            OutlinedButton(
+                onClick = {
+                    val diagnostics = formatDebugDiagnostics(aboutInfo, diagnosticsLabels)
+                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, diagnostics))
+                        copiedFeedbackVersion += 1
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.settings_about_copy_debug_info))
+            }
+
+            if (showCopiedFeedback) {
+                Text(
+                    text = stringResource(R.string.settings_about_copied_debug_info),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.accent,
+                )
+            }
+
+            OutlinedButton(
+                onClick = onOpenLicenses,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.settings_about_open_source_licenses))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileAboutLinkRow(
+    link: ProjectLink,
+    onClick: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    Surface(
+        onClick = onClick,
+        shape = MOBILE_LANGUAGE_ROW_SHAPE,
+        color = colors.background.copy(alpha = 0.45f),
+        contentColor = Color.White,
+        border = BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = projectLinkLabel(link.kind),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = link.displayHost,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = ButterfinIcons.ChevronRight,
+                contentDescription = null,
+                tint = colors.mutedText,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MobileOpenSourceLicensesDialog(
+    onDismiss: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.railSurface,
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = {
+            Text(text = stringResource(R.string.settings_about_open_source_licenses))
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                for (attribution in OPEN_SOURCE_ATTRIBUTIONS) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = attribution.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = attribution.license,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.mutedText,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_close))
+            }
+        },
+    )
+}
+
+internal fun openExternalUrl(context: Context, url: String) {
+    val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
+        if (context !is Activity) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
     }
 }

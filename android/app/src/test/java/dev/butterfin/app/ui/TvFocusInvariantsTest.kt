@@ -1,5 +1,9 @@
 package dev.butterfin.app.ui
 
+import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
+import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Looper
 import android.view.KeyEvent
@@ -37,6 +41,7 @@ import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -48,6 +53,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
@@ -85,6 +92,8 @@ import dev.butterfin.app.state.SeriesState
 import dev.butterfin.app.state.SignInAuthMode
 import dev.butterfin.app.state.withItemFavorite
 import dev.butterfin.app.state.withItemPlayed
+import dev.butterfin.app.ui.mobile.MobileSettingsScreen
+import dev.butterfin.app.ui.mobile.openExternalUrl
 import dev.butterfin.app.ui.player.MOBILE_GESTURE_LAYER_TEST_TAG
 import dev.butterfin.app.ui.player.MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG
 import dev.butterfin.app.ui.player.MOBILE_UNLOCK_PILL_TEST_TAG
@@ -97,7 +106,10 @@ import dev.butterfin.app.ui.player.TrickplayScrubPreview
 import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.VideoAspectMode
 import dev.butterfin.app.ui.player.rememberPlayerController
+import dev.butterfin.app.ui.shared.AppAboutInfo
+import dev.butterfin.app.ui.shared.BUTTERFIN_WEBSITE_URL
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
 import dev.butterfin.app.ui.shared.formatQuickConnectCode
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.userMonogram
@@ -105,10 +117,12 @@ import dev.butterfin.app.ui.tv.IDLE_CLOCK_TEST_TAG
 import dev.butterfin.app.ui.tv.IDLE_SCREEN_TEST_TAG
 import dev.butterfin.app.ui.tv.IdleTracker
 import dev.butterfin.app.ui.tv.LANGUAGE_PICKER_OVERLAY_TEST_TAG
+import dev.butterfin.app.ui.tv.OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.TvCollectionScreen
 import dev.butterfin.app.ui.tv.TvDetailScreen
 import dev.butterfin.app.ui.tv.TvIdleScreen
 import dev.butterfin.app.ui.tv.TvMediaCard
+import dev.butterfin.app.ui.tv.TvOpenSourceLicensesOverlay
 import dev.butterfin.app.ui.tv.TvRoot
 import dev.butterfin.app.ui.tv.TvSeriesScreen
 import dev.butterfin.app.ui.tv.TvSettingsScreen
@@ -144,6 +158,7 @@ import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.DiscoveredServer
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
+import uniffi.butterfin_core.HdrCapabilities
 import uniffi.butterfin_core.IdleBackdropItem
 import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.ItemDetail
@@ -6957,6 +6972,283 @@ class TvFocusInvariantsTest {
         composeRule.runOnIdle {
             assertEquals(135_000L, controllerRef.player.currentPosition)
         }
+    }
+
+    @Test
+    fun tvSettingsAboutSectionDisplaysDiagnosticsNavigatesToRailAndRestoresFocusFromLicensesOverlay() {
+        val aboutTitle = composeRule.activity.getString(R.string.settings_about_section)
+        val licensesLabel = composeRule.activity.getString(R.string.settings_about_open_source_licenses)
+        val closeLabel = composeRule.activity.getString(R.string.action_close)
+        val session = SessionSummary(
+            serverUrl = "https://jf.local",
+            serverName = "Jellyfin",
+            userId = "usr-1",
+            username = "alice",
+        )
+        val aboutInfo = AppAboutInfo(
+            appVersionName = "0.1.0",
+            appVersionCode = 1,
+            gitSha = "abc1234",
+            isDebug = true,
+            coreVersion = "0.1.0",
+            serverProductName = "Jellyfin Server",
+            serverVersion = "10.10.7",
+            deviceModel = "NVIDIA SHIELD Android TV",
+            androidVersion = "11",
+            apiLevel = 30,
+            primaryAbi = "arm64-v8a",
+            hdrCapabilities = HdrCapabilities(
+                hdr10 = true,
+                hdr10Plus = false,
+                hlg = false,
+                dolbyVision = true,
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .focusRequester(railFocus)
+                            .focusable()
+                            .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = AppSettings(
+                            accent = AccentPalette.LAVENDER,
+                            maxBitrateBps = null,
+                            seekBackSeconds = 10u,
+                            seekForwardSeconds = 30u,
+                            subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                            segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                            autoPlayNextEpisode = true,
+                            idleTimeoutMinutes = 5u,
+                        ),
+                        bitrateOptions = listOf(BitrateOption(null)),
+                        seekIntervalOptions = listOf(10u),
+                        dispatch = {},
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                        aboutInfo = aboutInfo,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        repeat(20) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithText(aboutTitle).assertIsDisplayed()
+        composeRule.onNodeWithText("0.1.0 (1) • abc1234 • Debug").assertIsDisplayed()
+        composeRule.onNodeWithText("0.1.0").assertIsDisplayed()
+        composeRule.onNodeWithText("Jellyfin Server 10.10.7").assertIsDisplayed()
+        composeRule.onNodeWithText("NVIDIA SHIELD Android TV").assertIsDisplayed()
+        composeRule.onNodeWithText("11 (API 30)").assertIsDisplayed()
+        composeRule.onNodeWithText("arm64-v8a").assertIsDisplayed()
+        composeRule.onNodeWithText("HDR10, Dolby Vision").assertIsDisplayed()
+        composeRule.onNodeWithText("GPL-3.0-only").assertIsDisplayed()
+        composeRule.onNodeWithText("butterfin.dev").assertIsDisplayed()
+        composeRule.onNodeWithText("github.com/vigimite/butterfin").assertIsDisplayed()
+        composeRule.onNodeWithText("butterfin.dev/privacy").assertIsDisplayed()
+        composeRule.onNodeWithText("butterfin.dev/support").assertIsDisplayed()
+
+        val licensesButton = composeRule.onNodeWithText(licensesLabel)
+        licensesButton.assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        licensesButton.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        val inOverlay = hasAnyAncestor(hasTestTag(OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG))
+        composeRule.onNodeWithTag(OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText("Rust") and inOverlay).assertIsDisplayed()
+        composeRule.onNode(hasText("UniFFI") and inOverlay).assertIsDisplayed()
+        composeRule.onNode(hasText("Coil") and inOverlay).assertIsDisplayed()
+        val closeButton = composeRule.onNode(hasText(closeLabel) and inOverlay)
+        closeButton.assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        closeButton.assertIsFocused()
+        composeRule.onNodeWithContentDescription("Rail").assertIsNotFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        closeButton.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Coil") and inOverlay).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Coil") and inOverlay).assertIsFocused()
+        composeRule.onNodeWithContentDescription("Rail").assertIsNotFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG).assertDoesNotExist()
+        licensesButton.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG).assertIsDisplayed()
+        closeButton.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG).assertDoesNotExist()
+        licensesButton.assertIsFocused()
+    }
+
+    @Test
+    fun tvOpenSourceLicensesOverlayScrollsOverflowingListBeforeMovingToClose() {
+        val closeLabel = composeRule.activity.getString(R.string.action_close)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                Box(modifier = Modifier.size(width = 960.dp, height = 260.dp)) {
+                    TvOpenSourceLicensesOverlay(
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val inOverlay = hasAnyAncestor(hasTestTag(OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG))
+        val closeButton = composeRule.onNode(hasText(closeLabel) and inOverlay)
+        closeButton.assertIsDisplayed().assertIsFocused()
+        composeRule.onNode(hasText("Coil") and inOverlay).assertDoesNotExist()
+
+        composeRule.onNode(hasText("Rust") and inOverlay)
+            .assertIsDisplayed()
+            .requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Rust") and inOverlay).assertIsFocused()
+
+        for (attribution in OPEN_SOURCE_ATTRIBUTIONS.drop(1)) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+            closeButton.assertIsNotFocused()
+            composeRule.onNode(hasText(attribution.name) and inOverlay)
+                .assertIsDisplayed()
+                .assertIsFocused()
+        }
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        closeButton.assertIsFocused()
+    }
+
+    @Test
+    fun mobileSettingsAboutCopiesTokenFreeDiagnosticsHandlesMissingBrowserAndOpensLicensesDialog() {
+        val copyLabel = composeRule.activity.getString(R.string.settings_about_copy_debug_info)
+        val copiedLabel = composeRule.activity.getString(R.string.settings_about_copied_debug_info)
+        val licensesLabel = composeRule.activity.getString(R.string.settings_about_open_source_licenses)
+        val closeLabel = composeRule.activity.getString(R.string.action_close)
+        val session = SessionSummary(
+            serverUrl = "https://secret.example.test:8096",
+            serverName = "Private Home",
+            userId = "usr-secret-999",
+            username = "secret-alice",
+        )
+        val aboutInfo = AppAboutInfo(
+            appVersionName = "0.1.0",
+            appVersionCode = 1,
+            gitSha = "def5678",
+            isDebug = false,
+            coreVersion = "0.1.0",
+            serverProductName = "Jellyfin Server",
+            serverVersion = "10.10.7",
+            deviceModel = "Google Pixel 8",
+            androidVersion = "15",
+            apiLevel = 35,
+            primaryAbi = "arm64-v8a",
+            hdrCapabilities = HdrCapabilities(
+                hdr10 = true,
+                hdr10Plus = false,
+                hlg = true,
+                dolbyVision = false,
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileSettingsScreen(
+                    session = session,
+                    settings = AppSettings(
+                        accent = AccentPalette.LAVENDER,
+                        maxBitrateBps = null,
+                        seekBackSeconds = 10u,
+                        seekForwardSeconds = 30u,
+                        subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                        segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                        autoPlayNextEpisode = true,
+                        idleTimeoutMinutes = 5u,
+                    ),
+                    bitrateOptions = listOf(BitrateOption(null)),
+                    seekIntervalOptions = listOf(10u),
+                    dispatch = {},
+                    aboutInfo = aboutInfo,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("settings-about")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("butterfin.dev").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val launched = shadowOf(composeRule.activity).nextStartedActivity
+        assertNotNull(launched)
+        assertEquals(Intent.ACTION_VIEW, launched.action)
+        assertEquals(BUTTERFIN_WEBSITE_URL, launched.dataString)
+
+        val noBrowserContext = object : ContextWrapper(composeRule.activity) {
+            override fun startActivity(intent: Intent?) {
+                throw ActivityNotFoundException("no browser")
+            }
+        }
+        openExternalUrl(noBrowserContext, BUTTERFIN_WEBSITE_URL)
+
+        composeRule.onNodeWithText(copyLabel).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(copiedLabel).performScrollTo().assertIsDisplayed()
+
+        val clipboard = composeRule.activity.getSystemService(ClipboardManager::class.java)
+        val copiedText = clipboard?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+        assertTrue(copiedText.contains("0.1.0 (1) • def5678"))
+        assertTrue(copiedText.contains("Jellyfin Server 10.10.7"))
+        assertTrue(copiedText.contains("Google Pixel 8"))
+        assertTrue(copiedText.contains("15 (API 35)"))
+        assertTrue(copiedText.contains("arm64-v8a"))
+        assertTrue(copiedText.contains("HDR10, HLG"))
+        assertFalse(copiedText.contains(session.serverUrl))
+        assertFalse(copiedText.contains(session.username))
+        assertFalse(copiedText.contains(session.userId))
+
+        composeRule.onNodeWithText(licensesLabel).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Rust").assertIsDisplayed()
+        composeRule.onNodeWithText("Media3 / ExoPlayer").assertIsDisplayed()
+        composeRule.onNodeWithText(closeLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Media3 / ExoPlayer").assertDoesNotExist()
     }
 }
 

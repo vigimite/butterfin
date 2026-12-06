@@ -83,6 +83,10 @@ impl ButterfinClient {
         self.auth.ping(&server_url).await
     }
 
+    pub async fn server_info(&self) -> Result<ServerInfo, ButterfinError> {
+        self.auth.server_info().await
+    }
+
     pub async fn connect_server(
         &self,
         server_url: String,
@@ -354,6 +358,11 @@ impl ButterfinClient {
 }
 
 #[uniffi::export]
+pub fn core_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[uniffi::export]
 pub fn bitrate_presets() -> Vec<BitrateOption> {
     crate::domain::presentation::default_bitrate_options()
 }
@@ -371,6 +380,13 @@ pub fn idle_timeout_presets() -> Vec<IdleTimeoutOption> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_version_matches_package_version() {
+        let version = core_version();
+        assert!(!version.is_empty());
+        assert_eq!(version, env!("CARGO_PKG_VERSION"));
+    }
 
     #[test]
     fn butterfin_client_constructs_and_starts_signed_out() {

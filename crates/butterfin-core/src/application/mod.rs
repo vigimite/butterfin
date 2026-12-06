@@ -705,6 +705,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn auth_service_loads_server_info_for_active_session_and_requires_sign_in() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), store, test_identity());
+
+        assert_eq!(auth.server_info().await, Err(ButterfinError::NotSignedIn));
+
+        auth.sign_in("https://jf.local/", "alice", "pw")
+            .await
+            .unwrap();
+        let info = auth.server_info().await.unwrap();
+        assert_eq!(info.server_name, "Server at https://jf.local");
+        assert_eq!(info.product_name, "Jellyfin Server");
+        assert_eq!(info.version, "10.11.0");
+
+        *server.ping_error.lock().unwrap() = Some(ButterfinError::Network {
+            reason: "offline".into(),
+        });
+        assert_eq!(
+            auth.server_info().await,
+            Err(ButterfinError::Network {
+                reason: "offline".into(),
+            })
+        );
+    }
+
+    #[tokio::test]
     async fn auth_service_connects_with_non_fatal_capabilities_and_quick_connect() {
         let server = Arc::new(FakeServer::default());
         *server.discovered.lock().unwrap() = vec![DiscoveredServer {

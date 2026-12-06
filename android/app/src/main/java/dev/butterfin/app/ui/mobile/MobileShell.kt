@@ -503,6 +503,7 @@ private fun MobileTabbedScaffold(
                     libraryScan = ready.libraryScan,
                     libraries = ready.home.libraries,
                     lastCrashLog = ready.lastCrashLog,
+                    aboutInfo = ready.aboutInfo,
                 )
             }
         }
