@@ -1,3 +1,5 @@
+mod migrations;
+
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
@@ -13,7 +15,6 @@ use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LocalStore, ServerUrl,
 };
 
-const SCHEMA_VERSION: u32 = 4;
 const DEVICE_ID_KEY: &str = "device_id";
 const ACCENT_PALETTE_KEY: &str = "accent_palette";
 const MAX_BITRATE_BPS_KEY: &str = "max_bitrate_bps";
@@ -32,43 +33,15 @@ impl SqliteStore {
         })?;
 
         let db_path = dir.join("butterfin.db");
-        let conn = Connection::open(db_path).map_err(storage_err)?;
+        let mut conn = Connection::open(db_path).map_err(storage_err)?;
         conn.busy_timeout(Duration::from_secs(5))
             .map_err(storage_err)?;
-        conn.pragma_update(None, "journal_mode", "WAL")
+        enable_wal_mode(&conn)?;
+        conn.pragma_update(None, "synchronous", "NORMAL")
             .map_err(storage_err)?;
-
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS meta (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS active_session (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                server_url TEXT NOT NULL,
-                server_name TEXT NOT NULL,
-                server_id TEXT NOT NULL,
-                user_id TEXT NOT NULL,
-                username TEXT NOT NULL,
-                access_token TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS home_cache (
-                cache_key TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                updated_at INTEGER NOT NULL
-            );",
-        )
-        .map_err(storage_err)?;
-
-        let version: u32 = conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
+        conn.pragma_update(None, "foreign_keys", "ON")
             .map_err(storage_err)?;
-        if version < SCHEMA_VERSION {
-            conn.execute_batch(&format!(
-                "DELETE FROM home_cache; PRAGMA user_version = {SCHEMA_VERSION};"
-            ))
-            .map_err(storage_err)?;
-        }
+        migrations::apply(&mut conn)?;
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -290,6 +263,28 @@ fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>, ButterfinE
     .map_err(storage_err)
 }
 
+fn enable_wal_mode(conn: &Connection) -> Result<(), ButterfinError> {
+    let mut attempts = 0;
+    loop {
+        match conn.pragma_update(None, "journal_mode", "WAL") {
+            Ok(()) => return Ok(()),
+            Err(err) if is_database_busy(&err) && attempts < 20 => {
+                attempts += 1;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => return Err(storage_err(err)),
+        }
+    }
+}
+
+fn is_database_busy(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(sqlite_err, _)
+            if sqlite_err.code == rusqlite::ErrorCode::DatabaseBusy
+    )
+}
+
 fn storage_err(err: rusqlite::Error) -> ButterfinError {
     ButterfinError::Storage {
         reason: err.to_string(),
@@ -366,6 +361,64 @@ mod tests {
         }
     }
 
+    fn sample_session() -> ActiveSession {
+        ActiveSession {
+            server_url: ServerUrl::parse("https://jellyfin.example.com").unwrap(),
+            server_name: "Home".into(),
+            server_id: "srv-1".into(),
+            user_id: "usr-1".into(),
+            username: "alice".into(),
+            access_token: "secret-tok".into(),
+        }
+    }
+
+    fn read_user_version(conn: &Connection) -> u32 {
+        conn.pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn fresh_open_initializes_schema_pragmas_and_passes_integrity_checks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+
+        let store = SqliteStore::open(data_dir).unwrap();
+        let conn = store.lock().unwrap();
+
+        assert_eq!(read_user_version(&conn), migrations::LATEST_VERSION);
+
+        let journal_mode: String = conn
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
+
+        let synchronous: i64 = conn
+            .pragma_query_value(None, "synchronous", |row| row.get(0))
+            .unwrap();
+        assert_eq!(synchronous, 1);
+
+        let foreign_keys: i64 = conn
+            .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+            .unwrap();
+        assert_eq!(foreign_keys, 1);
+
+        let mut integrity_stmt = conn.prepare("PRAGMA integrity_check").unwrap();
+        let integrity: Vec<String> = integrity_stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(integrity, vec!["ok".to_string()]);
+
+        let mut fk_stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        let fk_violations: Vec<String> = fk_stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(fk_violations.is_empty());
+    }
+
     #[test]
     fn persists_device_id_session_and_home_feed_round_trip() {
         let tmp = tempfile::tempdir().unwrap();
@@ -376,14 +429,7 @@ mod tests {
         assert!(!first_device_id.is_empty());
         assert!(store1.session().unwrap().is_none());
 
-        let session = ActiveSession {
-            server_url: ServerUrl::parse("https://jellyfin.example.com").unwrap(),
-            server_name: "Home".into(),
-            server_id: "srv-1".into(),
-            user_id: "usr-1".into(),
-            username: "alice".into(),
-            access_token: "secret-tok".into(),
-        };
+        let session = sample_session();
         store1.save_session(&session).unwrap();
 
         let feed = sample_home_feed();
@@ -410,7 +456,12 @@ mod tests {
             let conn = Connection::open(&db_path).unwrap();
             conn.execute_batch(
                 "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                 INSERT INTO meta (key, value) VALUES ('device_id', 'existing-dev-id');
+                 INSERT INTO meta (key, value) VALUES
+                     ('device_id', 'existing-dev-id'),
+                     ('accent_palette', 'sage'),
+                     ('max_bitrate_bps', '20000000'),
+                     ('seek_back_seconds', '15'),
+                     ('seek_forward_seconds', '45');
                  CREATE TABLE active_session (
                      id INTEGER PRIMARY KEY CHECK (id = 1),
                      server_url TEXT NOT NULL,
@@ -420,6 +471,10 @@ mod tests {
                      username TEXT NOT NULL,
                      access_token TEXT NOT NULL
                  );
+                 INSERT INTO active_session
+                     (id, server_url, server_name, server_id, user_id, username, access_token)
+                 VALUES
+                     (1, 'https://jellyfin.example.com', 'Home', 'srv-1', 'usr-1', 'alice', 'secret-tok');
                  CREATE TABLE home_cache (
                      cache_key TEXT PRIMARY KEY,
                      payload_json TEXT NOT NULL,
@@ -433,7 +488,21 @@ mod tests {
         }
 
         let store = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(
+            read_user_version(&store.lock().unwrap()),
+            migrations::LATEST_VERSION
+        );
         assert_eq!(store.device_id().unwrap(), "existing-dev-id");
+        assert_eq!(store.session().unwrap(), Some(sample_session()));
+        assert_eq!(
+            store.settings().unwrap(),
+            AppSettings {
+                accent: AccentPalette::Sage,
+                max_bitrate_bps: Some(20_000_000),
+                seek_back_seconds: 15,
+                seek_forward_seconds: 45,
+            }
+        );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
 
         let feed = sample_home_feed();
@@ -442,6 +511,180 @@ mod tests {
 
         let reopened = SqliteStore::open(data_dir).unwrap();
         assert_eq!(reopened.home_cache("srv-1:usr-1:tv").unwrap(), Some(feed));
+    }
+
+    #[test]
+    fn opening_existing_v4_db_preserves_home_cache_without_reapplying() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let db_path = tmp.path().join("butterfin.db");
+        let feed = sample_home_feed();
+        let feed_json = serde_json::to_string(&feed).unwrap();
+        let original_updated_at = 1_700_000_123_i64;
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO meta (key, value) VALUES ('device_id', 'v4-dev-id');
+                 CREATE TABLE active_session (
+                     id INTEGER PRIMARY KEY CHECK (id = 1),
+                     server_url TEXT NOT NULL,
+                     server_name TEXT NOT NULL,
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     username TEXT NOT NULL,
+                     access_token TEXT NOT NULL
+                 );
+                 INSERT INTO active_session
+                     (id, server_url, server_name, server_id, user_id, username, access_token)
+                 VALUES
+                     (1, 'https://jellyfin.example.com', 'Home', 'srv-1', 'usr-1', 'alice', 'secret-tok');
+                 CREATE TABLE home_cache (
+                     cache_key TEXT PRIMARY KEY,
+                     payload_json TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 PRAGMA user_version = 4;",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO home_cache (cache_key, payload_json, updated_at) VALUES (?1, ?2, ?3)",
+                params!["srv-1:usr-1:tv", feed_json, original_updated_at],
+            )
+            .unwrap();
+        }
+
+        let store = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(read_user_version(&store.lock().unwrap()), 4);
+        assert_eq!(store.device_id().unwrap(), "v4-dev-id");
+        assert_eq!(store.session().unwrap(), Some(sample_session()));
+        assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), Some(feed));
+
+        let updated_at: i64 = store
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT updated_at FROM home_cache WHERE cache_key = ?1",
+                params!["srv-1:usr-1:tv"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(updated_at, original_updated_at);
+    }
+
+    #[test]
+    fn reopening_migrated_db_is_idempotent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+
+        let store = SqliteStore::open(data_dir).unwrap();
+        let device_id = store.device_id().unwrap();
+        let session = sample_session();
+        let settings = AppSettings {
+            accent: AccentPalette::Sage,
+            max_bitrate_bps: Some(15_000_000),
+            seek_back_seconds: 10,
+            seek_forward_seconds: 30,
+        };
+        let feed = sample_home_feed();
+        store.save_session(&session).unwrap();
+        store.save_settings(&settings).unwrap();
+        store.save_home_cache("srv-1:usr-1:tv", &feed).unwrap();
+        drop(store);
+
+        for _ in 0..2 {
+            let reopened = SqliteStore::open(data_dir).unwrap();
+            assert_eq!(
+                read_user_version(&reopened.lock().unwrap()),
+                migrations::LATEST_VERSION
+            );
+            assert_eq!(reopened.device_id().unwrap(), device_id);
+            assert_eq!(reopened.session().unwrap(), Some(session.clone()));
+            assert_eq!(reopened.settings().unwrap(), settings);
+            assert_eq!(
+                reopened.home_cache("srv-1:usr-1:tv").unwrap(),
+                Some(feed.clone())
+            );
+        }
+    }
+
+    #[test]
+    fn opening_db_with_newer_schema_version_fails_with_storage_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let db_path = tmp.path().join("butterfin.db");
+
+        let store = SqliteStore::open(data_dir).unwrap();
+        drop(store);
+
+        let future_version = migrations::LATEST_VERSION + 1;
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.pragma_update(None, "user_version", future_version)
+                .unwrap();
+        }
+
+        assert!(matches!(
+            SqliteStore::open(data_dir),
+            Err(ButterfinError::Storage { .. })
+        ));
+
+        let conn = Connection::open(&db_path).unwrap();
+        assert_eq!(read_user_version(&conn), future_version);
+    }
+
+    #[test]
+    fn concurrent_opens_on_fresh_dir_succeed_without_wiping_data() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap().to_string();
+        let worker_count = 4;
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(worker_count));
+
+        let handles: Vec<_> = (0..worker_count)
+            .map(|idx| {
+                let dir = data_dir.clone();
+                let barrier = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let store = SqliteStore::open(&dir).unwrap();
+                    assert_eq!(
+                        read_user_version(&store.lock().unwrap()),
+                        migrations::LATEST_VERSION
+                    );
+                    store
+                        .save_home_cache(&format!("srv-1:usr-{idx}:tv"), &sample_home_feed())
+                        .unwrap();
+                })
+            })
+            .collect();
+
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let reopened = SqliteStore::open(&data_dir).unwrap();
+        let conn = reopened.lock().unwrap();
+        assert_eq!(read_user_version(&conn), migrations::LATEST_VERSION);
+        let mut integrity_stmt = conn.prepare("PRAGMA integrity_check").unwrap();
+        let integrity: Vec<String> = integrity_stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(integrity, vec!["ok".to_string()]);
+        drop(integrity_stmt);
+        drop(conn);
+
+        let expected = sample_home_feed();
+        for idx in 0..worker_count {
+            assert_eq!(
+                reopened
+                    .home_cache(&format!("srv-1:usr-{idx}:tv"))
+                    .unwrap(),
+                Some(expected.clone())
+            );
+        }
     }
 
     #[test]
