@@ -17,6 +17,7 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_BACK_SECONDS
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_FORWARD_SECONDS
 import dev.butterfin.app.ui.player.PlayerController
+import dev.butterfin.app.ui.player.PlayerPicker
 import dev.butterfin.app.ui.player.ScrubAccelerator
 import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.resolveTrickplayFrame
@@ -428,6 +429,174 @@ class PlayerScrubTest {
             )
         } finally {
             detach()
+        }
+    }
+
+    @Test
+    fun hiddenHudWakeKeySwallowGuardHandlesConfirmKeysBufferingAndResets() {
+        val controller = createController(resumePositionMs = 60_000L, durationMs = 3_600_000L)
+        val detach = controller.attach()
+        try {
+            controller.player.setMediaSource(SilenceMediaSource(3_600_000L * 1_000L), 60_000L)
+            controller.player.playWhenReady = true
+            assertTrue(controller.player.playWhenReady)
+            assertFalse(controller.player.isPlaying)
+
+            controller.hideHud()
+            assertFalse(controller.hudState.showHud)
+
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_NUMPAD_ENTER)),
+                ),
+            )
+            assertFalse(controller.player.playWhenReady)
+            assertTrue(controller.hudState.showHud)
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(
+                        AndroidKeyEvent(0L, 0L, AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_NUMPAD_ENTER, 1),
+                    ),
+                ),
+            )
+            assertFalse(controller.player.playWhenReady)
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_NUMPAD_ENTER)),
+                ),
+            )
+            assertFalse(controller.player.playWhenReady)
+            assertFalse(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_NUMPAD_ENTER)),
+                ),
+            )
+
+            controller.hideHud()
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_BUTTON_A)),
+                ),
+            )
+            assertTrue(controller.player.playWhenReady)
+            assertTrue(controller.hudState.showHud)
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_BUTTON_A)),
+                ),
+            )
+            assertTrue(controller.player.playWhenReady)
+
+            controller.hideHud()
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_RIGHT)),
+                ),
+            )
+            assertTrue(controller.hudState.showHud)
+            assertNull(controller.hudState.scrubPreviewMs)
+            assertFalse(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_VOLUME_UP)),
+                ),
+            )
+            assertFalse(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_UP)),
+                ),
+            )
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_DPAD_RIGHT)),
+                ),
+            )
+            assertFalse(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_DPAD_RIGHT)),
+                ),
+            )
+
+            controller.hideHud()
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_CENTER)),
+                ),
+            )
+            assertFalse(controller.player.playWhenReady)
+            assertTrue(controller.hudState.showHud)
+            assertFalse(
+                controller.handleKeyEvent(
+                    KeyEvent(
+                        AndroidKeyEvent(0L, 0L, AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_CENTER, 0),
+                    ),
+                ),
+            )
+            assertFalse(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_DPAD_CENTER)),
+                ),
+            )
+
+            controller.hideHud()
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_UP)),
+                ),
+            )
+            controller.openPicker(PlayerPicker.Audio)
+            assertFalse(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_DPAD_UP)),
+                ),
+            )
+            controller.closePicker()
+
+            controller.hideHud()
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_DOWN)),
+                ),
+            )
+            controller.applyPlan(controller.activePlan.copy(playSessionId = "session-swallow-reset"))
+            assertFalse(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_DPAD_DOWN)),
+                ),
+            )
+
+            controller.hideHud()
+            assertTrue(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_LEFT)),
+                ),
+            )
+            controller.finish()
+            assertFalse(
+                controller.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_DPAD_LEFT)),
+                ),
+            )
+        } finally {
+            detach()
+        }
+
+        val exitController = createController(resumePositionMs = 60_000L, durationMs = 3_600_000L)
+        val detachExit = exitController.attach()
+        try {
+            exitController.hideHud()
+            assertTrue(
+                exitController.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_LEFT)),
+                ),
+            )
+            assertNotNull(exitController.stopForExit())
+            assertFalse(
+                exitController.handleKeyEvent(
+                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_DPAD_LEFT)),
+                ),
+            )
+        } finally {
+            detachExit()
         }
     }
 

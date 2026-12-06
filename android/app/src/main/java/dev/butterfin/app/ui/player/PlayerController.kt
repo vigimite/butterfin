@@ -212,6 +212,7 @@ internal class PlayerController(
     private var scrubStreakCount: Int = 0
     private var scrubStreakStartMs: Long = 0L
     private var lastScrubStepTimeMs: Long = 0L
+    private var swallowKeyCodeUntilUp: Int? = null
 
     init {
         loadPlanIntoPlayer(initialPlan)
@@ -236,6 +237,7 @@ internal class PlayerController(
         appliedInitialTracksForSession = null
         autoAdvanceDispatchedForSession = null
         isTouchScrubbing = false
+        swallowKeyCodeUntilUp = null
         resetScrubStreak()
         hudState = hudState.copy(
             isPlaying = false,
@@ -262,7 +264,7 @@ internal class PlayerController(
             commitPendingScrub()
             return
         }
-        if (player.isPlaying) {
+        if (player.playWhenReady || player.isPlaying) {
             suppressNextUnpausedReport = false
             player.pause()
         } else {
@@ -455,6 +457,7 @@ internal class PlayerController(
     }
 
     fun openPicker(picker: PlayerPicker) {
+        swallowKeyCodeUntilUp = null
         commitPendingScrub()
         hudState = hudState.copy(
             activePicker = picker,
@@ -603,6 +606,7 @@ internal class PlayerController(
         resumeAfterExternalPause = false
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
+        swallowKeyCodeUntilUp = null
         clearScrubState()
         dispatch(AppEvent.ClosePlayback(activePlan, currentPositionMs()))
     }
@@ -615,6 +619,7 @@ internal class PlayerController(
             val wasPlayingOrPendingResume = wasPausedForScrub || player.playWhenReady || player.isPlaying
             resumeAfterScrub = false
             suppressNextUnpausedReport = false
+            swallowKeyCodeUntilUp = null
             clearScrubState()
             if (!resumeAfterExternalPause && wasPlayingOrPendingResume) {
                 resumeAfterExternalPause = true
@@ -636,6 +641,7 @@ internal class PlayerController(
         resumeAfterExternalPause = false
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
+        swallowKeyCodeUntilUp = null
         clearScrubState()
         val pos = currentPositionMs()
         player.stop()
@@ -643,8 +649,26 @@ internal class PlayerController(
     }
 
     fun handleKeyEvent(keyEvent: KeyEvent): Boolean {
-        if (keyEvent.type != KeyEventType.KeyDown) return false
         val code = keyEvent.nativeKeyEvent.keyCode
+        val swallowedCode = swallowKeyCodeUntilUp
+        if (swallowedCode != null && code == swallowedCode) {
+            when (keyEvent.type) {
+                KeyEventType.KeyDown -> if (keyEvent.nativeKeyEvent.repeatCount > 0) {
+                    return true
+                } else {
+                    swallowKeyCodeUntilUp = null
+                }
+
+                KeyEventType.KeyUp -> {
+                    swallowKeyCodeUntilUp = null
+                    return true
+                }
+
+                else -> return false
+            }
+        }
+
+        if (keyEvent.type != KeyEventType.KeyDown) return false
         val hudVisible = hudState.showHud
 
         if (hudState.activePicker != null) {
@@ -678,23 +702,15 @@ internal class PlayerController(
                 true
             }
 
-            !hudVisible && code == AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                stepScrub(-1)
-                true
-            }
-
-            !hudVisible && code == AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                stepScrub(1)
-                true
-            }
-
-            !hudVisible && (code == AndroidKeyEvent.KEYCODE_DPAD_CENTER || code == AndroidKeyEvent.KEYCODE_ENTER) -> {
+            !hudVisible && isConfirmKeyCode(code) -> {
                 togglePlayPause()
+                swallowKeyCodeUntilUp = code
                 true
             }
 
-            !hudVisible && (code == AndroidKeyEvent.KEYCODE_DPAD_UP || code == AndroidKeyEvent.KEYCODE_DPAD_DOWN) -> {
+            !hudVisible && isDpadDirectionKeyCode(code) -> {
                 bumpHud()
+                swallowKeyCodeUntilUp = code
                 true
             }
 
@@ -717,6 +733,7 @@ internal class PlayerController(
         val wasPausedForScrub = resumeAfterScrub
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
+        swallowKeyCodeUntilUp = null
         clearScrubState()
         if (player.playWhenReady || player.isPlaying) {
             player.pause()
@@ -1439,6 +1456,24 @@ private fun normalizeLanguageCode(raw: String?): String? {
     } else {
         primary
     }
+}
+
+private fun isConfirmKeyCode(keyCode: Int): Boolean = when (keyCode) {
+    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+    AndroidKeyEvent.KEYCODE_ENTER,
+    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
+    AndroidKeyEvent.KEYCODE_BUTTON_A -> true
+
+    else -> false
+}
+
+private fun isDpadDirectionKeyCode(keyCode: Int): Boolean = when (keyCode) {
+    AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+    AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+    AndroidKeyEvent.KEYCODE_DPAD_UP,
+    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> true
+
+    else -> false
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

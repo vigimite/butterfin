@@ -1,8 +1,10 @@
 package dev.butterfin.app.ui
 
 import android.graphics.Bitmap
+import android.os.Looper
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.annotation.OptIn
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -37,6 +39,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.source.SilenceMediaSource
 import dev.butterfin.app.R
 import dev.butterfin.app.TvBackPressHandler
 import dev.butterfin.app.state.AppDestination
@@ -63,6 +67,7 @@ import dev.butterfin.app.ui.tv.TvRoot
 import dev.butterfin.app.ui.tv.TvSearchScreen
 import dev.butterfin.app.ui.tv.TvSeriesScreen
 import dev.butterfin.app.ui.tv.TvSettingsScreen
+import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +82,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
@@ -101,6 +107,7 @@ import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PersonCredit
 import uniffi.butterfin_core.PersonKind
 import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SeasonSummary
 import uniffi.butterfin_core.SeriesOverview
@@ -204,6 +211,208 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
         assertEquals(1, events.count { it is AppEvent.ClosePlayback })
+    }
+
+    @Test
+    fun playerHiddenHudCenterPressPausesImmediatelyWithoutKeyUpDoubleToggle() {
+        val events = mutableListOf<AppEvent>()
+        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
+        val audioLabel = composeRule.activity.getString(R.string.player_audio)
+        val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = false,
+                    dispatch = { events.add(it) },
+                )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        prepareReadyPlayingMedia(controllerRef, durationMs = 7_200_000L, positionMs = 120_000L)
+
+        composeRule.runOnIdle {
+            events.clear()
+            controllerRef.hideHud()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(audioLabel).assertDoesNotExist()
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.hudState.showHud)
+            assertFalse(controllerRef.player.playWhenReady)
+            assertFalse(controllerRef.player.isPlaying)
+            assertFalse(controllerRef.hudState.isPlaying)
+        }
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount = 1)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertFalse(controllerRef.player.playWhenReady)
+            assertFalse(controllerRef.player.isPlaying)
+        }
+
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.hudState.showHud)
+            assertFalse(controllerRef.player.playWhenReady)
+            assertFalse(controllerRef.player.isPlaying)
+            assertFalse(controllerRef.hudState.isPlaying)
+            assertEquals(
+                listOf(PlaybackEvent.PAUSED),
+                events.filterIsInstance<AppEvent.ReportPlayback>().map { it.event },
+            )
+        }
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_CENTER)
+        waitUntilPlaying(controllerRef)
+
+        composeRule.runOnIdle {
+            events.clear()
+            controllerRef.hideHud()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(audioLabel).assertDoesNotExist()
+
+        sendKeyDown(KeyEvent.KEYCODE_ENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        sendKeyUp(KeyEvent.KEYCODE_ENTER)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.hudState.showHud)
+            assertFalse(controllerRef.player.playWhenReady)
+            assertFalse(controllerRef.player.isPlaying)
+            assertFalse(controllerRef.hudState.isPlaying)
+            assertEquals(
+                listOf(PlaybackEvent.PAUSED),
+                events.filterIsInstance<AppEvent.ReportPlayback>().map { it.event },
+            )
+        }
+    }
+
+    @Test
+    fun playerHiddenHudLeftAndRightWakeHudFirstThenScrubOnSecondPress() {
+        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
+        val audioLabel = composeRule.activity.getString(R.string.player_audio)
+        val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = false,
+                    dispatch = {},
+                )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        prepareReadyPlayingMedia(controllerRef, durationMs = 7_200_000L, positionMs = 120_000L)
+
+        var posBeforeRight = 0L
+        composeRule.runOnIdle {
+            posBeforeRight = controllerRef.player.currentPosition
+            controllerRef.hideHud()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(audioLabel).assertDoesNotExist()
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, repeatCount = 1)
+        composeRule.waitForIdle()
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.hudState.showHud)
+            assertNull(controllerRef.hudState.scrubPreviewMs)
+            assertEquals(0L, controllerRef.hudState.scrubDeltaMs)
+            assertEquals(0, controllerRef.hudState.scrubDirection)
+            assertTrue(controllerRef.player.playWhenReady)
+            assertTrue(controllerRef.player.currentPosition in posBeforeRight..(posBeforeRight + 5_000L))
+        }
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertNotNull(controllerRef.hudState.scrubPreviewMs)
+            assertEquals(10_000L, controllerRef.hudState.scrubDeltaMs)
+            assertEquals(1, controllerRef.hudState.scrubDirection)
+            assertFalse(controllerRef.player.playWhenReady)
+            controllerRef.cancelScrub()
+        }
+        waitUntilPlaying(controllerRef)
+
+        var posBeforeLeft = 0L
+        composeRule.runOnIdle {
+            posBeforeLeft = controllerRef.player.currentPosition
+            controllerRef.hideHud()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(audioLabel).assertDoesNotExist()
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_LEFT, repeatCount = 1)
+        composeRule.waitForIdle()
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.hudState.showHud)
+            assertNull(controllerRef.hudState.scrubPreviewMs)
+            assertEquals(0L, controllerRef.hudState.scrubDeltaMs)
+            assertEquals(0, controllerRef.hudState.scrubDirection)
+            assertTrue(controllerRef.player.playWhenReady)
+            assertTrue(controllerRef.player.currentPosition in posBeforeLeft..(posBeforeLeft + 5_000L))
+        }
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertNotNull(controllerRef.hudState.scrubPreviewMs)
+            assertEquals(-10_000L, controllerRef.hudState.scrubDeltaMs)
+            assertEquals(-1, controllerRef.hudState.scrubDirection)
+            assertFalse(controllerRef.player.playWhenReady)
+            controllerRef.cancelScrub()
+        }
     }
 
     @Test
@@ -1972,6 +2181,56 @@ class TvFocusInvariantsTest {
             val activity = composeRule.activity
             activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
             activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        }
+    }
+
+    private fun sendKeyDown(keyCode: Int, repeatCount: Int = 0) {
+        composeRule.runOnUiThread {
+            composeRule.activity.dispatchKeyEvent(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, keyCode, repeatCount),
+            )
+        }
+    }
+
+    private fun sendKeyUp(keyCode: Int) {
+        composeRule.runOnUiThread {
+            composeRule.activity.dispatchKeyEvent(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_UP, keyCode, 0),
+            )
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun prepareReadyPlayingMedia(
+        controller: PlayerController,
+        durationMs: Long,
+        positionMs: Long,
+    ) {
+        composeRule.runOnIdle {
+            controller.player.setMediaSource(SilenceMediaSource(durationMs * 1_000L), positionMs)
+            controller.player.playWhenReady = true
+            controller.player.prepare()
+        }
+        waitUntilPlaying(controller)
+    }
+
+    private fun waitUntilPlaying(controller: PlayerController) {
+        val deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos()
+        while (System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            var playing = false
+            composeRule.runOnUiThread {
+                playing = controller.player.isPlaying && controller.hudState.isPlaying
+            }
+            if (playing) {
+                composeRule.waitForIdle()
+                return
+            }
+            Thread.sleep(5L)
+        }
+        composeRule.runOnUiThread {
+            assertTrue(controller.player.isPlaying)
+            assertTrue(controller.hudState.isPlaying)
         }
     }
 }

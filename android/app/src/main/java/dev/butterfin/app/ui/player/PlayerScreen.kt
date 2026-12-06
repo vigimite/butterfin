@@ -144,7 +144,6 @@ internal fun PlayerScreenContent(
         authHeader = plan.authHeader,
     )
 
-    val hiddenHudFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
     val infoFocus = remember { FocusRequester() }
     val timelineFocus = remember { FocusRequester() }
@@ -203,15 +202,7 @@ internal fun PlayerScreenContent(
         wasHudVisible = hudState.showHud
         previousPicker = hudState.activePicker
 
-        if (hudState.activePicker != null) return@LaunchedEffect
-
-        if (!hudState.showHud) {
-            if (!hiddenHudFocus.requestFocusSafely()) {
-                withFrameNanos {}
-                hiddenHudFocus.requestFocusSafely()
-            }
-            return@LaunchedEffect
-        }
+        if (hudState.activePicker != null || !hudState.showHud) return@LaunchedEffect
 
         if (prevPicker != null) {
             when (prevPicker) {
@@ -252,13 +243,8 @@ internal fun PlayerScreenContent(
             contentScale = ContentScale.Fit,
         )
 
-        if (isTv && !hudState.showHud) {
-            Box(
-                modifier = Modifier
-                    .size(1.dp)
-                    .focusRequester(hiddenHudFocus)
-                    .focusable(),
-            )
+        if (isTv && !hudState.showHud && hudState.activePicker == null) {
+            HiddenHudFocusSink(suspendPlayback = suspendPlayback)
         }
 
         if ((hudState.isBuffering || isReloading) && hudState.playbackError == null) {
@@ -373,6 +359,30 @@ internal fun PlayerScreenContent(
             )
         }
     }
+}
+
+@Composable
+private fun HiddenHudFocusSink(suspendPlayback: Boolean) {
+    val hiddenHudFocus = remember { FocusRequester() }
+    var isFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(suspendPlayback, isFocused) {
+        if (suspendPlayback || isFocused) return@LaunchedEffect
+        if (!hiddenHudFocus.requestFocusSafely() || !isFocused) {
+            withFrameNanos {}
+            if (!isFocused) {
+                hiddenHudFocus.requestFocusSafely()
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(1.dp)
+            .focusRequester(hiddenHudFocus)
+            .onFocusChanged { isFocused = it.isFocused }
+            .focusable(),
+    )
 }
 
 @Composable
