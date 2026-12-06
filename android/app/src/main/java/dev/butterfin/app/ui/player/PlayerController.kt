@@ -233,11 +233,13 @@ internal data class PlayerHudState(
     val upNextState: UpNextState? = null,
 )
 
-private data class TrackCandidate(
+internal data class TrackCandidate(
     val group: Tracks.Group,
     val trackIndex: Int,
     val format: Format,
     val ordinal: Int,
+    val isSupported: Boolean,
+    val isSelected: Boolean,
 )
 
 @Stable
@@ -323,7 +325,7 @@ internal class PlayerController(
     private var resumeAfterScrub: Boolean = false
     private var suppressNextUnpausedReport: Boolean = false
     private var appliedInitialTracksForSession: String? = null
-    private var safeAudioFallbackAttemptedForItem: String? = null
+    private var safeAudioFallbackAttemptedForKey: String? = null
     private var subtitleFallbackAttemptedForKey: String? = null
     private var transcodeFallbackAttemptedForItem: String? = null
     private var initialPlanLoaded: Boolean = false
@@ -373,7 +375,7 @@ internal class PlayerController(
             VideoAspectMode.Fit
         }
         if (!isSameItem) {
-            safeAudioFallbackAttemptedForItem = null
+            safeAudioFallbackAttemptedForKey = null
             subtitleFallbackAttemptedForKey = null
             transcodeFallbackAttemptedForItem = null
         }
@@ -454,7 +456,8 @@ internal class PlayerController(
         if (closed) return
         val preferTranscode = transcodeFallbackAttemptedForItem == activePlan.itemId ||
             activePlan.playMethod == PlayMethod.TRANSCODE
-        val preferSafeAudio = safeAudioFallbackAttemptedForItem == activePlan.itemId || preferTranscode
+        val audioFallbackKey = "${activePlan.itemId}:${hudState.selectedAudioIndex ?: "any"}"
+        val preferSafeAudio = safeAudioFallbackAttemptedForKey == audioFallbackKey || preferTranscode
         val selectedSub = hudState.selectedSubtitle as? SubtitleSelection.Track
         val preferBurnIn = selectedSub != null &&
             subtitleFallbackAttemptedForKey == "${activePlan.itemId}:${selectedSub.index}"
@@ -908,21 +911,29 @@ internal class PlayerController(
     }
 
     fun selectAudioTrack(track: AudioTrack) {
+        selectAudioTrackWithTracks(track, player.currentTracks)
+    }
+
+    internal fun selectAudioTrackWithTracks(track: AudioTrack, tracks: Tracks) {
         closePicker()
         if (track.index == hudState.selectedAudioIndex) return
         when (activePlan.playMethod) {
             PlayMethod.DIRECT_PLAY -> {
-                if (applyAudioTrack(player.currentTracks, track)) {
+                val requireDistinct = hudState.selectedAudioIndex != null
+                if (applyAudioTrack(tracks, track, requireUnselected = requireDistinct)) {
+                    appliedInitialTracksForSession = activePlan.playSessionId
                     hudState = hudState.copy(selectedAudioIndex = track.index)
                     bumpHud()
                     reportCurrentTrackSelection()
                 } else {
+                    safeAudioFallbackAttemptedForKey = "${activePlan.itemId}:${track.index}"
                     reloadCurrent(
                         maxBitrateBps = activePlan.maxBitrateBps,
                         audioStreamIndex = track.index,
                         subtitleSelection = hudState.selectedSubtitle,
                         persistBitrate = false,
                         forceSafeAudio = true,
+                        forceTranscode = track.codecKind.isSafeFallbackCodec(),
                     )
                 }
             }
@@ -1524,26 +1535,44 @@ internal class PlayerController(
         when (activePlan.playMethod) {
             PlayMethod.DIRECT_PLAY -> {
                 appliedInitialTracksForSession = activePlan.playSessionId
-                val hasAudioGroups = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
-                if (hasAudioGroups && collectSupportedCandidates(tracks, C.TRACK_TYPE_AUDIO).isEmpty()) {
-                    if (safeAudioFallbackAttemptedForItem != activePlan.itemId) {
-                        safeAudioFallbackAttemptedForItem = activePlan.itemId
+                val audioCandidates = collectTrackCandidates(tracks, C.TRACK_TYPE_AUDIO)
+                val initialAudio = hudState.selectedAudioIndex
+                val selectedAudioTrack = initialAudio?.let { idx ->
+                    activePlan.audioTracks.firstOrNull { it.index == idx }
+                }
+                if (audioCandidates.isNotEmpty() && audioCandidates.none { it.isSupported }) {
+                    val fallbackKey = "${activePlan.itemId}:${initialAudio ?: "any"}"
+                    if (safeAudioFallbackAttemptedForKey != fallbackKey) {
+                        safeAudioFallbackAttemptedForKey = fallbackKey
                         reloadCurrent(
                             maxBitrateBps = activePlan.maxBitrateBps,
-                            audioStreamIndex = hudState.selectedAudioIndex,
+                            audioStreamIndex = initialAudio,
                             subtitleSelection = hudState.selectedSubtitle,
                             persistBitrate = false,
                             forceSafeAudio = true,
+                            forceTranscode = selectedAudioTrack?.codecKind.isSafeFallbackCodec(),
+                            positionOverrideMs = retryPositionMs(),
                         )
+                        return
                     }
-                    return
-                }
-
-                val initialAudio = hudState.selectedAudioIndex
-                if (initialAudio != null) {
-                    val audioTrack = activePlan.audioTracks.firstOrNull { it.index == initialAudio }
-                    if (audioTrack != null) {
-                        applyAudioTrack(tracks, audioTrack)
+                } else if (
+                    selectedAudioTrack != null &&
+                    !applyAudioTrack(tracks, selectedAudioTrack) &&
+                    audioCandidates.isNotEmpty()
+                ) {
+                    val fallbackKey = "${activePlan.itemId}:${selectedAudioTrack.index}"
+                    if (safeAudioFallbackAttemptedForKey != fallbackKey) {
+                        safeAudioFallbackAttemptedForKey = fallbackKey
+                        reloadCurrent(
+                            maxBitrateBps = activePlan.maxBitrateBps,
+                            audioStreamIndex = selectedAudioTrack.index,
+                            subtitleSelection = hudState.selectedSubtitle,
+                            persistBitrate = false,
+                            forceSafeAudio = true,
+                            forceTranscode = selectedAudioTrack.codecKind.isSafeFallbackCodec(),
+                            positionOverrideMs = retryPositionMs(),
+                        )
+                        return
                     }
                 }
                 applyInitialSubtitleSelection(tracks)
@@ -1633,13 +1662,17 @@ internal class PlayerController(
         }
     }
 
-    private fun applyAudioTrack(tracks: Tracks, target: AudioTrack): Boolean {
+    private fun applyAudioTrack(
+        tracks: Tracks,
+        target: AudioTrack,
+        requireUnselected: Boolean = false,
+    ): Boolean {
         val match = findMatchingAudioCandidate(tracks, activePlan.audioTracks, target) ?: return false
+        if (requireUnselected && match.isSelected) return false
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-            .addOverride(TrackSelectionOverride(match.group.mediaTrackGroup, match.trackIndex))
+            .setOverrideForType(TrackSelectionOverride(match.group.mediaTrackGroup, match.trackIndex))
             .build()
         return true
     }
@@ -2247,17 +2280,17 @@ private fun buildExoPlayer(
         .build()
 }
 
-private fun findMatchingAudioCandidate(
+internal fun findMatchingAudioCandidate(
     tracks: Tracks,
     planTracks: List<AudioTrack>,
     target: AudioTrack,
 ): TrackCandidate? {
-    val candidates = collectSupportedCandidates(tracks, C.TRACK_TYPE_AUDIO)
+    val candidates = collectTrackCandidates(tracks, C.TRACK_TYPE_AUDIO)
     if (candidates.isEmpty()) return null
 
     val targetOrdinal = planTracks.indexOfFirst { it.index == target.index }
     val targetLang = target.normalizedLanguage
-    val targetTitle = target.title?.trim()?.lowercase(Locale.ROOT)
+    val targetTitle = target.title?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
     val targetCodec = target.codecKind
     val sameCount = candidates.size == planTracks.size
 
@@ -2266,18 +2299,18 @@ private fun findMatchingAudioCandidate(
 
     for (candidate in candidates) {
         val format = candidate.format
+        val formatLang = normalizeFormatLanguage(format.language)
+        if (targetLang != null && formatLang != null && targetLang != formatLang) {
+            continue
+        }
+
         var score = 0
 
-        if (format.id != null && format.id == target.index.toString()) {
-            score += 2
-        }
-
-        val formatLang = normalizeFormatLanguage(format.language)
         if (targetLang != null && formatLang != null) {
-            score += if (targetLang == formatLang) 4 else -3
+            score += 4
         }
 
-        val formatLabel = format.label?.trim()?.lowercase(Locale.ROOT)
+        val formatLabel = format.label?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
         if (targetTitle != null && formatLabel != null && (formatLabel == targetTitle || targetTitle.contains(formatLabel))) {
             score += 4
         }
@@ -2304,11 +2337,20 @@ private fun findMatchingAudioCandidate(
         }
     }
 
-    return when {
+    val matched = when {
         best != null && bestScore > 0 -> best
-        sameCount && targetOrdinal in candidates.indices -> candidates[targetOrdinal]
+        sameCount && targetOrdinal in candidates.indices -> {
+            val byOrdinal = candidates[targetOrdinal]
+            val byOrdinalLang = normalizeFormatLanguage(byOrdinal.format.language)
+            if (targetLang != null && byOrdinalLang != null && targetLang != byOrdinalLang) {
+                null
+            } else {
+                byOrdinal
+            }
+        }
         else -> null
     }
+    return matched?.takeIf { it.isSupported }
 }
 
 private fun findMatchingSubtitleCandidate(
@@ -2316,7 +2358,7 @@ private fun findMatchingSubtitleCandidate(
     planTracks: List<SubtitleTrack>,
     target: SubtitleTrack,
 ): TrackCandidate? {
-    val candidates = collectSupportedCandidates(tracks, C.TRACK_TYPE_TEXT)
+    val candidates = collectTrackCandidates(tracks, C.TRACK_TYPE_TEXT).filter { it.isSupported }
     if (candidates.isEmpty()) return null
 
     if (target.delivery == SubtitleDelivery.EXTERNAL) {
@@ -2344,7 +2386,7 @@ private fun findMatchingSubtitleCandidate(
     }
     val targetOrdinal = embeddedPlanTracks.indexOfFirst { it.index == target.index }
     val targetLang = target.normalizedLanguage
-    val targetTitle = target.title?.trim()?.lowercase(Locale.ROOT)
+    val targetTitle = target.title?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
     val targetCodec = target.codecKind
     val sameCount = embeddedCandidates.size == embeddedPlanTracks.size
 
@@ -2360,7 +2402,7 @@ private fun findMatchingSubtitleCandidate(
             score += if (targetLang == formatLang) 4 else -3
         }
 
-        val formatLabel = format.label?.trim()?.lowercase(Locale.ROOT)
+        val formatLabel = format.label?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
         if (targetTitle != null && formatLabel != null && (formatLabel == targetTitle || targetTitle.contains(formatLabel))) {
             score += 4
         }
@@ -2410,25 +2452,40 @@ private fun hasTrackWithId(tracks: Tracks, trackType: Int, id: String): Boolean 
     return false
 }
 
-private fun collectSupportedCandidates(tracks: Tracks, trackType: Int): List<TrackCandidate> {
+private fun collectTrackCandidates(tracks: Tracks, trackType: Int): List<TrackCandidate> {
     val result = mutableListOf<TrackCandidate>()
     var ordinal = 0
     for (group in tracks.groups) {
         if (group.type != trackType) continue
         for (i in 0 until group.length) {
-            if (!group.isTrackSupported(i)) continue
             result.add(
                 TrackCandidate(
                     group = group,
                     trackIndex = i,
                     format = group.getTrackFormat(i),
                     ordinal = ordinal,
+                    isSupported = group.isTrackSupported(i),
+                    isSelected = group.isTrackSelected(i),
                 ),
             )
             ordinal += 1
         }
     }
     return result
+}
+
+private fun AudioCodec?.isSafeFallbackCodec(): Boolean = when (this) {
+    AudioCodec.AAC,
+    AudioCodec.MP3 -> true
+
+    AudioCodec.AC3,
+    AudioCodec.EAC3,
+    AudioCodec.OPUS,
+    AudioCodec.FLAC,
+    AudioCodec.VORBIS,
+    AudioCodec.DTS,
+    AudioCodec.TRUE_HD,
+    null -> false
 }
 
 internal fun audioCodecMatches(format: Format, targetCodec: AudioCodec): Boolean? {
@@ -2478,16 +2535,73 @@ private fun MediaStreamInfo.toVideoSize(): VideoSize {
     return if (w > 0 && h > 0) VideoSize(w, h) else VideoSize.UNKNOWN
 }
 
+private val MEDIA3_MACROLANGUAGE_PREFIXES = setOf(
+    "ak",
+    "ar",
+    "hbs",
+    "ms",
+    "no",
+    "zh",
+)
+
+private val ISO_639_2_FALLBACK_TO_1 = mapOf(
+    "alb" to "sq",
+    "arm" to "hy",
+    "baq" to "eu",
+    "bos" to "bs",
+    "bur" to "my",
+    "chi" to "zh",
+    "cze" to "cs",
+    "dut" to "nl",
+    "fre" to "fr",
+    "geo" to "ka",
+    "ger" to "de",
+    "gre" to "el",
+    "hrv" to "hr",
+    "ice" to "is",
+    "in" to "id",
+    "ind" to "id",
+    "iw" to "he",
+    "ji" to "yi",
+    "mac" to "mk",
+    "mao" to "mi",
+    "may" to "ms",
+    "mo" to "ro",
+    "mol" to "ro",
+    "nno" to "nn",
+    "nob" to "nb",
+    "per" to "fa",
+    "rum" to "ro",
+    "scc" to "sr",
+    "scr" to "hr",
+    "slo" to "sk",
+    "srp" to "sr",
+    "tib" to "bo",
+    "twi" to "tw",
+    "wel" to "cy",
+)
+
 @OptIn(UnstableApi::class)
 internal fun normalizeFormatLanguage(raw: String?): String? {
     val cleaned = raw?.trim()?.replace('_', '-')?.takeIf { it.isNotEmpty() } ?: return null
-    val normalized = Util.normalizeLanguageCode(cleaned)
+    val normalizedTag = Util.normalizeLanguageCode(cleaned)
         .trim()
         .lowercase(Locale.ROOT)
-        .substringBefore('-')
         .takeIf { it.isNotEmpty() }
         ?: return null
-    return if (normalized == "und" || normalized == "unknown") null else normalized
+    val parts = normalizedTag.split('-')
+    val code = if (
+        parts.size >= 2 &&
+        parts[0] in MEDIA3_MACROLANGUAGE_PREFIXES &&
+        parts[1].length == 3 &&
+        parts[1].all { it in 'a'..'z' }
+    ) {
+        parts[1]
+    } else {
+        parts[0]
+    }
+    if (code.isEmpty() || code == "und" || code == "unknown") return null
+    return ISO_639_2_FALLBACK_TO_1[code] ?: code
 }
 
 private fun isConfirmKeyCode(keyCode: Int): Boolean = when (keyCode) {

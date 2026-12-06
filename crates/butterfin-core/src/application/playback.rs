@@ -51,11 +51,19 @@ where
             });
         }
 
+        let media_source_id = options
+            .media_source_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned);
+
         let request = PlaybackRequest {
             item_id,
             hdr: self.hdr,
             audio_codecs: options.audio_codecs,
             max_bitrate_bps,
+            media_source_id,
             audio_stream_index: options.audio_stream_index,
             subtitle_selection: options.subtitle_selection,
             force_burn_in_subtitles: options.force_burn_in_subtitles,

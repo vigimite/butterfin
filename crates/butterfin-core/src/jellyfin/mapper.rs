@@ -901,6 +901,7 @@ pub(super) struct PlaybackContext<'a> {
     pub(super) device_id: &'a str,
     pub(super) auth_header: &'a str,
     pub(super) max_bitrate_bps: Option<u32>,
+    pub(super) media_source_id: Option<&'a str>,
     pub(super) audio_stream_index: Option<u32>,
     pub(super) subtitle_selection: Option<SubtitleSelection>,
     pub(super) force_transcode: bool,
@@ -980,13 +981,19 @@ pub(super) fn map_playback_plan(
     item: &RawBaseItem,
     info: RawPlaybackInfoResponse,
 ) -> Result<PlaybackPlan, ButterfinError> {
-    let source = info
-        .media_sources
-        .into_iter()
-        .next()
-        .ok_or_else(|| ButterfinError::Decode {
+    let mut sources = info.media_sources;
+    if sources.is_empty() {
+        return Err(ButterfinError::Decode {
             reason: "no playable media source returned by server".into(),
-        })?;
+        });
+    }
+    let selected_index = ctx
+        .media_source_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .and_then(|target_id| sources.iter().position(|s| s.id == target_id))
+        .unwrap_or(0);
+    let source = sources.swap_remove(selected_index);
 
     let (stream_url, play_method, is_hls) = if source.supports_direct_play && !ctx.force_transcode {
         (
@@ -1425,6 +1432,7 @@ fn normalize_language_code(raw: Option<&str>) -> Option<String> {
         "iw" => "he",
         "in" => "id",
         "ji" => "yi",
+        "mo" => "ro",
         _ if primary.len() == 3 => ISO_639_2_TO_1
             .binary_search_by_key(&primary, |&(code, _)| code)
             .map(|idx| ISO_639_2_TO_1[idx].1)
@@ -2588,6 +2596,7 @@ mod tests {
             device_id: "dev-1",
             auth_header: "MediaBrowser ...",
             max_bitrate_bps: None,
+            media_source_id: None,
             audio_stream_index: None,
             subtitle_selection: None,
             force_transcode: false,
@@ -3049,6 +3058,81 @@ mod tests {
     }
 
     #[test]
+    fn selects_requested_media_source_id_with_fallback_to_first() {
+        let item: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-multi",
+                "Name": "Dune",
+                "Type": "Movie"
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let multi_source_json = json!({
+            "PlaySessionId": "sess-multi",
+            "MediaSources": [
+                {
+                    "Id": "src-1",
+                    "Container": "mkv",
+                    "SupportsDirectPlay": true,
+                    "MediaStreams": [
+                        { "Index": 1, "Type": "Audio", "Codec": "ac3", "Language": "eng" }
+                    ]
+                },
+                {
+                    "Id": "src-2",
+                    "Container": "mp4",
+                    "SupportsDirectPlay": true,
+                    "MediaStreams": [
+                        { "Index": 2, "Type": "Audio", "Codec": "aac", "Language": "ger" }
+                    ]
+                }
+            ]
+        })
+        .to_string();
+
+        let matched = map_playback_plan(
+            PlaybackContext {
+                media_source_id: Some("src-2"),
+                ..default_playback_context()
+            },
+            &item,
+            decode(&multi_source_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(matched.media_source_id, "src-2");
+        assert!(matched.stream_url.contains("MediaSourceId=src-2"));
+        assert_eq!(matched.audio_tracks.len(), 1);
+        assert_eq!(matched.audio_tracks[0].index, 2);
+        assert_eq!(
+            matched.audio_tracks[0].normalized_language.as_deref(),
+            Some("de")
+        );
+
+        let default_first = map_playback_plan(
+            default_playback_context(),
+            &item,
+            decode(&multi_source_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(default_first.media_source_id, "src-1");
+        assert!(default_first.stream_url.contains("MediaSourceId=src-1"));
+
+        let missing_fallback = map_playback_plan(
+            PlaybackContext {
+                media_source_id: Some("src-missing"),
+                ..default_playback_context()
+            },
+            &item,
+            decode(&multi_source_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(missing_fallback.media_source_id, "src-1");
+        assert!(missing_fallback.stream_url.contains("MediaSourceId=src-1"));
+    }
+
+    #[test]
     fn classifies_text_bitmap_and_direct_play_subtitle_codecs() {
         for codec in [
             "srt", "subrip", "vtt", "webvtt", "ass", "ssa", "ttml", "mov_text", "tx3g", "SRT",
@@ -3138,6 +3222,13 @@ mod tests {
         assert_eq!(normalize_language_code(Some("en-US")).as_deref(), Some("en"));
         assert_eq!(normalize_language_code(Some("pt_BR")).as_deref(), Some("pt"));
         assert_eq!(normalize_language_code(Some("iw")).as_deref(), Some("he"));
+        assert_eq!(normalize_language_code(Some("mo")).as_deref(), Some("ro"));
+        assert_eq!(normalize_language_code(Some("mol")).as_deref(), Some("ro"));
+        assert_eq!(normalize_language_code(Some("cmn")).as_deref(), Some("cmn"));
+        assert_eq!(normalize_language_code(Some("arb")).as_deref(), Some("arb"));
+        assert_eq!(normalize_language_code(Some("hak")).as_deref(), Some("hak"));
+        assert_eq!(normalize_language_code(Some("nan")).as_deref(), Some("nan"));
+        assert_eq!(normalize_language_code(Some("hsn")).as_deref(), Some("hsn"));
         assert_eq!(normalize_language_code(Some("fil")).as_deref(), Some("fil"));
         assert_eq!(normalize_language_code(Some("und")), None);
         assert_eq!(normalize_language_code(Some("UND")), None);

@@ -790,6 +790,7 @@ impl MediaServer for JellyfinServer {
                 device_id: &identity.device_id,
                 auth_header: &auth,
                 max_bitrate_bps: request.max_bitrate_bps,
+                media_source_id: request.media_source_id.as_deref(),
                 audio_stream_index: request.audio_stream_index,
                 subtitle_selection: request.subtitle_selection,
                 force_transcode: request.force_transcode,
@@ -1052,6 +1053,8 @@ fn build_playback_report<'a>(
 struct PlaybackInfoRequest<'a> {
     user_id: &'a str,
     max_streaming_bitrate: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media_source_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     audio_stream_index: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1366,7 +1369,7 @@ fn build_direct_play_profiles(audio_codecs: &AudioCodecPreference) -> Vec<Direct
 
 fn build_android_playback_request<'a>(
     user_id: &'a str,
-    request: &PlaybackRequest,
+    request: &'a PlaybackRequest,
 ) -> PlaybackInfoRequest<'a> {
     let max_streaming_bitrate = request
         .max_bitrate_bps
@@ -1396,11 +1399,17 @@ fn build_android_playback_request<'a>(
         build_direct_play_profiles(&request.audio_codecs)
     };
 
+    let media_source_id = request
+        .media_source_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
     let subtitle_stream_index = request.subtitle_selection.and_then(subtitle_stream_index);
 
     PlaybackInfoRequest {
         user_id,
         max_streaming_bitrate,
+        media_source_id,
         audio_stream_index: request.audio_stream_index,
         subtitle_stream_index,
         enable_direct_play: !request.force_transcode,
@@ -2246,6 +2255,7 @@ mod tests {
             hdr: HdrCapabilities::SDR_ONLY,
             audio_codecs: AudioCodecPreference::SafeFallback,
             max_bitrate_bps: None,
+            media_source_id: None,
             audio_stream_index: None,
             subtitle_selection: None,
             force_burn_in_subtitles: false,
@@ -2255,6 +2265,7 @@ mod tests {
             .unwrap();
         assert_eq!(value["UserId"], "usr-1");
         assert_eq!(value["MaxStreamingBitrate"], 120_000_000);
+        assert!(value.get("MediaSourceId").is_none());
         assert!(value.get("AudioStreamIndex").is_none());
         assert!(value.get("SubtitleStreamIndex").is_none());
         assert_eq!(value["EnableDirectPlay"], true);
@@ -2325,6 +2336,7 @@ mod tests {
             hdr: HdrCapabilities::SDR_ONLY,
             audio_codecs: AudioCodecPreference::DeviceSupported { codecs: Vec::new() },
             max_bitrate_bps: None,
+            media_source_id: Some("   ".into()),
             audio_stream_index: None,
             subtitle_selection: None,
             force_burn_in_subtitles: false,
@@ -2335,6 +2347,7 @@ mod tests {
             &empty_device_request,
         ))
         .unwrap();
+        assert!(empty_device_value.get("MediaSourceId").is_none());
         assert_eq!(
             empty_device_value["DeviceProfile"]["DirectPlayProfiles"][0]["AudioCodec"],
             "aac,mp3"
@@ -2357,6 +2370,7 @@ mod tests {
                 ],
             },
             max_bitrate_bps: Some(10_000_000),
+            media_source_id: Some(" src-42 ".into()),
             audio_stream_index: Some(2),
             subtitle_selection: Some(SubtitleSelection::Off),
             force_burn_in_subtitles: false,
@@ -2378,6 +2392,7 @@ mod tests {
             override_value["DeviceProfile"]["DirectPlayProfiles"][1]["AudioCodec"],
             "aac,eac3,vorbis,dts"
         );
+        assert_eq!(override_value["MediaSourceId"], "src-42");
         assert_eq!(override_value["AudioStreamIndex"], 2);
         assert_eq!(override_value["SubtitleStreamIndex"], -1);
 
@@ -2386,6 +2401,7 @@ mod tests {
             hdr: HdrCapabilities::SDR_ONLY,
             audio_codecs: AudioCodecPreference::SafeFallback,
             max_bitrate_bps: None,
+            media_source_id: None,
             audio_stream_index: None,
             subtitle_selection: Some(SubtitleSelection::Track { index: 3 }),
             force_burn_in_subtitles: true,
@@ -2409,6 +2425,7 @@ mod tests {
             hdr: HdrCapabilities::SDR_ONLY,
             audio_codecs: AudioCodecPreference::SafeFallback,
             max_bitrate_bps: None,
+            media_source_id: None,
             audio_stream_index: None,
             subtitle_selection: None,
             force_burn_in_subtitles: false,

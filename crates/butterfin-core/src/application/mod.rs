@@ -1285,6 +1285,7 @@ mod tests {
                     resume: false,
                     start_position_ms: Some(42_000),
                     max_bitrate_bps: None,
+                    media_source_id: Some("   ".into()),
                     audio_stream_index: Some(1),
                     subtitle_selection: Some(SubtitleSelection::Off),
                     audio_codecs: AudioCodecPreference::DeviceSupported {
@@ -1307,6 +1308,7 @@ mod tests {
                     resume: true,
                     start_position_ms: Some(0),
                     max_bitrate_bps: Some(4_000_000),
+                    media_source_id: Some(" src-42 ".into()),
                     audio_stream_index: Some(2),
                     subtitle_selection: Some(SubtitleSelection::Track { index: 5 }),
                     audio_codecs: AudioCodecPreference::DeviceSupported {
@@ -1342,6 +1344,7 @@ mod tests {
             let requests = server.playback_requests.lock().unwrap();
             assert_eq!(requests.len(), requests_before_invalid);
             assert_eq!(requests[2].max_bitrate_bps, Some(10_000_000));
+            assert_eq!(requests[2].media_source_id, None);
             assert_eq!(requests[2].audio_stream_index, Some(1));
             assert_eq!(requests[2].subtitle_selection, Some(SubtitleSelection::Off));
             assert_eq!(
@@ -1353,6 +1356,7 @@ mod tests {
             assert!(!requests[2].force_burn_in_subtitles);
             assert!(!requests[2].force_transcode);
             assert_eq!(requests[3].max_bitrate_bps, Some(4_000_000));
+            assert_eq!(requests[3].media_source_id.as_deref(), Some("src-42"));
             assert_eq!(requests[3].audio_stream_index, Some(2));
             assert_eq!(
                 requests[3].subtitle_selection,
