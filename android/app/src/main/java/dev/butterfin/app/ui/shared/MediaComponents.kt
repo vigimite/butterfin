@@ -714,7 +714,7 @@ fun formatTimestampMs(ms: Long): String {
 }
 
 @Composable
-private fun episodeCodeText(
+internal fun episodeCodeText(
     seasonNumber: UInt?,
     episodeNumber: UInt?,
 ): String? = when {

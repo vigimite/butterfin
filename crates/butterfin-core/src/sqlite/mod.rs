@@ -33,6 +33,7 @@ const SEGMENT_SKIP_RECAP_KEY: &str = "segment_skip_recap";
 const SEGMENT_SKIP_OUTRO_KEY: &str = "segment_skip_outro";
 const SEGMENT_SKIP_PREVIEW_KEY: &str = "segment_skip_preview";
 const SEGMENT_SKIP_COMMERCIAL_KEY: &str = "segment_skip_commercial";
+const AUTO_PLAY_NEXT_EPISODE_KEY: &str = "auto_play_next_episode";
 
 pub(crate) struct SqliteStore {
     conn: Mutex<Connection>,
@@ -236,6 +237,7 @@ impl LocalStore for SqliteStore {
             preview: segment_skip_mode_meta(&conn, SEGMENT_SKIP_PREVIEW_KEY)?,
             commercial: segment_skip_mode_meta(&conn, SEGMENT_SKIP_COMMERCIAL_KEY)?,
         };
+        let auto_play_next_episode = bool_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, true)?;
         Ok(AppSettings {
             accent,
             max_bitrate_bps,
@@ -243,6 +245,7 @@ impl LocalStore for SqliteStore {
             seek_forward_seconds,
             subtitle_style,
             segment_skip_preferences,
+            auto_play_next_episode,
         })
     }
 
@@ -313,6 +316,15 @@ impl LocalStore for SqliteStore {
             &tx,
             SEGMENT_SKIP_COMMERCIAL_KEY,
             settings.segment_skip_preferences.commercial.as_key(),
+        )?;
+        upsert_meta(
+            &tx,
+            AUTO_PLAY_NEXT_EPISODE_KEY,
+            if settings.auto_play_next_episode {
+                "true"
+            } else {
+                "false"
+            },
         )?;
 
         tx.commit().map_err(storage_err)
@@ -411,6 +423,16 @@ fn segment_skip_mode_meta(conn: &Connection, key: &str) -> Result<SegmentSkipMod
     Ok(meta_value(conn, key)?
         .and_then(|raw| SegmentSkipMode::from_key(&raw))
         .unwrap_or_default())
+}
+
+fn bool_meta(conn: &Connection, key: &str, default: bool) -> Result<bool, ButterfinError> {
+    Ok(meta_value(conn, key)?
+        .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        })
+        .unwrap_or(default))
 }
 
 fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>, ButterfinError> {
@@ -664,6 +686,7 @@ mod tests {
                 seek_forward_seconds: 45,
                 subtitle_style: SubtitleStyle::default(),
                 segment_skip_preferences: SegmentSkipPreferences::default(),
+                auto_play_next_episode: true,
             }
         );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
@@ -858,6 +881,7 @@ mod tests {
             seek_forward_seconds: 30,
             subtitle_style: SubtitleStyle::default(),
             segment_skip_preferences: SegmentSkipPreferences::default(),
+            auto_play_next_episode: false,
         };
         let feed = sample_home_feed();
         store.save_session(&session).unwrap();
@@ -996,6 +1020,7 @@ mod tests {
                 preview: SegmentSkipMode::AutoSkip,
                 commercial: SegmentSkipMode::Off,
             },
+            auto_play_next_episode: false,
         };
         store1.save_settings(&custom).unwrap();
         store1.delete_session().unwrap();
@@ -1023,6 +1048,7 @@ mod tests {
                 preview: SegmentSkipMode::Ask,
                 commercial: SegmentSkipMode::AutoSkip,
             },
+            auto_play_next_episode: true,
         };
         store2.save_settings(&cleared_bitrate).unwrap();
         drop(store2);
@@ -1065,6 +1091,7 @@ mod tests {
         upsert_meta(&conn, SEGMENT_SKIP_OUTRO_KEY, "").unwrap();
         upsert_meta(&conn, SEGMENT_SKIP_PREVIEW_KEY, "skip").unwrap();
         upsert_meta(&conn, SEGMENT_SKIP_COMMERCIAL_KEY, "invalid").unwrap();
+        upsert_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, "maybe").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1075,10 +1102,19 @@ mod tests {
         upsert_meta(&conn, MAX_BITRATE_BPS_KEY, "0").unwrap();
         upsert_meta(&conn, SEEK_BACK_SECONDS_KEY, "4").unwrap();
         upsert_meta(&conn, SEEK_FORWARD_SECONDS_KEY, "121").unwrap();
+        upsert_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, "").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
         assert_eq!(reopened.settings().unwrap(), AppSettings::default());
+        drop(reopened);
+
+        let conn = Connection::open(&db_path).unwrap();
+        upsert_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, "  FALSE \n").unwrap();
+        drop(conn);
+
+        let reopened = SqliteStore::open(data_dir).unwrap();
+        assert!(!reopened.settings().unwrap().auto_play_next_episode);
     }
 
     #[test]

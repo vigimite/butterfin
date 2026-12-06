@@ -825,7 +825,9 @@ fn segment_kind_id_prefix(kind: MediaSegmentKind) -> &'static str {
 }
 
 pub(super) fn extract_adjacent_episodes(
+    base_url: &str,
     current_item_id: &str,
+    image_width: u32,
     items: &[RawBaseItem],
 ) -> (Option<AdjacentEpisode>, Option<AdjacentEpisode>) {
     let Some(pos) = items.iter().position(|ep| ep.id == current_item_id) else {
@@ -834,8 +836,10 @@ pub(super) fn extract_adjacent_episodes(
     let previous = pos
         .checked_sub(1)
         .and_then(|idx| items.get(idx))
-        .map(map_adjacent_episode);
-    let next = items.get(pos + 1).map(map_adjacent_episode);
+        .map(|item| map_adjacent_episode(base_url, image_width, item));
+    let next = items
+        .get(pos + 1)
+        .map(|item| map_adjacent_episode(base_url, image_width, item));
     (previous, next)
 }
 
@@ -1111,12 +1115,17 @@ fn map_trickplay(
     })
 }
 
-fn map_adjacent_episode(item: &RawBaseItem) -> AdjacentEpisode {
+fn map_adjacent_episode(
+    base_url: &str,
+    image_width: u32,
+    item: &RawBaseItem,
+) -> AdjacentEpisode {
     AdjacentEpisode {
         id: item.id.clone(),
         season_number: item.parent_index_number,
         episode_number: item.index_number,
         title: item.name.clone(),
+        image_url: resolve_image_url(base_url, item, image_width, EPISODE_SLOTS),
     }
 }
 
@@ -2984,7 +2993,8 @@ mod tests {
                     "Name": "Good News About Hell",
                     "Type": "Episode",
                     "ParentIndexNumber": 1,
-                    "IndexNumber": 1
+                    "IndexNumber": 1,
+                    "ImageTags": { "Primary": "ep1-primary", "Thumb": "ep1-thumb" }
                 },
                 {
                     "Id": "ep-2",
@@ -2998,14 +3008,18 @@ mod tests {
                     "Name": "In Perpetuity",
                     "Type": "Episode",
                     "ParentIndexNumber": 1,
-                    "IndexNumber": 3
+                    "IndexNumber": 3,
+                    "ParentBackdropItemId": "ser-1",
+                    "ParentBackdropImageTags": ["ser-bd"]
                 }
             ]
         })
         .to_string();
         let items = decode::<RawItemsResponse>(&episodes_json).unwrap().items;
+        let tv_width = DisplayProfile::Tv.image_widths().card_px;
+        let mobile_width = DisplayProfile::Mobile.image_widths().card_px;
 
-        let (prev, next) = extract_adjacent_episodes("ep-2", &items);
+        let (prev, next) = extract_adjacent_episodes("https://jf.local", "ep-2", tv_width, &items);
         assert_eq!(
             prev,
             Some(AdjacentEpisode {
@@ -3013,6 +3027,10 @@ mod tests {
                 season_number: Some(1),
                 episode_number: Some(1),
                 title: "Good News About Hell".into(),
+                image_url: Some(
+                    "https://jf.local/Items/ep-1/Images/Primary?maxWidth=480&quality=90&tag=ep1-primary"
+                        .into()
+                ),
             })
         );
         assert_eq!(
@@ -3022,19 +3040,42 @@ mod tests {
                 season_number: Some(1),
                 episode_number: Some(3),
                 title: "In Perpetuity".into(),
+                image_url: Some(
+                    "https://jf.local/Items/ser-1/Images/Backdrop/0?maxWidth=480&quality=90&tag=ser-bd"
+                        .into()
+                ),
             })
         );
 
-        let (first_prev, first_next) = extract_adjacent_episodes("ep-1", &items[..2]);
+        let (first_prev, first_next) =
+            extract_adjacent_episodes("https://jf.local", "ep-1", mobile_width, &items[..2]);
         assert_eq!(first_prev, None);
         assert_eq!(first_next.as_ref().map(|e| e.id.as_str()), Some("ep-2"));
+        assert_eq!(first_next.as_ref().and_then(|e| e.image_url.as_deref()), None);
 
-        let (last_prev, last_next) = extract_adjacent_episodes("ep-3", &items[1..]);
+        let (last_prev, last_next) =
+            extract_adjacent_episodes("https://jf.local", "ep-3", mobile_width, &items[1..]);
         assert_eq!(last_prev.as_ref().map(|e| e.id.as_str()), Some("ep-2"));
         assert_eq!(last_next, None);
 
-        assert_eq!(extract_adjacent_episodes("ep-missing", &items), (None, None));
-        assert_eq!(extract_adjacent_episodes("ep-1", &[]), (None, None));
+        let (_, mobile_next) =
+            extract_adjacent_episodes("https://jf.local", "ep-2", mobile_width, &items);
+        assert_eq!(
+            mobile_next.and_then(|e| e.image_url),
+            Some(
+                "https://jf.local/Items/ser-1/Images/Backdrop/0?maxWidth=360&quality=90&tag=ser-bd"
+                    .into()
+            )
+        );
+
+        assert_eq!(
+            extract_adjacent_episodes("https://jf.local", "ep-missing", tv_width, &items),
+            (None, None)
+        );
+        assert_eq!(
+            extract_adjacent_episodes("https://jf.local", "ep-1", tv_width, &[]),
+            (None, None)
+        );
     }
 
     #[test]

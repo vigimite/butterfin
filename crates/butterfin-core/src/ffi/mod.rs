@@ -60,7 +60,7 @@ impl ButterfinClient {
             Arc::clone(&store),
             identity.clone(),
         );
-        let playback = PlaybackService::new(media_server, store, identity, hdr);
+        let playback = PlaybackService::new(media_server, store, identity, profile, hdr);
 
         Ok(Self {
             auth,
@@ -129,7 +129,6 @@ impl ButterfinClient {
     ) -> Result<AppSettings, ButterfinError> {
         self.settings.set_segment_skip_preferences(preferences)
     }
-
     pub async fn user_language_preferences(&self) -> Result<LanguagePreferences, ButterfinError> {
         self.settings.user_language_preferences().await
     }
@@ -147,6 +146,9 @@ impl ButterfinClient {
         self.settings.available_languages().await
     }
 
+    pub fn set_auto_play_next_episode(&self, enabled: bool) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_auto_play_next_episode(enabled)
+    }
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
         self.catalog.cached_home()
     }
@@ -362,6 +364,12 @@ mod tests {
                 .segment_skip_preferences,
             custom_segments
         );
+        assert!(
+            !client
+                .set_auto_play_next_episode(false)
+                .unwrap()
+                .auto_play_next_episode
+        );
         assert_eq!(bitrate_presets().first().unwrap().max_bitrate_bps, None);
         assert_eq!(seek_interval_presets(), vec![5, 10, 15, 20, 30, 45, 60]);
         client.sign_out().unwrap();
@@ -374,6 +382,7 @@ mod tests {
                 seek_forward_seconds: 45,
                 subtitle_style: custom_subtitle_style,
                 segment_skip_preferences: custom_segments,
+                auto_play_next_episode: false,
             }
         );
     }

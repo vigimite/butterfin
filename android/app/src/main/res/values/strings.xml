@@ -211,6 +211,9 @@
     <string name="player_skipped_outro">Skipped Credits</string>
     <string name="player_skipped_preview">Skipped Preview</string>
     <string name="player_skipped_commercial">Skipped Ad</string>
+    <string name="player_up_next">Up Next</string>
+    <string name="player_up_next_countdown">Playing next in %1$ds</string>
+    <string name="player_play_next">Play Next</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
@@ -219,6 +222,9 @@
     <string name="settings_seek_back_section">Skip back</string>
     <string name="settings_seek_forward_section">Skip forward</string>
     <string name="settings_seconds">%1$ds</string>
+    <string name="settings_auto_play_next_section">Auto-play next episode</string>
+    <string name="settings_toggle_on">On</string>
+    <string name="settings_toggle_off">Off</string>
     <string name="settings_subtitles_section">Subtitle appearance</string>
     <string name="settings_subtitle_preview_sample">This is how subtitles will look.</string>
     <string name="settings_subtitle_size_label">Size</string>
@@ -276,8 +282,6 @@
     <string name="settings_subtitle_mode_desc_always">Always: Always load subtitles matching your preferred subtitle language.</string>
     <string name="settings_subtitle_mode_desc_none">Off: Do not select subtitles automatically.</string>
     <string name="settings_remember_tracks_label">Remember track selections</string>
-    <string name="settings_toggle_on">On</string>
-    <string name="settings_toggle_off">Off</string>
     <string name="settings_account_section">Account</string>
     <string name="settings_server_label">Server</string>
     <string name="settings_server_url_label">Server URL</string>

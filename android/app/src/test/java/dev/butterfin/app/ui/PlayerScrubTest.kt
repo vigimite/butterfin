@@ -21,9 +21,14 @@ import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.PlayerPicker
 import dev.butterfin.app.ui.player.ScrubAccelerator
 import dev.butterfin.app.ui.player.TrickplayTileCache
+import dev.butterfin.app.ui.player.UP_NEXT_ENDED_COUNTDOWN_SECONDS
+import dev.butterfin.app.ui.player.UpNextState
 import dev.butterfin.app.ui.player.findActiveSegment
+import dev.butterfin.app.ui.player.isEndOfEpisodeOutro
 import dev.butterfin.app.ui.player.resolveActiveChapterIndex
 import dev.butterfin.app.ui.player.resolveTrickplayFrame
+import dev.butterfin.app.ui.player.shouldShowUpNextDuringPlayback
+import dev.butterfin.app.ui.player.upNextRemainingSeconds
 import java.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -42,6 +47,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
+import uniffi.butterfin_core.AdjacentEpisode
 import uniffi.butterfin_core.MediaSegment
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
@@ -1158,6 +1164,510 @@ class PlayerScrubTest {
         }
     }
 
+    @Test
+    fun upNextHelpersHonorOutroToleranceMinimumDurationFallbackAndCountdownMath() {
+        val next = sampleNextEpisode()
+        val endOutro = MediaSegment(
+            id = "seg-outro-end",
+            kind = MediaSegmentKind.OUTRO,
+            startPositionMs = 500_000UL,
+            endPositionMs = 585_000UL,
+        )
+        val postCreditsOutro = MediaSegment(
+            id = "seg-outro-mid",
+            kind = MediaSegmentKind.OUTRO,
+            startPositionMs = 500_000UL,
+            endPositionMs = 584_999UL,
+        )
+        val introNearEnd = MediaSegment(
+            id = "seg-intro",
+            kind = MediaSegmentKind.INTRO,
+            startPositionMs = 500_000UL,
+            endPositionMs = 595_000UL,
+        )
+
+        assertTrue(isEndOfEpisodeOutro(endOutro, 600_000L))
+        assertFalse(isEndOfEpisodeOutro(postCreditsOutro, 600_000L))
+        assertFalse(isEndOfEpisodeOutro(introNearEnd, 600_000L))
+        assertFalse(isEndOfEpisodeOutro(endOutro, 0L))
+
+        assertFalse(
+            shouldShowUpNextDuringPlayback(
+                nextEpisode = null,
+                positionMs = 590_000L,
+                durationMs = 600_000L,
+                segments = listOf(endOutro),
+                handledSegmentIds = emptySet(),
+                isDismissed = false,
+            ),
+        )
+        assertFalse(
+            shouldShowUpNextDuringPlayback(
+                nextEpisode = next,
+                positionMs = 590_000L,
+                durationMs = 600_000L,
+                segments = listOf(endOutro),
+                handledSegmentIds = emptySet(),
+                isDismissed = true,
+            ),
+        )
+        assertFalse(
+            shouldShowUpNextDuringPlayback(
+                nextEpisode = next,
+                positionMs = 55_000L,
+                durationMs = 59_999L,
+                segments = emptyList(),
+                handledSegmentIds = emptySet(),
+                isDismissed = false,
+            ),
+        )
+        assertFalse(
+            shouldShowUpNextDuringPlayback(
+                nextEpisode = next,
+                positionMs = 39_999L,
+                durationMs = 60_000L,
+                segments = emptyList(),
+                handledSegmentIds = emptySet(),
+                isDismissed = false,
+            ),
+        )
+        assertTrue(
+            shouldShowUpNextDuringPlayback(
+                nextEpisode = next,
+                positionMs = 40_000L,
+                durationMs = 60_000L,
+                segments = emptyList(),
+                handledSegmentIds = emptySet(),
+                isDismissed = false,
+            ),
+        )
+        assertFalse(
+            shouldShowUpNextDuringPlayback(
+                nextEpisode = next,
+                positionMs = 520_000L,
+                durationMs = 600_000L,
+                segments = listOf(postCreditsOutro),
+                handledSegmentIds = emptySet(),
+                isDismissed = false,
+            ),
+        )
+        assertTrue(
+            shouldShowUpNextDuringPlayback(
+                nextEpisode = next,
+                positionMs = 500_000L,
+                durationMs = 600_000L,
+                segments = listOf(endOutro),
+                handledSegmentIds = emptySet(),
+                isDismissed = false,
+            ),
+        )
+        assertFalse(
+            shouldShowUpNextDuringPlayback(
+                nextEpisode = next,
+                positionMs = 500_000L,
+                durationMs = 600_000L,
+                segments = listOf(endOutro),
+                handledSegmentIds = setOf(endOutro.id),
+                isDismissed = false,
+            ),
+        )
+
+        assertEquals(20, upNextRemainingSeconds(20_000L))
+        assertEquals(20, upNextRemainingSeconds(19_001L))
+        assertEquals(19, upNextRemainingSeconds(19_000L))
+        assertEquals(1, upNextRemainingSeconds(1L))
+        assertEquals(1, upNextRemainingSeconds(0L))
+    }
+
+    @Test
+    fun upNextOutroSuppressesSkipCreditsDismissalHoldsAndAutoSkipTransitionsCleanly() {
+        val next = sampleNextEpisode()
+        val events = mutableListOf<AppEvent>()
+        val midOutro = MediaSegment(
+            id = "seg-mid-outro",
+            kind = MediaSegmentKind.OUTRO,
+            startPositionMs = 400_000UL,
+            endPositionMs = 450_000UL,
+        )
+        val endOutro = MediaSegment(
+            id = "seg-end-outro",
+            kind = MediaSegmentKind.OUTRO,
+            startPositionMs = 500_000UL,
+            endPositionMs = 590_000UL,
+        )
+        val controller = createController(
+            resumePositionMs = 410_000L,
+            durationMs = 600_000L,
+            events = events,
+            segments = listOf(midOutro, endOutro),
+            nextEpisode = next,
+        )
+        val detach = controller.attach()
+        try {
+            preparePausedMedia(controller, durationMs = 600_000L, positionMs = 410_000L)
+            events.clear()
+
+            controller.evaluateSegments(410_000L)
+            assertEquals(midOutro, controller.hudState.activeSegment)
+            assertNull(controller.hudState.upNextState)
+
+            controller.evaluateSegments(520_000L)
+            assertNull(controller.hudState.activeSegment)
+            assertEquals(
+                UpNextState(episode = next, remainingSeconds = 80, isPlaybackEnded = false),
+                controller.hudState.upNextState,
+            )
+
+            controller.stepScrub(-1)
+            assertNull(controller.hudState.upNextState)
+            controller.cancelScrub()
+
+            controller.evaluateSegments(300_000L)
+            assertNull(controller.hudState.upNextState)
+
+            controller.evaluateSegments(520_000L)
+            assertNotNull(controller.hudState.upNextState)
+
+            controller.dismissUpNext()
+            assertNull(controller.hudState.upNextState)
+            assertTrue(events.none { it is AppEvent.ClosePlayback })
+
+            controller.evaluateSegments(525_000L)
+            assertNull(controller.hudState.upNextState)
+            assertNull(controller.hudState.activeSegment)
+
+            controller.applyPlan(
+                scrubTestPlan(
+                    resumePositionMs = 520_000L,
+                    durationMs = 600_000L,
+                    segments = listOf(endOutro),
+                    nextEpisode = next,
+                ).copy(playSessionId = "session-next"),
+            )
+            preparePausedMedia(controller, durationMs = 600_000L, positionMs = 520_000L)
+            controller.evaluateSegments(520_000L)
+            assertEquals(
+                UpNextState(episode = next, remainingSeconds = 80, isPlaybackEnded = false),
+                controller.hudState.upNextState,
+            )
+        } finally {
+            detach()
+        }
+
+        val autoSkipEvents = mutableListOf<AppEvent>()
+        val autoSkipController = createController(
+            resumePositionMs = 505_000L,
+            durationMs = 600_000L,
+            events = autoSkipEvents,
+            segments = listOf(endOutro),
+            segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES.copy(outro = SegmentSkipMode.AUTO_SKIP),
+            nextEpisode = next,
+        )
+        val detachAutoSkip = autoSkipController.attach()
+        try {
+            prepareReadyPlayingMedia(autoSkipController, durationMs = 600_000L, positionMs = 505_000L)
+
+            assertTrue(autoSkipController.player.currentPosition in 590_000L..595_000L)
+            assertNull(autoSkipController.hudState.activeSegment)
+            assertNull(autoSkipController.hudState.autoSkippedNotice)
+            assertEquals(next, autoSkipController.hudState.upNextState?.episode)
+            assertEquals(10, autoSkipController.hudState.upNextState?.remainingSeconds)
+            assertFalse(autoSkipController.hudState.upNextState!!.isPlaybackEnded)
+        } finally {
+            detachAutoSkip()
+        }
+
+        val offOutroEvents = mutableListOf<AppEvent>()
+        val offOutroController = createController(
+            resumePositionMs = 520_000L,
+            durationMs = 600_000L,
+            events = offOutroEvents,
+            segments = listOf(endOutro),
+            segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES.copy(outro = SegmentSkipMode.OFF),
+            nextEpisode = next,
+        )
+        val detachOffOutro = offOutroController.attach()
+        try {
+            preparePausedMedia(offOutroController, durationMs = 600_000L, positionMs = 520_000L)
+            offOutroController.evaluateSegments(520_000L)
+            assertNull(offOutroController.hudState.activeSegment)
+            assertEquals(
+                UpNextState(episode = next, remainingSeconds = 80, isPlaybackEnded = false),
+                offOutroController.hudState.upNextState,
+            )
+        } finally {
+            detachOffOutro()
+        }
+
+        val eofOutro = MediaSegment(
+            id = "seg-eof-outro",
+            kind = MediaSegmentKind.OUTRO,
+            startPositionMs = 500_000UL,
+            endPositionMs = 600_000UL,
+        )
+        val eofEvents = mutableListOf<AppEvent>()
+        val eofAutoSkipController = createController(
+            resumePositionMs = 505_000L,
+            durationMs = 600_000L,
+            events = eofEvents,
+            segments = listOf(eofOutro),
+            segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES.copy(outro = SegmentSkipMode.AUTO_SKIP),
+            nextEpisode = next,
+        )
+        val detachEofAutoSkip = eofAutoSkipController.attach()
+        try {
+            playToEnd(eofAutoSkipController, durationMs = 600_000L, startPositionMs = 505_000L)
+            assertTrue(eofEvents.none { it is AppEvent.SwitchEpisode || it is AppEvent.ClosePlayback })
+            assertNull(eofAutoSkipController.hudState.activeSegment)
+            assertNull(eofAutoSkipController.hudState.autoSkippedNotice)
+            assertEquals(
+                UpNextState(
+                    episode = next,
+                    remainingSeconds = UP_NEXT_ENDED_COUNTDOWN_SECONDS,
+                    isPlaybackEnded = true,
+                ),
+                eofAutoSkipController.hudState.upNextState,
+            )
+        } finally {
+            detachEofAutoSkip()
+        }
+    }
+
+    @Test
+    fun upNextStateEndedCoversCountdownAutoAdvanceBriefCountdownManualModeAndDismissal() {
+        val next = sampleNextEpisode()
+
+        val smoothEvents = mutableListOf<AppEvent>()
+        val smoothController = createController(
+            resumePositionMs = 50_000L,
+            durationMs = 60_000L,
+            events = smoothEvents,
+            nextEpisode = next,
+            autoPlayNextEpisode = true,
+        )
+        val detachSmooth = smoothController.attach()
+        try {
+            smoothController.evaluateSegments(50_000L)
+            assertEquals(
+                UpNextState(episode = next, remainingSeconds = 10, isPlaybackEnded = false),
+                smoothController.hudState.upNextState,
+            )
+            playToEnd(smoothController, durationMs = 60_000L, startPositionMs = 59_850L)
+            val switched = smoothEvents.filterIsInstance<AppEvent.SwitchEpisode>()
+            assertEquals(1, switched.size)
+            assertEquals(next.id, switched.single().targetEpisodeId)
+            assertEquals(60_000L, switched.single().currentPositionMs)
+        } finally {
+            detachSmooth()
+        }
+
+        val scrubbedEvents = mutableListOf<AppEvent>()
+        val scrubbedController = createController(
+            resumePositionMs = 10_000L,
+            durationMs = 60_000L,
+            events = scrubbedEvents,
+            nextEpisode = next,
+            autoPlayNextEpisode = true,
+        )
+        val detachScrubbed = scrubbedController.attach()
+        try {
+            prepareReadyPlayingMedia(scrubbedController, durationMs = 60_000L, positionMs = 10_000L)
+            scrubbedEvents.clear()
+            scrubbedController.beginTouchScrub(60_000L)
+            assertTrue(scrubbedController.commitPendingScrub())
+            waitUntilEnded(scrubbedController)
+            assertTrue(scrubbedEvents.none { it is AppEvent.SwitchEpisode })
+            assertFalse(scrubbedController.hudState.showHud)
+            assertEquals(
+                UpNextState(
+                    episode = next,
+                    remainingSeconds = UP_NEXT_ENDED_COUNTDOWN_SECONDS,
+                    isPlaybackEnded = true,
+                ),
+                scrubbedController.hudState.upNextState,
+            )
+
+            repeat(UP_NEXT_ENDED_COUNTDOWN_SECONDS - 1) {
+                scrubbedController.tickEndedUpNextCountdown()
+            }
+            assertEquals(1, scrubbedController.hudState.upNextState?.remainingSeconds)
+            assertTrue(scrubbedEvents.none { it is AppEvent.SwitchEpisode })
+
+            scrubbedController.setExternallyPaused(true)
+            scrubbedController.tickEndedUpNextCountdown()
+            assertEquals(1, scrubbedController.hudState.upNextState?.remainingSeconds)
+            assertTrue(scrubbedEvents.none { it is AppEvent.SwitchEpisode })
+
+            scrubbedController.setExternallyPaused(false)
+            scrubbedController.setLifecycleStarted(false)
+            scrubbedController.tickEndedUpNextCountdown()
+            assertEquals(1, scrubbedController.hudState.upNextState?.remainingSeconds)
+            assertTrue(scrubbedEvents.none { it is AppEvent.SwitchEpisode })
+
+            scrubbedController.setLifecycleStarted(true)
+            scrubbedController.tickEndedUpNextCountdown()
+            val switched = scrubbedEvents.filterIsInstance<AppEvent.SwitchEpisode>()
+            assertEquals(1, switched.size)
+            assertEquals(next.id, switched.single().targetEpisodeId)
+            assertEquals(60_000L, switched.single().currentPositionMs)
+        } finally {
+            detachScrubbed()
+        }
+
+        val reloadingEvents = mutableListOf<AppEvent>()
+        val reloadingController = createController(
+            resumePositionMs = 50_000L,
+            durationMs = 60_000L,
+            events = reloadingEvents,
+            nextEpisode = next,
+            autoPlayNextEpisode = true,
+        )
+        val detachReloading = reloadingController.attach()
+        try {
+            reloadingController.evaluateSegments(50_000L)
+            assertNotNull(reloadingController.hudState.upNextState)
+
+            reloadingController.setReloading(true)
+            assertNull(reloadingController.hudState.upNextState)
+            assertNull(reloadingController.hudState.activeSegment)
+
+            reloadingController.evaluateSegments(50_000L)
+            assertNull(reloadingController.hudState.upNextState)
+
+            playToEnd(reloadingController, durationMs = 60_000L, startPositionMs = 59_850L)
+            assertTrue(reloadingEvents.none { it is AppEvent.SwitchEpisode || it is AppEvent.ClosePlayback })
+            assertNull(reloadingController.hudState.upNextState)
+
+            reloadingController.setReloading(false)
+            assertEquals(
+                UpNextState(
+                    episode = next,
+                    remainingSeconds = UP_NEXT_ENDED_COUNTDOWN_SECONDS,
+                    isPlaybackEnded = true,
+                ),
+                reloadingController.hudState.upNextState,
+            )
+        } finally {
+            detachReloading()
+        }
+
+        val manualEvents = mutableListOf<AppEvent>()
+        val manualController = createController(
+            resumePositionMs = 50_000L,
+            durationMs = 60_000L,
+            events = manualEvents,
+            nextEpisode = next,
+            autoPlayNextEpisode = false,
+        )
+        val detachManual = manualController.attach()
+        try {
+            playToEnd(manualController, durationMs = 60_000L, startPositionMs = 59_850L)
+            assertTrue(manualEvents.none { it is AppEvent.SwitchEpisode || it is AppEvent.ClosePlayback })
+            assertEquals(
+                UpNextState(episode = next, remainingSeconds = null, isPlaybackEnded = true),
+                manualController.hudState.upNextState,
+            )
+            manualController.tickEndedUpNextCountdown()
+            assertTrue(manualEvents.none { it is AppEvent.SwitchEpisode })
+
+            manualController.playNextFromUpNext()
+            val switched = manualEvents.filterIsInstance<AppEvent.SwitchEpisode>()
+            assertEquals(1, switched.size)
+            assertEquals(next.id, switched.single().targetEpisodeId)
+            assertEquals(60_000L, switched.single().currentPositionMs)
+        } finally {
+            detachManual()
+        }
+
+        val manualDismissEvents = mutableListOf<AppEvent>()
+        val manualDismissController = createController(
+            resumePositionMs = 50_000L,
+            durationMs = 60_000L,
+            events = manualDismissEvents,
+            nextEpisode = next,
+            autoPlayNextEpisode = false,
+        )
+        val detachManualDismiss = manualDismissController.attach()
+        try {
+            playToEnd(manualDismissController, durationMs = 60_000L, startPositionMs = 59_850L)
+            manualDismissController.dismissUpNext()
+            assertEquals(1, manualDismissEvents.count { it is AppEvent.ClosePlayback })
+            assertTrue(manualDismissEvents.none { it is AppEvent.SwitchEpisode })
+        } finally {
+            detachManualDismiss()
+        }
+
+        val dismissedEvents = mutableListOf<AppEvent>()
+        val dismissedController = createController(
+            resumePositionMs = 50_000L,
+            durationMs = 60_000L,
+            events = dismissedEvents,
+            nextEpisode = next,
+            autoPlayNextEpisode = true,
+        )
+        val detachDismissed = dismissedController.attach()
+        try {
+            dismissedController.evaluateSegments(50_000L)
+            dismissedController.dismissUpNext()
+            assertTrue(dismissedEvents.none { it is AppEvent.ClosePlayback })
+            playToEnd(dismissedController, durationMs = 60_000L, startPositionMs = 59_850L)
+            assertEquals(1, dismissedEvents.count { it is AppEvent.ClosePlayback })
+            assertTrue(dismissedEvents.none { it is AppEvent.SwitchEpisode })
+        } finally {
+            detachDismissed()
+        }
+
+        val noNextEvents = mutableListOf<AppEvent>()
+        val noNextController = createController(
+            resumePositionMs = 50_000L,
+            durationMs = 60_000L,
+            events = noNextEvents,
+            nextEpisode = null,
+            autoPlayNextEpisode = true,
+        )
+        val detachNoNext = noNextController.attach()
+        try {
+            playToEnd(noNextController, durationMs = 60_000L, startPositionMs = 59_850L)
+            assertEquals(1, noNextEvents.count { it is AppEvent.ClosePlayback })
+            assertTrue(noNextEvents.none { it is AppEvent.SwitchEpisode })
+        } finally {
+            detachNoNext()
+        }
+    }
+
+    private fun playToEnd(
+        controller: PlayerController,
+        durationMs: Long,
+        startPositionMs: Long,
+    ) {
+        controller.player.setMediaSource(SilenceMediaSource(durationMs * 1_000L), startPositionMs)
+        controller.player.playWhenReady = true
+        controller.player.prepare()
+        waitUntilEnded(controller)
+    }
+
+    private fun waitUntilEnded(controller: PlayerController) {
+        val playbackLooper = controller.player.playbackLooper
+        val deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos()
+        while (controller.player.playbackState != androidx.media3.common.Player.STATE_ENDED && System.nanoTime() < deadline) {
+            shadowOf(playbackLooper).idle()
+            shadowOf(Looper.getMainLooper()).idle()
+            if (controller.player.playbackState == androidx.media3.common.Player.STATE_ENDED) break
+            ShadowSystemClock.advanceBy(Duration.ofMillis(25L))
+            Thread.sleep(1L)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(androidx.media3.common.Player.STATE_ENDED, controller.player.playbackState)
+    }
+
+    private fun sampleNextEpisode(): AdjacentEpisode = AdjacentEpisode(
+        id = "ep-next",
+        seasonNumber = 1u,
+        episodeNumber = 2u,
+        title = "Half Loop",
+        imageUrl = "http://127.0.0.1:1/ep-next.jpg",
+    )
+
     private fun settleSeekPlayback(controller: PlayerController) {
         val deadline = System.nanoTime() + Duration.ofMillis(100).toNanos()
         while (System.nanoTime() < deadline) {
@@ -1187,6 +1697,8 @@ class PlayerScrubTest {
         chapters: List<PlaybackChapter> = emptyList(),
         segments: List<MediaSegment> = emptyList(),
         segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+        nextEpisode: AdjacentEpisode? = null,
+        autoPlayNextEpisode: Boolean = true,
     ): PlayerController {
         val context = ApplicationProvider.getApplicationContext<Context>()
         return PlayerController(
@@ -1196,11 +1708,13 @@ class PlayerScrubTest {
                 durationMs = durationMs,
                 chapters = chapters,
                 segments = segments,
+                nextEpisode = nextEpisode,
             ),
             dispatch = { events.add(it) },
             seekBackSeconds = seekBackSeconds,
             seekForwardSeconds = seekForwardSeconds,
             segmentSkipPreferences = segmentSkipPreferences,
+            autoPlayNextEpisode = autoPlayNextEpisode,
         )
     }
 
@@ -1241,6 +1755,7 @@ private fun scrubTestPlan(
     durationMs: Long,
     chapters: List<PlaybackChapter> = emptyList(),
     segments: List<MediaSegment> = emptyList(),
+    nextEpisode: AdjacentEpisode? = null,
 ): PlaybackPlan = PlaybackPlan(
     itemId = "mov-scrub",
     mediaSourceId = "src-scrub",
@@ -1256,7 +1771,7 @@ private fun scrubTestPlan(
     audioTracks = emptyList(),
     subtitleTracks = emptyList(),
     previousEpisode = null,
-    nextEpisode = null,
+    nextEpisode = nextEpisode,
     selectedAudioIndex = null,
     selectedSubtitle = SubtitleSelection.Off,
     maxBitrateBps = null,

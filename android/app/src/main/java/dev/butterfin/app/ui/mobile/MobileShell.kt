@@ -103,6 +103,7 @@ private fun MobileReadyShell(
                 seekForwardSeconds = ready.settings.seekForwardSeconds.toInt(),
                 subtitleStyle = ready.settings.subtitleStyle,
                 segmentSkipPreferences = ready.settings.segmentSkipPreferences,
+                autoPlayNextEpisode = ready.settings.autoPlayNextEpisode,
             )
 
             is AppDestination.Series -> {

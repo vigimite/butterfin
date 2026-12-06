@@ -123,6 +123,7 @@ mod tests {
         search_queries: Mutex<Vec<SearchQuery>>,
         playback_plan: Mutex<Option<PlaybackPlan>>,
         playback_requests: Mutex<Vec<PlaybackRequest>>,
+        playback_widths: Mutex<Vec<ImageWidths>>,
         reported: Mutex<Vec<PlaybackReport>>,
         played_updates: Mutex<Vec<(String, bool)>>,
         favorite_updates: Mutex<Vec<(String, bool)>>,
@@ -357,8 +358,10 @@ mod tests {
             _session: &ActiveSession,
             _identity: &DeviceIdentity,
             request: &PlaybackRequest,
+            widths: ImageWidths,
         ) -> Result<PlaybackPlan, ButterfinError> {
             self.playback_requests.lock().unwrap().push(request.clone());
+            self.playback_widths.lock().unwrap().push(widths);
             Ok(self
                 .playback_plan
                 .lock()
@@ -894,6 +897,7 @@ mod tests {
             Arc::clone(&server),
             Arc::clone(&store),
             test_identity(),
+            DisplayProfile::Tv,
             HdrCapabilities::SDR_ONLY,
         );
 
@@ -916,6 +920,10 @@ mod tests {
             .unwrap();
         assert_eq!(resumed.resume_position_ms, 95_000);
         assert_eq!(resumed.max_bitrate_bps, None);
+        assert_eq!(
+            *server.playback_widths.lock().unwrap(),
+            vec![DisplayProfile::Tv.image_widths()]
+        );
 
         let fresh = playback
             .resolve("mov-1".into(), PlaybackOptions::default())
@@ -1050,6 +1058,7 @@ mod tests {
                 seek_forward_seconds: 30,
                 subtitle_style: SubtitleStyle::default(),
                 segment_skip_preferences: SegmentSkipPreferences::default(),
+                auto_play_next_episode: true,
             }
         );
 
@@ -1063,6 +1072,7 @@ mod tests {
                 seek_forward_seconds: 30,
                 subtitle_style: SubtitleStyle::default(),
                 segment_skip_preferences: SegmentSkipPreferences::default(),
+                auto_play_next_episode: true,
             }
         );
 
@@ -1076,6 +1086,7 @@ mod tests {
                 seek_forward_seconds: 30,
                 subtitle_style: SubtitleStyle::default(),
                 segment_skip_preferences: SegmentSkipPreferences::default(),
+                auto_play_next_episode: true,
             }
         );
 
@@ -1095,6 +1106,7 @@ mod tests {
                 seek_forward_seconds: 30,
                 subtitle_style: SubtitleStyle::default(),
                 segment_skip_preferences: SegmentSkipPreferences::default(),
+                auto_play_next_episode: true,
             }
         );
 
@@ -1143,6 +1155,14 @@ mod tests {
             .unwrap();
         assert_eq!(with_segments.segment_skip_preferences, custom_segments);
         assert_eq!(service.get().unwrap(), with_segments);
+
+        let auto_play_off = service.set_auto_play_next_episode(false).unwrap();
+        assert!(!auto_play_off.auto_play_next_episode);
+        assert_eq!(service.get().unwrap(), auto_play_off);
+
+        let auto_play_on = service.set_auto_play_next_episode(true).unwrap();
+        assert!(auto_play_on.auto_play_next_episode);
+        assert_eq!(service.get().unwrap(), auto_play_on);
     }
 
     #[tokio::test]

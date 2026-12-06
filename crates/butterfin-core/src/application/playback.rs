@@ -1,15 +1,16 @@
 use std::sync::Arc;
 
 use crate::domain::{
-    ButterfinError, DeviceIdentity, HdrCapabilities, ItemId, LocalStore, MediaServer, PlayMethod,
-    PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest,
-    SubtitleSelection,
+    ButterfinError, DeviceIdentity, DisplayProfile, HdrCapabilities, ItemId, LocalStore,
+    MediaServer, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
+    PlaybackRequest, SubtitleSelection,
 };
 
 pub(crate) struct PlaybackService<M, S> {
     media_server: Arc<M>,
     store: Arc<S>,
     identity: DeviceIdentity,
+    profile: DisplayProfile,
     hdr: HdrCapabilities,
 }
 
@@ -22,12 +23,14 @@ where
         media_server: Arc<M>,
         store: Arc<S>,
         identity: DeviceIdentity,
+        profile: DisplayProfile,
         hdr: HdrCapabilities,
     ) -> Self {
         Self {
             media_server,
             store,
             identity,
+            profile,
             hdr,
         }
     }
@@ -59,7 +62,12 @@ where
         };
         let mut plan = self
             .media_server
-            .playback(&session, &self.identity, &request)
+            .playback(
+                &session,
+                &self.identity,
+                &request,
+                self.profile.image_widths(),
+            )
             .await?;
         plan.resume_position_ms = if let Some(pos) = options.start_position_ms {
             pos

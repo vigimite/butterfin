@@ -102,7 +102,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 import uniffi.butterfin_core.AccentPalette
+import uniffi.butterfin_core.AdjacentEpisode
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.AudioChannelLayout
 import uniffi.butterfin_core.AudioCodec
@@ -751,6 +753,7 @@ class TvFocusInvariantsTest {
                 seekForwardSeconds = 30u,
                 subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                autoPlayNextEpisode = true,
             ),
         )
         val label5s = composeRule.activity.getString(R.string.settings_seconds, 5)
@@ -1121,6 +1124,408 @@ class TvFocusInvariantsTest {
     }
 
     @Test
+    fun tvSettingsScreenAutoPlayNextEpisodeChipsSelectDispatchAndReturnToRail() {
+        val events = mutableListOf<AppEvent>()
+        var settings by mutableStateOf(
+            AppSettings(
+                accent = AccentPalette.LAVENDER,
+                maxBitrateBps = null,
+                seekBackSeconds = 10u,
+                seekForwardSeconds = 30u,
+                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                autoPlayNextEpisode = true,
+            ),
+        )
+        val onLabel = composeRule.activity.getString(R.string.settings_toggle_on)
+        val offLabel = composeRule.activity.getString(R.string.settings_toggle_off)
+        val session = SessionSummary(
+            serverUrl = "https://jf.local",
+            serverName = "Jellyfin",
+            userId = "usr-1",
+            username = "alice",
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .focusRequester(railFocus)
+                            .focusable()
+                            .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = settings,
+                        bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
+                        seekIntervalOptions = listOf(5u, 10u, 15u),
+                        dispatch = { event ->
+                            events.add(event)
+                            if (event is AppEvent.SetAutoPlayNextEpisode) {
+                                settings = settings.copy(autoPlayNextEpisode = event.enabled)
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        repeat(9) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithText(onLabel).assertIsSelected()
+        val offNodes = composeRule.onAllNodesWithText(offLabel)
+        val autoPlayOff = offNodes[offNodes.fetchSemanticsNodes().lastIndex]
+        autoPlayOff.assertIsFocused().assertIsNotSelected()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        autoPlayOff.assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(onLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(onLabel).assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        autoPlayOff.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(onLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        assertEquals(
+            listOf(
+                AppEvent.SetAutoPlayNextEpisode(false),
+                AppEvent.SetAutoPlayNextEpisode(true),
+            ),
+            events,
+        )
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun playerHiddenHudUpNextFocusesPlayNextHandlesCenterRightCancelAndBackInvariants() {
+        val events = mutableListOf<AppEvent>()
+        val nextEpisode = AdjacentEpisode(
+            id = "ep-2",
+            seasonNumber = 1u,
+            episodeNumber = 2u,
+            title = "Half Loop",
+            imageUrl = "http://127.0.0.1:1/ep2.jpg",
+        )
+        val outro = MediaSegment(
+            id = "seg-outro",
+            kind = MediaSegmentKind.OUTRO,
+            startPositionMs = 500_000UL,
+            endPositionMs = 595_000UL,
+        )
+        val plan = samplePlaybackPlan().copy(
+            itemId = "ep-1",
+            resumePositionMs = 520_000UL,
+            durationMs = 600_000UL,
+            nextEpisode = nextEpisode,
+            segments = listOf(outro),
+        )
+        var showExitDialog by mutableStateOf(false)
+        val playNextLabel = composeRule.activity.getString(R.string.player_play_next)
+        val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
+        val skipOutroLabel = composeRule.activity.getString(R.string.player_skip_outro)
+        val countdown80 = composeRule.activity.getString(R.string.player_up_next_countdown, 80)
+        val countdown75 = composeRule.activity.getString(R.string.player_up_next_countdown, 75)
+        val episodeCode = composeRule.activity.getString(R.string.episode_season_number, 1, 2)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                Box {
+                    val controller = rememberPlayerController(
+                        plan = plan,
+                        isReloading = false,
+                        dispatch = { events.add(it) },
+                        autoPlayNextEpisode = true,
+                    )
+                    DisposableEffect(controller) {
+                        controller.player.playWhenReady = false
+                        controller.player.setMediaSource(SilenceMediaSource(600_000L * 1_000L), 520_000L)
+                        controller.player.prepare()
+                        onDispose {}
+                    }
+                    controllerRef = controller
+                    PlayerScreenContent(
+                        plan = plan,
+                        controller = controller,
+                        isReloading = false,
+                        reloadError = null,
+                        isTv = true,
+                        suspendPlayback = showExitDialog,
+                    )
+                    if (showExitDialog) {
+                        TvExitConfirmDialog(
+                            onDismiss = { showExitDialog = false },
+                            onConfirmExit = { showExitDialog = false },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            controllerRef.hideHud()
+            controllerRef.evaluateSegments(520_000L)
+            events.clear()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(countdown80).assertIsDisplayed()
+        composeRule.onNodeWithText(episodeCode).assertIsDisplayed()
+        composeRule.onNodeWithText("Half Loop").assertIsDisplayed()
+        composeRule.onNodeWithText(skipOutroLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(playNextLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        assertFalse(controllerRef.hudState.showHud)
+        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
+
+        composeRule.runOnIdle { controllerRef.evaluateSegments(525_000L) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(countdown75).assertIsDisplayed()
+        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        assertFalse(controllerRef.hudState.showHud)
+        composeRule.onNodeWithText(playNextLabel).assertIsFocused()
+
+        composeRule.runOnIdle { showExitDialog = true }
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playNextLabel).assertIsFocused()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        val switched = events.filterIsInstance<AppEvent.SwitchEpisode>()
+        assertEquals(1, switched.size)
+        assertEquals("ep-2", switched.single().targetEpisodeId)
+        assertFalse(controllerRef.hudState.showHud)
+
+        composeRule.runOnIdle {
+            events.clear()
+            controllerRef.evaluateSegments(525_000L)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playNextLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playNextLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(skipOutroLabel).assertDoesNotExist()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(1, events.count { it is AppEvent.ClosePlayback })
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun playerEndedManualUpNextExitsOnSingleBackPress() {
+        val events = mutableListOf<AppEvent>()
+        val nextEpisode = AdjacentEpisode(
+            id = "ep-2",
+            seasonNumber = 1u,
+            episodeNumber = 2u,
+            title = "Half Loop",
+            imageUrl = null,
+        )
+        val plan = samplePlaybackPlan().copy(
+            itemId = "ep-1",
+            resumePositionMs = 59_950UL,
+            durationMs = 60_000UL,
+            nextEpisode = nextEpisode,
+        )
+        val upNextLabel = composeRule.activity.getString(R.string.player_up_next)
+        val playNextLabel = composeRule.activity.getString(R.string.player_play_next)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = false,
+                    dispatch = { events.add(it) },
+                    autoPlayNextEpisode = false,
+                )
+                DisposableEffect(controller) {
+                    controller.player.playWhenReady = false
+                    controller.player.setMediaSource(SilenceMediaSource(60_000L * 1_000L), 59_950L)
+                    controller.player.prepare()
+                    onDispose {}
+                }
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        lateinit var playbackLooper: Looper
+        composeRule.runOnIdle {
+            events.clear()
+            playbackLooper = controllerRef.player.playbackLooper
+            controllerRef.player.playWhenReady = true
+        }
+        val deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos()
+        var ended = false
+        while (!ended && System.nanoTime() < deadline) {
+            shadowOf(playbackLooper).idle()
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.runOnUiThread {
+                ended = controllerRef.hudState.upNextState?.isPlaybackEnded == true
+            }
+            if (ended) break
+            ShadowSystemClock.advanceBy(Duration.ofMillis(25L))
+            Thread.sleep(1L)
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(ended)
+        assertFalse(controllerRef.hudState.showHud)
+        composeRule.onNodeWithText(upNextLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(playNextLabel).assertIsDisplayed().assertIsFocused()
+        assertTrue(events.none { it is AppEvent.SwitchEpisode || it is AppEvent.ClosePlayback })
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(1, events.count { it is AppEvent.ClosePlayback })
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun playerVisibleHudUpNextNavigatesFromInfoPreservesCancelOnHideAndRestoresTimelineFocus() {
+        val events = mutableListOf<AppEvent>()
+        val nextEpisode = AdjacentEpisode(
+            id = "ep-2",
+            seasonNumber = 1u,
+            episodeNumber = 2u,
+            title = "Half Loop",
+            imageUrl = null,
+        )
+        val outro = MediaSegment(
+            id = "seg-outro",
+            kind = MediaSegmentKind.OUTRO,
+            startPositionMs = 500_000UL,
+            endPositionMs = 595_000UL,
+        )
+        val plan = samplePlaybackPlan().copy(
+            itemId = "ep-1",
+            resumePositionMs = 520_000UL,
+            durationMs = 600_000UL,
+            nextEpisode = nextEpisode,
+            segments = listOf(outro),
+        )
+        val infoLabel = composeRule.activity.getString(R.string.player_stats_toggle)
+        val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
+        val playNextLabel = composeRule.activity.getString(R.string.player_play_next)
+        val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = false,
+                    dispatch = { events.add(it) },
+                    autoPlayNextEpisode = true,
+                )
+                DisposableEffect(controller) {
+                    controller.player.playWhenReady = false
+                    controller.player.setMediaSource(SilenceMediaSource(600_000L * 1_000L), 520_000L)
+                    controller.player.prepare()
+                    onDispose {}
+                }
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            controllerRef.evaluateSegments(520_000L)
+            events.clear()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        composeRule.onNodeWithText(playNextLabel).assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription(infoLabel).requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(infoLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playNextLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
+
+        composeRule.runOnIdle { controllerRef.hideHud() }
+        composeRule.waitForIdle()
+        assertFalse(controllerRef.hudState.showHud)
+        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
+
+        composeRule.runOnIdle { controllerRef.bumpHud() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+
+        composeRule.onNodeWithContentDescription(infoLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playNextLabel).assertDoesNotExist()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+    }
+
+    @Test
     fun tvSettingsScreenSkipSegmentChipsSelectDispatchAndReturnToRail() {
         val events = mutableListOf<AppEvent>()
         var settings by mutableStateOf(
@@ -1131,6 +1536,7 @@ class TvFocusInvariantsTest {
                 seekForwardSeconds = 30u,
                 subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                autoPlayNextEpisode = true,
             ),
         )
         val askLabel = composeRule.activity.getString(R.string.settings_segment_mode_ask)
@@ -1235,6 +1641,7 @@ class TvFocusInvariantsTest {
                 seekForwardSeconds = 30u,
                 subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                autoPlayNextEpisode = true,
             ),
         )
         val label5s = composeRule.activity.getString(R.string.settings_seconds, 5)
@@ -1287,7 +1694,7 @@ class TvFocusInvariantsTest {
 
         composeRule.onAllNodesWithText(label5s)[1].requestFocus()
         composeRule.waitForIdle()
-        repeat(6) {
+        repeat(7) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
@@ -3851,6 +4258,7 @@ class TvFocusInvariantsTest {
                             seekForwardSeconds = 30u,
                             subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                             segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                            autoPlayNextEpisode = true,
                         ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -3869,7 +4277,7 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(14) {
+        repeat(15) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
@@ -4020,6 +4428,7 @@ class TvFocusInvariantsTest {
                         seekForwardSeconds = 30u,
                         subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                         segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                        autoPlayNextEpisode = true,
                     ),
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
@@ -4032,7 +4441,7 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(14) {
+        repeat(15) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }

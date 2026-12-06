@@ -112,6 +112,7 @@ fun PlayerScreen(
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE,
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+    autoPlayNextEpisode: Boolean = true,
     suspendPlayback: Boolean = false,
     onRegisterExitStopper: ((() -> PlaybackStopSnapshot?)?) -> Unit = {},
 ) {
@@ -122,6 +123,7 @@ fun PlayerScreen(
         seekBackSeconds = seekBackSeconds,
         seekForwardSeconds = seekForwardSeconds,
         segmentSkipPreferences = segmentSkipPreferences,
+        autoPlayNextEpisode = autoPlayNextEpisode,
     )
     PlayerScreenContent(
         plan = plan,
@@ -169,26 +171,38 @@ internal fun PlayerScreenContent(
     val audioFocus = remember { FocusRequester() }
     val subtitlesFocus = remember { FocusRequester() }
     val skipPillFocus = remember { FocusRequester() }
+    val upNextPlayFocus = remember { FocusRequester() }
+    val upNextCancelFocus = remember { FocusRequester() }
 
+    val upNextState = hudState.upNextState
+    val showUpNext = upNextState != null &&
+        hudState.activePicker == null &&
+        hudState.scrubPreviewMs == null &&
+        hudState.playbackError == null &&
+        !isReloading
     val activeSegment = hudState.activeSegment
-    val showSkipPill = activeSegment != null &&
+    val showSkipPill = !showUpNext &&
+        activeSegment != null &&
         hudState.activePicker == null &&
         hudState.scrubPreviewMs == null &&
         hudState.playbackError == null &&
         !isReloading
     val autoSkippedNotice = hudState.autoSkippedNotice
-    val showAutoSkippedNotice = !showSkipPill &&
+    val showAutoSkippedNotice = !showUpNext &&
+        !showSkipPill &&
         autoSkippedNotice != null &&
         hudState.activePicker == null &&
         hudState.scrubPreviewMs == null &&
         hudState.playbackError == null &&
         !isReloading
+    val currentShowUpNext by rememberUpdatedState(showUpNext)
     val currentShowSkipPill by rememberUpdatedState(showSkipPill)
 
     BackHandler(enabled = !suspendPlayback) {
         when {
             hudState.activePicker != null -> controller.closePicker()
             hudState.scrubPreviewMs != null -> controller.cancelScrub()
+            !hudState.showHud && showUpNext -> controller.dismissUpNext()
             !hudState.showHud && showSkipPill -> controller.dismissActiveSegment()
             else -> controller.finish()
         }
@@ -214,6 +228,7 @@ internal fun PlayerScreenContent(
     var wasHudVisible by remember { mutableStateOf(false) }
     var previousPicker by remember { mutableStateOf<PlayerPicker?>(null) }
     var activePickerAnchor by remember { mutableStateOf<AnchorBounds?>(null) }
+    var upNextHadFocus by remember { mutableStateOf(false) }
     var skipPillHadFocus by remember { mutableStateOf(false) }
     val onOpenPicker = remember(controller) {
         { picker: PlayerPicker, anchor: AnchorBounds? ->
@@ -231,6 +246,8 @@ internal fun PlayerScreenContent(
     LaunchedEffect(
         hudState.showHud,
         hudState.activePicker,
+        showUpNext,
+        upNextState?.episode?.id,
         showSkipPill,
         activeSegment?.id,
         isTv,
@@ -246,12 +263,22 @@ internal fun PlayerScreenContent(
         if (hudState.activePicker != null) return@LaunchedEffect
 
         if (!hudState.showHud) {
-            if (showSkipPill) {
+            if (showUpNext) {
+                skipPillHadFocus = false
+                if (!upNextHadFocus && !upNextPlayFocus.requestFocusSafely()) {
+                    withFrameNanos {}
+                    if (!upNextHadFocus) {
+                        upNextPlayFocus.requestFocusSafely()
+                    }
+                }
+            } else if (showSkipPill) {
+                upNextHadFocus = false
                 if (!skipPillFocus.requestFocusSafely()) {
                     withFrameNanos {}
                     skipPillFocus.requestFocusSafely()
                 }
             } else {
+                upNextHadFocus = false
                 skipPillHadFocus = false
             }
             return@LaunchedEffect
@@ -274,7 +301,8 @@ internal fun PlayerScreenContent(
                 withFrameNanos {}
                 timelineFocus.requestFocusSafely()
             }
-        } else if (!showSkipPill && skipPillHadFocus) {
+        } else if ((!showUpNext && upNextHadFocus) || (!showSkipPill && skipPillHadFocus)) {
+            upNextHadFocus = false
             skipPillHadFocus = false
             if (!timelineFocus.requestFocusSafely()) {
                 withFrameNanos {}
@@ -316,7 +344,7 @@ internal fun PlayerScreenContent(
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (isTv && !hudState.showHud && hudState.activePicker == null && !showSkipPill) {
+        if (isTv && !hudState.showHud && hudState.activePicker == null && !showSkipPill && !showUpNext) {
             HiddenHudFocusSink(suspendPlayback = suspendPlayback)
         }
 
@@ -359,7 +387,11 @@ internal fun PlayerScreenContent(
                 backFocus = backFocus,
                 infoFocus = infoFocus,
                 timelineFocus = timelineFocus,
-                skipPillFocus = if (showSkipPill) skipPillFocus else null,
+                floatingActionFocus = when {
+                    showUpNext -> upNextPlayFocus
+                    showSkipPill -> skipPillFocus
+                    else -> null
+                },
                 onBack = controller::finish,
                 onToggleStats = controller::toggleStatsForNerds,
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -397,13 +429,15 @@ internal fun PlayerScreenContent(
             )
         }
 
+        val displayedUpNext = upNextState.takeIf { showUpNext }
         val displayedSegment = activeSegment.takeIf { showSkipPill }
         val displayedNotice = autoSkippedNotice.takeIf { showAutoSkippedNotice }
-        if (displayedSegment != null || displayedNotice != null) {
-            val segmentOverlayModifier = Modifier
+        if (displayedUpNext != null || displayedSegment != null || displayedNotice != null) {
+            val bottomEndOverlayModifier = Modifier
                 .align(Alignment.BottomEnd)
                 .then(if (isTv) Modifier else Modifier.navigationBarsPadding())
                 .padding(
+                    start = if (isTv) 48.dp else 16.dp,
                     end = if (isTv) 48.dp else 16.dp,
                     bottom = when {
                         isTv && hudState.showHud -> 168.dp
@@ -412,13 +446,66 @@ internal fun PlayerScreenContent(
                         else -> 24.dp
                     },
                 )
-            if (displayedSegment != null) {
+            if (displayedUpNext != null) {
+                UpNextCard(
+                    state = displayedUpNext,
+                    isTv = isTv,
+                    onPlayNext = controller::playNextFromUpNext,
+                    onCancel = controller::dismissUpNext,
+                    modifier = if (isTv) {
+                        bottomEndOverlayModifier.onFocusChanged { state ->
+                            if (state.hasFocus) {
+                                upNextHadFocus = true
+                            } else if (currentShowUpNext) {
+                                upNextHadFocus = false
+                            }
+                        }
+                    } else {
+                        bottomEndOverlayModifier
+                    },
+                    playNextModifier = if (isTv) {
+                        Modifier
+                            .focusRequester(upNextPlayFocus)
+                            .focusProperties {
+                                right = upNextCancelFocus
+                                if (hudState.showHud) {
+                                    left = timelineFocus
+                                    up = infoFocus
+                                    down = timelineFocus
+                                } else {
+                                    left = FocusRequester.Cancel
+                                    up = FocusRequester.Cancel
+                                    down = FocusRequester.Cancel
+                                }
+                            }
+                    } else {
+                        Modifier
+                    },
+                    cancelModifier = if (isTv) {
+                        Modifier
+                            .focusRequester(upNextCancelFocus)
+                            .focusProperties {
+                                left = upNextPlayFocus
+                                right = FocusRequester.Cancel
+                                if (hudState.showHud) {
+                                    up = infoFocus
+                                    down = timelineFocus
+                                } else {
+                                    up = FocusRequester.Cancel
+                                    down = FocusRequester.Cancel
+                                }
+                            }
+                    } else {
+                        Modifier
+                    },
+                )
+            } else if (displayedSegment != null) {
                 SkipSegmentPill(
                     kind = displayedSegment.kind,
                     isTv = isTv,
                     onSkip = controller::skipActiveSegment,
                     modifier = if (isTv) {
-                        segmentOverlayModifier
+                        bottomEndOverlayModifier
                             .focusRequester(skipPillFocus)
                             .onFocusChanged { state ->
                                 if (state.isFocused) {
@@ -441,14 +528,14 @@ internal fun PlayerScreenContent(
                                 }
                             }
                     } else {
-                        segmentOverlayModifier
+                        bottomEndOverlayModifier
                     },
                 )
             } else if (displayedNotice != null) {
                 AutoSkippedSegmentNotice(
                     kind = displayedNotice,
                     isTv = isTv,
-                    modifier = segmentOverlayModifier,
+                    modifier = bottomEndOverlayModifier,
                 )
             }
         }
@@ -527,7 +614,7 @@ private fun PlayerTopBar(
     backFocus: FocusRequester,
     infoFocus: FocusRequester,
     timelineFocus: FocusRequester,
-    skipPillFocus: FocusRequester?,
+    floatingActionFocus: FocusRequester?,
     onBack: () -> Unit,
     onToggleStats: () -> Unit,
     modifier: Modifier = Modifier,
@@ -595,7 +682,7 @@ private fun PlayerTopBar(
             modifier = Modifier
                 .focusRequester(infoFocus)
                 .focusProperties {
-                    down = skipPillFocus ?: timelineFocus
+                    down = floatingActionFocus ?: timelineFocus
                     left = backFocus
                 },
         )

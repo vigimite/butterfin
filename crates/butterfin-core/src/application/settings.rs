@@ -143,6 +143,13 @@ where
             })
     }
 
+    pub(crate) fn set_auto_play_next_episode(
+        &self,
+        enabled: bool,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.update(|settings| settings.auto_play_next_episode = enabled)
+    }
+
     fn update(&self, mutate: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, ButterfinError> {
         let mut current = self.store.settings()?;
         mutate(&mut current);

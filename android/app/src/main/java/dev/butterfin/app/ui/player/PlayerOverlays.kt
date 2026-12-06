@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -38,7 +39,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +59,7 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.bitrateBpsLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
+import dev.butterfin.app.ui.shared.episodeCodeText
 import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import java.util.Locale
@@ -83,6 +87,16 @@ private val MOBILE_CHAPTER_THUMB_HEIGHT = 36.dp
 private val STATS_CARD_SHAPE = RoundedCornerShape(12.dp)
 private val SKIP_PILL_SHAPE = RoundedCornerShape(999.dp)
 private val SKIP_PILL_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = SKIP_PILL_SHAPE)
+private val UP_NEXT_CARD_SHAPE = RoundedCornerShape(14.dp)
+private val UP_NEXT_THUMB_SHAPE = RoundedCornerShape(8.dp)
+private val UP_NEXT_BUTTON_SHAPE = RoundedCornerShape(999.dp)
+private val UP_NEXT_BUTTON_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = UP_NEXT_BUTTON_SHAPE)
+private val TV_UP_NEXT_CARD_WIDTH = 380.dp
+private val MOBILE_UP_NEXT_CARD_WIDTH = 312.dp
+private val TV_UP_NEXT_THUMB_WIDTH = 128.dp
+private val TV_UP_NEXT_THUMB_HEIGHT = 72.dp
+private val MOBILE_UP_NEXT_THUMB_WIDTH = 96.dp
+private val MOBILE_UP_NEXT_THUMB_HEIGHT = 54.dp
 private val TV_PICKER_ANCHOR_GAP = 12.dp
 private val TV_PICKER_SAFE_MARGIN = 48.dp
 
@@ -534,6 +548,212 @@ internal fun AutoSkippedSegmentNotice(
             color = Color.White,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+internal fun UpNextCard(
+    state: UpNextState,
+    isTv: Boolean,
+    onPlayNext: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    playNextModifier: Modifier = Modifier,
+    cancelModifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val eyebrow = if (state.remainingSeconds != null) {
+        stringResource(R.string.player_up_next_countdown, state.remainingSeconds)
+    } else {
+        stringResource(R.string.player_up_next)
+    }
+    val episodeCode = episodeCodeText(state.episode.seasonNumber, state.episode.episodeNumber)
+
+    Column(
+        modifier = modifier
+            .widthIn(max = if (isTv) TV_UP_NEXT_CARD_WIDTH else MOBILE_UP_NEXT_CARD_WIDTH)
+            .clip(UP_NEXT_CARD_SHAPE)
+            .background(colors.railSurface.copy(alpha = 0.94f))
+            .border(1.dp, colors.subtleBorder.copy(alpha = 0.75f), UP_NEXT_CARD_SHAPE)
+            .then(
+                if (isTv) {
+                    Modifier.focusGroup()
+                } else {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                },
+            )
+            .padding(if (isTv) 14.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MediaArtwork(
+                url = state.episode.imageUrl,
+                contentDescription = state.episode.title,
+                crossfadeMs = 0,
+                modifier = Modifier
+                    .size(
+                        width = if (isTv) TV_UP_NEXT_THUMB_WIDTH else MOBILE_UP_NEXT_THUMB_WIDTH,
+                        height = if (isTv) TV_UP_NEXT_THUMB_HEIGHT else MOBILE_UP_NEXT_THUMB_HEIGHT,
+                    )
+                    .clip(UP_NEXT_THUMB_SHAPE),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = eyebrow,
+                    style = if (isTv) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (episodeCode != null) {
+                    Text(
+                        text = episodeCode,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = state.episode.title,
+                    style = if (isTv) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            UpNextActionButton(
+                label = stringResource(R.string.player_play_next),
+                primary = true,
+                isTv = isTv,
+                icon = ButterfinIcons.Play,
+                onClick = onPlayNext,
+                modifier = playNextModifier.weight(1f),
+            )
+            UpNextActionButton(
+                label = stringResource(R.string.action_cancel),
+                primary = false,
+                isTv = isTv,
+                icon = null,
+                onClick = onCancel,
+                modifier = cancelModifier,
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpNextActionButton(
+    label: String,
+    primary: Boolean,
+    isTv: Boolean,
+    icon: ImageVector?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    if (isTv) {
+        val secondaryBorder = remember(colors.subtleBorder) {
+            Border(BorderStroke(1.dp, colors.subtleBorder), shape = UP_NEXT_BUTTON_SHAPE)
+        }
+        Surface(
+            onClick = onClick,
+            shape = ClickableSurfaceDefaults.shape(shape = UP_NEXT_BUTTON_SHAPE),
+            colors = if (primary) {
+                ClickableSurfaceDefaults.colors(
+                    containerColor = colors.accent,
+                    contentColor = colors.onAccent,
+                    focusedContainerColor = colors.accent,
+                    focusedContentColor = colors.onAccent,
+                )
+            } else {
+                ClickableSurfaceDefaults.colors(
+                    containerColor = Color.White.copy(alpha = 0.12f),
+                    contentColor = Color.White,
+                    focusedContainerColor = colors.accent,
+                    focusedContentColor = colors.onAccent,
+                )
+            },
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+            border = ClickableSurfaceDefaults.border(
+                border = if (primary) Border.None else secondaryBorder,
+                focusedBorder = UP_NEXT_BUTTON_FOCUSED_BORDER,
+            ),
+            glow = ClickableSurfaceDefaults.glow(),
+            modifier = modifier,
+        ) {
+            Row(
+                modifier = Modifier
+                    .then(if (primary) Modifier.fillMaxWidth() else Modifier)
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (icon != null) {
+                    TvIcon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                TvText(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    } else {
+        M3Surface(
+            onClick = onClick,
+            shape = UP_NEXT_BUTTON_SHAPE,
+            color = if (primary) colors.accent else Color.White.copy(alpha = 0.12f),
+            contentColor = if (primary) colors.onAccent else Color.White,
+            border = if (primary) null else BorderStroke(1.dp, colors.subtleBorder),
+            modifier = modifier,
+        ) {
+            Row(
+                modifier = Modifier
+                    .then(if (primary) Modifier.fillMaxWidth() else Modifier)
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (icon != null) {
+                    M3Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

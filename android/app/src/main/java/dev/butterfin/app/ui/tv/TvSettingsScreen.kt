@@ -86,12 +86,12 @@ import uniffi.butterfin_core.SubtitleSize
 
 private val LANGUAGE_BUTTON_SHAPE = RoundedCornerShape(10.dp)
 private val REMEMBER_TRACK_OPTIONS: List<Boolean> = listOf(true, false)
+private val AUTO_PLAY_OPTIONS: List<Boolean> = listOf(true, false)
 
 private enum class TvLanguagePickerKind {
     Audio,
     Subtitle,
 }
-
 @Composable
 internal fun TvSettingsScreen(
     session: SessionSummary,
@@ -266,6 +266,23 @@ internal fun TvSettingsScreen(
                                 }
                             }
                         }
+                    }
+                }
+
+                item(key = "settings-auto-play") {
+                    TvSettingsSection(title = stringResource(R.string.settings_auto_play_next_section)) {
+                        TvSettingsChipRow(
+                            items = AUTO_PLAY_OPTIONS,
+                            selectedItem = settings.autoPlayNextEpisode,
+                            key = { it },
+                            label = { enabled ->
+                                stringResource(
+                                    if (enabled) R.string.settings_toggle_on else R.string.settings_toggle_off,
+                                )
+                            },
+                            onSelect = { dispatch(AppEvent.SetAutoPlayNextEpisode(it)) },
+                            railFocus = railFocus,
+                        )
                     }
                 }
 

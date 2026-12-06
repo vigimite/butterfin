@@ -135,6 +135,7 @@ impl JellyfinServer {
         base: &str,
         uid: &str,
         item: &RawBaseItem,
+        image_width: u32,
         auth: &str,
     ) -> (Option<AdjacentEpisode>, Option<AdjacentEpisode>) {
         let Some((url, query)) = build_adjacent_episodes_request(base, uid, item) else {
@@ -144,7 +145,7 @@ impl JellyfinServer {
             .client
             .get_text_with_query(&url, &query, Some(auth))
             .await;
-        parse_adjacent_episodes_response(&item.id, response)
+        parse_adjacent_episodes_response(base, &item.id, image_width, response)
     }
 
     async fn media_segments(&self, base: &str, item_id: &str, auth: &str) -> Vec<MediaSegment> {
@@ -553,6 +554,7 @@ impl MediaServer for JellyfinServer {
         session: &ActiveSession,
         identity: &DeviceIdentity,
         request: &PlaybackRequest,
+        widths: ImageWidths,
     ) -> Result<PlaybackPlan, ButterfinError> {
         let auth = build_auth_header(identity, Some(&session.access_token));
         let base = session.server_url.as_str();
@@ -583,7 +585,7 @@ impl MediaServer for JellyfinServer {
         let (playback_result, (previous_episode, next_episode), segments) = tokio::join!(
             self.client
                 .post_json_text(&playback_url, &auth, &request_body),
-            self.adjacent_episodes(base, uid, &item, &auth),
+            self.adjacent_episodes(base, uid, &item, widths.card_px, &auth),
             self.media_segments(base, &item.id, &auth),
         );
         let playback_json = playback_result?;
@@ -1560,7 +1562,7 @@ fn build_adjacent_episodes_request<'a>(
     base: &str,
     uid: &'a str,
     item: &'a RawBaseItem,
-) -> Option<(String, [(&'static str, &'a str); 3])> {
+) -> Option<(String, [(&'static str, &'a str); 5])> {
     if item.item_type != RawItemType::Episode {
         return None;
     }
@@ -1574,17 +1576,23 @@ fn build_adjacent_episodes_request<'a>(
         ("UserId", uid),
         ("AdjacentTo", item.id.as_str()),
         ("Limit", "3"),
+        ("ImageTypeLimit", "1"),
+        ("EnableImageTypes", "Primary,Thumb,Backdrop"),
     ];
     Some((url, query))
 }
 
 fn parse_adjacent_episodes_response(
+    base_url: &str,
     item_id: &str,
+    image_width: u32,
     response: Result<String, ButterfinError>,
 ) -> (Option<AdjacentEpisode>, Option<AdjacentEpisode>) {
     match response {
         Ok(body) => match decode::<RawItemsResponse>(&body) {
-            Ok(envelope) => mapper::extract_adjacent_episodes(item_id, &envelope.items),
+            Ok(envelope) => {
+                mapper::extract_adjacent_episodes(base_url, item_id, image_width, &envelope.items)
+            }
             Err(_) => (None, None),
         },
         Err(_) => (None, None),
@@ -1843,33 +1851,75 @@ mod tests {
             build_adjacent_episodes_request("https://jf.local", "usr-1", &episode),
             Some((
                 "https://jf.local/Shows/ser-1/Episodes".into(),
-                [("UserId", "usr-1"), ("AdjacentTo", "ep-2"), ("Limit", "3")],
+                [
+                    ("UserId", "usr-1"),
+                    ("AdjacentTo", "ep-2"),
+                    ("Limit", "3"),
+                    ("ImageTypeLimit", "1"),
+                    ("EnableImageTypes", "Primary,Thumb,Backdrop"),
+                ],
             ))
         );
 
         let ok_body = json!({
             "Items": [
-                { "Id": "ep-1", "Name": "Ep 1", "Type": "Episode", "ParentIndexNumber": 1, "IndexNumber": 1 },
-                { "Id": "ep-2", "Name": "Ep 2", "Type": "Episode", "ParentIndexNumber": 1, "IndexNumber": 2 },
-                { "Id": "ep-3", "Name": "Ep 3", "Type": "Episode", "ParentIndexNumber": 1, "IndexNumber": 3 }
+                {
+                    "Id": "ep-1",
+                    "Name": "Ep 1",
+                    "Type": "Episode",
+                    "ParentIndexNumber": 1,
+                    "IndexNumber": 1,
+                    "ImageTags": { "Primary": "p1" }
+                },
+                {
+                    "Id": "ep-2",
+                    "Name": "Ep 2",
+                    "Type": "Episode",
+                    "ParentIndexNumber": 1,
+                    "IndexNumber": 2
+                },
+                {
+                    "Id": "ep-3",
+                    "Name": "Ep 3",
+                    "Type": "Episode",
+                    "ParentIndexNumber": 1,
+                    "IndexNumber": 3,
+                    "ImageTags": { "Thumb": "t3" }
+                }
             ]
         })
         .to_string();
-        let (prev, next) = parse_adjacent_episodes_response("ep-2", Ok(ok_body));
+        let (prev, next) =
+            parse_adjacent_episodes_response("https://jf.local", "ep-2", 480, Ok(ok_body));
         assert_eq!(prev.as_ref().map(|e| e.id.as_str()), Some("ep-1"));
+        assert_eq!(
+            prev.as_ref().and_then(|e| e.image_url.as_deref()),
+            Some("https://jf.local/Items/ep-1/Images/Primary?maxWidth=480&quality=90&tag=p1")
+        );
         assert_eq!(next.as_ref().map(|e| e.id.as_str()), Some("ep-3"));
+        assert_eq!(
+            next.as_ref().and_then(|e| e.image_url.as_deref()),
+            Some("https://jf.local/Items/ep-3/Images/Thumb?maxWidth=480&quality=90&tag=t3")
+        );
 
         assert_eq!(
-            parse_adjacent_episodes_response("ep-2", Ok(json!({ "Items": [] }).to_string())),
+            parse_adjacent_episodes_response(
+                "https://jf.local",
+                "ep-2",
+                480,
+                Ok(json!({ "Items": [] }).to_string()),
+            ),
             (None, None)
         );
         assert_eq!(
-            parse_adjacent_episodes_response("ep-2", Ok("not-json".into())),
+            parse_adjacent_episodes_response("https://jf.local", "ep-2", 480, Ok("not-json".into())),
             (None, None)
         );
         assert_eq!(
             parse_adjacent_episodes_response(
+                "https://jf.local",
                 "ep-2",
+                480,
                 Err(ButterfinError::Http {
                     status: 404,
                     reason: "Not Found".into(),
@@ -1879,7 +1929,9 @@ mod tests {
         );
         assert_eq!(
             parse_adjacent_episodes_response(
+                "https://jf.local",
                 "ep-2",
+                480,
                 Err(ButterfinError::Network {
                     reason: "timeout".into(),
                 }),

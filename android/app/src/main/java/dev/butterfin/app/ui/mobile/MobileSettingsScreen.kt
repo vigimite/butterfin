@@ -86,12 +86,12 @@ import uniffi.butterfin_core.SubtitleSize
 
 private val MOBILE_LANGUAGE_ROW_SHAPE = RoundedCornerShape(10.dp)
 private val MOBILE_REMEMBER_TRACK_OPTIONS: List<Boolean> = listOf(true, false)
+private val AUTO_PLAY_OPTIONS: List<Boolean> = listOf(true, false)
 
 private enum class MobileLanguagePickerKind {
     Audio,
     Subtitle,
 }
-
 @Composable
 internal fun MobileSettingsScreen(
     session: SessionSummary,
@@ -191,6 +191,21 @@ internal fun MobileSettingsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        item(key = "settings-auto-play") {
+            MobileSettingsSection(title = stringResource(R.string.settings_auto_play_next_section)) {
+                MobileSettingsChipRow(
+                    items = AUTO_PLAY_OPTIONS,
+                    selectedItem = settings.autoPlayNextEpisode,
+                    label = { enabled ->
+                        stringResource(
+                            if (enabled) R.string.settings_toggle_on else R.string.settings_toggle_off,
+                        )
+                    },
+                    onSelect = { dispatch(AppEvent.SetAutoPlayNextEpisode(it)) },
+                )
             }
         }
 

@@ -55,6 +55,7 @@ import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
+import uniffi.butterfin_core.AdjacentEpisode
 import uniffi.butterfin_core.AudioCodec
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
@@ -83,6 +84,11 @@ private const val HEARTBEAT_POLL_TICKS = 20
 private const val HUD_AUTO_HIDE_MS = 4_000L
 private const val SEGMENT_END_MARGIN_MS = 1_000L
 private const val AUTO_SKIP_NOTICE_MS = 2_500L
+private const val UP_NEXT_OUTRO_END_TOLERANCE_MS = 15_000L
+private const val UP_NEXT_FALLBACK_WINDOW_MS = 20_000L
+private const val UP_NEXT_MIN_EPISODE_DURATION_MS = 60_000L
+internal const val UP_NEXT_ENDED_COUNTDOWN_SECONDS = 5
+private const val UP_NEXT_ENDED_COUNTDOWN_MS = UP_NEXT_ENDED_COUNTDOWN_SECONDS * MS_PER_SECOND
 private const val EXTERNAL_SUBTITLE_ID_PREFIX = "jf-sub-"
 
 internal fun resolveActiveChapterIndex(
@@ -161,6 +167,13 @@ internal data class PlayerTelemetry(
 )
 
 @Immutable
+internal data class UpNextState(
+    val episode: AdjacentEpisode,
+    val remainingSeconds: Int?,
+    val isPlaybackEnded: Boolean,
+)
+
+@Immutable
 internal data class PlayerHudState(
     val isPlaying: Boolean,
     val isBuffering: Boolean,
@@ -179,6 +192,7 @@ internal data class PlayerHudState(
     val telemetry: PlayerTelemetry = PlayerTelemetry(),
     val activeSegment: MediaSegment? = null,
     val autoSkippedNotice: MediaSegmentKind? = null,
+    val upNextState: UpNextState? = null,
 )
 
 private data class TrackCandidate(
@@ -206,6 +220,7 @@ internal class PlayerController(
     seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+    autoPlayNextEpisode: Boolean = true,
 ) {
     private val appContext: Context = context.applicationContext
     private val httpFactory: DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory()
@@ -244,13 +259,22 @@ internal class PlayerController(
     internal var autoSkippedNoticeGeneration: Long by mutableLongStateOf(0L)
         private set
 
+    internal var isExternallyPaused: Boolean by mutableStateOf(false)
+        private set
+
+    internal var isLifecycleStarted: Boolean by mutableStateOf(true)
+        private set
+
+    private var isReloading: Boolean = false
     private var seekBackMs: Long = seekBackSeconds.coerceAtLeast(1) * MS_PER_SECOND
     private var seekForwardMs: Long = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
     private var segmentSkipPreferences: SegmentSkipPreferences = segmentSkipPreferences
+    private var autoPlayNextEpisode: Boolean = autoPlayNextEpisode
     private val handledSegmentIds = mutableSetOf<String>()
+    private var dismissedUpNextForSession: String? = null
+    private var upNextPostEndDelayMs: Long = 0L
     private var reportedStart: Boolean = false
     private var closed: Boolean = false
-    private var externallyPaused: Boolean = false
     private var resumeAfterExternalPause: Boolean = false
     private var resumeAfterScrub: Boolean = false
     private var suppressNextUnpausedReport: Boolean = false
@@ -284,11 +308,13 @@ internal class PlayerController(
         }
         activePlan = plan
         reportedStart = false
-        resumeAfterExternalPause = externallyPaused
+        resumeAfterExternalPause = isExternallyPaused
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
         appliedInitialTracksForSession = null
         autoAdvanceDispatchedForSession = null
+        dismissedUpNextForSession = null
+        upNextPostEndDelayMs = 0L
         isTouchScrubbing = false
         swallowKeyCodeUntilUp = null
         handledSegmentIds.clear()
@@ -312,6 +338,7 @@ internal class PlayerController(
             telemetry = PlayerTelemetry(),
             activeSegment = null,
             autoSkippedNotice = null,
+            upNextState = null,
         )
         hudGeneration += 1
         loadPlanIntoPlayer(plan)
@@ -343,12 +370,90 @@ internal class PlayerController(
         evaluateSegments()
     }
 
+    fun updateAutoPlayNextEpisode(enabled: Boolean) {
+        if (autoPlayNextEpisode == enabled) return
+        autoPlayNextEpisode = enabled
+        val current = hudState.upNextState
+        if (current != null && current.isPlaybackEnded) {
+            hudState = hudState.copy(
+                upNextState = current.copy(
+                    remainingSeconds = if (enabled) UP_NEXT_ENDED_COUNTDOWN_SECONDS else null,
+                ),
+            )
+        } else {
+            if (current != null && enabled) {
+                val remainingMs = (effectiveDurationMs() - currentPositionMs()).coerceAtLeast(0L)
+                upNextPostEndDelayMs = (UP_NEXT_ENDED_COUNTDOWN_MS - remainingMs).coerceAtLeast(0L)
+            } else if (!enabled) {
+                upNextPostEndDelayMs = 0L
+            }
+            evaluateSegments()
+        }
+    }
+
+    fun playNextFromUpNext() {
+        val current = hudState.upNextState
+        val target = current?.episode ?: activePlan.nextEpisode ?: return
+        val positionMs = if (current?.isPlaybackEnded == true) {
+            endedPositionMs()
+        } else {
+            currentPositionMs()
+        }
+        switchEpisode(target.id, positionMs)
+    }
+
+    fun dismissUpNext() {
+        val current = hudState.upNextState ?: return
+        dismissedUpNextForSession = activePlan.playSessionId
+        upNextPostEndDelayMs = 0L
+        val durationMs = effectiveDurationMs()
+        for (segment in activePlan.segments) {
+            if (isEndOfEpisodeOutro(segment, durationMs)) {
+                handledSegmentIds.add(segment.id)
+            }
+        }
+        hudState = hudState.copy(upNextState = null)
+        if (current.isPlaybackEnded) {
+            finish()
+        }
+    }
+
+    internal fun setReloading(reloading: Boolean) {
+        if (isReloading == reloading) return
+        isReloading = reloading
+        if (reloading) {
+            setActiveSegmentIfChanged(null)
+            clearUpNextIfPresent()
+        } else {
+            evaluateSegments()
+        }
+    }
+
+    internal fun setLifecycleStarted(started: Boolean) {
+        isLifecycleStarted = started
+    }
+
+    internal fun tickEndedUpNextCountdown() {
+        if (closed || isReloading || isExternallyPaused || !isLifecycleStarted || !autoPlayNextEpisode) return
+        val current = hudState.upNextState ?: return
+        if (!current.isPlaybackEnded) return
+        val remaining = current.remainingSeconds ?: return
+        if (dismissedUpNextForSession == activePlan.playSessionId) return
+        if (remaining > 1) {
+            hudState = hudState.copy(
+                upNextState = current.copy(remainingSeconds = remaining - 1),
+            )
+        } else {
+            advanceToNextEpisodeAtEnd(current.episode)
+        }
+    }
+
     fun skipActiveSegment() {
         val segment = hudState.activeSegment ?: return
         val target = clampPosition(segment.endPositionMs.toLong(), effectiveDurationMs())
         handledSegmentIds.add(segment.id)
         player.seekTo(target)
-        val willBePlaying = !externallyPaused && (player.playWhenReady || player.isPlaying)
+        val willBePlaying = !isExternallyPaused && (player.playWhenReady || player.isPlaying)
         report(target, if (willBePlaying) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
         if (hudState.showHud) {
             hudState = hudState.copy(
@@ -360,6 +465,7 @@ internal class PlayerController(
         } else {
             hudState = hudState.copy(activeSegment = null)
         }
+        evaluateSegments(positionMs = target, playbackActive = willBePlaying)
     }
 
     fun dismissActiveSegment() {
@@ -380,44 +486,61 @@ internal class PlayerController(
     ): Boolean {
         if (
             closed ||
+            isReloading ||
             hudState.playbackError != null ||
             hudState.scrubPreviewMs != null ||
             hudState.activePicker != null
         ) {
             setActiveSegmentIfChanged(null)
+            clearUpNextIfPresent()
             return false
         }
+        if (hudState.upNextState?.isPlaybackEnded == true) {
+            setActiveSegmentIfChanged(null)
+            return false
+        }
+        if (player.playbackState == Player.STATE_ENDED) {
+            setActiveSegmentIfChanged(null)
+            val next = activePlan.nextEpisode
+            if (
+                next != null &&
+                dismissedUpNextForSession != activePlan.playSessionId &&
+                autoAdvanceDispatchedForSession != activePlan.playSessionId
+            ) {
+                hudState = hudState.copy(
+                    autoSkippedNotice = null,
+                    upNextState = UpNextState(
+                        episode = next,
+                        remainingSeconds = if (autoPlayNextEpisode) UP_NEXT_ENDED_COUNTDOWN_SECONDS else null,
+                        isPlaybackEnded = true,
+                    ),
+                )
+            }
+            return false
+        }
+        val durationMs = effectiveDurationMs()
         val match = findActiveSegment(
             segments = activePlan.segments,
             positionMs = positionMs,
             handledSegmentIds = handledSegmentIds,
             preferences = segmentSkipPreferences,
         )
-        if (match == null) {
+        if (match != null && segmentSkipPreferences.modeFor(match.kind) == SegmentSkipMode.AUTO_SKIP) {
+            if (playbackActive) {
+                performAutoSkip(match)
+                val postSkipPos = clampPosition(match.endPositionMs.toLong(), durationMs)
+                updatePlaybackUpNext(postSkipPos, durationMs)
+                return true
+            }
+        }
+        val upNextVisible = updatePlaybackUpNext(positionMs, durationMs)
+        if (upNextVisible) {
             setActiveSegmentIfChanged(null)
             return false
         }
-        return when (segmentSkipPreferences.modeFor(match.kind)) {
-            SegmentSkipMode.OFF -> {
-                setActiveSegmentIfChanged(null)
-                false
-            }
-
-            SegmentSkipMode.ASK -> {
-                setActiveSegmentIfChanged(match)
-                false
-            }
-
-            SegmentSkipMode.AUTO_SKIP -> {
-                if (playbackActive) {
-                    performAutoSkip(match)
-                    true
-                } else {
-                    setActiveSegmentIfChanged(null)
-                    false
-                }
-            }
-        }
+        val askSegment = match?.takeIf { segmentSkipPreferences.modeFor(it.kind) == SegmentSkipMode.ASK }
+        setActiveSegmentIfChanged(askSegment)
+        return false
     }
 
     fun seekBack() {
@@ -439,9 +562,10 @@ internal class PlayerController(
     }
 
     private fun seekToPosition(rawTargetMs: Long) {
-        val shouldResume = resumeAfterScrub && !externallyPaused
+        val shouldResume = resumeAfterScrub && !isExternallyPaused
         resumeAfterScrub = false
         clearScrubState()
+        clearUpNextIfPresent()
         val target = clampPosition(rawTargetMs, effectiveDurationMs())
         if (shouldResume) {
             suppressNextUnpausedReport = true
@@ -450,7 +574,7 @@ internal class PlayerController(
         if (shouldResume) {
             player.play()
         }
-        val willBePlaying = shouldResume || (!externallyPaused && (player.playWhenReady || player.isPlaying))
+        val willBePlaying = shouldResume || (!isExternallyPaused && (player.playWhenReady || player.isPlaying))
         bumpHud(positionOverrideMs = target)
         if (!evaluateSegments(positionMs = target, playbackActive = willBePlaying)) {
             report(target, if (willBePlaying) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
@@ -466,7 +590,7 @@ internal class PlayerController(
         val existingPreview = hudState.scrubPreviewMs
         var pauseForScrub = false
         if (existingPreview == null) {
-            pauseForScrub = !externallyPaused && (player.playWhenReady || player.isPlaying)
+            pauseForScrub = !isExternallyPaused && (player.playWhenReady || player.isPlaying)
             resumeAfterScrub = pauseForScrub
             scrubAnchorMs = currentPos
             scrubStreakDirection = stepDirection
@@ -490,6 +614,7 @@ internal class PlayerController(
         val base = existingPreview ?: currentPos
         val nextPreview = clampPosition(base + stepDirection * stepMs, duration)
         isTouchScrubbing = false
+        upNextPostEndDelayMs = 0L
         hudState = hudState.copy(
             positionMs = currentPos,
             durationMs = duration,
@@ -498,6 +623,7 @@ internal class PlayerController(
             scrubDirection = stepDirection,
             showHud = true,
             activeSegment = null,
+            upNextState = null,
         )
         scrubGeneration += 1
         hudGeneration += 1
@@ -510,7 +636,7 @@ internal class PlayerController(
         val currentPos = currentPositionMs()
         val duration = effectiveDurationMs()
         val enteringScrub = hudState.scrubPreviewMs == null
-        val pauseForScrub = enteringScrub && !externallyPaused && (player.playWhenReady || player.isPlaying)
+        val pauseForScrub = enteringScrub && !isExternallyPaused && (player.playWhenReady || player.isPlaying)
         if (enteringScrub) {
             resumeAfterScrub = pauseForScrub
             scrubAnchorMs = currentPos
@@ -520,6 +646,7 @@ internal class PlayerController(
         val clamped = clampPosition(targetMs, duration)
         val referencePos = hudState.scrubPreviewMs ?: currentPos
         val direction = clamped.compareTo(referencePos)
+        upNextPostEndDelayMs = 0L
         hudState = hudState.copy(
             positionMs = currentPos,
             durationMs = duration,
@@ -528,6 +655,7 @@ internal class PlayerController(
             scrubDirection = direction,
             showHud = true,
             activeSegment = null,
+            upNextState = null,
         )
         hudGeneration += 1
         if (pauseForScrub) {
@@ -563,16 +691,18 @@ internal class PlayerController(
 
     fun commitPendingScrub(): Boolean {
         val target = hudState.scrubPreviewMs ?: return false
-        val shouldResume = resumeAfterScrub && !externallyPaused
+        val shouldResume = resumeAfterScrub && !isExternallyPaused
         resumeAfterScrub = false
         isTouchScrubbing = false
         resetScrubStreak()
+        upNextPostEndDelayMs = 0L
         val clamped = clampPosition(target, effectiveDurationMs())
         hudState = hudState.copy(
             positionMs = clamped,
             scrubPreviewMs = null,
             scrubDeltaMs = 0L,
             scrubDirection = 0,
+            upNextState = null,
         )
         suppressNextUnpausedReport = shouldResume
         player.seekTo(clamped)
@@ -588,7 +718,7 @@ internal class PlayerController(
 
     fun cancelScrub() {
         val wasScrubbing = hudState.scrubPreviewMs != null || resumeAfterScrub
-        val shouldResume = resumeAfterScrub && !externallyPaused
+        val shouldResume = resumeAfterScrub && !isExternallyPaused
         resumeAfterScrub = false
         clearScrubState()
         if (!wasScrubbing) return
@@ -617,10 +747,12 @@ internal class PlayerController(
     fun openPicker(picker: PlayerPicker) {
         swallowKeyCodeUntilUp = null
         commitPendingScrub()
+        upNextPostEndDelayMs = 0L
         hudState = hudState.copy(
             activePicker = picker,
             showHud = true,
             activeSegment = null,
+            upNextState = null,
         )
         hudGeneration += 1
     }
@@ -808,7 +940,7 @@ internal class PlayerController(
     fun finish() {
         if (closed) return
         closed = true
-        externallyPaused = false
+        isExternallyPaused = false
         resumeAfterExternalPause = false
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
@@ -826,7 +958,7 @@ internal class PlayerController(
 
     internal fun setExternallyPaused(paused: Boolean) {
         if (closed) return
-        externallyPaused = paused
+        isExternallyPaused = paused
         if (paused) {
             val wasPausedForScrub = resumeAfterScrub
             val wasPlayingOrPendingResume = wasPausedForScrub || player.playWhenReady || player.isPlaying
@@ -850,7 +982,7 @@ internal class PlayerController(
     internal fun stopForExit(): PlaybackStopSnapshot? {
         if (closed) return null
         closed = true
-        externallyPaused = false
+        isExternallyPaused = false
         resumeAfterExternalPause = false
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
@@ -920,16 +1052,20 @@ internal class PlayerController(
                 true
             }
 
-            !hudVisible && hudState.activeSegment == null && isConfirmKeyCode(code) -> {
+            !hudVisible && hudState.activeSegment == null && hudState.upNextState == null && isConfirmKeyCode(code) -> {
                 togglePlayPause()
                 swallowKeyCodeUntilUp = code
                 true
             }
 
             !hudVisible && isDpadDirectionKeyCode(code) -> {
-                bumpHud()
-                swallowKeyCodeUntilUp = code
-                true
+                if (hudState.upNextState != null && isHorizontalDpadKeyCode(code)) {
+                    false
+                } else {
+                    bumpHud()
+                    swallowKeyCodeUntilUp = code
+                    true
+                }
             }
 
             else -> {
@@ -984,17 +1120,7 @@ internal class PlayerController(
                         evaluateSegments()
                     }
 
-                    Player.STATE_ENDED -> {
-                        val next = activePlan.nextEpisode
-                        if (next != null) {
-                            if (autoAdvanceDispatchedForSession != activePlan.playSessionId) {
-                                autoAdvanceDispatchedForSession = activePlan.playSessionId
-                                switchEpisode(next.id, effectiveDurationMs())
-                            }
-                        } else {
-                            finish()
-                        }
-                    }
+                    Player.STATE_ENDED -> handlePlaybackEnded()
 
                     Player.STATE_IDLE,
                     Player.STATE_BUFFERING -> Unit
@@ -1014,7 +1140,7 @@ internal class PlayerController(
                 }
                 if (playing && suppressNextUnpausedReport) {
                     suppressNextUnpausedReport = false
-                    evaluateSegments(playbackActive = !externallyPaused)
+                    evaluateSegments(playbackActive = !isExternallyPaused)
                     return
                 }
                 if (!playing) {
@@ -1024,11 +1150,11 @@ internal class PlayerController(
                     val event = if (playing) PlaybackEvent.UNPAUSED else PlaybackEvent.PAUSED
                     report(currentPositionMs(), event)
                 }
-                if (!playing && !closed && !externallyPaused) {
+                if (!playing && !closed && !isExternallyPaused) {
                     bumpHud()
                 }
                 if (playing) {
-                    evaluateSegments(playbackActive = !externallyPaused)
+                    evaluateSegments(playbackActive = !isExternallyPaused)
                 }
             }
 
@@ -1057,6 +1183,7 @@ internal class PlayerController(
             override fun onPlayerError(error: PlaybackException) {
                 resumeAfterScrub = false
                 suppressNextUnpausedReport = false
+                upNextPostEndDelayMs = 0L
                 clearScrubState()
                 hudState = hudState.copy(
                     isBuffering = false,
@@ -1064,6 +1191,7 @@ internal class PlayerController(
                     showHud = true,
                     activeSegment = null,
                     autoSkippedNotice = null,
+                    upNextState = null,
                 )
             }
         }
@@ -1175,7 +1303,7 @@ internal class PlayerController(
         }
 
         player.setMediaItem(itemBuilder.build(), plan.resumePositionMs.toLong())
-        player.playWhenReady = !externallyPaused
+        player.playWhenReady = !isExternallyPaused
         player.prepare()
     }
 
@@ -1356,8 +1484,15 @@ internal class PlayerController(
     private fun switchEpisode(targetEpisodeId: String, positionMs: Long) {
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
+        upNextPostEndDelayMs = 0L
         clearScrubState()
-        closePicker()
+        if (hudState.activePicker != null || hudState.upNextState != null) {
+            hudState = hudState.copy(
+                activePicker = null,
+                upNextState = null,
+            )
+            hudGeneration += 1
+        }
         dispatch(
             AppEvent.SwitchEpisode(
                 currentPlan = activePlan,
@@ -1434,9 +1569,122 @@ internal class PlayerController(
         }
     }
 
+    private fun clearUpNextIfPresent() {
+        upNextPostEndDelayMs = 0L
+        if (hudState.upNextState != null) {
+            hudState = hudState.copy(upNextState = null)
+        }
+    }
+
+    private fun updatePlaybackUpNext(positionMs: Long, durationMs: Long): Boolean {
+        val nextEpisode = activePlan.nextEpisode
+        val isDismissed = dismissedUpNextForSession == activePlan.playSessionId
+        val alreadyDispatched = autoAdvanceDispatchedForSession == activePlan.playSessionId
+        val wasVisible = hudState.upNextState != null
+        val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
+        if (
+            nextEpisode == null ||
+            isDismissed ||
+            alreadyDispatched ||
+            (!wasVisible && remainingMs <= 0L) ||
+            !shouldShowUpNextDuringPlayback(
+                nextEpisode = nextEpisode,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                segments = activePlan.segments,
+                handledSegmentIds = handledSegmentIds,
+                isDismissed = isDismissed,
+            )
+        ) {
+            if (wasVisible) {
+                upNextPostEndDelayMs = 0L
+                hudState = hudState.copy(upNextState = null)
+            }
+            return false
+        }
+
+        if (!wasVisible) {
+            upNextPostEndDelayMs = if (autoPlayNextEpisode) {
+                (UP_NEXT_ENDED_COUNTDOWN_MS - remainingMs).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+        }
+        val remainingSeconds = if (autoPlayNextEpisode) {
+            upNextRemainingSeconds(remainingMs + upNextPostEndDelayMs)
+        } else {
+            null
+        }
+        val nextState = UpNextState(
+            episode = nextEpisode,
+            remainingSeconds = remainingSeconds,
+            isPlaybackEnded = false,
+        )
+        if (hudState.upNextState != nextState || hudState.autoSkippedNotice != null) {
+            hudState = hudState.copy(
+                upNextState = nextState,
+                autoSkippedNotice = null,
+            )
+        }
+        return true
+    }
+
+    private fun handlePlaybackEnded() {
+        if (closed || isReloading) return
+        resumeAfterScrub = false
+        clearScrubState()
+        val next = activePlan.nextEpisode
+        if (next == null || dismissedUpNextForSession == activePlan.playSessionId) {
+            finish()
+            return
+        }
+        if (autoAdvanceDispatchedForSession == activePlan.playSessionId) {
+            return
+        }
+        val currentUpNext = hudState.upNextState
+        val wasCountingDown = currentUpNext != null &&
+            currentUpNext.remainingSeconds != null &&
+            !currentUpNext.isPlaybackEnded
+        val endedRemainingSeconds: Int? = if (autoPlayNextEpisode) {
+            val postEndSeconds = if (wasCountingDown) {
+                ((upNextPostEndDelayMs + MS_PER_SECOND - 1L) / MS_PER_SECOND).toInt()
+            } else {
+                UP_NEXT_ENDED_COUNTDOWN_SECONDS
+            }
+            if (postEndSeconds <= 0) {
+                advanceToNextEpisodeAtEnd(next)
+                return
+            }
+            postEndSeconds
+        } else {
+            null
+        }
+        hudState = hudState.copy(
+            showHud = false,
+            activePicker = null,
+            activeSegment = null,
+            autoSkippedNotice = null,
+            upNextState = UpNextState(
+                episode = next,
+                remainingSeconds = endedRemainingSeconds,
+                isPlaybackEnded = true,
+            ),
+        )
+    }
+
+    private fun advanceToNextEpisodeAtEnd(next: AdjacentEpisode) {
+        if (autoAdvanceDispatchedForSession == activePlan.playSessionId) return
+        autoAdvanceDispatchedForSession = activePlan.playSessionId
+        switchEpisode(next.id, endedPositionMs())
+    }
+
+    private fun endedPositionMs(): Long =
+        effectiveDurationMs().takeIf { it > 0L } ?: currentPositionMs()
+
     private fun performAutoSkip(segment: MediaSegment) {
         val target = clampPosition(segment.endPositionMs.toLong(), effectiveDurationMs())
         handledSegmentIds.add(segment.id)
+        upNextPostEndDelayMs = 0L
         player.seekTo(target)
         report(target, PlaybackEvent.PROGRESS)
         autoSkippedNoticeGeneration += 1
@@ -1446,17 +1694,19 @@ internal class PlayerController(
                 bufferedPositionMs = player.bufferedPosition.coerceAtLeast(target),
                 activeSegment = null,
                 autoSkippedNotice = segment.kind,
+                upNextState = null,
             )
         } else {
             hudState.copy(
                 activeSegment = null,
                 autoSkippedNotice = segment.kind,
+                upNextState = null,
             )
         }
     }
 
     private fun isPlaybackActiveForAutoSkip(): Boolean =
-        !externallyPaused && player.isPlaying
+        !isExternallyPaused && player.isPlaying
 
     private fun effectiveDurationMs(): Long =
         player.duration.takeIf { it > 0L } ?: hudState.durationMs
@@ -1470,7 +1720,7 @@ internal class PlayerController(
 
     private fun reportCurrentTrackSelection() {
         if (closed) return
-        val playing = !externallyPaused && (player.playWhenReady || player.isPlaying)
+        val playing = !isExternallyPaused && (player.playWhenReady || player.isPlaying)
         report(currentPositionMs(), if (playing) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
     }
 
@@ -1506,6 +1756,54 @@ internal fun findActiveSegment(
     return null
 }
 
+internal fun isEndOfEpisodeOutro(
+    segment: MediaSegment,
+    durationMs: Long,
+): Boolean {
+    if (segment.kind != MediaSegmentKind.OUTRO || durationMs <= 0L) return false
+    val endMs = segment.endPositionMs.toLong()
+    return durationMs - endMs <= UP_NEXT_OUTRO_END_TOLERANCE_MS
+}
+
+internal fun findEndOfEpisodeOutro(
+    segments: List<MediaSegment>,
+    positionMs: Long,
+    durationMs: Long,
+    handledSegmentIds: Set<String>,
+): MediaSegment? {
+    if (segments.isEmpty() || durationMs <= 0L) return null
+    for (segment in segments) {
+        if (segment.id in handledSegmentIds) continue
+        if (!isEndOfEpisodeOutro(segment, durationMs)) continue
+        if (positionMs >= segment.startPositionMs.toLong()) {
+            return segment
+        }
+    }
+    return null
+}
+
+internal fun shouldShowUpNextDuringPlayback(
+    nextEpisode: AdjacentEpisode?,
+    positionMs: Long,
+    durationMs: Long,
+    segments: List<MediaSegment>,
+    handledSegmentIds: Set<String>,
+    isDismissed: Boolean,
+): Boolean {
+    if (nextEpisode == null || isDismissed || durationMs <= 0L) return false
+    if (findEndOfEpisodeOutro(segments, positionMs, durationMs, handledSegmentIds) != null) {
+        return true
+    }
+    if (durationMs < UP_NEXT_MIN_EPISODE_DURATION_MS) return false
+    val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
+    return remainingMs <= UP_NEXT_FALLBACK_WINDOW_MS
+}
+
+internal fun upNextRemainingSeconds(remainingMs: Long): Int {
+    val clamped = remainingMs.coerceAtLeast(1L)
+    return ((clamped + MS_PER_SECOND - 1L) / MS_PER_SECOND).toInt().coerceAtLeast(1)
+}
+
 @Composable
 internal fun rememberPlayerController(
     plan: PlaybackPlan,
@@ -1514,6 +1812,7 @@ internal fun rememberPlayerController(
     seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+    autoPlayNextEpisode: Boolean = true,
 ): PlayerController {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1527,6 +1826,7 @@ internal fun rememberPlayerController(
             seekBackSeconds = seekBackSeconds,
             seekForwardSeconds = seekForwardSeconds,
             segmentSkipPreferences = segmentSkipPreferences,
+            autoPlayNextEpisode = autoPlayNextEpisode,
         )
     }
 
@@ -1538,8 +1838,16 @@ internal fun rememberPlayerController(
         controller.updateSegmentSkipPreferences(segmentSkipPreferences)
     }
 
+    LaunchedEffect(controller, autoPlayNextEpisode) {
+        controller.updateAutoPlayNextEpisode(autoPlayNextEpisode)
+    }
+
     LaunchedEffect(controller, plan) {
         controller.applyPlan(plan)
+    }
+
+    LaunchedEffect(controller, isReloading) {
+        controller.setReloading(isReloading)
     }
 
     DisposableEffect(context) {
@@ -1551,9 +1859,21 @@ internal fun rememberPlayerController(
     }
 
     DisposableEffect(lifecycleOwner, controller) {
+        controller.setLifecycleStarted(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+        )
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                controller.pauseIfPlaying()
+            when (event) {
+                Lifecycle.Event.ON_START -> controller.setLifecycleStarted(true)
+                Lifecycle.Event.ON_STOP -> {
+                    controller.setLifecycleStarted(false)
+                    controller.pauseIfPlaying()
+                }
+                Lifecycle.Event.ON_CREATE,
+                Lifecycle.Event.ON_RESUME,
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_DESTROY,
+                Lifecycle.Event.ON_ANY -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1572,6 +1892,28 @@ internal fun rememberPlayerController(
     }
 
     val hudState = controller.hudState
+    LaunchedEffect(
+        controller,
+        hudState.upNextState?.isPlaybackEnded,
+        hudState.upNextState?.remainingSeconds,
+        controller.isExternallyPaused,
+        controller.isLifecycleStarted,
+        isReloading,
+    ) {
+        val upNext = hudState.upNextState
+        if (
+            upNext != null &&
+            upNext.isPlaybackEnded &&
+            upNext.remainingSeconds != null &&
+            !controller.isExternallyPaused &&
+            controller.isLifecycleStarted &&
+            !isReloading
+        ) {
+            delay(MS_PER_SECOND)
+            controller.tickEndedUpNextCountdown()
+        }
+    }
+
     LaunchedEffect(
         controller,
         hudState.autoSkippedNotice,
@@ -1905,6 +2247,9 @@ private fun isDpadDirectionKeyCode(keyCode: Int): Boolean = when (keyCode) {
 
     else -> false
 }
+
+private fun isHorizontalDpadKeyCode(keyCode: Int): Boolean =
+    keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT || keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

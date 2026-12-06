@@ -105,6 +105,7 @@ pub(crate) trait MediaServer: Send + Sync {
         session: &ActiveSession,
         identity: &DeviceIdentity,
         request: &PlaybackRequest,
+        widths: ImageWidths,
     ) -> impl Future<Output = Result<PlaybackPlan, ButterfinError>> + Send;
 
     fn report_playback(

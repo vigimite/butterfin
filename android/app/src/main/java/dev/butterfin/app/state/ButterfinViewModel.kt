@@ -119,6 +119,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             is AppEvent.SetSegmentSkipPreferences -> setSegmentSkipPreferences(event.preferences)
             AppEvent.LoadLanguageSettings -> loadLanguageSettings(force = true)
             is AppEvent.UpdateLanguagePreferences -> updateLanguagePreferences(event.preferences)
+            is AppEvent.SetAutoPlayNextEpisode -> setAutoPlayNextEpisode(event.enabled)
             is AppEvent.SelectNav -> selectNav(event.nav)
             AppEvent.NavigateBack -> navigateBack()
             AppEvent.RefreshHome -> refreshHome()
@@ -532,6 +533,12 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         pendingLanguageUpdates = 0
         pending.forEach { it.cancel() }
     }
+
+    private fun setAutoPlayNextEpisode(enabled: Boolean) = updateSetting(
+        isUnchanged = { it.autoPlayNextEpisode == enabled },
+        optimistic = { it.copy(autoPlayNextEpisode = enabled) },
+        persist = { it.setAutoPlayNextEpisode(enabled) },
+    )
 
     private fun updateSetting(
         isUnchanged: (AppSettings) -> Boolean,

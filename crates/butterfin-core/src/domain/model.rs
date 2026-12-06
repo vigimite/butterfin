@@ -404,6 +404,7 @@ pub struct AppSettings {
     pub seek_forward_seconds: u32,
     pub subtitle_style: SubtitleStyle,
     pub segment_skip_preferences: SegmentSkipPreferences,
+    pub auto_play_next_episode: bool,
 }
 
 impl Default for AppSettings {
@@ -415,6 +416,7 @@ impl Default for AppSettings {
             seek_forward_seconds: DEFAULT_SEEK_FORWARD_SECONDS,
             subtitle_style: SubtitleStyle::default(),
             segment_skip_preferences: SegmentSkipPreferences::default(),
+            auto_play_next_episode: true,
         }
     }
 }
@@ -1027,6 +1029,7 @@ pub struct AdjacentEpisode {
     pub season_number: Option<u32>,
     pub episode_number: Option<u32>,
     pub title: String,
+    pub image_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1437,6 +1440,7 @@ mod tests {
                     preview: SegmentSkipMode::Ask,
                     commercial: SegmentSkipMode::Ask,
                 },
+                auto_play_next_episode: true,
             }
         );
     }

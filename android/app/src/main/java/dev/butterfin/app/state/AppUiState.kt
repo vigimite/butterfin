@@ -58,6 +58,7 @@ internal val DEFAULT_APP_SETTINGS = AppSettings(
     seekForwardSeconds = 30u,
     subtitleStyle = DEFAULT_SUBTITLE_STYLE,
     segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+    autoPlayNextEpisode = true,
 )
 internal val DEFAULT_LIBRARY_FILTERS = LibraryFilters(
     watchStatus = WatchStatusFilter.ALL,
@@ -540,6 +541,7 @@ sealed interface AppEvent {
     data class SetSegmentSkipPreferences(val preferences: SegmentSkipPreferences) : AppEvent
     data object LoadLanguageSettings : AppEvent
     data class UpdateLanguagePreferences(val preferences: LanguagePreferences) : AppEvent
+    data class SetAutoPlayNextEpisode(val enabled: Boolean) : AppEvent
     data class SelectNav(val nav: NavDestination) : AppEvent
     data object NavigateBack : AppEvent
     data object RefreshHome : AppEvent
