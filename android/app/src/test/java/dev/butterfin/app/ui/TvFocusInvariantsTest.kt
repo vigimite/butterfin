@@ -34,6 +34,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
@@ -118,6 +120,7 @@ import dev.butterfin.app.ui.tv.IDLE_SCREEN_TEST_TAG
 import dev.butterfin.app.ui.tv.IdleTracker
 import dev.butterfin.app.ui.tv.LANGUAGE_PICKER_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG
+import dev.butterfin.app.ui.tv.OPTION_PICKER_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.TvCollectionScreen
 import dev.butterfin.app.ui.tv.TvDetailScreen
 import dev.butterfin.app.ui.tv.TvIdleScreen
@@ -824,7 +827,9 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
             ),
         )
-        val label5s = composeRule.activity.getString(R.string.settings_seconds, 5)
+        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
+        val seekBackLabel = composeRule.activity.getString(R.string.settings_seek_back_section)
+        val seekForwardLabel = composeRule.activity.getString(R.string.settings_seek_forward_section)
         val label10s = composeRule.activity.getString(R.string.settings_seconds, 10)
         val label15s = composeRule.activity.getString(R.string.settings_seconds, 15)
         val label30s = composeRule.activity.getString(R.string.settings_seconds, 30)
@@ -877,49 +882,58 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onAllNodesWithText(label10s)[0].assertIsSelected()
-        composeRule.onAllNodesWithText(label15s)[0].assertIsNotSelected()
-        composeRule.onAllNodesWithText(label30s)[1].assertIsSelected()
-        composeRule.onAllNodesWithText(label45s)[1].assertIsNotSelected()
+        val inOverlay = hasAnyAncestor(hasTestTag(OPTION_PICKER_OVERLAY_TEST_TAG))
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused().assertIsSelected()
+        composeRule.onNodeWithText(label10s).assertIsDisplayed()
+        composeRule.onNodeWithText(label30s).assertIsDisplayed()
 
-        composeRule.onAllNodesWithText(label5s)[0].requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(label15s)[0].assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(seekBackLabel).assertIsFocused()
+
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(label15s)[0].assertIsSelected()
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText(label10s) and inOverlay).assertIsFocused().assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(label15s) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithText(seekBackLabel).assertIsFocused()
+        composeRule.onNodeWithText(label15s).assertIsDisplayed()
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(label5s)[0].assertIsFocused()
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
 
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithText(seekForwardLabel).requestFocus()
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(label5s)[0].assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(label5s)[1].assertIsFocused()
-        repeat(4) {
-            sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-            composeRule.waitForIdle()
-        }
-        composeRule.onAllNodesWithText(label45s)[1].assertIsFocused()
+        composeRule.onNodeWithText(seekForwardLabel).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(label45s)[1].assertIsSelected()
+        composeRule.onNode(hasText(label30s) and inOverlay).assertIsFocused().assertIsSelected()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(label45s) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
 
-        repeat(4) {
-            sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-            composeRule.waitForIdle()
-        }
-        composeRule.onAllNodesWithText(label5s)[1].assertIsFocused()
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithText(seekForwardLabel).assertIsFocused()
+        composeRule.onNodeWithText(label45s).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
@@ -1137,8 +1151,8 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
             ),
         )
-        val onLabel = composeRule.activity.getString(R.string.settings_toggle_on)
-        val offLabel = composeRule.activity.getString(R.string.settings_toggle_off)
+        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
+        val autoPlayLabel = composeRule.activity.getString(R.string.settings_auto_play_next_section)
         val session =
             SessionSummary(
                 serverUrl = "https://jf.local",
@@ -1179,33 +1193,26 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(9) {
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        repeat(3) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
 
-        composeRule.onNodeWithText(onLabel).assertIsSelected()
-        val offNodes = composeRule.onAllNodesWithText(offLabel)
-        val autoPlayOff = offNodes[offNodes.fetchSemanticsNodes().lastIndex]
-        autoPlayOff.assertIsFocused().assertIsNotSelected()
+        val autoPlayRow = composeRule.onNodeWithText(autoPlayLabel)
+        autoPlayRow.assertIsFocused().assertIsOn()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
-        autoPlayOff.assertIsSelected()
+        autoPlayRow.assertIsFocused().assertIsOff()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        autoPlayRow.assertIsFocused().assertIsOn()
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(onLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(onLabel).assertIsSelected()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        autoPlayOff.assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(onLabel).assertIsFocused()
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
@@ -1535,9 +1542,9 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
             ),
         )
-        val askLabel = composeRule.activity.getString(R.string.settings_segment_mode_ask)
-        val autoSkipLabel = composeRule.activity.getString(R.string.settings_segment_mode_auto_skip)
-        val offLabel = composeRule.activity.getString(R.string.settings_segment_mode_off)
+        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
+        val introLabel = composeRule.activity.getString(R.string.settings_segment_intro)
+        val outroLabel = composeRule.activity.getString(R.string.settings_segment_outro)
         val session =
             SessionSummary(
                 serverUrl = "https://jf.local",
@@ -1582,51 +1589,80 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
         repeat(4) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
 
-        composeRule.onAllNodesWithText(askLabel)[0].assertIsFocused().assertIsSelected()
+        val introRow = composeRule.onNodeWithText(introLabel)
+        introRow.assertIsFocused()
+
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(autoSkipLabel)[0].assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        introRow.assertIsFocused()
+        assertEquals(SegmentSkipMode.AUTO_SKIP, settings.segmentSkipPreferences.intro)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(autoSkipLabel)[0].assertIsSelected()
+        introRow.assertIsFocused()
+        assertEquals(SegmentSkipMode.OFF, settings.segmentSkipPreferences.intro)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        introRow.assertIsFocused()
+        assertEquals(SegmentSkipMode.OFF, settings.segmentSkipPreferences.intro)
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(askLabel)[0].assertIsFocused()
+        introRow.assertIsFocused()
+        assertEquals(SegmentSkipMode.AUTO_SKIP, settings.segmentSkipPreferences.intro)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        introRow.assertIsFocused()
+        assertEquals(SegmentSkipMode.ASK, settings.segmentSkipPreferences.intro)
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_LEFT, repeatCount = 1)
+        composeRule.waitForIdle()
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        introRow.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
+
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
 
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        introRow.requestFocus()
         composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(askLabel)[2].assertIsFocused().assertIsSelected()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(offLabel)[2].assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(offLabel)[2].assertIsSelected()
+        assertEquals(SegmentSkipMode.AUTO_SKIP, settings.segmentSkipPreferences.intro)
 
-        val expectedFirst = DEFAULT_SEGMENT_SKIP_PREFERENCES.copy(intro = SegmentSkipMode.AUTO_SKIP)
-        val expectedSecond = expectedFirst.copy(outro = SegmentSkipMode.OFF)
-        assertEquals(
-            listOf(
-                AppEvent.SetSegmentSkipPreferences(expectedFirst),
-                AppEvent.SetSegmentSkipPreferences(expectedSecond),
-            ),
-            events,
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(outroLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(SegmentSkipMode.OFF, settings.segmentSkipPreferences.outro)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(SegmentSkipMode.ASK, settings.segmentSkipPreferences.outro)
+        assertTrue(
+            events.any {
+                it ==
+                    AppEvent.SetSegmentSkipPreferences(DEFAULT_SEGMENT_SKIP_PREFERENCES.copy(intro = SegmentSkipMode.AUTO_SKIP))
+            },
         )
     }
 
@@ -1645,16 +1681,12 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
             ),
         )
-        val label5s = composeRule.activity.getString(R.string.settings_seconds, 5)
+        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
         val previewSample = composeRule.activity.getString(R.string.settings_subtitle_preview_sample)
-        val smallLabel = composeRule.activity.getString(R.string.settings_subtitle_size_small)
-        val mediumLabel = composeRule.activity.getString(R.string.settings_subtitle_size_medium)
-        val extraLargeLabel = composeRule.activity.getString(R.string.settings_subtitle_size_extra_large)
-        val whiteLabel = composeRule.activity.getString(R.string.settings_subtitle_color_white)
-        val yellowLabel = composeRule.activity.getString(R.string.settings_subtitle_color_yellow)
-        val outlineLabel = composeRule.activity.getString(R.string.settings_subtitle_edge_outline)
-        val lowLabel = composeRule.activity.getString(R.string.settings_subtitle_position_low)
-        val raisedLabel = composeRule.activity.getString(R.string.settings_subtitle_position_raised)
+        val sizeLabel = composeRule.activity.getString(R.string.settings_subtitle_size_label)
+        val colorLabel = composeRule.activity.getString(R.string.settings_subtitle_color_label)
+        val edgeLabel = composeRule.activity.getString(R.string.settings_subtitle_edge_label)
+        val positionLabel = composeRule.activity.getString(R.string.settings_subtitle_position_label)
         val session =
             SessionSummary(
                 serverUrl = "https://jf.local",
@@ -1695,105 +1727,69 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onAllNodesWithText(label5s)[1].requestFocus()
-        composeRule.waitForIdle()
-        repeat(7) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
-
-        composeRule.onNodeWithText(previewSample).assertIsDisplayed()
-        composeRule.onNodeWithText(smallLabel).requestFocus()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(smallLabel).assertIsFocused()
-        composeRule.onNodeWithText(mediumLabel).assertIsSelected()
-        composeRule.onNodeWithText(extraLargeLabel).assertIsNotSelected()
-
-        repeat(3) {
-            sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-            composeRule.waitForIdle()
-        }
-        composeRule.onNodeWithText(extraLargeLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(extraLargeLabel).assertIsSelected()
-
-        repeat(3) {
-            sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-            composeRule.waitForIdle()
-        }
-        composeRule.onNodeWithText(smallLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(smallLabel).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(whiteLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(yellowLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(yellowLabel).assertIsSelected()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(whiteLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+        composeRule.onNodeWithText(audioCategory).assertIsFocused().assertIsSelected()
+        composeRule.onNodeWithText(previewSample).assertIsDisplayed()
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(whiteLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(sizeLabel).assertIsFocused()
 
-        composeRule.onNodeWithText(outlineLabel).requestFocus()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(outlineLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(outlineLabel).assertIsSelected()
+        assertEquals(SubtitleSize.EXTRA_LARGE, settings.subtitleStyle.size)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(colorLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        assertEquals(SubtitleColor.YELLOW, settings.subtitleStyle.color)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(edgeLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        assertEquals(SubtitleEdge.OUTLINE, settings.subtitleStyle.edge)
         composeRule.onNodeWithText(previewSample).assertIsDisplayed()
         val edgePreviewBounds = composeRule.onNodeWithTag(SUBTITLE_PREVIEW_TEST_TAG).getUnclippedBoundsInRoot()
         assertTrue(edgePreviewBounds.top >= 0.dp)
         assertTrue(edgePreviewBounds.bottom <= 540.dp)
 
-        composeRule.onNodeWithText(raisedLabel).requestFocus()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(raisedLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNodeWithText(positionLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(raisedLabel).assertIsSelected()
+        assertEquals(SubtitlePosition.RAISED, settings.subtitleStyle.position)
         composeRule.onNodeWithText(previewSample).assertIsDisplayed()
         val positionPreviewBounds = composeRule.onNodeWithTag(SUBTITLE_PREVIEW_TEST_TAG).getUnclippedBoundsInRoot()
         assertTrue(positionPreviewBounds.top >= 0.dp)
         assertTrue(positionPreviewBounds.bottom <= 540.dp)
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(lowLabel).assertIsFocused()
+        assertEquals(SubtitlePosition.LOW, settings.subtitleStyle.position)
+        composeRule.onNodeWithText(positionLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioCategory).assertIsFocused()
+
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
-
-        val expectedSize = DEFAULT_SUBTITLE_STYLE.copy(size = SubtitleSize.EXTRA_LARGE)
-        val expectedColor = expectedSize.copy(color = SubtitleColor.YELLOW)
-        val expectedEdge = expectedColor.copy(edge = SubtitleEdge.OUTLINE)
-        val expectedPosition = expectedEdge.copy(position = SubtitlePosition.RAISED)
-        assertEquals(
-            listOf(
-                AppEvent.SetSubtitleStyle(expectedSize),
-                AppEvent.SetSubtitleStyle(expectedColor),
-                AppEvent.SetSubtitleStyle(expectedEdge),
-                AppEvent.SetSubtitleStyle(expectedPosition),
-            ),
-            events,
-        )
+        assertTrue(events.isNotEmpty())
     }
 
     @Test
@@ -2057,7 +2053,8 @@ class TvFocusInvariantsTest {
         val homeLabel = composeRule.activity.getString(R.string.nav_home)
         val favoritesLabel = composeRule.activity.getString(R.string.nav_favorites)
         val settingsLabel = composeRule.activity.getString(R.string.settings_title)
-        val lavenderLabel = composeRule.activity.getString(R.string.accent_lavender)
+        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
+        val maxQualityLabel = composeRule.activity.getString(R.string.settings_max_bitrate_section)
         val homeCard = sampleSearchCard("home-1", "Interstellar")
         val favoriteCard = sampleSearchCard("fav-1", "Arrival").copy(isFavorite = true)
         val baseLibrary = sampleLibraryReadyState()
@@ -2192,7 +2189,16 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(lavenderLabel).assertIsFocused()
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(maxQualityLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
+        assertEquals(3, exitCalls)
 
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
@@ -2201,7 +2207,7 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(lavenderLabel).assertIsFocused()
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
         assertEquals(3, exitCalls)
 
         sendKey(KeyEvent.KEYCODE_BACK)
@@ -2378,7 +2384,8 @@ class TvFocusInvariantsTest {
     fun tvSettingsLanguagePickerOverlayBackDismissesBeforeSidebarAndExit() {
         var exitCalls = 0
         val settingsLabel = composeRule.activity.getString(R.string.settings_title)
-        val lavenderLabel = composeRule.activity.getString(R.string.accent_lavender)
+        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
+        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
         val audioPrefLabel = composeRule.activity.getString(R.string.settings_preferred_audio_language_label)
         val ready =
             ReadyState(
@@ -2421,14 +2428,13 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithContentDescription(lavenderLabel).requestFocus()
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(lavenderLabel).assertIsFocused()
+        composeRule.onNodeWithText(audioCategory).assertIsFocused()
 
-        repeat(15) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
 
         val audioButton = composeRule.onNodeWithText(audioPrefLabel).assertIsDisplayed()
         audioButton.assertIsFocused()
@@ -2441,6 +2447,11 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(LANGUAGE_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
         audioButton.assertIsFocused()
+        assertEquals(0, exitCalls)
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioCategory).assertIsFocused()
         assertEquals(0, exitCalls)
 
         sendKey(KeyEvent.KEYCODE_BACK)
@@ -4550,6 +4561,7 @@ class TvFocusInvariantsTest {
     @Test
     fun tvSettingsShowsDiagnosticsSectionWhenCrashLogPresentAndClearsOnClick() {
         val events = mutableListOf<AppEvent>()
+        val aboutCategory = composeRule.activity.getString(R.string.settings_about_section)
         val diagnosticsTitle = composeRule.activity.getString(R.string.settings_diagnostics_section)
         val clearLabel = composeRule.activity.getString(R.string.settings_clear_crash_log)
         var crashLog by mutableStateOf<String?>(
@@ -4606,14 +4618,21 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(24) {
+        repeat(4) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
+        composeRule.onNodeWithText(aboutCategory).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithText(diagnosticsTitle).assertIsDisplayed()
         composeRule.onNodeWithText(clearLabel).assertIsDisplayed().assertIsFocused()
 
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(aboutCategory).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
@@ -4723,13 +4742,15 @@ class TvFocusInvariantsTest {
                 availableLanguages = availableLanguages,
             ),
         )
+        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
         val audioPrefLabel = composeRule.activity.getString(R.string.settings_preferred_audio_language_label)
         val originalDefaultLabel = composeRule.activity.getString(R.string.settings_language_original_default)
+        val subtitleModeRowLabel = composeRule.activity.getString(R.string.settings_subtitle_mode_label)
         val smartModeLabel = composeRule.activity.getString(R.string.settings_subtitle_mode_smart)
         val smartModeDesc = composeRule.activity.getString(R.string.settings_subtitle_mode_desc_smart)
         val defaultModeDesc = composeRule.activity.getString(R.string.settings_subtitle_mode_desc_default)
-        val onLabel = composeRule.activity.getString(R.string.settings_toggle_on)
-        val offLabel = composeRule.activity.getString(R.string.settings_toggle_off)
+        val rememberAudioLabel = composeRule.activity.getString(R.string.settings_remember_audio_track)
+        val rememberSubtitleLabel = composeRule.activity.getString(R.string.settings_remember_subtitle_track)
         val session =
             SessionSummary(
                 serverUrl = "https://jf.local",
@@ -4781,15 +4802,20 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(15) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioCategory).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
 
         val audioButton = composeRule.onNodeWithText(audioPrefLabel).assertIsDisplayed()
         audioButton.assertIsFocused()
         composeRule.onNodeWithText(defaultModeDesc).assertIsDisplayed()
 
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioCategory).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
@@ -4799,14 +4825,14 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
 
-        val inOverlay = hasAnyAncestor(hasTestTag(LANGUAGE_PICKER_OVERLAY_TEST_TAG))
+        val inLangOverlay = hasAnyAncestor(hasTestTag(LANGUAGE_PICKER_OVERLAY_TEST_TAG))
         composeRule.onNodeWithTag(LANGUAGE_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
         composeRule
-            .onNode(hasText(originalDefaultLabel) and inOverlay)
+            .onNode(hasText(originalDefaultLabel) and inLangOverlay)
             .assertIsDisplayed()
             .assertIsFocused()
             .assertIsSelected()
-        composeRule.onNode(hasText("Japanese") and inOverlay).assertIsDisplayed()
+        composeRule.onNode(hasText("Japanese") and inLangOverlay).assertIsDisplayed()
 
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
@@ -4817,7 +4843,7 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
-        composeRule.onNode(hasText("English") and inOverlay).assertIsFocused()
+        composeRule.onNode(hasText("English") and inLangOverlay).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
 
@@ -4829,33 +4855,39 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(smartModeLabel).assertIsFocused()
+        val subtitleModeRow = composeRule.onNodeWithText(subtitleModeRowLabel)
+        subtitleModeRow.assertIsFocused()
+
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(smartModeLabel).assertIsSelected()
-        composeRule.onNodeWithText(smartModeDesc).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
+        val inOptionOverlay = hasAnyAncestor(hasTestTag(OPTION_PICKER_OVERLAY_TEST_TAG))
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText(smartModeDesc) and inOptionOverlay).assertIsDisplayed()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(onLabel).requestFocus()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(onLabel).assertIsSelected()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
-
-        composeRule.onNodeWithText(onLabel).requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(offLabel).filterToOne(isFocused()).assertIsDisplayed()
+        composeRule.onNode(hasText(smartModeLabel) and inOptionOverlay).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(offLabel).filterToOne(isFocused()).assertIsSelected()
+
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        subtitleModeRow.assertIsFocused()
+        composeRule.onNodeWithText(smartModeDesc).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        val rememberAudioRow = composeRule.onNodeWithText(rememberAudioLabel)
+        rememberAudioRow.assertIsFocused().assertIsOn()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        rememberAudioRow.assertIsOff()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        val rememberSubtitleRow = composeRule.onNodeWithText(rememberSubtitleLabel)
+        rememberSubtitleRow.assertIsFocused().assertIsOn()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        rememberSubtitleRow.assertIsOff()
 
         assertEquals(
             listOf(
@@ -4874,6 +4906,15 @@ class TvFocusInvariantsTest {
                         subtitleLanguage = "ger",
                         subtitleMode = SubtitleMode.SMART,
                         rememberAudioSelections = true,
+                        rememberSubtitleSelections = true,
+                    ),
+                ),
+                AppEvent.UpdateLanguagePreferences(
+                    LanguagePreferences(
+                        audioLanguage = "eng",
+                        subtitleLanguage = "ger",
+                        subtitleMode = SubtitleMode.SMART,
+                        rememberAudioSelections = false,
                         rememberSubtitleSelections = true,
                     ),
                 ),
@@ -4951,10 +4992,10 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(15) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
 
         val audioButton = composeRule.onNodeWithText(audioPrefLabel).assertIsDisplayed()
         audioButton.assertIsFocused()
@@ -5078,8 +5119,10 @@ class TvFocusInvariantsTest {
         val shows = LibrarySummary(id = "lib-shows", name = "Shows", kind = LibraryKind.TV_SHOWS)
         var libraryScan by mutableStateOf(LibraryScanState(canScan = false))
         var libraries by mutableStateOf(listOf(movies, shows))
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
         val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
         val rescanAllLabel = composeRule.activity.getString(R.string.settings_rescan_all_libraries)
+        val rescanALibraryLabel = composeRule.activity.getString(R.string.settings_rescan_a_library)
         val rescanMoviesLabel = composeRule.activity.getString(R.string.settings_rescan_library, "Movies")
         val rescanShowsLabel = composeRule.activity.getString(R.string.settings_rescan_library, "Shows")
         val running42Label = composeRule.activity.getString(R.string.settings_library_scan_progress, 42)
@@ -5132,15 +5175,15 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(20) {
+        repeat(3) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
+        composeRule.onNodeWithText(accountCategory).assertIsFocused()
 
         composeRule.onNodeWithText(signOutLabel).assertIsDisplayed()
         composeRule.onNodeWithText(rescanAllLabel).assertDoesNotExist()
-        composeRule.onNodeWithText(rescanMoviesLabel).assertDoesNotExist()
-        composeRule.onNodeWithText(rescanShowsLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(rescanALibraryLabel).assertDoesNotExist()
 
         composeRule.runOnIdle {
             libraryScan = LibraryScanState(canScan = true)
@@ -5148,12 +5191,15 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
 
         val rescanAllNode = composeRule.onNodeWithText(rescanAllLabel)
+        val rescanALibraryNode = composeRule.onNodeWithText(rescanALibraryLabel)
         rescanAllNode.requestFocus()
         composeRule.waitForIdle()
         rescanAllNode.assertIsDisplayed().assertIsFocused()
-        composeRule.onNodeWithText(rescanMoviesLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(rescanShowsLabel).assertIsDisplayed()
+        rescanALibraryNode.assertIsDisplayed()
 
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(accountCategory).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
@@ -5165,21 +5211,21 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
-        val rescanMoviesNode = composeRule.onNodeWithText(rescanMoviesLabel)
-        rescanMoviesNode.assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
-
-        rescanMoviesNode.requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(rescanShowsLabel).assertIsFocused()
-
+        rescanALibraryNode.assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
+
+        val inOverlay = hasAnyAncestor(hasTestTag(OPTION_PICKER_OVERLAY_TEST_TAG))
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText(rescanMoviesLabel) and inOverlay).assertIsDisplayed().assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(rescanShowsLabel) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        rescanALibraryNode.assertIsFocused()
         assertEquals(
             listOf(
                 AppEvent.TriggerLibraryScan(libraryId = null),
@@ -5209,27 +5255,14 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+        composeRule.onNodeWithText(accountCategory).assertIsFocused()
 
-        rescanAllNode.requestFocus()
+        rescanALibraryNode.requestFocus()
         composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(rescanShowsLabel).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
         assertTrue(events.isEmpty())
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        rescanMoviesNode.assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        assertTrue(events.isEmpty())
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(signOutLabel).assertIsFocused()
 
         composeRule.runOnIdle {
             libraryScan =
@@ -5273,7 +5306,7 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(rescanAllLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(rescanMoviesLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(rescanALibraryLabel).assertDoesNotExist()
     }
 
     @Test
@@ -6240,8 +6273,9 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
             ),
         )
+        val appearanceCategory = composeRule.activity.getString(R.string.settings_category_appearance)
+        val idleScreenLabel = composeRule.activity.getString(R.string.settings_idle_screen_section)
         val idleOffLabel = composeRule.activity.getString(R.string.settings_idle_screen_off)
-        val idle2MinLabel = composeRule.activity.getString(R.string.settings_idle_screen_minutes, 2)
         val idle5MinLabel = composeRule.activity.getString(R.string.settings_idle_screen_minutes, 5)
         val idle15MinLabel = composeRule.activity.getString(R.string.settings_idle_screen_minutes, 15)
         val session =
@@ -6292,39 +6326,59 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(16) {
+        repeat(2) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
+        composeRule.onNodeWithText(appearanceCategory).assertIsFocused()
 
-        composeRule.onNodeWithText(idle5MinLabel).assertIsDisplayed().assertIsSelected()
-        composeRule.onNodeWithText(idle2MinLabel).assertIsDisplayed().assertIsNotSelected()
-
-        composeRule.onNodeWithText(idle2MinLabel).requestFocus()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
 
-        val idleOffNode = composeRule.onAllNodesWithText(idleOffLabel).filterToOne(isFocused())
-        idleOffNode.assertIsDisplayed().assertIsNotSelected()
+        val idleRow = composeRule.onNodeWithText(idleScreenLabel)
+        idleRow.assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText(idle5MinLabel).assertIsDisplayed()
+
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
-        idleOffNode.assertIsSelected()
 
+        val inOverlay = hasAnyAncestor(hasTestTag(OPTION_PICKER_OVERLAY_TEST_TAG))
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText(idle5MinLabel) and inOverlay).assertIsFocused().assertIsSelected()
+
+        repeat(2) {
+            sendKey(KeyEvent.KEYCODE_DPAD_UP)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNode(hasText(idleOffLabel) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        idleRow.assertIsFocused()
+        composeRule.onNodeWithText(idleOffLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(appearanceCategory).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
 
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        idleRow.requestFocus()
         composeRule.waitForIdle()
-        repeat(4) {
-            sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-            composeRule.waitForIdle()
-        }
-        composeRule.onNodeWithText(idle15MinLabel).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(idle15MinLabel).assertIsSelected()
+        repeat(4) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNode(hasText(idle15MinLabel) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(idle15MinLabel).assertIsDisplayed()
 
         assertEquals(
             listOf(
@@ -7339,7 +7393,7 @@ class TvFocusInvariantsTest {
 
     @Test
     fun tvSettingsAboutSectionDisplaysDiagnosticsNavigatesToRailAndRestoresFocusFromLicensesOverlay() {
-        val aboutTitle = composeRule.activity.getString(R.string.settings_about_section)
+        val aboutCategory = composeRule.activity.getString(R.string.settings_about_section)
         val licensesLabel = composeRule.activity.getString(R.string.settings_about_open_source_licenses)
         val closeLabel = composeRule.activity.getString(R.string.action_close)
         val session =
@@ -7409,12 +7463,12 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(20) {
+        repeat(4) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
+        composeRule.onNodeWithText(aboutCategory).assertIsFocused()
 
-        composeRule.onNodeWithText(aboutTitle).assertIsDisplayed()
         composeRule.onNodeWithText("0.1.0 (1) • abc1234 • Debug").assertIsDisplayed()
         composeRule.onNodeWithText("0.1.0").assertIsDisplayed()
         composeRule.onNodeWithText("Jellyfin Server 10.10.7").assertIsDisplayed()
@@ -7422,6 +7476,10 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText("11 (API 30)").assertIsDisplayed()
         composeRule.onNodeWithText("arm64-v8a").assertIsDisplayed()
         composeRule.onNodeWithText("HDR10, Dolby Vision").assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithText("GPL-3.0-only").assertIsDisplayed()
         composeRule.onNodeWithText("butterfin.dev").assertIsDisplayed()
         composeRule.onNodeWithText("github.com/vigimite/butterfin").assertIsDisplayed()
@@ -7431,6 +7489,9 @@ class TvFocusInvariantsTest {
         val licensesButton = composeRule.onNodeWithText(licensesLabel)
         licensesButton.assertIsDisplayed().assertIsFocused()
 
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(aboutCategory).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
@@ -7526,6 +7587,8 @@ class TvFocusInvariantsTest {
 
     @Test
     fun mobileSettingsAboutCopiesTokenFreeDiagnosticsHandlesMissingBrowserAndOpensLicensesDialog() {
+        val aboutCategory = composeRule.activity.getString(R.string.settings_about_section)
+        val backLabel = composeRule.activity.getString(R.string.action_back)
         val copyLabel = composeRule.activity.getString(R.string.settings_about_copy_debug_info)
         val copiedLabel = composeRule.activity.getString(R.string.settings_about_copied_debug_info)
         val licensesLabel = composeRule.activity.getString(R.string.settings_about_open_source_licenses)
@@ -7583,25 +7646,13 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("settings-about")
+        composeRule.onNodeWithText("v0.1.0").assertIsDisplayed()
+        composeRule.onNodeWithText(aboutCategory).performClick()
         composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("butterfin.dev").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        val launched = shadowOf(composeRule.activity).nextStartedActivity
-        assertNotNull(launched)
-        assertEquals(Intent.ACTION_VIEW, launched.action)
-        assertEquals(BUTTERFIN_WEBSITE_URL, launched.dataString)
-
-        val noBrowserContext =
-            object : ContextWrapper(composeRule.activity) {
-                override fun startActivity(intent: Intent?): Unit = throw ActivityNotFoundException("no browser")
-            }
-        openExternalUrl(noBrowserContext, BUTTERFIN_WEBSITE_URL)
 
         composeRule.onNodeWithText(copyLabel).performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(copiedLabel).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(copiedLabel).assertIsDisplayed()
 
         val clipboard = composeRule.activity.getSystemService(ClipboardManager::class.java)
         val copiedText =
@@ -7621,6 +7672,21 @@ class TvFocusInvariantsTest {
         assertFalse(copiedText.contains(session.username))
         assertFalse(copiedText.contains(session.userId))
 
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("about-legal-support")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("butterfin.dev").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val launched = shadowOf(composeRule.activity).nextStartedActivity
+        assertNotNull(launched)
+        assertEquals(Intent.ACTION_VIEW, launched.action)
+        assertEquals(BUTTERFIN_WEBSITE_URL, launched.dataString)
+
+        val noBrowserContext =
+            object : ContextWrapper(composeRule.activity) {
+                override fun startActivity(intent: Intent?): Unit = throw ActivityNotFoundException("no browser")
+            }
+        openExternalUrl(noBrowserContext, BUTTERFIN_WEBSITE_URL)
+
         composeRule.onNodeWithText(licensesLabel).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Rust").assertIsDisplayed()
@@ -7628,6 +7694,381 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(closeLabel).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Media3 / ExoPlayer").assertDoesNotExist()
+
+        composeRule.onNodeWithContentDescription(backLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("v0.1.0").assertIsDisplayed()
+    }
+
+    @Test
+    fun tvSettingsCategorySwitchingUpdatesDetailImmediatelyAndOptionPickerRestoresFocus() {
+        val events = mutableListOf<AppEvent>()
+        var settings by mutableStateOf(
+            AppSettings(
+                accent = AccentPalette.LAVENDER,
+                maxBitrateBps = null,
+                seekBackSeconds = 10u,
+                seekForwardSeconds = 30u,
+                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                autoPlayNextEpisode = true,
+                idleTimeoutMinutes = 5u,
+            ),
+        )
+        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
+        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
+        val appearanceCategory = composeRule.activity.getString(R.string.settings_category_appearance)
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val aboutCategory = composeRule.activity.getString(R.string.settings_about_section)
+        val maxQualityLabel = composeRule.activity.getString(R.string.settings_max_bitrate_section)
+        val originalLabel = composeRule.activity.getString(R.string.quality_auto_original)
+        val mbps10Label = composeRule.activity.getString(R.string.bitrate_mbps, 10)
+        val accentSectionLabel = composeRule.activity.getString(R.string.settings_accent_section)
+        val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
+        val applicationGroupLabel = composeRule.activity.getString(R.string.settings_group_application)
+        val subtitleAppearanceLabel = composeRule.activity.getString(R.string.settings_subtitles_section)
+        val sizeLabel = composeRule.activity.getString(R.string.settings_subtitle_size_label)
+        val commercialLabel = composeRule.activity.getString(R.string.settings_segment_commercial)
+        val session =
+            SessionSummary(
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+            )
+        val aboutInfo =
+            AppAboutInfo(
+                appVersionName = "0.1.0",
+                appVersionCode = 1,
+                gitSha = "abc1234",
+                isDebug = false,
+                coreVersion = "0.1.0",
+                serverProductName = "Jellyfin Server",
+                serverVersion = "10.10.7",
+                deviceModel = "Chromecast",
+                androidVersion = "12",
+                apiLevel = 31,
+                primaryAbi = "armeabi-v7a",
+                hdrCapabilities = HdrCapabilities(false, false, false, false),
+            )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row(modifier = Modifier.size(width = 960.dp, height = 380.dp)) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .focusRequester(railFocus)
+                                .focusable()
+                                .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = settings,
+                        bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
+                        seekIntervalOptions = listOf(10u, 30u),
+                        dispatch = { event ->
+                            events.add(event)
+                            if (event is AppEvent.SetMaxBitrate) {
+                                settings = settings.copy(maxBitrateBps = event.maxBitrateBps)
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                        languageSettings = LanguageSettingsState(preferences = null, isLoading = true),
+                        aboutInfo = aboutInfo,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused().assertIsSelected()
+        composeRule.onNodeWithText(maxQualityLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioCategory).assertIsFocused().assertIsSelected()
+        composeRule.onNodeWithText(subtitleAppearanceLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(sizeLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioCategory).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(appearanceCategory).assertIsFocused().assertIsSelected()
+        composeRule.onNodeWithText(accentSectionLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(accountCategory).assertIsFocused().assertIsSelected()
+        composeRule.onNodeWithText(signOutLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(aboutCategory).assertIsFocused().assertIsSelected()
+        composeRule.onNodeWithText(applicationGroupLabel).assertIsDisplayed()
+
+        repeat(4) {
+            sendKey(KeyEvent.KEYCODE_DPAD_UP)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        val maxQualityRow = composeRule.onNodeWithText(maxQualityLabel)
+        maxQualityRow.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        val inOverlay = hasAnyAncestor(hasTestTag(OPTION_PICKER_OVERLAY_TEST_TAG))
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText(originalLabel) and inOverlay).assertIsFocused().assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(originalLabel) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(originalLabel) and inOverlay).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        maxQualityRow.assertIsFocused()
+        assertTrue(events.isEmpty())
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(mbps10Label) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        maxQualityRow.assertIsFocused()
+        composeRule.onNodeWithText(mbps10Label).assertIsDisplayed()
+        assertEquals(listOf<AppEvent>(AppEvent.SetMaxBitrate(10_000_000u)), events)
+
+        repeat(8) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        val commercialRow = composeRule.onNodeWithText(commercialLabel)
+        commercialRow.assertIsDisplayed().assertIsFocused()
+        maxQualityRow.assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        commercialRow.assertIsFocused()
+        maxQualityRow.assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        commercialRow.assertIsFocused()
+    }
+
+    @Test
+    fun mobileSettingsHubSummariesSubScreenNavigationSwitchesAndOptionSheets() {
+        val events = mutableListOf<AppEvent>()
+        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
+        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
+        val maxQualityLabel = composeRule.activity.getString(R.string.settings_max_bitrate_section)
+        val autoPlayLabel = composeRule.activity.getString(R.string.settings_auto_play_next_section)
+        val introLabel = composeRule.activity.getString(R.string.settings_segment_intro)
+        val autoSkipLabel = composeRule.activity.getString(R.string.settings_segment_mode_auto_skip)
+        val subtitleModeRowLabel = composeRule.activity.getString(R.string.settings_subtitle_mode_label)
+        val smartModeLabel = composeRule.activity.getString(R.string.settings_subtitle_mode_smart)
+        val smartModeDesc = composeRule.activity.getString(R.string.settings_subtitle_mode_desc_smart)
+        val rememberAudioLabel = composeRule.activity.getString(R.string.settings_remember_audio_track)
+        val rememberSubtitleLabel = composeRule.activity.getString(R.string.settings_remember_subtitle_track)
+        val sizeLabel = composeRule.activity.getString(R.string.settings_subtitle_size_label)
+        val nextSizeDesc = composeRule.activity.getString(R.string.settings_next_option, sizeLabel)
+        val backLabel = composeRule.activity.getString(R.string.action_back)
+        val mbps10Label = composeRule.activity.getString(R.string.bitrate_mbps, 10)
+        val session =
+            SessionSummary(
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+            )
+        var settings by mutableStateOf(
+            AppSettings(
+                accent = AccentPalette.LAVENDER,
+                maxBitrateBps = null,
+                seekBackSeconds = 10u,
+                seekForwardSeconds = 30u,
+                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                autoPlayNextEpisode = true,
+                idleTimeoutMinutes = 5u,
+            ),
+        )
+        var languageSettings by mutableStateOf(
+            LanguageSettingsState(
+                preferences = null,
+                availableLanguages =
+                    listOf(
+                        LanguageOption(code = "eng", displayName = "English"),
+                        LanguageOption(code = "ger", displayName = "German"),
+                    ),
+            ),
+        )
+        val aboutInfo =
+            AppAboutInfo(
+                appVersionName = "0.1.0",
+                appVersionCode = 1,
+                gitSha = "abc1234",
+                isDebug = false,
+                coreVersion = "0.1.0",
+                serverProductName = "Jellyfin Server",
+                serverVersion = "10.10.7",
+                deviceModel = "Google Pixel 8",
+                androidVersion = "15",
+                apiLevel = 35,
+                primaryAbi = "arm64-v8a",
+                hdrCapabilities = HdrCapabilities(false, false, false, false),
+            )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileSettingsScreen(
+                    session = session,
+                    settings = settings,
+                    bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
+                    seekIntervalOptions = listOf(10u, 30u),
+                    dispatch = { event ->
+                        events.add(event)
+                        when (event) {
+                            is AppEvent.SetMaxBitrate -> {
+                                settings = settings.copy(maxBitrateBps = event.maxBitrateBps)
+                            }
+
+                            is AppEvent.SetAutoPlayNextEpisode -> {
+                                settings = settings.copy(autoPlayNextEpisode = event.enabled)
+                            }
+
+                            is AppEvent.SetSegmentSkipPreferences -> {
+                                settings = settings.copy(segmentSkipPreferences = event.preferences)
+                            }
+
+                            is AppEvent.SetSubtitleStyle -> {
+                                settings = settings.copy(subtitleStyle = event.style)
+                            }
+
+                            is AppEvent.UpdateLanguagePreferences -> {
+                                languageSettings = languageSettings.copy(preferences = event.preferences)
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                    languageSettings = languageSettings,
+                    aboutInfo = aboutInfo,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Original · Auto-play: On").assertIsDisplayed()
+        composeRule.onNodeWithText("Default").assertIsDisplayed()
+        composeRule.onNodeWithText("Lavender").assertIsDisplayed()
+        composeRule.onNodeWithText("alice @ Jellyfin").assertIsDisplayed()
+        composeRule.onNodeWithText("v0.1.0").assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            languageSettings =
+                languageSettings.copy(
+                    preferences =
+                        LanguagePreferences(
+                            audioLanguage = "eng",
+                            subtitleLanguage = "ger",
+                            subtitleMode = SubtitleMode.DEFAULT,
+                            rememberAudioSelections = true,
+                            rememberSubtitleSelections = true,
+                        ),
+                )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("English / German · Default").assertIsDisplayed()
+
+        composeRule.onNodeWithText(playbackCategory).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(maxQualityLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(mbps10Label).performClick()
+        composeRule.waitForIdle()
+
+        val autoPlayRow = composeRule.onNodeWithText(autoPlayLabel)
+        autoPlayRow.assertIsOn().performClick()
+        composeRule.waitForIdle()
+        autoPlayRow.assertIsOff()
+
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("playback-skip-segments")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(introLabel).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(autoSkipLabel).performClick()
+        composeRule.waitForIdle()
+        assertEquals(SegmentSkipMode.AUTO_SKIP, settings.segmentSkipPreferences.intro)
+
+        composeRule.onNodeWithContentDescription(backLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("10 Mbps · Auto-play: Off").assertIsDisplayed()
+
+        composeRule.onNodeWithText(audioCategory).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(subtitleModeRowLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(smartModeDesc).assertIsDisplayed()
+        composeRule.onNodeWithText(smartModeLabel).performClick()
+        composeRule.waitForIdle()
+        assertEquals(SubtitleMode.SMART, languageSettings.preferences?.subtitleMode)
+
+        val rememberAudioRow = composeRule.onNodeWithText(rememberAudioLabel)
+        rememberAudioRow.performScrollTo().assertIsOn().performClick()
+        composeRule.waitForIdle()
+        rememberAudioRow.assertIsOff()
+        assertEquals(false, languageSettings.preferences?.rememberAudioSelections)
+        assertEquals(true, languageSettings.preferences?.rememberSubtitleSelections)
+
+        val rememberSubtitleRow = composeRule.onNodeWithText(rememberSubtitleLabel)
+        rememberSubtitleRow.performScrollTo().assertIsOn().performClick()
+        composeRule.waitForIdle()
+        rememberSubtitleRow.assertIsOff()
+        assertEquals(false, languageSettings.preferences?.rememberSubtitleSelections)
+
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("audio-subtitle-appearance")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SUBTITLE_PREVIEW_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(nextSizeDesc).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(SubtitleSize.LARGE, settings.subtitleStyle.size)
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("English / German · Smart").assertIsDisplayed()
+        assertTrue(events.any { it == AppEvent.SetMaxBitrate(10_000_000u) })
     }
 }
 

@@ -57,7 +57,7 @@ private val MENU_THUMBNAIL_SHAPE = RoundedCornerShape(6.dp)
 private val MENU_ANCHOR_GAP = 14.dp
 private val MENU_SAFE_MARGIN = 48.dp
 
-private class ConfirmKeyGuard {
+internal class ConfirmKeyGuard {
     private var hasFreshDown: Boolean = false
 
     fun handle(keyEvent: KeyEvent): Boolean {

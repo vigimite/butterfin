@@ -625,6 +625,20 @@ object ButterfinIcons {
         }
     }
 
+    val ChevronLeft: ImageVector by lazy {
+        vector("ChevronLeft") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(15.41f, 7.41f)
+                lineTo(14f, 6f)
+                lineToRelative(-6f, 6f)
+                lineToRelative(6f, 6f)
+                lineToRelative(1.41f, -1.41f)
+                lineTo(10.83f, 12f)
+                close()
+            }
+        }
+    }
+
     val ChevronRight: ImageVector by lazy {
         vector("ChevronRight") {
             path(fill = SolidColor(Color.White)) {
@@ -634,6 +648,68 @@ object ButterfinIcons {
                 lineToRelative(-4.58f, 4.59f)
                 lineTo(10f, 18f)
                 lineToRelative(6f, -6f)
+                close()
+            }
+        }
+    }
+
+    val Palette: ImageVector by lazy {
+        vector("Palette") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(12f, 3f)
+                curveToRelative(-4.97f, 0f, -9f, 4.03f, -9f, 9f)
+                reflectiveCurveToRelative(4.03f, 9f, 9f, 9f)
+                curveToRelative(0.83f, 0f, 1.5f, -0.67f, 1.5f, -1.5f)
+                curveToRelative(0f, -0.39f, -0.15f, -0.74f, -0.39f, -1.01f)
+                curveToRelative(-0.23f, -0.26f, -0.38f, -0.61f, -0.38f, -0.99f)
+                curveToRelative(0f, -0.83f, 0.67f, -1.5f, 1.5f, -1.5f)
+                horizontalLineTo(16f)
+                curveToRelative(2.76f, 0f, 5f, -2.24f, 5f, -5f)
+                curveToRelative(0f, -4.42f, -4.03f, -8f, -9f, -8f)
+                close()
+                moveTo(6.5f, 12f)
+                curveToRelative(-0.83f, 0f, -1.5f, -0.67f, -1.5f, -1.5f)
+                reflectiveCurveTo(5.67f, 9f, 6.5f, 9f)
+                reflectiveCurveTo(8f, 9.67f, 8f, 10.5f)
+                reflectiveCurveTo(7.33f, 12f, 6.5f, 12f)
+                close()
+                moveTo(9.5f, 8f)
+                curveTo(8.67f, 8f, 8f, 7.33f, 8f, 6.5f)
+                reflectiveCurveTo(8.67f, 5f, 9.5f, 5f)
+                reflectiveCurveToRelative(1.5f, 0.67f, 1.5f, 1.5f)
+                reflectiveCurveTo(10.33f, 8f, 9.5f, 8f)
+                close()
+                moveTo(14.5f, 8f)
+                curveToRelative(-0.83f, 0f, -1.5f, -0.67f, -1.5f, -1.5f)
+                reflectiveCurveTo(13.67f, 5f, 14.5f, 5f)
+                reflectiveCurveToRelative(1.5f, 0.67f, 1.5f, 1.5f)
+                reflectiveCurveTo(15.33f, 8f, 14.5f, 8f)
+                close()
+                moveTo(17.5f, 12f)
+                curveToRelative(-0.83f, 0f, -1.5f, -0.67f, -1.5f, -1.5f)
+                reflectiveCurveTo(16.67f, 9f, 17.5f, 9f)
+                reflectiveCurveToRelative(1.5f, 0.67f, 1.5f, 1.5f)
+                reflectiveCurveToRelative(-0.67f, 1.5f, -1.5f, 1.5f)
+                close()
+            }
+        }
+    }
+
+    val Person: ImageVector by lazy {
+        vector("Person") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(12f, 12f)
+                curveToRelative(2.21f, 0f, 4f, -1.79f, 4f, -4f)
+                reflectiveCurveToRelative(-1.79f, -4f, -4f, -4f)
+                reflectiveCurveToRelative(-4f, 1.79f, -4f, 4f)
+                reflectiveCurveToRelative(1.79f, 4f, 4f, 4f)
+                close()
+                moveTo(12f, 14f)
+                curveToRelative(-2.67f, 0f, -8f, 1.34f, -8f, 4f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(16f)
+                verticalLineToRelative(-2f)
+                curveToRelative(0f, -2.66f, -5.33f, -4f, -8f, -4f)
                 close()
             }
         }

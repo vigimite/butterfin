@@ -6,25 +6,23 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,13 +30,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,10 +77,10 @@ import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.DebugDiagnosticsLabels
 import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
-import dev.butterfin.app.ui.shared.ProjectLink
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
 import dev.butterfin.app.ui.shared.SUBTITLE_MODES
+import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinColors
@@ -98,6 +95,8 @@ import dev.butterfin.app.ui.shared.projectLinkLabel
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
+import dev.butterfin.app.ui.shared.settingsCategoryIcon
+import dev.butterfin.app.ui.shared.settingsCategoryLabel
 import dev.butterfin.app.ui.shared.subtitleModeDescription
 import dev.butterfin.app.ui.shared.subtitleModeLabel
 import dev.butterfin.app.ui.shared.withMode
@@ -107,6 +106,7 @@ import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.LanguageOption
 import uniffi.butterfin_core.LibrarySummary
+import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SubtitleBackground
 import uniffi.butterfin_core.SubtitleColor
@@ -115,15 +115,31 @@ import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSize
 import java.util.Locale
 
+private val MOBILE_CATEGORY_CARD_SHAPE = RoundedCornerShape(14.dp)
+private val MOBILE_CATEGORY_ICON_SHAPE = RoundedCornerShape(10.dp)
 private val MOBILE_LANGUAGE_ROW_SHAPE = RoundedCornerShape(10.dp)
-private val MOBILE_ACCOUNT_CARD_SHAPE = RoundedCornerShape(12.dp)
-private val MOBILE_REMEMBER_TRACK_OPTIONS: List<Boolean> = listOf(true, false)
-private val AUTO_PLAY_OPTIONS: List<Boolean> = listOf(true, false)
+private val MOBILE_HUB_PADDING = PaddingValues(16.dp)
+private val MOBILE_SUBSCREEN_PADDING = PaddingValues(16.dp)
 private const val COPIED_FEEDBACK_DURATION_MS = 2_500L
 
-private enum class MobileLanguagePickerKind {
-    Audio,
-    Subtitle,
+private sealed interface MobileSettingsSheet {
+    data object Bitrate : MobileSettingsSheet
+
+    data object SeekBack : MobileSettingsSheet
+
+    data object SeekForward : MobileSettingsSheet
+
+    data class SkipSegment(
+        val kind: MediaSegmentKind,
+    ) : MobileSettingsSheet
+
+    data object AudioLanguage : MobileSettingsSheet
+
+    data object SubtitleLanguage : MobileSettingsSheet
+
+    data object SubtitleMode : MobileSettingsSheet
+
+    data object RescanLibrary : MobileSettingsSheet
 }
 
 @Composable
@@ -140,23 +156,576 @@ internal fun MobileSettingsScreen(
     lastCrashLog: String? = null,
     aboutInfo: AppAboutInfo? = null,
 ) {
-    val colors = ButterfinTheme.colors
-    var activeLanguagePicker by remember { mutableStateOf<MobileLanguagePickerKind?>(null) }
+    var activeCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
+    var activeSheet by remember { mutableStateOf<MobileSettingsSheet?>(null) }
     var showLicensesDialog by remember { mutableStateOf(false) }
-    val openLanguagePicker: (MobileLanguagePickerKind) -> Unit = { kind ->
-        if (languageSettings.availableLanguages.isEmpty() && !languageSettings.isLoading) {
+
+    val openSheet: (MobileSettingsSheet) -> Unit = { sheet ->
+        if (
+            (sheet == MobileSettingsSheet.AudioLanguage || sheet == MobileSettingsSheet.SubtitleLanguage) &&
+            languageSettings.availableLanguages.isEmpty() &&
+            !languageSettings.isLoading
+        ) {
             dispatch(AppEvent.LoadLanguageSettings)
         }
-        activeLanguagePicker = kind
+        activeSheet = sheet
     }
+
+    BackHandler(enabled = activeCategory != null) {
+        activeCategory = null
+    }
+
+    val currentCategory = activeCategory
+    if (currentCategory == null) {
+        MobileSettingsCategoryHub(
+            session = session,
+            settings = settings,
+            languageSettings = languageSettings,
+            aboutInfo = aboutInfo,
+            onSelectCategory = { activeCategory = it },
+            modifier = modifier,
+        )
+    } else {
+        MobileSettingsCategorySubScreen(
+            category = currentCategory,
+            session = session,
+            settings = settings,
+            bitrateOptions = bitrateOptions,
+            seekIntervalOptions = seekIntervalOptions,
+            languageSettings = languageSettings,
+            libraryScan = libraryScan,
+            libraries = libraries,
+            lastCrashLog = lastCrashLog,
+            aboutInfo = aboutInfo,
+            onBack = { activeCategory = null },
+            onOpenSheet = openSheet,
+            onOpenLicenses = { showLicensesDialog = true },
+            dispatch = dispatch,
+            modifier = modifier,
+        )
+    }
+
+    MobileSettingsSheetHost(
+        activeSheet = activeSheet,
+        settings = settings,
+        bitrateOptions = bitrateOptions,
+        seekIntervalOptions = seekIntervalOptions,
+        languageSettings = languageSettings,
+        libraries = libraries,
+        dispatch = dispatch,
+        onDismiss = { activeSheet = null },
+    )
+
+    if (showLicensesDialog) {
+        MobileOpenSourceLicensesDialog(
+            onDismiss = { showLicensesDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun MobileSettingsCategoryHub(
+    session: SessionSummary,
+    settings: AppSettings,
+    languageSettings: LanguageSettingsState,
+    aboutInfo: AppAboutInfo?,
+    onSelectCategory: (SettingsCategory) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val playbackSummary =
+        stringResource(
+            R.string.settings_summary_playback,
+            bitrateOptionLabel(BitrateOption(settings.maxBitrateBps)),
+            stringResource(
+                if (settings.autoPlayNextEpisode) R.string.settings_toggle_on else R.string.settings_toggle_off,
+            ),
+        )
+    val prefs = languageSettings.preferences
+    val audioSubtitlesSummary =
+        if (prefs == null) {
+            stringResource(R.string.settings_subtitle_mode_default)
+        } else {
+            val audioName =
+                resolveLanguageDisplayName(
+                    code = prefs.audioLanguage,
+                    availableLanguages = languageSettings.availableLanguages,
+                    defaultLabel = stringResource(R.string.settings_language_original_default),
+                )
+            val subtitleName =
+                resolveLanguageDisplayName(
+                    code = prefs.subtitleLanguage,
+                    availableLanguages = languageSettings.availableLanguages,
+                    defaultLabel = stringResource(R.string.settings_language_none),
+                )
+            stringResource(
+                R.string.settings_summary_audio_subtitles,
+                audioName,
+                subtitleName,
+                subtitleModeLabel(prefs.subtitleMode),
+            )
+        }
+    val appearanceSummary = accentLabel(settings.accent)
+    val accountSummary =
+        stringResource(
+            R.string.settings_summary_account,
+            session.username,
+            session.serverName,
+        )
+    val aboutSummary =
+        if (aboutInfo != null) {
+            stringResource(R.string.settings_summary_about_version, aboutInfo.appVersionName)
+        } else {
+            BUTTERFIN_LICENSE
+        }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        contentPadding = MOBILE_HUB_PADDING,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item(key = "settings-accent") {
-            MobileSettingsSection(title = stringResource(R.string.settings_accent_section)) {
+        items(
+            items = SettingsCategory.entries,
+            key = { it.name },
+            contentType = { "settings-category" },
+        ) { category ->
+            val summary =
+                when (category) {
+                    SettingsCategory.Playback -> playbackSummary
+                    SettingsCategory.AudioAndSubtitles -> audioSubtitlesSummary
+                    SettingsCategory.Appearance -> appearanceSummary
+                    SettingsCategory.AccountAndServer -> accountSummary
+                    SettingsCategory.About -> aboutSummary
+                }
+            Surface(
+                onClick = { onSelectCategory(category) },
+                shape = MOBILE_CATEGORY_CARD_SHAPE,
+                color = colors.railSurface,
+                contentColor = Color.White,
+                border = BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(38.dp)
+                                .clip(MOBILE_CATEGORY_ICON_SHAPE)
+                                .background(colors.accent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = settingsCategoryIcon(category),
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = settingsCategoryLabel(category),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = ButterfinIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = colors.mutedText,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileSettingsCategorySubScreen(
+    category: SettingsCategory,
+    session: SessionSummary,
+    settings: AppSettings,
+    bitrateOptions: List<BitrateOption>,
+    seekIntervalOptions: List<UInt>,
+    languageSettings: LanguageSettingsState,
+    libraryScan: LibraryScanState,
+    libraries: List<LibrarySummary>,
+    lastCrashLog: String?,
+    aboutInfo: AppAboutInfo?,
+    onBack: () -> Unit,
+    onOpenSheet: (MobileSettingsSheet) -> Unit,
+    onOpenLicenses: () -> Unit,
+    dispatch: (AppEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MobileBackButton(onClick = onBack)
+            Text(
+                text = settingsCategoryLabel(category),
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 4.dp, end = 16.dp),
+            )
+        }
+        HorizontalDivider(color = colors.subtleBorder.copy(alpha = 0.4f))
+
+        LazyColumn(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            contentPadding = MOBILE_SUBSCREEN_PADDING,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            when (category) {
+                SettingsCategory.Playback -> {
+                    mobilePlaybackCategoryItems(
+                        settings = settings,
+                        bitrateOptions = bitrateOptions,
+                        seekIntervalOptions = seekIntervalOptions,
+                        onOpenSheet = onOpenSheet,
+                        dispatch = dispatch,
+                    )
+                }
+
+                SettingsCategory.AudioAndSubtitles -> {
+                    mobileAudioAndSubtitlesCategoryItems(
+                        settings = settings,
+                        languageSettings = languageSettings,
+                        onOpenSheet = onOpenSheet,
+                        dispatch = dispatch,
+                    )
+                }
+
+                SettingsCategory.Appearance -> {
+                    mobileAppearanceCategoryItems(
+                        settings = settings,
+                        dispatch = dispatch,
+                    )
+                }
+
+                SettingsCategory.AccountAndServer -> {
+                    mobileAccountAndServerCategoryItems(
+                        session = session,
+                        libraryScan = libraryScan,
+                        libraries = libraries,
+                        onOpenSheet = onOpenSheet,
+                        dispatch = dispatch,
+                    )
+                }
+
+                SettingsCategory.About -> {
+                    mobileAboutCategoryItems(
+                        aboutInfo = aboutInfo,
+                        lastCrashLog = lastCrashLog,
+                        onOpenLicenses = onOpenLicenses,
+                        dispatch = dispatch,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.mobilePlaybackCategoryItems(
+    settings: AppSettings,
+    bitrateOptions: List<BitrateOption>,
+    seekIntervalOptions: List<UInt>,
+    onOpenSheet: (MobileSettingsSheet) -> Unit,
+    dispatch: (AppEvent) -> Unit,
+) {
+    item(key = "playback-streaming", contentType = "settings-group") {
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_streaming)) {
+            MobileSettingsSelectRow(
+                title = stringResource(R.string.settings_max_bitrate_section),
+                value = bitrateOptionLabel(BitrateOption(settings.maxBitrateBps)),
+                enabled = bitrateOptions.isNotEmpty(),
+                onClick = { onOpenSheet(MobileSettingsSheet.Bitrate) },
+            )
+        }
+    }
+
+    item(key = "playback-controls", contentType = "settings-group") {
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_controls)) {
+            MobileSettingsSelectRow(
+                title = stringResource(R.string.settings_seek_back_section),
+                value = stringResource(R.string.settings_seconds, settings.seekBackSeconds.toInt()),
+                enabled = seekIntervalOptions.isNotEmpty(),
+                onClick = { onOpenSheet(MobileSettingsSheet.SeekBack) },
+            )
+            MobileSettingsRowDivider()
+            MobileSettingsSelectRow(
+                title = stringResource(R.string.settings_seek_forward_section),
+                value = stringResource(R.string.settings_seconds, settings.seekForwardSeconds.toInt()),
+                enabled = seekIntervalOptions.isNotEmpty(),
+                onClick = { onOpenSheet(MobileSettingsSheet.SeekForward) },
+            )
+            MobileSettingsRowDivider()
+            MobileSettingsToggleRow(
+                title = stringResource(R.string.settings_auto_play_next_section),
+                checked = settings.autoPlayNextEpisode,
+                onCheckedChange = { enabled -> dispatch(AppEvent.SetAutoPlayNextEpisode(enabled)) },
+            )
+        }
+    }
+
+    item(key = "playback-skip-segments", contentType = "settings-group") {
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_skip_segments_section)) {
+            SEGMENT_SKIP_KINDS.forEachIndexed { index, kind ->
+                if (index > 0) {
+                    MobileSettingsRowDivider()
+                }
+                MobileSettingsSelectRow(
+                    title = segmentKindSettingsLabel(kind),
+                    value = segmentSkipModeLabel(settings.segmentSkipPreferences.modeFor(kind)),
+                    onClick = { onOpenSheet(MobileSettingsSheet.SkipSegment(kind)) },
+                )
+            }
+        }
+    }
+}
+
+private fun LazyListScope.mobileAudioAndSubtitlesCategoryItems(
+    settings: AppSettings,
+    languageSettings: LanguageSettingsState,
+    onOpenSheet: (MobileSettingsSheet) -> Unit,
+    dispatch: (AppEvent) -> Unit,
+) {
+    val prefs = languageSettings.preferences
+
+    item(key = "audio-language-preferences", contentType = "settings-group") {
+        val colors = ButterfinTheme.colors
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_language_preferences)) {
+            if (prefs == null) {
+                if (languageSettings.isLoading) {
+                    Text(
+                        text = stringResource(R.string.settings_language_loading),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.mutedText,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                } else {
+                    Text(
+                        text =
+                            languageSettings.error
+                                ?: stringResource(R.string.settings_language_unavailable),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color =
+                            if (languageSettings.error != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                colors.mutedText
+                            },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                    MobileSettingsRowDivider()
+                    MobileSettingsActionRow(
+                        title = stringResource(R.string.settings_language_retry),
+                        accented = true,
+                        onClick = { dispatch(AppEvent.LoadLanguageSettings) },
+                    )
+                }
+            } else {
+                val audioValue =
+                    resolveLanguageDisplayName(
+                        code = prefs.audioLanguage,
+                        availableLanguages = languageSettings.availableLanguages,
+                        defaultLabel = stringResource(R.string.settings_language_original_default),
+                    )
+                val subtitleValue =
+                    resolveLanguageDisplayName(
+                        code = prefs.subtitleLanguage,
+                        availableLanguages = languageSettings.availableLanguages,
+                        defaultLabel = stringResource(R.string.settings_language_none),
+                    )
+                if (languageSettings.error != null) {
+                    Text(
+                        text = languageSettings.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                }
+                MobileSettingsSelectRow(
+                    title = stringResource(R.string.settings_preferred_audio_language_label),
+                    value = audioValue,
+                    onClick = { onOpenSheet(MobileSettingsSheet.AudioLanguage) },
+                )
+                MobileSettingsRowDivider()
+                MobileSettingsSelectRow(
+                    title = stringResource(R.string.settings_preferred_subtitle_language_label),
+                    value = subtitleValue,
+                    onClick = { onOpenSheet(MobileSettingsSheet.SubtitleLanguage) },
+                )
+                MobileSettingsRowDivider()
+                MobileSettingsSelectRow(
+                    title = stringResource(R.string.settings_subtitle_mode_label),
+                    subtitle = subtitleModeDescription(prefs.subtitleMode),
+                    value = subtitleModeLabel(prefs.subtitleMode),
+                    onClick = { onOpenSheet(MobileSettingsSheet.SubtitleMode) },
+                )
+                MobileSettingsRowDivider()
+                MobileSettingsToggleRow(
+                    title = stringResource(R.string.settings_remember_audio_track),
+                    checked = prefs.rememberAudioSelections,
+                    onCheckedChange = { enabled ->
+                        dispatch(
+                            AppEvent.UpdateLanguagePreferences(
+                                prefs.copy(rememberAudioSelections = enabled),
+                            ),
+                        )
+                    },
+                )
+                MobileSettingsRowDivider()
+                MobileSettingsToggleRow(
+                    title = stringResource(R.string.settings_remember_subtitle_track),
+                    checked = prefs.rememberSubtitleSelections,
+                    onCheckedChange = { enabled ->
+                        dispatch(
+                            AppEvent.UpdateLanguagePreferences(
+                                prefs.copy(rememberSubtitleSelections = enabled),
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    item(key = "audio-subtitle-appearance", contentType = "settings-subtitle-appearance") {
+        val colors = ButterfinTheme.colors
+        val subtitleStyle = settings.subtitleStyle
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.settings_subtitles_section),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.mutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            SubtitleStylePreviewBox(
+                style = subtitleStyle,
+                isTv = false,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            MobileSettingsGroupCard {
+                MobileSettingsCycleRow(
+                    title = stringResource(R.string.settings_subtitle_size_label),
+                    options = SubtitleSize.entries,
+                    selectedItem = subtitleStyle.size,
+                    label = { subtitleSizeLabel(it) },
+                    onSelect = { size ->
+                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(size = size)))
+                    },
+                )
+                MobileSettingsRowDivider()
+                MobileSettingsCycleRow(
+                    title = stringResource(R.string.settings_subtitle_color_label),
+                    options = SubtitleColor.entries,
+                    selectedItem = subtitleStyle.color,
+                    label = { subtitleColorLabel(it) },
+                    onSelect = { color ->
+                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(color = color)))
+                    },
+                )
+                MobileSettingsRowDivider()
+                MobileSettingsCycleRow(
+                    title = stringResource(R.string.settings_subtitle_background_label),
+                    options = SubtitleBackground.entries,
+                    selectedItem = subtitleStyle.background,
+                    label = { subtitleBackgroundLabel(it) },
+                    onSelect = { background ->
+                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(background = background)))
+                    },
+                )
+                MobileSettingsRowDivider()
+                MobileSettingsCycleRow(
+                    title = stringResource(R.string.settings_subtitle_edge_label),
+                    options = SubtitleEdge.entries,
+                    selectedItem = subtitleStyle.edge,
+                    label = { subtitleEdgeLabel(it) },
+                    onSelect = { edge ->
+                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(edge = edge)))
+                    },
+                )
+                MobileSettingsRowDivider()
+                MobileSettingsCycleRow(
+                    title = stringResource(R.string.settings_subtitle_position_label),
+                    options = SubtitlePosition.entries,
+                    selectedItem = subtitleStyle.position,
+                    label = { subtitlePositionLabel(it) },
+                    onSelect = { position ->
+                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(position = position)))
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun LazyListScope.mobileAppearanceCategoryItems(
+    settings: AppSettings,
+    dispatch: (AppEvent) -> Unit,
+) {
+    item(key = "appearance-theme", contentType = "settings-group") {
+        val colors = ButterfinTheme.colors
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_theme)) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_accent_section),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = accentLabel(settings.accent),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.accent,
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -171,440 +740,413 @@ internal fun MobileSettingsScreen(
                 }
             }
         }
+    }
+}
 
-        item(key = "settings-bitrate") {
-            MobileSettingsSection(title = stringResource(R.string.settings_max_bitrate_section)) {
-                MobileSettingsChipRow(
-                    items = bitrateOptions,
-                    selectedItem = BitrateOption(settings.maxBitrateBps),
-                    label = { bitrateOptionLabel(it) },
-                    onSelect = { dispatch(AppEvent.SetMaxBitrate(it.maxBitrateBps)) },
+private fun LazyListScope.mobileAccountAndServerCategoryItems(
+    session: SessionSummary,
+    libraryScan: LibraryScanState,
+    libraries: List<LibrarySummary>,
+    onOpenSheet: (MobileSettingsSheet) -> Unit,
+    dispatch: (AppEvent) -> Unit,
+) {
+    item(key = "account-session", contentType = "settings-group") {
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_active_session)) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                MobileMetadataField(
+                    label = stringResource(R.string.settings_server_label),
+                    value = session.serverName,
+                )
+                MobileMetadataField(
+                    label = stringResource(R.string.settings_server_url_label),
+                    value = session.serverUrl,
+                )
+                MobileMetadataField(
+                    label = stringResource(R.string.settings_username_label),
+                    value = session.username,
                 )
             }
+            MobileSettingsRowDivider()
+            MobileSettingsActionRow(
+                title = stringResource(R.string.settings_sign_out),
+                destructive = true,
+                onClick = { dispatch(AppEvent.SignOut) },
+            )
         }
+    }
 
-        item(key = "settings-seek-back") {
-            MobileSettingsSection(title = stringResource(R.string.settings_seek_back_section)) {
-                MobileSettingsChipRow(
-                    items = seekIntervalOptions,
-                    selectedItem = settings.seekBackSeconds,
-                    label = { stringResource(R.string.settings_seconds, it.toInt()) },
-                    onSelect = { dispatch(AppEvent.SetSeekBackSeconds(it)) },
+    if (libraryScan.canScan) {
+        item(key = "account-library-maintenance", contentType = "settings-group") {
+            val colors = ButterfinTheme.colors
+            val statusText = libraryScanStatusText(libraryScan)
+            val scanBusy = libraryScan.isBusy
+            MobileSettingsGroupCard(title = stringResource(R.string.settings_group_library_maintenance)) {
+                MobileSettingsActionRow(
+                    title = stringResource(R.string.settings_rescan_all_libraries),
+                    subtitle = statusText,
+                    subtitleColor = colors.accent,
+                    enabled = !scanBusy,
+                    onClick = { dispatch(AppEvent.TriggerLibraryScan(libraryId = null)) },
                 )
-            }
-        }
-
-        item(key = "settings-seek-forward") {
-            MobileSettingsSection(title = stringResource(R.string.settings_seek_forward_section)) {
-                MobileSettingsChipRow(
-                    items = seekIntervalOptions,
-                    selectedItem = settings.seekForwardSeconds,
-                    label = { stringResource(R.string.settings_seconds, it.toInt()) },
-                    onSelect = { dispatch(AppEvent.SetSeekForwardSeconds(it)) },
-                )
-            }
-        }
-
-        item(key = "settings-skip-segments") {
-            MobileSettingsSection(title = stringResource(R.string.settings_skip_segments_section)) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    for (kind in SEGMENT_SKIP_KINDS) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = segmentKindSettingsLabel(kind),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.mutedText,
-                            )
-                            MobileSettingsChipRow(
-                                items = SEGMENT_SKIP_MODES,
-                                selectedItem = settings.segmentSkipPreferences.modeFor(kind),
-                                label = { segmentSkipModeLabel(it) },
-                                onSelect = { mode ->
-                                    dispatch(
-                                        AppEvent.SetSegmentSkipPreferences(
-                                            settings.segmentSkipPreferences.withMode(kind, mode),
-                                        ),
-                                    )
-                                },
-                            )
-                        }
-                    }
+                if (libraryScan.error != null) {
+                    Text(
+                        text = libraryScan.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+                if (libraries.size > 1) {
+                    MobileSettingsRowDivider()
+                    MobileSettingsSelectRow(
+                        title = stringResource(R.string.settings_rescan_a_library),
+                        value = stringResource(R.string.settings_choose_library),
+                        enabled = !scanBusy,
+                        onClick = { onOpenSheet(MobileSettingsSheet.RescanLibrary) },
+                    )
                 }
             }
         }
+    }
+}
 
-        item(key = "settings-auto-play") {
-            MobileSettingsSection(title = stringResource(R.string.settings_auto_play_next_section)) {
-                MobileSettingsChipRow(
-                    items = AUTO_PLAY_OPTIONS,
-                    selectedItem = settings.autoPlayNextEpisode,
-                    label = { enabled ->
-                        stringResource(
-                            if (enabled) R.string.settings_toggle_on else R.string.settings_toggle_off,
-                        )
-                    },
-                    onSelect = { dispatch(AppEvent.SetAutoPlayNextEpisode(it)) },
-                )
-            }
+private fun LazyListScope.mobileAboutCategoryItems(
+    aboutInfo: AppAboutInfo?,
+    lastCrashLog: String?,
+    onOpenLicenses: () -> Unit,
+    dispatch: (AppEvent) -> Unit,
+) {
+    if (aboutInfo != null) {
+        item(key = "about-application", contentType = "settings-group") {
+            MobileAboutApplicationCard(aboutInfo = aboutInfo)
         }
 
-        item(key = "settings-subtitles") {
-            val subtitleStyle = settings.subtitleStyle
-            MobileSettingsSection(title = stringResource(R.string.settings_subtitles_section)) {
-                SubtitleStylePreviewBox(
-                    style = subtitleStyle,
-                    isTv = false,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                MobileSubtitleSettingRow(
-                    label = stringResource(R.string.settings_subtitle_size_label),
-                    items = SubtitleSize.entries,
-                    selectedItem = subtitleStyle.size,
-                    itemLabel = { subtitleSizeLabel(it) },
-                    onSelect = {
-                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(size = it)))
-                    },
-                )
-                MobileSubtitleSettingRow(
-                    label = stringResource(R.string.settings_subtitle_color_label),
-                    items = SubtitleColor.entries,
-                    selectedItem = subtitleStyle.color,
-                    itemLabel = { subtitleColorLabel(it) },
-                    onSelect = {
-                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(color = it)))
-                    },
-                )
-                MobileSubtitleSettingRow(
-                    label = stringResource(R.string.settings_subtitle_background_label),
-                    items = SubtitleBackground.entries,
-                    selectedItem = subtitleStyle.background,
-                    itemLabel = { subtitleBackgroundLabel(it) },
-                    onSelect = {
-                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(background = it)))
-                    },
-                )
-                MobileSubtitleSettingRow(
-                    label = stringResource(R.string.settings_subtitle_edge_label),
-                    items = SubtitleEdge.entries,
-                    selectedItem = subtitleStyle.edge,
-                    itemLabel = { subtitleEdgeLabel(it) },
-                    onSelect = {
-                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(edge = it)))
-                    },
-                )
-                MobileSubtitleSettingRow(
-                    label = stringResource(R.string.settings_subtitle_position_label),
-                    items = SubtitlePosition.entries,
-                    selectedItem = subtitleStyle.position,
-                    itemLabel = { subtitlePositionLabel(it) },
-                    onSelect = {
-                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(position = it)))
-                    },
-                )
-            }
-        }
-
-        item(key = "settings-audio-subtitles") {
-            MobileSettingsSection(title = stringResource(R.string.settings_audio_subtitles_section)) {
-                val prefs = languageSettings.preferences
-                if (prefs == null) {
-                    if (languageSettings.isLoading) {
-                        Text(
-                            text = stringResource(R.string.settings_language_loading),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.mutedText,
-                        )
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text =
-                                    languageSettings.error
-                                        ?: stringResource(R.string.settings_language_unavailable),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color =
-                                    if (languageSettings.error != null) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        colors.mutedText
-                                    },
-                            )
-                            OutlinedButton(onClick = { dispatch(AppEvent.LoadLanguageSettings) }) {
-                                Text(stringResource(R.string.settings_language_retry))
-                            }
-                        }
-                    }
-                } else {
-                    val audioValue =
-                        resolveLanguageDisplayName(
-                            code = prefs.audioLanguage,
-                            availableLanguages = languageSettings.availableLanguages,
-                            defaultLabel = stringResource(R.string.settings_language_original_default),
-                        )
-                    val subtitleValue =
-                        resolveLanguageDisplayName(
-                            code = prefs.subtitleLanguage,
-                            availableLanguages = languageSettings.availableLanguages,
-                            defaultLabel = stringResource(R.string.settings_language_none),
-                        )
-                    val rememberTracksEnabled =
-                        prefs.rememberAudioSelections && prefs.rememberSubtitleSelections
-
-                    if (languageSettings.error != null) {
-                        Text(
-                            text = languageSettings.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    MobileLanguagePickerButton(
-                        label = stringResource(R.string.settings_preferred_audio_language_label),
-                        value = audioValue,
-                        onClick = { openLanguagePicker(MobileLanguagePickerKind.Audio) },
-                    )
-                    MobileLanguagePickerButton(
-                        label = stringResource(R.string.settings_preferred_subtitle_language_label),
-                        value = subtitleValue,
-                        onClick = { openLanguagePicker(MobileLanguagePickerKind.Subtitle) },
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = stringResource(R.string.settings_subtitle_mode_label),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.mutedText,
-                        )
-                        MobileSettingsChipRow(
-                            items = SUBTITLE_MODES,
-                            selectedItem = prefs.subtitleMode,
-                            label = { subtitleModeLabel(it) },
-                            onSelect = { mode ->
-                                dispatch(
-                                    AppEvent.UpdateLanguagePreferences(
-                                        prefs.copy(subtitleMode = mode),
-                                    ),
-                                )
-                            },
-                        )
-                        Text(
-                            text = subtitleModeDescription(prefs.subtitleMode),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.mutedText,
-                        )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = stringResource(R.string.settings_remember_tracks_label),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.mutedText,
-                        )
-                        MobileSettingsChipRow(
-                            items = MOBILE_REMEMBER_TRACK_OPTIONS,
-                            selectedItem = rememberTracksEnabled,
-                            label = { enabled ->
-                                stringResource(
-                                    if (enabled) R.string.settings_toggle_on else R.string.settings_toggle_off,
-                                )
-                            },
-                            onSelect = { enabled ->
-                                dispatch(
-                                    AppEvent.UpdateLanguagePreferences(
-                                        prefs.copy(
-                                            rememberAudioSelections = enabled,
-                                            rememberSubtitleSelections = enabled,
-                                        ),
-                                    ),
-                                )
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        item(key = "settings-account") {
-            MobileSettingsSection(title = stringResource(R.string.settings_account_section)) {
+        item(key = "about-legal-support", contentType = "settings-group") {
+            val context = LocalContext.current
+            MobileSettingsGroupCard(title = stringResource(R.string.settings_group_legal_support)) {
                 Column(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .clip(MOBILE_ACCOUNT_CARD_SHAPE)
-                            .background(colors.railSurface)
-                            .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), MOBILE_ACCOUNT_CARD_SHAPE)
-                            .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
-                    MobileAccountField(
-                        label = stringResource(R.string.settings_server_label),
-                        value = session.serverName,
+                    MobileMetadataField(
+                        label = stringResource(R.string.settings_about_license_label),
+                        value = BUTTERFIN_LICENSE,
                     )
-                    MobileAccountField(
-                        label = stringResource(R.string.settings_server_url_label),
-                        value = session.serverUrl,
-                    )
-                    MobileAccountField(
-                        label = stringResource(R.string.settings_username_label),
-                        value = session.username,
-                    )
-                    if (libraryScan.canScan) {
-                        MobileLibraryScanControls(
-                            libraryScan = libraryScan,
-                            libraries = libraries,
-                            dispatch = dispatch,
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Button(
-                        onClick = { dispatch(AppEvent.SignOut) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(R.string.settings_sign_out))
-                    }
                 }
-            }
-        }
-
-        if (lastCrashLog != null) {
-            item(key = "settings-crash-log") {
-                MobileSettingsSection(title = stringResource(R.string.settings_diagnostics_section)) {
-                    Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(MOBILE_ACCOUNT_CARD_SHAPE)
-                                .background(colors.railSurface)
-                                .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), MOBILE_ACCOUNT_CARD_SHAPE)
-                                .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_last_crash_label),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.mutedText,
-                        )
-                        SelectionContainer {
-                            Text(
-                                text = lastCrashLog,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                color = Color.White.copy(alpha = 0.9f),
-                                maxLines = 18,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { dispatch(AppEvent.ClearCrashLog) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(stringResource(R.string.settings_clear_crash_log))
-                        }
-                    }
+                for (link in BUTTERFIN_PROJECT_LINKS) {
+                    MobileSettingsRowDivider()
+                    MobileSettingsActionRow(
+                        title = projectLinkLabel(link.kind),
+                        subtitle = link.displayHost,
+                        onClick = { openExternalUrl(context, link.url) },
+                    )
                 }
-            }
-        }
-
-        if (aboutInfo != null) {
-            item(key = "settings-about") {
-                MobileAboutSection(
-                    aboutInfo = aboutInfo,
-                    onOpenLicenses = { showLicensesDialog = true },
+                MobileSettingsRowDivider()
+                MobileSettingsActionRow(
+                    title = stringResource(R.string.settings_about_open_source_licenses),
+                    onClick = onOpenLicenses,
                 )
             }
         }
     }
 
-    val activePicker = activeLanguagePicker
-    val prefs = languageSettings.preferences
-    if (activePicker != null && prefs != null) {
-        val isAudio = activePicker == MobileLanguagePickerKind.Audio
-        MobileLanguagePickerSheet(
-            title =
-                stringResource(
-                    if (isAudio) {
-                        R.string.settings_language_picker_audio_title
-                    } else {
-                        R.string.settings_language_picker_subtitle_title
-                    },
-                ),
-            defaultOptionLabel =
-                stringResource(
-                    if (isAudio) {
-                        R.string.settings_language_original_default
-                    } else {
-                        R.string.settings_language_none
-                    },
-                ),
-            selectedCode = if (isAudio) prefs.audioLanguage else prefs.subtitleLanguage,
-            languages = languageSettings.availableLanguages,
-            isLoading = languageSettings.isLoading,
-            onSelect = { selectedCode ->
-                val updated =
-                    if (isAudio) {
-                        prefs.copy(audioLanguage = selectedCode)
-                    } else {
-                        prefs.copy(subtitleLanguage = selectedCode)
+    if (lastCrashLog != null) {
+        item(key = "about-crash-log", contentType = "settings-group") {
+            val colors = ButterfinTheme.colors
+            MobileSettingsGroupCard(title = stringResource(R.string.settings_diagnostics_section)) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_last_crash_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.mutedText,
+                    )
+                    SelectionContainer {
+                        Text(
+                            text = lastCrashLog,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = Color.White.copy(alpha = 0.9f),
+                            maxLines = 18,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                dispatch(AppEvent.UpdateLanguagePreferences(updated))
-                activeLanguagePicker = null
-            },
-            onDismiss = { activeLanguagePicker = null },
-        )
+                }
+                MobileSettingsRowDivider()
+                MobileSettingsActionRow(
+                    title = stringResource(R.string.settings_clear_crash_log),
+                    destructive = true,
+                    onClick = { dispatch(AppEvent.ClearCrashLog) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileAboutApplicationCard(aboutInfo: AppAboutInfo) {
+    val colors = ButterfinTheme.colors
+    val context = LocalContext.current
+    var copiedFeedbackVersion by remember { mutableIntStateOf(0) }
+    var showCopiedFeedback by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copiedFeedbackVersion) {
+        if (copiedFeedbackVersion > 0) {
+            showCopiedFeedback = true
+            delay(COPIED_FEEDBACK_DURATION_MS)
+            showCopiedFeedback = false
+        }
     }
 
-    if (showLicensesDialog) {
-        MobileOpenSourceLicensesDialog(
-            onDismiss = { showLicensesDialog = false },
+    val appVersionLabel = stringResource(R.string.settings_about_app_version_label)
+    val coreVersionLabel = stringResource(R.string.settings_about_core_version_label)
+    val serverVersionLabel = stringResource(R.string.settings_about_server_version_label)
+    val deviceLabel = stringResource(R.string.settings_about_device_label)
+    val androidLabel = stringResource(R.string.settings_about_android_label)
+    val abiLabel = stringResource(R.string.settings_about_abi_label)
+    val hdrLabel = stringResource(R.string.settings_about_hdr_label)
+    val debugTag = stringResource(R.string.settings_about_debug_tag)
+    val unavailableLabel = stringResource(R.string.settings_about_unavailable)
+    val sdrLabel = stringResource(R.string.settings_about_hdr_sdr)
+    val clipLabel = stringResource(R.string.settings_about_debug_info_clip_label)
+    val copiedLabel = stringResource(R.string.settings_about_copied_debug_info)
+
+    val diagnosticsLabels =
+        DebugDiagnosticsLabels(
+            appVersion = appVersionLabel,
+            coreVersion = coreVersionLabel,
+            serverVersion = serverVersionLabel,
+            device = deviceLabel,
+            android = androidLabel,
+            abi = abiLabel,
+            hdr = hdrLabel,
+            debugTag = debugTag,
+            unavailable = unavailableLabel,
+            sdr = sdrLabel,
+        )
+
+    MobileSettingsGroupCard(title = stringResource(R.string.settings_group_application)) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            MobileMetadataField(
+                label = appVersionLabel,
+                value = formatAppVersion(aboutInfo, debugTag),
+                maxLines = 2,
+            )
+            MobileMetadataField(
+                label = coreVersionLabel,
+                value = aboutInfo.coreVersion.trim().ifEmpty { unavailableLabel },
+            )
+            MobileMetadataField(
+                label = serverVersionLabel,
+                value = formatServerVersion(aboutInfo, unavailableLabel),
+                maxLines = 2,
+            )
+            MobileMetadataField(
+                label = deviceLabel,
+                value = aboutInfo.deviceModel.trim().ifEmpty { unavailableLabel },
+                maxLines = 2,
+            )
+            MobileMetadataField(
+                label = androidLabel,
+                value = formatAndroidVersion(aboutInfo.androidVersion, aboutInfo.apiLevel),
+            )
+            MobileMetadataField(
+                label = abiLabel,
+                value =
+                    aboutInfo.primaryAbi
+                        ?.trim()
+                        .orEmpty()
+                        .ifEmpty { unavailableLabel },
+            )
+            MobileMetadataField(
+                label = hdrLabel,
+                value = formatHdrSummary(aboutInfo.hdrCapabilities, sdrLabel),
+                maxLines = 2,
+            )
+        }
+        MobileSettingsRowDivider()
+        MobileSettingsActionRow(
+            title = stringResource(R.string.settings_about_copy_debug_info),
+            subtitle = if (showCopiedFeedback) copiedLabel else null,
+            subtitleColor = colors.accent,
+            accented = true,
+            onClick = {
+                val diagnostics = formatDebugDiagnostics(aboutInfo, diagnosticsLabels)
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, diagnostics))
+                    copiedFeedbackVersion += 1
+                }
+            },
         )
     }
 }
 
 @Composable
-private fun MobileLanguagePickerButton(
-    label: String,
-    value: String,
-    onClick: () -> Unit,
+private fun MobileSettingsSheetHost(
+    activeSheet: MobileSettingsSheet?,
+    settings: AppSettings,
+    bitrateOptions: List<BitrateOption>,
+    seekIntervalOptions: List<UInt>,
+    languageSettings: LanguageSettingsState,
+    libraries: List<LibrarySummary>,
+    dispatch: (AppEvent) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    val colors = ButterfinTheme.colors
-    Surface(
-        onClick = onClick,
-        shape = MOBILE_LANGUAGE_ROW_SHAPE,
-        color = colors.railSurface,
-        contentColor = Color.White,
-        border = BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.55f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.mutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+    when (activeSheet) {
+        null -> Unit
+
+        MobileSettingsSheet.Bitrate -> {
+            MobileOptionPickerSheet(
+                title = stringResource(R.string.settings_max_bitrate_section),
+                options = bitrateOptions,
+                selectedOption = BitrateOption(settings.maxBitrateBps),
+                key = { it.maxBitrateBps?.toLong() ?: -1L },
+                label = { bitrateOptionLabel(it) },
+                onSelect = { option ->
+                    dispatch(AppEvent.SetMaxBitrate(option.maxBitrateBps))
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        MobileSettingsSheet.SeekBack -> {
+            MobileOptionPickerSheet(
+                title = stringResource(R.string.settings_seek_back_section),
+                options = seekIntervalOptions,
+                selectedOption = settings.seekBackSeconds,
+                key = { it.toInt() },
+                label = { stringResource(R.string.settings_seconds, it.toInt()) },
+                onSelect = { seconds ->
+                    dispatch(AppEvent.SetSeekBackSeconds(seconds))
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        MobileSettingsSheet.SeekForward -> {
+            MobileOptionPickerSheet(
+                title = stringResource(R.string.settings_seek_forward_section),
+                options = seekIntervalOptions,
+                selectedOption = settings.seekForwardSeconds,
+                key = { it.toInt() },
+                label = { stringResource(R.string.settings_seconds, it.toInt()) },
+                onSelect = { seconds ->
+                    dispatch(AppEvent.SetSeekForwardSeconds(seconds))
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        is MobileSettingsSheet.SkipSegment -> {
+            val kind = activeSheet.kind
+            MobileOptionPickerSheet(
+                title = segmentKindSettingsLabel(kind),
+                options = SEGMENT_SKIP_MODES,
+                selectedOption = settings.segmentSkipPreferences.modeFor(kind),
+                key = { it.name },
+                label = { segmentSkipModeLabel(it) },
+                onSelect = { mode ->
+                    dispatch(
+                        AppEvent.SetSegmentSkipPreferences(
+                            settings.segmentSkipPreferences.withMode(kind, mode),
+                        ),
+                    )
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        MobileSettingsSheet.AudioLanguage -> {
+            val prefs = languageSettings.preferences
+            if (prefs != null) {
+                MobileLanguagePickerSheet(
+                    title = stringResource(R.string.settings_language_picker_audio_title),
+                    defaultOptionLabel = stringResource(R.string.settings_language_original_default),
+                    selectedCode = prefs.audioLanguage,
+                    languages = languageSettings.availableLanguages,
+                    isLoading = languageSettings.isLoading,
+                    onSelect = { selectedCode ->
+                        dispatch(AppEvent.UpdateLanguagePreferences(prefs.copy(audioLanguage = selectedCode)))
+                        onDismiss()
+                    },
+                    onDismiss = onDismiss,
                 )
             }
-            Icon(
-                imageVector = ButterfinIcons.ChevronRight,
-                contentDescription = null,
-                tint = colors.mutedText,
-                modifier = Modifier.size(20.dp),
+        }
+
+        MobileSettingsSheet.SubtitleLanguage -> {
+            val prefs = languageSettings.preferences
+            if (prefs != null) {
+                MobileLanguagePickerSheet(
+                    title = stringResource(R.string.settings_language_picker_subtitle_title),
+                    defaultOptionLabel = stringResource(R.string.settings_language_none),
+                    selectedCode = prefs.subtitleLanguage,
+                    languages = languageSettings.availableLanguages,
+                    isLoading = languageSettings.isLoading,
+                    onSelect = { selectedCode ->
+                        dispatch(AppEvent.UpdateLanguagePreferences(prefs.copy(subtitleLanguage = selectedCode)))
+                        onDismiss()
+                    },
+                    onDismiss = onDismiss,
+                )
+            }
+        }
+
+        MobileSettingsSheet.SubtitleMode -> {
+            val prefs = languageSettings.preferences
+            if (prefs != null) {
+                MobileOptionPickerSheet(
+                    title = stringResource(R.string.settings_subtitle_mode_label),
+                    options = SUBTITLE_MODES,
+                    selectedOption = prefs.subtitleMode,
+                    key = { it.name },
+                    label = { subtitleModeLabel(it) },
+                    description = { subtitleModeDescription(it) },
+                    onSelect = { mode ->
+                        dispatch(AppEvent.UpdateLanguagePreferences(prefs.copy(subtitleMode = mode)))
+                        onDismiss()
+                    },
+                    onDismiss = onDismiss,
+                )
+            }
+        }
+
+        MobileSettingsSheet.RescanLibrary -> {
+            MobileOptionPickerSheet(
+                title = stringResource(R.string.settings_rescan_a_library),
+                options = libraries,
+                selectedOption = null,
+                key = { "scan-lib-${it.id}" },
+                label = { stringResource(R.string.settings_rescan_library, it.name) },
+                showSelectionIndicator = false,
+                onSelect = { library ->
+                    dispatch(AppEvent.TriggerLibraryScan(libraryId = library.id))
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
             )
         }
     }
@@ -838,66 +1380,7 @@ private fun MobileAccentSwatch(
 }
 
 @Composable
-private fun <T> MobileSettingsChipRow(
-    items: List<T>,
-    selectedItem: T,
-    label: @Composable (T) -> String,
-    onSelect: (T) -> Unit,
-) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        for (item in items) {
-            FilterChip(
-                selected = item == selectedItem,
-                onClick = { onSelect(item) },
-                label = { Text(label(item)) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun <T> MobileSubtitleSettingRow(
-    label: String,
-    items: List<T>,
-    selectedItem: T,
-    itemLabel: @Composable (T) -> String,
-    onSelect: (T) -> Unit,
-) {
-    val colors = ButterfinTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.mutedText,
-        )
-        MobileSettingsChipRow(
-            items = items,
-            selectedItem = selectedItem,
-            label = itemLabel,
-            onSelect = onSelect,
-        )
-    }
-}
-
-@Composable
-private fun MobileSettingsSection(
-    title: String,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-        )
-        content()
-    }
-}
-
-@Composable
-private fun MobileAccountField(
+private fun MobileMetadataField(
     label: String,
     value: String,
     maxLines: Int = 1,
@@ -912,288 +1395,10 @@ private fun MobileAccountField(
         Text(
             text = value,
             style = MaterialTheme.typography.bodyLarge,
+            color = Color.White,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-@Composable
-private fun MobileLibraryScanControls(
-    libraryScan: LibraryScanState,
-    libraries: List<LibrarySummary>,
-    dispatch: (AppEvent) -> Unit,
-) {
-    val colors = ButterfinTheme.colors
-    val statusText = libraryScanStatusText(libraryScan)
-    val scanBusy = libraryScan.isBusy
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
-        )
-        Text(
-            text = stringResource(R.string.settings_library_scan_label),
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.mutedText,
-        )
-        OutlinedButton(
-            onClick = { dispatch(AppEvent.TriggerLibraryScan(libraryId = null)) },
-            enabled = !scanBusy,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.settings_rescan_all_libraries))
-        }
-        if (statusText != null) {
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.accent,
-            )
-        }
-        if (libraryScan.error != null) {
-            Text(
-                text = libraryScan.error,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-        if (libraries.size > 1) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                for (lib in libraries) {
-                    FilterChip(
-                        selected = false,
-                        enabled = !scanBusy,
-                        onClick = { dispatch(AppEvent.TriggerLibraryScan(libraryId = lib.id)) },
-                        label = {
-                            Text(stringResource(R.string.settings_rescan_library, lib.name))
-                        },
-                    )
-                }
-            }
-        }
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
-        )
-    }
-}
-
-@Composable
-private fun MobileAboutSection(
-    aboutInfo: AppAboutInfo,
-    onOpenLicenses: () -> Unit,
-) {
-    val colors = ButterfinTheme.colors
-    val context = LocalContext.current
-    var copiedFeedbackVersion by remember { mutableIntStateOf(0) }
-    var showCopiedFeedback by remember { mutableStateOf(false) }
-
-    LaunchedEffect(copiedFeedbackVersion) {
-        if (copiedFeedbackVersion > 0) {
-            showCopiedFeedback = true
-            delay(COPIED_FEEDBACK_DURATION_MS)
-            showCopiedFeedback = false
-        }
-    }
-
-    val appVersionLabel = stringResource(R.string.settings_about_app_version_label)
-    val coreVersionLabel = stringResource(R.string.settings_about_core_version_label)
-    val serverVersionLabel = stringResource(R.string.settings_about_server_version_label)
-    val deviceLabel = stringResource(R.string.settings_about_device_label)
-    val androidLabel = stringResource(R.string.settings_about_android_label)
-    val abiLabel = stringResource(R.string.settings_about_abi_label)
-    val hdrLabel = stringResource(R.string.settings_about_hdr_label)
-    val licenseLabel = stringResource(R.string.settings_about_license_label)
-    val debugTag = stringResource(R.string.settings_about_debug_tag)
-    val unavailableLabel = stringResource(R.string.settings_about_unavailable)
-    val sdrLabel = stringResource(R.string.settings_about_hdr_sdr)
-    val clipLabel = stringResource(R.string.settings_about_debug_info_clip_label)
-
-    val diagnosticsLabels =
-        DebugDiagnosticsLabels(
-            appVersion = appVersionLabel,
-            coreVersion = coreVersionLabel,
-            serverVersion = serverVersionLabel,
-            device = deviceLabel,
-            android = androidLabel,
-            abi = abiLabel,
-            hdr = hdrLabel,
-            debugTag = debugTag,
-            unavailable = unavailableLabel,
-            sdr = sdrLabel,
-        )
-
-    MobileSettingsSection(title = stringResource(R.string.settings_about_section)) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .clip(MOBILE_ACCOUNT_CARD_SHAPE)
-                    .background(colors.railSurface)
-                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), MOBILE_ACCOUNT_CARD_SHAPE)
-                    .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            MobileAccountField(
-                label = appVersionLabel,
-                value = formatAppVersion(aboutInfo, debugTag),
-                maxLines = 2,
-            )
-            MobileAccountField(
-                label = coreVersionLabel,
-                value = aboutInfo.coreVersion.trim().ifEmpty { unavailableLabel },
-            )
-            MobileAccountField(
-                label = serverVersionLabel,
-                value = formatServerVersion(aboutInfo, unavailableLabel),
-                maxLines = 2,
-            )
-            MobileAccountField(
-                label = deviceLabel,
-                value = aboutInfo.deviceModel.trim().ifEmpty { unavailableLabel },
-                maxLines = 2,
-            )
-            MobileAccountField(
-                label = androidLabel,
-                value = formatAndroidVersion(aboutInfo.androidVersion, aboutInfo.apiLevel),
-            )
-            MobileAccountField(
-                label = abiLabel,
-                value =
-                    aboutInfo.primaryAbi
-                        ?.trim()
-                        .orEmpty()
-                        .ifEmpty { unavailableLabel },
-            )
-            MobileAccountField(
-                label = hdrLabel,
-                value = formatHdrSummary(aboutInfo.hdrCapabilities, sdrLabel),
-                maxLines = 2,
-            )
-            MobileAccountField(
-                label = licenseLabel,
-                value = BUTTERFIN_LICENSE,
-            )
-
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(colors.subtleBorder.copy(alpha = 0.45f)),
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (link in BUTTERFIN_PROJECT_LINKS) {
-                    MobileAboutLinkRow(
-                        link = link,
-                        onClick = { openExternalUrl(context, link.url) },
-                    )
-                }
-            }
-
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(colors.subtleBorder.copy(alpha = 0.45f)),
-            )
-
-            OutlinedButton(
-                onClick = {
-                    val diagnostics = formatDebugDiagnostics(aboutInfo, diagnosticsLabels)
-                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                    if (clipboard != null) {
-                        clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, diagnostics))
-                        copiedFeedbackVersion += 1
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.settings_about_copy_debug_info))
-            }
-
-            if (showCopiedFeedback) {
-                Text(
-                    text = stringResource(R.string.settings_about_copied_debug_info),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.accent,
-                )
-            }
-
-            OutlinedButton(
-                onClick = onOpenLicenses,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.settings_about_open_source_licenses))
-            }
-        }
-    }
-}
-
-@Composable
-private fun MobileAboutLinkRow(
-    link: ProjectLink,
-    onClick: () -> Unit,
-) {
-    val colors = ButterfinTheme.colors
-    Surface(
-        onClick = onClick,
-        shape = MOBILE_LANGUAGE_ROW_SHAPE,
-        color = colors.background.copy(alpha = 0.45f),
-        contentColor = Color.White,
-        border = BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.4f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = projectLinkLabel(link.kind),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = link.displayHost,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.mutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(
-                imageVector = ButterfinIcons.ChevronRight,
-                contentDescription = null,
-                tint = colors.mutedText,
-                modifier = Modifier.size(18.dp),
-            )
-        }
     }
 }
 
