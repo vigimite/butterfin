@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -166,6 +167,33 @@ internal object ScrubAccelerator {
     }
 }
 
+internal enum class PlaybackSpeed(val multiplier: Float) {
+    X0_5(0.5f),
+    X0_75(0.75f),
+    X1_0(1.0f),
+    X1_25(1.25f),
+    X1_5(1.5f),
+    X1_75(1.75f),
+    X2_0(2.0f);
+
+    companion object {
+        val Default: PlaybackSpeed = X1_0
+        val HoldBoost: PlaybackSpeed = X2_0
+    }
+}
+
+internal enum class VideoAspectMode {
+    Fit,
+    Crop,
+    Stretch;
+
+    fun toContentScale(): ContentScale = when (this) {
+        Fit -> ContentScale.Fit
+        Crop -> ContentScale.Crop
+        Stretch -> ContentScale.FillBounds
+    }
+}
+
 @Immutable
 internal data class PlayerTelemetry(
     val videoDecoderName: String? = null,
@@ -197,6 +225,8 @@ internal data class PlayerHudState(
     val activePicker: PlayerPicker? = null,
     val selectedAudioIndex: UInt? = null,
     val selectedSubtitle: SubtitleSelection = SubtitleSelection.Off,
+    val playbackSpeed: PlaybackSpeed = PlaybackSpeed.Default,
+    val aspectMode: VideoAspectMode = VideoAspectMode.Fit,
     val telemetry: PlayerTelemetry = PlayerTelemetry(),
     val activeSegment: MediaSegment? = null,
     val autoSkippedNotice: MediaSegmentKind? = null,
@@ -274,6 +304,12 @@ internal class PlayerController(
     internal var isLifecycleStarted: Boolean by mutableStateOf(true)
         private set
 
+    internal var isSpeedBoostActive: Boolean by mutableStateOf(false)
+        private set
+
+    internal var videoSize: VideoSize by mutableStateOf(initialPlan.mediaInfo.toVideoSize())
+        private set
+
     private var isReloading: Boolean = false
     private var seekBackMs: Long = seekBackSeconds.coerceAtLeast(1) * MS_PER_SECOND
     private var seekForwardMs: Long = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
@@ -321,7 +357,22 @@ internal class PlayerController(
         ) {
             return
         }
-        if (plan.itemId != activePlan.itemId) {
+        val isSameItem = plan.itemId == activePlan.itemId
+        val isEpisodeSwitch = !isSameItem && (
+            plan.itemId == activePlan.nextEpisode?.id ||
+                plan.itemId == activePlan.previousEpisode?.id
+        )
+        val nextPlaybackSpeed = if (isSameItem || isEpisodeSwitch) {
+            hudState.playbackSpeed
+        } else {
+            PlaybackSpeed.Default
+        }
+        val nextAspectMode = if (isSameItem || isEpisodeSwitch) {
+            hudState.aspectMode
+        } else {
+            VideoAspectMode.Fit
+        }
+        if (!isSameItem) {
             safeAudioFallbackAttemptedForItem = null
             subtitleFallbackAttemptedForKey = null
             transcodeFallbackAttemptedForItem = null
@@ -335,6 +386,7 @@ internal class PlayerController(
         autoAdvanceDispatchedForSession = null
         dismissedUpNextForSession = null
         isTouchScrubbing = false
+        isSpeedBoostActive = false
         swallowKeyCodeUntilUp = null
         handledSegmentIds.clear()
         autoSkippedNoticeGeneration += 1
@@ -342,6 +394,7 @@ internal class PlayerController(
         notifyPlaybackActive(false)
         subtitleCues.cues = emptyList()
         subtitleCues.videoAspectRatio = plan.mediaInfo.aspectRatioOrNull()
+        videoSize = plan.mediaInfo.toVideoSize()
         hudState = hudState.copy(
             isPlaying = false,
             isBuffering = true,
@@ -355,6 +408,8 @@ internal class PlayerController(
             activePicker = null,
             selectedAudioIndex = plan.selectedAudioIndex,
             selectedSubtitle = plan.selectedSubtitle,
+            playbackSpeed = nextPlaybackSpeed,
+            aspectMode = nextAspectMode,
             telemetry = PlayerTelemetry(),
             activeSegment = null,
             autoSkippedNotice = null,
@@ -364,7 +419,7 @@ internal class PlayerController(
         loadPlanIntoPlayer(plan)
     }
 
-    fun togglePlayPause() {
+    fun togglePlayPause(showHud: Boolean = true) {
         if (hudState.playbackError != null || player.playerError != null) {
             retryPlayback()
             return
@@ -376,10 +431,22 @@ internal class PlayerController(
         }
         if (player.playWhenReady || player.isPlaying) {
             suppressNextUnpausedReport = false
+            clearSpeedHoldBoost()
             player.pause()
         } else {
             player.play()
         }
+        if (showHud || hudState.showHud) {
+            bumpHud()
+        }
+    }
+
+    fun selectPlaybackSpeed(speed: PlaybackSpeed) {
+        if (closed) return
+        if (hudState.playbackSpeed != speed) {
+            hudState = hudState.copy(playbackSpeed = speed)
+        }
+        applyEffectivePlaybackSpeed()
         bumpHud()
     }
 
@@ -403,6 +470,29 @@ internal class PlayerController(
         )
     }
 
+    fun selectAspectMode(mode: VideoAspectMode) {
+        if (closed) return
+        if (hudState.aspectMode != mode) {
+            hudState = hudState.copy(aspectMode = mode)
+        }
+        bumpHud()
+    }
+
+    fun setSpeedHoldBoost(active: Boolean) {
+        if (closed || isSpeedBoostActive == active) return
+        isSpeedBoostActive = active
+        applyEffectivePlaybackSpeed()
+    }
+
+    internal fun effectivePlaybackSpeed(): PlaybackSpeed =
+        if (isSpeedBoostActive) PlaybackSpeed.HoldBoost else hudState.playbackSpeed
+
+    internal fun onLifecycleStop(suppressAutoPause: Boolean) {
+        isLifecycleStarted = false
+        if (!suppressAutoPause) {
+            pauseIfPlaying()
+        }
+    }
     fun updateSeekIntervals(seekBackSeconds: Int, seekForwardSeconds: Int) {
         seekBackMs = seekBackSeconds.coerceAtLeast(1) * MS_PER_SECOND
         seekForwardMs = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
@@ -583,25 +673,25 @@ internal class PlayerController(
         return false
     }
 
-    fun seekBack() {
-        seekBy(-seekBackMs)
+    fun seekBack(showHud: Boolean = true) {
+        seekBy(-seekBackMs, showHud = showHud)
     }
 
-    fun seekForward() {
-        seekBy(seekForwardMs)
+    fun seekForward(showHud: Boolean = true) {
+        seekBy(seekForwardMs, showHud = showHud)
     }
 
-    fun seekBy(deltaMs: Long) {
-        seekToPosition(currentPositionMs() + deltaMs)
+    fun seekBy(deltaMs: Long, showHud: Boolean = true) {
+        seekToPosition(currentPositionMs() + deltaMs, showHud = showHud)
     }
 
     fun seekToChapter(chapter: PlaybackChapter) {
         closePicker()
         val target = chapter.startPositionMs.coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
-        seekToPosition(target)
+        seekToPosition(target, showHud = true)
     }
 
-    private fun seekToPosition(rawTargetMs: Long) {
+    private fun seekToPosition(rawTargetMs: Long, showHud: Boolean = true) {
         val shouldResume = resumeAfterScrub && !isExternallyPaused
         resumeAfterScrub = false
         clearScrubState()
@@ -615,7 +705,9 @@ internal class PlayerController(
             player.play()
         }
         val willBePlaying = shouldResume || (!isExternallyPaused && (player.playWhenReady || player.isPlaying))
-        bumpHud(positionOverrideMs = target)
+        if (showHud || hudState.showHud) {
+            bumpHud(positionOverrideMs = target)
+        }
         if (!evaluateSegments(positionMs = target, playbackActive = willBePlaying)) {
             report(target, if (willBePlaying) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
         }
@@ -623,6 +715,7 @@ internal class PlayerController(
 
     fun stepScrub(direction: Int) {
         if (direction == 0) return
+        clearSpeedHoldBoost()
         val stepDirection = if (direction > 0) 1 else -1
         val now = SystemClock.elapsedRealtime()
         val duration = effectiveDurationMs()
@@ -672,6 +765,7 @@ internal class PlayerController(
     }
 
     fun beginTouchScrub(targetMs: Long) {
+        clearSpeedHoldBoost()
         val currentPos = currentPositionMs()
         val duration = effectiveDurationMs()
         val enteringScrub = hudState.scrubPreviewMs == null
@@ -783,6 +877,7 @@ internal class PlayerController(
 
     fun openPicker(picker: PlayerPicker) {
         swallowKeyCodeUntilUp = null
+        clearSpeedHoldBoost()
         commitPendingScrub()
         hudState = hudState.copy(
             activePicker = picker,
@@ -981,12 +1076,15 @@ internal class PlayerController(
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
         swallowKeyCodeUntilUp = null
+        isSpeedBoostActive = false
         clearScrubState()
         notifyPlaybackActive(false)
+        val finalPos = currentPositionMs()
+        player.pause()
         dispatch(
             AppEvent.ClosePlayback(
                 plan = activePlan,
-                finalPositionMs = currentPositionMs(),
+                finalPositionMs = finalPos,
                 audioStreamIndex = hudState.selectedAudioIndex,
                 subtitleSelection = hudState.selectedSubtitle,
             ),
@@ -1002,6 +1100,7 @@ internal class PlayerController(
             resumeAfterScrub = false
             suppressNextUnpausedReport = false
             swallowKeyCodeUntilUp = null
+            clearSpeedHoldBoost()
             clearScrubState()
             if (!resumeAfterExternalPause && wasPlayingOrPendingResume) {
                 resumeAfterExternalPause = true
@@ -1024,6 +1123,7 @@ internal class PlayerController(
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
         swallowKeyCodeUntilUp = null
+        isSpeedBoostActive = false
         clearScrubState()
         notifyPlaybackActive(false)
         val pos = currentPositionMs()
@@ -1126,6 +1226,7 @@ internal class PlayerController(
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
         swallowKeyCodeUntilUp = null
+        clearSpeedHoldBoost()
         clearScrubState()
         if (player.playWhenReady || player.isPlaying) {
             player.pause()
@@ -1168,6 +1269,9 @@ internal class PlayerController(
             override fun onIsPlayingChanged(playing: Boolean) {
                 hudState = hudState.copy(isPlaying = playing)
                 notifyPlaybackActive(playing)
+                if (!playing && !player.playWhenReady) {
+                    clearSpeedHoldBoost()
+                }
                 if (hudState.scrubPreviewMs != null) return
                 if (
                     !playing &&
@@ -1211,6 +1315,7 @@ internal class PlayerController(
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
+                    this@PlayerController.videoSize = videoSize
                     val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
                         videoSize.height.toFloat()
                     if (ratio.isFinite() && ratio > 0f) {
@@ -1314,6 +1419,7 @@ internal class PlayerController(
         if (closed) return
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
+        clearSpeedHoldBoost()
         clearScrubState()
         val fallbackToTranscode = activePlan.playMethod == PlayMethod.DIRECT_PLAY &&
             transcodeFallbackAttemptedForItem != activePlan.itemId &&
@@ -1395,8 +1501,20 @@ internal class PlayerController(
         }
 
         player.setMediaItem(itemBuilder.build(), plan.resumePositionMs.toLong())
+        applyEffectivePlaybackSpeed()
         player.playWhenReady = !isExternallyPaused
         player.prepare()
+    }
+
+    private fun applyEffectivePlaybackSpeed() {
+        player.setPlaybackSpeed(effectivePlaybackSpeed().multiplier)
+    }
+
+    private fun clearSpeedHoldBoost() {
+        if (isSpeedBoostActive) {
+            isSpeedBoostActive = false
+            applyEffectivePlaybackSpeed()
+        }
     }
 
     internal fun applyInitialTracksIfNeeded(tracks: Tracks) {
@@ -1718,6 +1836,7 @@ internal class PlayerController(
     private fun handlePlaybackEnded() {
         if (closed || isReloading) return
         resumeAfterScrub = false
+        clearSpeedHoldBoost()
         clearScrubState()
         val next = activePlan.nextEpisode
         if (next == null || dismissedUpNextForSession == activePlan.playSessionId) {
@@ -1943,11 +2062,13 @@ internal fun rememberPlayerController(
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
     autoPlayNextEpisode: Boolean = true,
     onPlaybackActiveChanged: (Boolean) -> Unit = {},
+    shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
 ): PlayerController {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentDispatch = rememberUpdatedState(dispatch)
     val currentOnPlaybackActiveChanged = rememberUpdatedState(onPlaybackActiveChanged)
+    val currentShouldSuppressAutoPauseOnStop = rememberUpdatedState(shouldSuppressAutoPauseOnStop)
 
     val controller = remember {
         PlayerController(
@@ -1997,10 +2118,9 @@ internal fun rememberPlayerController(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> controller.setLifecycleStarted(true)
-                Lifecycle.Event.ON_STOP -> {
-                    controller.setLifecycleStarted(false)
-                    controller.pauseIfPlaying()
-                }
+                Lifecycle.Event.ON_STOP -> controller.onLifecycleStop(
+                    suppressAutoPause = currentShouldSuppressAutoPauseOnStop.value(),
+                )
                 Lifecycle.Event.ON_CREATE,
                 Lifecycle.Event.ON_RESUME,
                 Lifecycle.Event.ON_PAUSE,
@@ -2349,6 +2469,13 @@ private fun MediaStreamInfo.aspectRatioOrNull(): Float? {
     val w = videoWidth?.toFloat() ?: return null
     val h = videoHeight?.toFloat() ?: return null
     return if (w > 0f && h > 0f) w / h else null
+}
+
+@OptIn(UnstableApi::class)
+private fun MediaStreamInfo.toVideoSize(): VideoSize {
+    val w = videoWidth?.toInt() ?: 0
+    val h = videoHeight?.toInt() ?: 0
+    return if (w > 0 && h > 0) VideoSize(w, h) else VideoSize.UNKNOWN
 }
 
 @OptIn(UnstableApi::class)

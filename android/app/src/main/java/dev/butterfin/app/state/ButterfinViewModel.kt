@@ -113,6 +113,7 @@ private enum class LoadSlot {
     DETAIL,
     SEARCH,
     PLAYBACK,
+    PLAYBACK_REPORT,
     LANGUAGE_SETTINGS,
     LIBRARY_SCAN_CHECK,
     LIBRARY_SCAN,
@@ -134,6 +135,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     private var confirmedLanguagePrefs: LanguagePreferences? = null
     private val libraryPrefsMutex = Mutex()
     private val libraryPrefsJobs = mutableMapOf<String, Job>()
+    private val playbackReportMutex = Mutex()
+    private val closedPlaySessions = LinkedHashSet<String>()
     private val pendingPlayedUpdates = mutableSetOf<String>()
     private val pendingFavoriteUpdates = mutableSetOf<String>()
 
@@ -1390,6 +1393,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
                 cancelAllSlots()
+                closedPlaySessions.clear()
                 _state.value = AppUiState.SignIn(
                     serverUrl = previous?.serverUrl ?: DEFAULT_SERVER_URL,
                     username = previous?.username ?: "",
@@ -2596,6 +2600,15 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun markPlaySessionClosed(playSessionId: String) {
+        if (closedPlaySessions.size >= 64) {
+            closedPlaySessions.firstOrNull()?.let { oldest ->
+                closedPlaySessions.remove(oldest)
+            }
+        }
+        closedPlaySessions.add(playSessionId)
+    }
+
     private fun reportPlayback(
         plan: PlaybackPlan,
         positionMs: Long,
@@ -2604,24 +2617,31 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         event: PlaybackEvent,
     ) {
         val core = client ?: return
-        viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    core.reportPlayback(
-                        itemId = plan.itemId,
-                        mediaSourceId = plan.mediaSourceId,
-                        playSessionId = plan.playSessionId,
-                        playMethod = plan.playMethod,
-                        positionMs = positionMs.coerceAtLeast(0L).toULong(),
-                        audioStreamIndex = audioStreamIndex,
-                        subtitleSelection = subtitleSelection,
-                        event = event,
-                    )
+        if (plan.playSessionId in closedPlaySessions) return
+        val job = viewModelScope.launch {
+            playbackReportMutex.withLock {
+                if (plan.playSessionId in closedPlaySessions) return@withLock
+                try {
+                    withContext(Dispatchers.IO) {
+                        core.reportPlayback(
+                            itemId = plan.itemId,
+                            mediaSourceId = plan.mediaSourceId,
+                            playSessionId = plan.playSessionId,
+                            playMethod = plan.playMethod,
+                            positionMs = positionMs.coerceAtLeast(0L).toULong(),
+                            audioStreamIndex = audioStreamIndex,
+                            subtitleSelection = subtitleSelection,
+                            event = event,
+                        )
+                    }
+                } catch (t: Throwable) {
+                    val e = t.asCoreErrorOrRethrow()
+                    Log.w(TAG, "Playback report ($event) failed for ${plan.itemId}: ${e.displayMessage()}")
                 }
-            } catch (t: Throwable) {
-                val e = t.asCoreErrorOrRethrow()
-                Log.w(TAG, "Playback report ($event) failed for ${plan.itemId}: ${e.displayMessage()}")
             }
+        }
+        if (event != PlaybackEvent.STARTED) {
+            jobs.put(LoadSlot.PLAYBACK_REPORT, job)?.cancel()
         }
     }
 
@@ -2776,22 +2796,26 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         audioStreamIndex: UInt?,
         subtitleSelection: SubtitleSelection,
     ) {
-        try {
-            withContext(Dispatchers.IO) {
-                core.reportPlayback(
-                    itemId = plan.itemId,
-                    mediaSourceId = plan.mediaSourceId,
-                    playSessionId = plan.playSessionId,
-                    playMethod = plan.playMethod,
-                    positionMs = positionMs.coerceAtLeast(0L).toULong(),
-                    audioStreamIndex = audioStreamIndex,
-                    subtitleSelection = subtitleSelection,
-                    event = PlaybackEvent.STOPPED,
-                )
+        markPlaySessionClosed(plan.playSessionId)
+        cancelSlot(LoadSlot.PLAYBACK_REPORT)
+        playbackReportMutex.withLock {
+            try {
+                withContext(Dispatchers.IO) {
+                    core.reportPlayback(
+                        itemId = plan.itemId,
+                        mediaSourceId = plan.mediaSourceId,
+                        playSessionId = plan.playSessionId,
+                        playMethod = plan.playMethod,
+                        positionMs = positionMs.coerceAtLeast(0L).toULong(),
+                        audioStreamIndex = audioStreamIndex,
+                        subtitleSelection = subtitleSelection,
+                        event = PlaybackEvent.STOPPED,
+                    )
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                Log.w(TAG, "Playback stop report failed during transition for ${plan.itemId}: ${e.displayMessage()}")
             }
-        } catch (t: Throwable) {
-            val e = t.asCoreErrorOrRethrow()
-            Log.w(TAG, "Playback stop report failed during transition for ${plan.itemId}: ${e.displayMessage()}")
         }
     }
 
@@ -2802,7 +2826,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         subtitleSelection: SubtitleSelection,
     ) {
         val core = client ?: return
+        markPlaySessionClosed(plan.playSessionId)
         cancelSlot(LoadSlot.PLAYBACK)
+        cancelSlot(LoadSlot.PLAYBACK_REPORT)
         updateReady { ready ->
             val popped = if (ready.currentDestination is AppDestination.Player) {
                 ready.backStack.dropLast(1).ifEmpty { listOf(AppDestination.Home) }
@@ -2820,23 +2846,25 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    core.reportPlayback(
-                        itemId = plan.itemId,
-                        mediaSourceId = plan.mediaSourceId,
-                        playSessionId = plan.playSessionId,
-                        playMethod = plan.playMethod,
-                        positionMs = finalPositionMs.coerceAtLeast(0L).toULong(),
-                        audioStreamIndex = audioStreamIndex,
-                        subtitleSelection = subtitleSelection,
-                        event = PlaybackEvent.STOPPED,
-                    )
+            playbackReportMutex.withLock {
+                try {
+                    withContext(Dispatchers.IO) {
+                        core.reportPlayback(
+                            itemId = plan.itemId,
+                            mediaSourceId = plan.mediaSourceId,
+                            playSessionId = plan.playSessionId,
+                            playMethod = plan.playMethod,
+                            positionMs = finalPositionMs.coerceAtLeast(0L).toULong(),
+                            audioStreamIndex = audioStreamIndex,
+                            subtitleSelection = subtitleSelection,
+                            event = PlaybackEvent.STOPPED,
+                        )
+                    }
+                } catch (t: Throwable) {
+                    val e = t.asCoreErrorOrRethrow()
+                    Log.w(TAG, "Playback stop report failed for ${plan.itemId}: ${e.displayMessage()}")
+                    updateReady { it.copy(transientError = e.displayMessage()) }
                 }
-            } catch (t: Throwable) {
-                val e = t.asCoreErrorOrRethrow()
-                Log.w(TAG, "Playback stop report failed for ${plan.itemId}: ${e.displayMessage()}")
-                updateReady { it.copy(transientError = e.displayMessage()) }
             }
             refreshHome()
             refreshActiveBackStack()

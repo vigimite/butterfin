@@ -105,7 +105,30 @@ internal enum class PlayerPicker {
     Quality,
     Audio,
     Subtitles,
+    Options,
 }
+
+@Composable
+internal fun playbackSpeedLabel(speed: PlaybackSpeed): String = stringResource(
+    when (speed) {
+        PlaybackSpeed.X0_5 -> R.string.player_speed_0_5
+        PlaybackSpeed.X0_75 -> R.string.player_speed_0_75
+        PlaybackSpeed.X1_0 -> R.string.player_speed_1_0
+        PlaybackSpeed.X1_25 -> R.string.player_speed_1_25
+        PlaybackSpeed.X1_5 -> R.string.player_speed_1_5
+        PlaybackSpeed.X1_75 -> R.string.player_speed_1_75
+        PlaybackSpeed.X2_0 -> R.string.player_speed_2_0
+    },
+)
+
+@Composable
+internal fun videoAspectModeLabel(mode: VideoAspectMode): String = stringResource(
+    when (mode) {
+        VideoAspectMode.Fit -> R.string.player_aspect_fit
+        VideoAspectMode.Crop -> R.string.player_aspect_crop
+        VideoAspectMode.Stretch -> R.string.player_aspect_stretch
+    },
+)
 
 @Composable
 internal fun chapterDisplayTitle(
@@ -130,11 +153,15 @@ internal fun PlayerPickerOverlay(
     activeChapterIndex: Int,
     selectedAudioIndex: UInt?,
     selectedSubtitle: SubtitleSelection,
+    selectedSpeed: PlaybackSpeed,
+    selectedAspectMode: VideoAspectMode,
     isTv: Boolean,
     onSelectChapter: (PlaybackChapter) -> Unit,
     onSelectBitrate: (BitrateOption) -> Unit,
     onSelectAudio: (AudioTrack) -> Unit,
     onSelectSubtitle: (SubtitleSelection) -> Unit,
+    onSelectSpeed: (PlaybackSpeed) -> Unit,
+    onSelectAspectMode: (VideoAspectMode) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     anchorBounds: AnchorBounds? = null,
@@ -145,40 +172,7 @@ internal fun PlayerPickerOverlay(
         PlayerPicker.Quality -> stringResource(R.string.player_quality)
         PlayerPicker.Audio -> stringResource(R.string.player_audio)
         PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles)
-    }
-    val emptyText = when (picker) {
-        PlayerPicker.Chapters -> stringResource(R.string.player_no_chapters)
-        PlayerPicker.Quality -> stringResource(R.string.player_quality)
-        PlayerPicker.Audio -> stringResource(R.string.player_no_audio_tracks)
-        PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles_off)
-    }
-    val entries = buildPickerEntries(
-        picker = picker,
-        plan = plan,
-        activeChapterIndex = activeChapterIndex,
-        selectedAudioIndex = selectedAudioIndex,
-        selectedSubtitle = selectedSubtitle,
-        onSelectChapter = onSelectChapter,
-        onSelectBitrate = onSelectBitrate,
-        onSelectAudio = onSelectAudio,
-        onSelectSubtitle = onSelectSubtitle,
-    )
-    val initialFocusIndex = remember(picker, entries.size) {
-        entries.indexOfFirst { it.selected }.let { if (it >= 0) it else 0 }
-    }
-    val activeItemFocus = remember(picker) { FocusRequester() }
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialFocusIndex)
-
-    LaunchedEffect(picker, entries.size) {
-        if (entries.isNotEmpty()) {
-            if (listState.firstVisibleItemIndex != initialFocusIndex) {
-                listState.scrollToItem(initialFocusIndex)
-            }
-            if (isTv && !activeItemFocus.requestFocusSafely()) {
-                withFrameNanos {}
-                activeItemFocus.requestFocusSafely()
-            }
-        }
+        PlayerPicker.Options -> stringResource(R.string.player_options)
     }
 
     val sheetContent: @Composable () -> Unit = {
@@ -188,57 +182,38 @@ internal fun PlayerPickerOverlay(
             color = Color.White,
         )
 
-        if (entries.isEmpty()) {
-            Text(
-                text = emptyText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.mutedText,
-                modifier = Modifier.padding(vertical = 8.dp),
+        if (picker == PlayerPicker.Options) {
+            PlaybackOptionsPickerContent(
+                selectedSpeed = selectedSpeed,
+                selectedAspectMode = selectedAspectMode,
+                isTv = isTv,
+                onSelectSpeed = onSelectSpeed,
+                onSelectAspectMode = onSelectAspectMode,
             )
         } else {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(vertical = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                itemsIndexed(
-                    items = entries,
-                    key = { _, entry -> entry.key },
-                    contentType = { _, entry ->
-                        if (entry.imageUrl != null) "picker-option-thumb" else "picker-option"
-                    },
-                ) { index, entry ->
-                    val isFirst = index == 0
-                    val isLast = index == entries.lastIndex
-                    PickerOptionRow(
-                        title = entry.title,
-                        detail = entry.detail,
-                        imageUrl = entry.imageUrl,
-                        selected = entry.selected,
-                        isTv = isTv,
-                        onClick = entry.onSelect,
-                        modifier = Modifier
-                            .then(
-                                if (index == initialFocusIndex) {
-                                    Modifier.focusRequester(activeItemFocus)
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .focusProperties {
-                                left = FocusRequester.Cancel
-                                right = FocusRequester.Cancel
-                                if (isFirst) up = FocusRequester.Cancel
-                                if (isLast) down = FocusRequester.Cancel
-                            },
-                    )
-                }
-            }
+            StandardListPickerContent(
+                picker = picker,
+                plan = plan,
+                activeChapterIndex = activeChapterIndex,
+                selectedAudioIndex = selectedAudioIndex,
+                selectedSubtitle = selectedSubtitle,
+                isTv = isTv,
+                onSelectChapter = onSelectChapter,
+                onSelectBitrate = onSelectBitrate,
+                onSelectAudio = onSelectAudio,
+                onSelectSubtitle = onSelectSubtitle,
+            )
         }
     }
 
     if (isTv) {
-        val sheetWidth = if (picker == PlayerPicker.Chapters) 400.dp else 360.dp
+        val sheetWidth = when (picker) {
+            PlayerPicker.Chapters -> 400.dp
+            PlayerPicker.Options -> 380.dp
+            PlayerPicker.Quality,
+            PlayerPicker.Audio,
+            PlayerPicker.Subtitles -> 360.dp
+        }
         AnchoredOverlayLayout(
             anchorBounds = anchorBounds,
             gap = TV_PICKER_ANCHOR_GAP,
@@ -291,6 +266,359 @@ internal fun PlayerPickerOverlay(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 sheetContent()
+            }
+        }
+    }
+}
+
+@Composable
+private fun StandardListPickerContent(
+    picker: PlayerPicker,
+    plan: PlaybackPlan,
+    activeChapterIndex: Int,
+    selectedAudioIndex: UInt?,
+    selectedSubtitle: SubtitleSelection,
+    isTv: Boolean,
+    onSelectChapter: (PlaybackChapter) -> Unit,
+    onSelectBitrate: (BitrateOption) -> Unit,
+    onSelectAudio: (AudioTrack) -> Unit,
+    onSelectSubtitle: (SubtitleSelection) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val emptyText = when (picker) {
+        PlayerPicker.Chapters -> stringResource(R.string.player_no_chapters)
+        PlayerPicker.Quality -> stringResource(R.string.player_quality)
+        PlayerPicker.Audio -> stringResource(R.string.player_no_audio_tracks)
+        PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles_off)
+        PlayerPicker.Options -> stringResource(R.string.player_options)
+    }
+    val entries = buildPickerEntries(
+        picker = picker,
+        plan = plan,
+        activeChapterIndex = activeChapterIndex,
+        selectedAudioIndex = selectedAudioIndex,
+        selectedSubtitle = selectedSubtitle,
+        onSelectChapter = onSelectChapter,
+        onSelectBitrate = onSelectBitrate,
+        onSelectAudio = onSelectAudio,
+        onSelectSubtitle = onSelectSubtitle,
+    )
+    val initialFocusIndex = remember(picker, entries.size) {
+        entries.indexOfFirst { it.selected }.let { if (it >= 0) it else 0 }
+    }
+    val activeItemFocus = remember(picker) { FocusRequester() }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialFocusIndex)
+
+    LaunchedEffect(picker, entries.size) {
+        if (entries.isNotEmpty()) {
+            if (listState.firstVisibleItemIndex != initialFocusIndex) {
+                listState.scrollToItem(initialFocusIndex)
+            }
+            if (isTv && !activeItemFocus.requestFocusSafely()) {
+                withFrameNanos {}
+                activeItemFocus.requestFocusSafely()
+            }
+        }
+    }
+
+    if (entries.isEmpty()) {
+        Text(
+            text = emptyText,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.mutedText,
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+    } else {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(
+                items = entries,
+                key = { _, entry -> entry.key },
+                contentType = { _, entry ->
+                    if (entry.imageUrl != null) "picker-option-thumb" else "picker-option"
+                },
+            ) { index, entry ->
+                val isFirst = index == 0
+                val isLast = index == entries.lastIndex
+                PickerOptionRow(
+                    title = entry.title,
+                    detail = entry.detail,
+                    imageUrl = entry.imageUrl,
+                    selected = entry.selected,
+                    isTv = isTv,
+                    onClick = entry.onSelect,
+                    modifier = Modifier
+                        .then(
+                            if (index == initialFocusIndex) {
+                                Modifier.focusRequester(activeItemFocus)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .focusProperties {
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                            if (isFirst) up = FocusRequester.Cancel
+                            if (isLast) down = FocusRequester.Cancel
+                        },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackOptionsPickerContent(
+    selectedSpeed: PlaybackSpeed,
+    selectedAspectMode: VideoAspectMode,
+    isTv: Boolean,
+    onSelectSpeed: (PlaybackSpeed) -> Unit,
+    onSelectAspectMode: (VideoAspectMode) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val speeds = PlaybackSpeed.entries
+    val aspectModes = VideoAspectMode.entries
+    val speedRowSplit = 4
+    val speedFocusRequesters = remember { List(speeds.size) { FocusRequester() } }
+    val aspectFocusRequesters = remember { List(aspectModes.size) { FocusRequester() } }
+
+    LaunchedEffect(isTv) {
+        if (!isTv) return@LaunchedEffect
+        val target = speedFocusRequesters[selectedSpeed.ordinal]
+        if (!target.requestFocusSafely()) {
+            withFrameNanos {}
+            target.requestFocusSafely()
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.player_speed_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.mutedText,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (index in 0 until speedRowSplit) {
+                    val speed = speeds[index]
+                    OptionsChip(
+                        label = playbackSpeedLabel(speed),
+                        selected = speed == selectedSpeed,
+                        isTv = isTv,
+                        onClick = { onSelectSpeed(speed) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(
+                                if (isTv) {
+                                    Modifier
+                                        .focusRequester(speedFocusRequesters[index])
+                                        .focusProperties {
+                                            up = FocusRequester.Cancel
+                                            left = if (index == 0) {
+                                                FocusRequester.Cancel
+                                            } else {
+                                                speedFocusRequesters[index - 1]
+                                            }
+                                            right = if (index == speedRowSplit - 1) {
+                                                FocusRequester.Cancel
+                                            } else {
+                                                speedFocusRequesters[index + 1]
+                                            }
+                                            down = speedFocusRequesters[(index + speedRowSplit).coerceAtMost(speeds.lastIndex)]
+                                        }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (index in speedRowSplit until speeds.size) {
+                    val speed = speeds[index]
+                    val col = index - speedRowSplit
+                    OptionsChip(
+                        label = playbackSpeedLabel(speed),
+                        selected = speed == selectedSpeed,
+                        isTv = isTv,
+                        onClick = { onSelectSpeed(speed) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(
+                                if (isTv) {
+                                    Modifier
+                                        .focusRequester(speedFocusRequesters[index])
+                                        .focusProperties {
+                                            up = speedFocusRequesters[col]
+                                            left = if (col == 0) {
+                                                FocusRequester.Cancel
+                                            } else {
+                                                speedFocusRequesters[index - 1]
+                                            }
+                                            right = if (index == speeds.lastIndex) {
+                                                FocusRequester.Cancel
+                                            } else {
+                                                speedFocusRequesters[index + 1]
+                                            }
+                                            down = aspectFocusRequesters[col.coerceAtMost(aspectModes.lastIndex)]
+                                        }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+            }
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.player_aspect_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.mutedText,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (index in aspectModes.indices) {
+                    val mode = aspectModes[index]
+                    OptionsChip(
+                        label = videoAspectModeLabel(mode),
+                        selected = mode == selectedAspectMode,
+                        isTv = isTv,
+                        onClick = { onSelectAspectMode(mode) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(
+                                if (isTv) {
+                                    Modifier
+                                        .focusRequester(aspectFocusRequesters[index])
+                                        .focusProperties {
+                                            up = speedFocusRequesters[(speedRowSplit + index).coerceAtMost(speeds.lastIndex)]
+                                            left = if (index == 0) {
+                                                FocusRequester.Cancel
+                                            } else {
+                                                aspectFocusRequesters[index - 1]
+                                            }
+                                            right = if (index == aspectModes.lastIndex) {
+                                                FocusRequester.Cancel
+                                            } else {
+                                                aspectFocusRequesters[index + 1]
+                                            }
+                                            down = FocusRequester.Cancel
+                                        }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OptionsChip(
+    label: String,
+    selected: Boolean,
+    isTv: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    if (isTv) {
+        val selectedBorder = remember(colors.accent) {
+            Border(BorderStroke(1.dp, colors.accent.copy(alpha = 0.7f)), shape = PICKER_ROW_SHAPE)
+        }
+        val focusedBorder = remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = PICKER_ROW_SHAPE)
+        }
+        Surface(
+            selected = selected,
+            onClick = onClick,
+            shape = SelectableSurfaceDefaults.shape(shape = PICKER_ROW_SHAPE),
+            colors = SelectableSurfaceDefaults.colors(
+                containerColor = Color.White.copy(alpha = 0.08f),
+                contentColor = Color.White,
+                selectedContainerColor = colors.accent.copy(alpha = 0.22f),
+                selectedContentColor = colors.accent,
+                focusedContainerColor = colors.cardPlaceholder,
+                focusedContentColor = Color.White,
+                focusedSelectedContainerColor = colors.accent.copy(alpha = 0.34f),
+                focusedSelectedContentColor = Color.White,
+            ),
+            scale = SelectableSurfaceDefaults.scale(
+                focusedScale = 1.03f,
+                focusedSelectedScale = 1.03f,
+            ),
+            border = SelectableSurfaceDefaults.border(
+                border = Border.None,
+                selectedBorder = selectedBorder,
+                focusedBorder = focusedBorder,
+                focusedSelectedBorder = focusedBorder,
+            ),
+            glow = SelectableSurfaceDefaults.glow(),
+            modifier = modifier,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                TvText(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    } else {
+        M3Surface(
+            selected = selected,
+            onClick = onClick,
+            shape = PICKER_ROW_SHAPE,
+            color = if (selected) colors.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+            contentColor = if (selected) colors.accent else Color.White,
+            border = if (selected) BorderStroke(1.dp, colors.accent.copy(alpha = 0.65f)) else null,
+            modifier = modifier,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -868,6 +1196,8 @@ private fun buildPickerEntries(
                 )
             }
         }
+
+        PlayerPicker.Options -> emptyList()
     }
 }
 

@@ -111,6 +111,7 @@ internal fun PlayerSubtitleOverlay(
     isTv: Boolean,
     hudVisible: Boolean,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val cues = cueHolder.cues
     if (cues.isEmpty()) return
@@ -140,7 +141,7 @@ internal fun PlayerSubtitleOverlay(
     if (bitmapCues.isEmpty() && textCues.isEmpty()) return
 
     val density = LocalDensity.current
-    val baseBottomMargin = subtitleBottomMargin(style.position, isTv)
+    val baseBottomMargin = if (compact) 8.dp else subtitleBottomMargin(style.position, isTv)
     val hudBottomClearance = if (isTv) 152.dp else 136.dp
     val targetBottomLiftPx = with(density) {
         (hudBottomClearance - baseBottomMargin).coerceAtLeast(0.dp).toPx()
@@ -171,7 +172,11 @@ internal fun PlayerSubtitleOverlay(
         if (textCues.isNotEmpty()) {
             val topCues = remember(textCues) { textCues.filter { it.topAnchored } }
             val bottomCues = remember(textCues) { textCues.filter { !it.topAnchored } }
-            val horizontalMargin = if (isTv) 64.dp else 20.dp
+            val horizontalMargin = when {
+                compact -> 8.dp
+                isTv -> 64.dp
+                else -> 20.dp
+            }
             val maxCueWidth = if (isTv) 780.dp else 560.dp
 
             if (topCues.isNotEmpty()) {
@@ -179,15 +184,19 @@ internal fun PlayerSubtitleOverlay(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .then(if (isTv) Modifier else Modifier.statusBarsPadding())
+                        .then(if (isTv || compact) Modifier else Modifier.statusBarsPadding())
                         .padding(
                             start = horizontalMargin,
                             end = horizontalMargin,
-                            top = if (isTv) 28.dp else 14.dp,
+                            top = when {
+                                compact -> 6.dp
+                                isTv -> 28.dp
+                                else -> 14.dp
+                            },
                         )
                         .graphicsLayer { translationY = topShiftPx.value },
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
                 ) {
                     for (cue in topCues) {
                         SubtitleCueText(
@@ -195,6 +204,7 @@ internal fun PlayerSubtitleOverlay(
                             style = style,
                             isTv = isTv,
                             textAlign = cue.textAlign,
+                            compact = compact,
                             modifier = Modifier.widthIn(max = maxCueWidth),
                         )
                     }
@@ -206,7 +216,7 @@ internal fun PlayerSubtitleOverlay(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .then(if (isTv) Modifier else Modifier.navigationBarsPadding())
+                        .then(if (isTv || compact) Modifier else Modifier.navigationBarsPadding())
                         .padding(
                             start = horizontalMargin,
                             end = horizontalMargin,
@@ -214,7 +224,7 @@ internal fun PlayerSubtitleOverlay(
                         )
                         .graphicsLayer { translationY = -bottomLiftPx.value },
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
                 ) {
                     for (cue in bottomCues) {
                         SubtitleCueText(
@@ -222,6 +232,7 @@ internal fun PlayerSubtitleOverlay(
                             style = style,
                             isTv = isTv,
                             textAlign = cue.textAlign,
+                            compact = compact,
                             modifier = Modifier.widthIn(max = maxCueWidth),
                         )
                     }
@@ -284,13 +295,22 @@ internal fun SubtitleCueText(
     isTv: Boolean,
     modifier: Modifier = Modifier,
     textAlign: TextAlign = TextAlign.Center,
+    compact: Boolean = false,
 ) {
     val density = LocalDensity.current
-    val (fontSize, lineHeight) = subtitleFontMetrics(style.size, isTv)
+    val (fontSize, lineHeight) = subtitleFontMetrics(style.size, isTv, compact)
     val textColor = subtitleTextColor(style.color)
     val backgroundColor = subtitleBackgroundColor(style.background)
-    val horizontalPad = if (isTv) 14.dp else 10.dp
-    val verticalPad = if (isTv) 5.dp else 3.dp
+    val horizontalPad = when {
+        compact -> 6.dp
+        isTv -> 14.dp
+        else -> 10.dp
+    }
+    val verticalPad = when {
+        compact -> 2.dp
+        isTv -> 5.dp
+        else -> 3.dp
+    }
 
     val shadow = remember(style.edge, density) {
         when (style.edge) {
@@ -601,15 +621,26 @@ internal fun computeBitmapCueRect(
     )
 }
 
-private fun subtitleFontMetrics(size: SubtitleSize, isTv: Boolean): Pair<TextUnit, TextUnit> = if (isTv) {
-    when (size) {
+private fun subtitleFontMetrics(
+    size: SubtitleSize,
+    isTv: Boolean,
+    compact: Boolean = false,
+): Pair<TextUnit, TextUnit> = when {
+    compact -> when (size) {
+        SubtitleSize.SMALL -> 9.sp to 12.sp
+        SubtitleSize.MEDIUM -> 10.sp to 13.sp
+        SubtitleSize.LARGE -> 11.sp to 15.sp
+        SubtitleSize.EXTRA_LARGE -> 12.sp to 16.sp
+    }
+
+    isTv -> when (size) {
         SubtitleSize.SMALL -> 20.sp to 26.sp
         SubtitleSize.MEDIUM -> 26.sp to 34.sp
         SubtitleSize.LARGE -> 32.sp to 42.sp
         SubtitleSize.EXTRA_LARGE -> 38.sp to 48.sp
     }
-} else {
-    when (size) {
+
+    else -> when (size) {
         SubtitleSize.SMALL -> 14.sp to 19.sp
         SubtitleSize.MEDIUM -> 17.sp to 23.sp
         SubtitleSize.LARGE -> 21.sp to 28.sp

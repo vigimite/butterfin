@@ -245,6 +245,24 @@
     <string name="player_up_next">Up Next</string>
     <string name="player_up_next_countdown">Playing next in %1$ds</string>
     <string name="player_play_next">Play Next</string>
+    <string name="player_options">Playback options</string>
+    <string name="player_speed_label">Speed</string>
+    <string name="player_speed_0_5">0.5×</string>
+    <string name="player_speed_0_75">0.75×</string>
+    <string name="player_speed_1_0">1×</string>
+    <string name="player_speed_1_25">1.25×</string>
+    <string name="player_speed_1_5">1.5×</string>
+    <string name="player_speed_1_75">1.75×</string>
+    <string name="player_speed_2_0">2×</string>
+    <string name="player_aspect_label">Aspect ratio</string>
+    <string name="player_aspect_fit">Fit</string>
+    <string name="player_aspect_crop">Crop</string>
+    <string name="player_aspect_stretch">Stretch</string>
+    <string name="player_lock_controls">Lock controls</string>
+    <string name="player_unlock_controls">Unlock</string>
+    <string name="player_brightness">Brightness</string>
+    <string name="player_volume">Volume</string>
+    <string name="player_percent">%1$d%%</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>

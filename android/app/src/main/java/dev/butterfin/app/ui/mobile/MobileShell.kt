@@ -38,6 +38,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.butterfin.app.PipAction
+import dev.butterfin.app.PlayerPipState
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
@@ -60,6 +62,10 @@ private val MOBILE_MENU_ROW_SHAPE = RoundedCornerShape(10.dp)
 fun MobileRoot(
     state: AppUiState,
     dispatch: (AppEvent) -> Unit,
+    isInPictureInPictureMode: Boolean = false,
+    shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
+    onPipStateChanged: (PlayerPipState) -> Unit = {},
+    onRegisterPipHandlers: (((PipAction) -> Unit)?, (() -> Unit)?) -> Unit = { _, _ -> },
 ) {
     when (state) {
         is AppUiState.Booting -> Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
@@ -81,6 +87,10 @@ fun MobileRoot(
         is AppUiState.Ready -> MobileReadyShell(
             ready = state.ready,
             dispatch = dispatch,
+            isInPictureInPictureMode = isInPictureInPictureMode,
+            shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
+            onPipStateChanged = onPipStateChanged,
+            onRegisterPipHandlers = onRegisterPipHandlers,
         )
     }
 }
@@ -89,6 +99,10 @@ fun MobileRoot(
 private fun MobileReadyShell(
     ready: ReadyState,
     dispatch: (AppEvent) -> Unit,
+    isInPictureInPictureMode: Boolean,
+    shouldSuppressAutoPauseOnStop: () -> Boolean,
+    onPipStateChanged: (PlayerPipState) -> Unit,
+    onRegisterPipHandlers: (((PipAction) -> Unit)?, (() -> Unit)?) -> Unit,
 ) {
     val dest = ready.currentDestination
     Box(modifier = Modifier.fillMaxSize()) {
@@ -104,6 +118,10 @@ private fun MobileReadyShell(
                 subtitleStyle = ready.settings.subtitleStyle,
                 segmentSkipPreferences = ready.settings.segmentSkipPreferences,
                 autoPlayNextEpisode = ready.settings.autoPlayNextEpisode,
+                isInPictureInPictureMode = isInPictureInPictureMode,
+                shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
+                onPipStateChanged = onPipStateChanged,
+                onRegisterPipHandlers = onRegisterPipHandlers,
             )
 
             is AppDestination.Series -> {

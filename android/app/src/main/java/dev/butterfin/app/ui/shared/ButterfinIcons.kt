@@ -847,6 +847,239 @@ object ButterfinIcons {
         }
     }
 
+    val PlaybackOptions: ImageVector by lazy {
+        vector("PlaybackOptions") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(20.38f, 8.57f)
+                lineToRelative(-1.23f, 1.85f)
+                curveToRelative(0.34f, 0.87f, 0.55f, 1.81f, 0.55f, 2.81f)
+                curveToRelative(0f, 1.37f, -0.37f, 2.66f, -1.03f, 3.77f)
+                horizontalLineTo(5.33f)
+                curveTo(4.67f, 15.89f, 4.3f, 14.6f, 4.3f, 13.23f)
+                curveToRelative(0f, -4.25f, 3.45f, -7.7f, 7.7f, -7.7f)
+                curveToRelative(1.56f, 0f, 3.01f, 0.47f, 4.22f, 1.27f)
+                lineToRelative(1.36f, -1.68f)
+                curveTo(15.99f, 4.02f, 14.07f, 3.4f, 12f, 3.4f)
+                curveToRelative(-5.43f, 0f, -9.83f, 4.4f, -9.83f, 9.83f)
+                curveToRelative(0f, 2.13f, 0.68f, 4.1f, 1.84f, 5.7f)
+                curveToRelative(0.28f, 0.39f, 0.74f, 0.62f, 1.22f, 0.62f)
+                horizontalLineToRelative(13.54f)
+                curveToRelative(0.48f, 0f, 0.94f, -0.23f, 1.22f, -0.62f)
+                curveToRelative(1.16f, -1.6f, 1.84f, -3.57f, 1.84f, -5.7f)
+                curveToRelative(0f, -1.72f, -0.45f, -3.33f, -1.45f, -4.66f)
+                close()
+                moveTo(10.59f, 15.41f)
+                curveToRelative(0.78f, 0.78f, 2.05f, 0.78f, 2.83f, 0f)
+                lineToRelative(5.66f, -8.49f)
+                lineToRelative(-8.49f, 5.66f)
+                curveToRelative(-0.78f, 0.78f, -0.78f, 2.05f, 0f, 2.83f)
+                close()
+            }
+        }
+    }
+
+    val LockOpen: ImageVector by lazy {
+        vector("LockOpen") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(12f, 17f)
+                curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f)
+                reflectiveCurveToRelative(-0.9f, -2f, -2f, -2f)
+                reflectiveCurveToRelative(-2f, 0.9f, -2f, 2f)
+                reflectiveCurveToRelative(0.9f, 2f, 2f, 2f)
+                close()
+                moveTo(18f, 8f)
+                horizontalLineToRelative(-1f)
+                verticalLineTo(6f)
+                curveToRelative(0f, -2.76f, -2.24f, -5f, -5f, -5f)
+                reflectiveCurveTo(7f, 3.24f, 7f, 6f)
+                horizontalLineToRelative(1.9f)
+                curveToRelative(0f, -1.71f, 1.39f, -3.1f, 3.1f, -3.1f)
+                reflectiveCurveToRelative(3.1f, 1.39f, 3.1f, 3.1f)
+                verticalLineToRelative(2f)
+                horizontalLineTo(6f)
+                curveToRelative(-1.1f, 0f, -2f, 0.9f, -2f, 2f)
+                verticalLineToRelative(10f)
+                curveToRelative(0f, 1.1f, 0.9f, 2f, 2f, 2f)
+                horizontalLineToRelative(12f)
+                curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f)
+                verticalLineTo(10f)
+                curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f)
+                close()
+                moveTo(18f, 20f)
+                horizontalLineTo(6f)
+                verticalLineTo(10f)
+                horizontalLineToRelative(12f)
+                verticalLineToRelative(10f)
+                close()
+            }
+        }
+    }
+
+    val Brightness: ImageVector by lazy {
+        vector("Brightness") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(12f, 7f)
+                curveToRelative(-2.76f, 0f, -5f, 2.24f, -5f, 5f)
+                reflectiveCurveToRelative(2.24f, 5f, 5f, 5f)
+                reflectiveCurveToRelative(5f, -2.24f, 5f, -5f)
+                reflectiveCurveToRelative(-2.24f, -5f, -5f, -5f)
+                close()
+                moveTo(2f, 13f)
+                horizontalLineToRelative(2f)
+                curveToRelative(0.55f, 0f, 1f, -0.45f, 1f, -1f)
+                reflectiveCurveToRelative(-0.45f, -1f, -1f, -1f)
+                horizontalLineTo(2f)
+                curveToRelative(-0.55f, 0f, -1f, 0.45f, -1f, 1f)
+                reflectiveCurveToRelative(0.45f, 1f, 1f, 1f)
+                close()
+                moveTo(20f, 13f)
+                horizontalLineToRelative(2f)
+                curveToRelative(0.55f, 0f, 1f, -0.45f, 1f, -1f)
+                reflectiveCurveToRelative(-0.45f, -1f, -1f, -1f)
+                horizontalLineToRelative(-2f)
+                curveToRelative(-0.55f, 0f, -1f, 0.45f, -1f, 1f)
+                reflectiveCurveToRelative(0.45f, 1f, 1f, 1f)
+                close()
+                moveTo(11f, 2f)
+                verticalLineToRelative(2f)
+                curveToRelative(0f, 0.55f, 0.45f, 1f, 1f, 1f)
+                reflectiveCurveToRelative(1f, -0.45f, 1f, -1f)
+                verticalLineTo(2f)
+                curveToRelative(0f, -0.55f, -0.45f, -1f, -1f, -1f)
+                reflectiveCurveToRelative(-1f, 0.45f, -1f, 1f)
+                close()
+                moveTo(11f, 20f)
+                verticalLineToRelative(2f)
+                curveToRelative(0f, 0.55f, 0.45f, 1f, 1f, 1f)
+                reflectiveCurveToRelative(1f, -0.45f, 1f, -1f)
+                verticalLineToRelative(-2f)
+                curveToRelative(0f, -0.55f, -0.45f, -1f, -1f, -1f)
+                reflectiveCurveToRelative(-1f, 0.45f, -1f, 1f)
+                close()
+                moveTo(5.99f, 4.58f)
+                curveToRelative(-0.39f, -0.39f, -1.03f, -0.39f, -1.41f, 0f)
+                curveToRelative(-0.39f, 0.39f, -0.39f, 1.03f, 0f, 1.41f)
+                lineToRelative(1.06f, 1.06f)
+                curveToRelative(0.39f, 0.39f, 1.03f, 0.39f, 1.41f, 0f)
+                reflectiveCurveToRelative(0.39f, -1.03f, 0f, -1.41f)
+                lineTo(5.99f, 4.58f)
+                close()
+                moveTo(18.36f, 16.95f)
+                curveToRelative(-0.39f, -0.39f, -1.03f, -0.39f, -1.41f, 0f)
+                curveToRelative(-0.39f, 0.39f, -0.39f, 1.03f, 0f, 1.41f)
+                lineToRelative(1.06f, 1.06f)
+                curveToRelative(0.39f, 0.39f, 1.03f, 0.39f, 1.41f, 0f)
+                curveToRelative(0.39f, -0.39f, 0.39f, -1.03f, 0f, -1.41f)
+                lineToRelative(-1.06f, -1.06f)
+                close()
+                moveTo(19.42f, 5.99f)
+                curveToRelative(0.39f, -0.39f, 0.39f, -1.03f, 0f, -1.41f)
+                curveToRelative(-0.39f, -0.39f, -1.03f, -0.39f, -1.41f, 0f)
+                lineToRelative(-1.06f, 1.06f)
+                curveToRelative(-0.39f, 0.39f, -0.39f, 1.03f, 0f, 1.41f)
+                reflectiveCurveToRelative(1.03f, 0.39f, 1.41f, 0f)
+                lineToRelative(1.06f, -1.06f)
+                close()
+                moveTo(7.05f, 18.36f)
+                curveToRelative(0.39f, -0.39f, 0.39f, -1.03f, 0f, -1.41f)
+                curveToRelative(-0.39f, -0.39f, -1.03f, -0.39f, -1.41f, 0f)
+                lineToRelative(-1.06f, 1.06f)
+                curveToRelative(-0.39f, 0.39f, -0.39f, 1.03f, 0f, 1.41f)
+                reflectiveCurveToRelative(1.03f, 0.39f, 1.41f, 0f)
+                lineToRelative(1.06f, -1.06f)
+                close()
+            }
+        }
+    }
+
+    val Volume: ImageVector by lazy {
+        vector("Volume") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(3f, 9f)
+                verticalLineToRelative(6f)
+                horizontalLineToRelative(4f)
+                lineToRelative(5f, 5f)
+                verticalLineTo(4f)
+                lineTo(7f, 9f)
+                horizontalLineTo(3f)
+                close()
+                moveTo(16.5f, 12f)
+                curveToRelative(0f, -1.77f, -1.02f, -3.29f, -2.5f, -4.03f)
+                verticalLineToRelative(8.05f)
+                curveToRelative(1.48f, -0.73f, 2.5f, -2.25f, 2.5f, -4.02f)
+                close()
+                moveTo(14f, 3.23f)
+                verticalLineToRelative(2.06f)
+                curveToRelative(2.89f, 0.86f, 5f, 3.54f, 5f, 6.71f)
+                reflectiveCurveToRelative(-2.11f, 5.85f, -5f, 6.71f)
+                verticalLineToRelative(2.06f)
+                curveToRelative(4.01f, -0.91f, 7f, -4.49f, 7f, -8.77f)
+                reflectiveCurveToRelative(-2.99f, -7.86f, -7f, -8.77f)
+                close()
+            }
+        }
+    }
+
+    val VolumeOff: ImageVector by lazy {
+        vector("VolumeOff") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(16.5f, 12f)
+                curveToRelative(0f, -1.77f, -1.02f, -3.29f, -2.5f, -4.03f)
+                verticalLineToRelative(2.21f)
+                lineToRelative(2.45f, 2.45f)
+                curveToRelative(0.03f, -0.2f, 0.05f, -0.41f, 0.05f, -0.63f)
+                close()
+                moveTo(19f, 12f)
+                curveToRelative(0f, 0.94f, -0.2f, 1.82f, -0.54f, 2.64f)
+                lineToRelative(1.51f, 1.51f)
+                curveTo(20.63f, 14.91f, 21f, 13.5f, 21f, 12f)
+                curveToRelative(0f, -4.28f, -2.99f, -7.86f, -7f, -8.77f)
+                verticalLineToRelative(2.06f)
+                curveToRelative(2.89f, 0.86f, 5f, 3.54f, 5f, 6.71f)
+                close()
+                moveTo(4.27f, 3f)
+                lineTo(3f, 4.27f)
+                lineTo(7.73f, 9f)
+                horizontalLineTo(3f)
+                verticalLineToRelative(6f)
+                horizontalLineToRelative(4f)
+                lineToRelative(5f, 5f)
+                verticalLineToRelative(-6.73f)
+                lineToRelative(4.25f, 4.25f)
+                curveToRelative(-0.67f, 0.52f, -1.42f, 0.93f, -2.25f, 1.18f)
+                verticalLineToRelative(2.06f)
+                curveToRelative(1.38f, -0.31f, 2.63f, -0.95f, 3.69f, -1.81f)
+                lineTo(19.73f, 21f)
+                lineTo(21f, 19.73f)
+                lineToRelative(-9f, -9f)
+                lineTo(4.27f, 3f)
+                close()
+                moveTo(12f, 4f)
+                lineTo(9.91f, 6.09f)
+                lineTo(12f, 8.18f)
+                verticalLineTo(4f)
+                close()
+            }
+        }
+    }
+
+    val FastForward: ImageVector by lazy {
+        vector("FastForward") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(4f, 18f)
+                lineToRelative(8.5f, -6f)
+                lineTo(4f, 6f)
+                verticalLineToRelative(12f)
+                close()
+                moveTo(13f, 6f)
+                verticalLineToRelative(12f)
+                lineToRelative(8.5f, -6f)
+                lineTo(13f, 6f)
+                close()
+            }
+        }
+    }
+
     fun forLibrary(kind: LibraryKind): ImageVector = when (kind) {
         LibraryKind.MOVIES -> Movie
         LibraryKind.TV_SHOWS -> TvShows

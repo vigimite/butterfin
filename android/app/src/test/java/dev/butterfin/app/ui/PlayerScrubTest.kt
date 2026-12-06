@@ -3,28 +3,41 @@ package dev.butterfin.app.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Looper
+import android.util.Rational
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.annotation.OptIn
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.test.core.app.ApplicationProvider
+import dev.butterfin.app.PlayerPipState
+import dev.butterfin.app.computePipAspectRatio
+import dev.butterfin.app.isPipEligible
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_BACK_SECONDS
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_FORWARD_SECONDS
+import dev.butterfin.app.ui.player.DoubleTapSeekAccumulator
+import dev.butterfin.app.ui.player.PlaybackSpeed
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.PlayerPicker
 import dev.butterfin.app.ui.player.ScrubAccelerator
+import dev.butterfin.app.ui.player.TapSeekZone
 import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.UP_NEXT_ENDED_COUNTDOWN_SECONDS
 import dev.butterfin.app.ui.player.UP_NEXT_MAX_COUNTDOWN_SECONDS
 import dev.butterfin.app.ui.player.UpNextState
+import dev.butterfin.app.ui.player.VerticalDragZone
+import dev.butterfin.app.ui.player.VideoAspectMode
+import dev.butterfin.app.ui.player.classifyTapSeekZone
+import dev.butterfin.app.ui.player.classifyVerticalDragZone
+import dev.butterfin.app.ui.player.computeAdjustedFraction
 import dev.butterfin.app.ui.player.findActiveSegment
 import dev.butterfin.app.ui.player.isEndOfEpisodeOutro
 import dev.butterfin.app.ui.player.resolveActiveChapterIndex
@@ -1770,6 +1783,241 @@ class PlayerScrubTest {
             assertEquals(90_000L, retry.positionMs)
         } finally {
             detachNetwork()
+        }
+    }
+
+    @Test
+    fun videoAspectModeMapsExhaustivelyToContentScale() {
+        assertEquals(ContentScale.Fit, VideoAspectMode.Fit.toContentScale())
+        assertEquals(ContentScale.Crop, VideoAspectMode.Crop.toContentScale())
+        assertEquals(ContentScale.FillBounds, VideoAspectMode.Stretch.toContentScale())
+        assertEquals(3, VideoAspectMode.entries.size)
+        assertEquals(
+            listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f),
+            PlaybackSpeed.entries.map { it.multiplier },
+        )
+    }
+
+    @Test
+    fun playbackSpeedAndAspectModeApplyLivePreserveAcrossReloadAndEpisodeSwitchAndResetOnNewItem() {
+        val nextEp = sampleNextEpisode()
+        val controller = createController(
+            resumePositionMs = 30_000L,
+            durationMs = 600_000L,
+            nextEpisode = nextEp,
+        )
+        val detach = controller.attach()
+        try {
+            assertEquals(PlaybackSpeed.X1_0, controller.hudState.playbackSpeed)
+            assertEquals(VideoAspectMode.Fit, controller.hudState.aspectMode)
+            assertEquals(1.0f, controller.player.playbackParameters.speed, 0.001f)
+
+            controller.selectPlaybackSpeed(PlaybackSpeed.X1_5)
+            controller.selectAspectMode(VideoAspectMode.Crop)
+            assertEquals(PlaybackSpeed.X1_5, controller.hudState.playbackSpeed)
+            assertEquals(VideoAspectMode.Crop, controller.hudState.aspectMode)
+            assertEquals(1.5f, controller.player.playbackParameters.speed, 0.001f)
+
+            controller.applyPlan(
+                controller.activePlan.copy(
+                    playSessionId = "session-reload",
+                    streamUrl = "http://127.0.0.1:1/video-transcode.m3u8",
+                ),
+            )
+            assertEquals(PlaybackSpeed.X1_5, controller.hudState.playbackSpeed)
+            assertEquals(VideoAspectMode.Crop, controller.hudState.aspectMode)
+            assertEquals(1.5f, controller.player.playbackParameters.speed, 0.001f)
+
+            controller.applyPlan(
+                controller.activePlan.copy(
+                    itemId = nextEp.id,
+                    playSessionId = "session-next-ep",
+                    streamUrl = "http://127.0.0.1:1/ep-2.mkv",
+                    nextEpisode = null,
+                ),
+            )
+            assertEquals(PlaybackSpeed.X1_5, controller.hudState.playbackSpeed)
+            assertEquals(VideoAspectMode.Crop, controller.hudState.aspectMode)
+            assertEquals(1.5f, controller.player.playbackParameters.speed, 0.001f)
+
+            controller.selectAspectMode(VideoAspectMode.Fit)
+            assertEquals(VideoAspectMode.Fit, controller.hudState.aspectMode)
+
+            controller.selectAspectMode(VideoAspectMode.Stretch)
+            controller.applyPlan(
+                controller.activePlan.copy(
+                    itemId = "mov-unrelated",
+                    playSessionId = "session-unrelated",
+                    streamUrl = "http://127.0.0.1:1/other-movie.mkv",
+                ),
+            )
+            assertEquals(PlaybackSpeed.X1_0, controller.hudState.playbackSpeed)
+            assertEquals(VideoAspectMode.Fit, controller.hudState.aspectMode)
+            assertEquals(1.0f, controller.player.playbackParameters.speed, 0.001f)
+        } finally {
+            detach()
+        }
+    }
+
+    @Test
+    fun speedHoldBoostAppliesTwoXAndRestoresPriorSpeedOnReleaseAndInterruptions() {
+        val controller = createController(resumePositionMs = 30_000L, durationMs = 600_000L)
+        val detach = controller.attach()
+        try {
+            controller.selectPlaybackSpeed(PlaybackSpeed.X1_25)
+            assertEquals(1.25f, controller.player.playbackParameters.speed, 0.001f)
+
+            controller.setSpeedHoldBoost(true)
+            assertTrue(controller.isSpeedBoostActive)
+            assertEquals(PlaybackSpeed.X1_25, controller.hudState.playbackSpeed)
+            assertEquals(PlaybackSpeed.X2_0, controller.effectivePlaybackSpeed())
+            assertEquals(2.0f, controller.player.playbackParameters.speed, 0.001f)
+
+            controller.setSpeedHoldBoost(false)
+            assertFalse(controller.isSpeedBoostActive)
+            assertEquals(PlaybackSpeed.X1_25, controller.effectivePlaybackSpeed())
+            assertEquals(1.25f, controller.player.playbackParameters.speed, 0.001f)
+
+            controller.setSpeedHoldBoost(true)
+            assertTrue(controller.isSpeedBoostActive)
+            controller.pauseIfPlaying()
+            assertFalse(controller.isSpeedBoostActive)
+            assertEquals(1.25f, controller.player.playbackParameters.speed, 0.001f)
+
+            controller.setSpeedHoldBoost(true)
+            controller.applyPlan(controller.activePlan.copy(playSessionId = "session-boost-reload"))
+            assertFalse(controller.isSpeedBoostActive)
+            assertEquals(1.25f, controller.player.playbackParameters.speed, 0.001f)
+
+            controller.setSpeedHoldBoost(true)
+            controller.beginTouchScrub(90_000L)
+            assertFalse(controller.isSpeedBoostActive)
+            assertEquals(1.25f, controller.player.playbackParameters.speed, 0.001f)
+            controller.cancelScrub()
+
+            controller.setSpeedHoldBoost(true)
+            controller.stepScrub(1)
+            assertFalse(controller.isSpeedBoostActive)
+            assertEquals(1.25f, controller.player.playbackParameters.speed, 0.001f)
+            controller.cancelScrub()
+
+            controller.setSpeedHoldBoost(true)
+            controller.openPicker(PlayerPicker.Options)
+            assertFalse(controller.isSpeedBoostActive)
+            assertEquals(1.25f, controller.player.playbackParameters.speed, 0.001f)
+            controller.closePicker()
+
+            prepareReadyPlayingMedia(controller, durationMs = 600_000L, positionMs = 30_000L)
+            controller.setSpeedHoldBoost(true)
+            assertTrue(controller.isSpeedBoostActive)
+            controller.player.pause()
+            waitUntilPaused(controller)
+            assertFalse(controller.isSpeedBoostActive)
+            assertEquals(1.25f, controller.player.playbackParameters.speed, 0.001f)
+        } finally {
+            detach()
+        }
+    }
+
+    @Test
+    fun mobileGestureZoneClassificationTapStackingAndVerticalFractionClamping() {
+        assertEquals(TapSeekZone.Back, classifyTapSeekZone(100f, 900f))
+        assertEquals(TapSeekZone.Center, classifyTapSeekZone(450f, 900f))
+        assertEquals(TapSeekZone.Forward, classifyTapSeekZone(800f, 900f))
+        assertEquals(TapSeekZone.Center, classifyTapSeekZone(100f, 0f))
+
+        assertEquals(
+            VerticalDragZone.None,
+            classifyVerticalDragZone(10f, 200f, 900f, 500f, 32f, 48f),
+        )
+        assertEquals(
+            VerticalDragZone.None,
+            classifyVerticalDragZone(890f, 200f, 900f, 500f, 32f, 48f),
+        )
+        assertEquals(
+            VerticalDragZone.None,
+            classifyVerticalDragZone(200f, 20f, 900f, 500f, 32f, 48f),
+        )
+        assertEquals(
+            VerticalDragZone.None,
+            classifyVerticalDragZone(200f, 480f, 900f, 500f, 32f, 48f),
+        )
+        assertEquals(
+            VerticalDragZone.Brightness,
+            classifyVerticalDragZone(200f, 250f, 900f, 500f, 32f, 48f),
+        )
+        assertEquals(
+            VerticalDragZone.Volume,
+            classifyVerticalDragZone(700f, 250f, 900f, 500f, 32f, 48f),
+        )
+
+        val accumulator = DoubleTapSeekAccumulator(stackWindowMs = 750L)
+        assertFalse(accumulator.isStackActive(TapSeekZone.Back, 1_000L))
+        val tap1 = accumulator.recordSeekTap(TapSeekZone.Back, 10, 30, 1_000L)
+        assertEquals(-10, tap1?.totalSeconds)
+        assertTrue(accumulator.isStackActive(TapSeekZone.Back, 1_300L))
+        assertFalse(accumulator.isStackActive(TapSeekZone.Forward, 1_300L))
+
+        val tap2 = accumulator.recordSeekTap(TapSeekZone.Back, 10, 30, 1_300L)
+        assertEquals(-20, tap2?.totalSeconds)
+
+        val tap3 = accumulator.recordSeekTap(TapSeekZone.Back, 10, 30, 1_700L)
+        assertEquals(-30, tap3?.totalSeconds)
+
+        assertFalse(accumulator.isStackActive(TapSeekZone.Back, 2_600L))
+        val afterExpiry = accumulator.recordSeekTap(TapSeekZone.Back, 10, 30, 2_600L)
+        assertEquals(-10, afterExpiry?.totalSeconds)
+
+        val switchedForward = accumulator.recordSeekTap(TapSeekZone.Forward, 10, 30, 2_700L)
+        assertEquals(30, switchedForward?.totalSeconds)
+        assertNull(accumulator.recordSeekTap(TapSeekZone.Center, 10, 30, 2_800L))
+
+        assertEquals(0.75f, computeAdjustedFraction(0.5f, -100f, 400f), 0.001f)
+        assertEquals(1.0f, computeAdjustedFraction(0.8f, -300f, 400f), 0.001f)
+        assertEquals(0.0f, computeAdjustedFraction(0.2f, 300f, 400f), 0.001f)
+        assertEquals(0.5f, computeAdjustedFraction(0.5f, -100f, 0f), 0.001f)
+    }
+
+    @Test
+    fun pipEligibilityAspectRatioClampingAndLifecycleStopSuppression() {
+        val activeMobile = PlayerPipState(
+            inPlayer = true,
+            isPlaying = true,
+            videoWidth = 1920,
+            videoHeight = 1080,
+        )
+        assertTrue(isPipEligible(isTv = false, pipState = activeMobile))
+        assertFalse(isPipEligible(isTv = true, pipState = activeMobile))
+        assertFalse(isPipEligible(isTv = false, pipState = activeMobile.copy(isPlaying = false)))
+        assertFalse(isPipEligible(isTv = false, pipState = activeMobile.copy(inPlayer = false)))
+
+        assertEquals(Rational(16, 9), computePipAspectRatio(0, 0))
+        assertEquals(Rational(16, 9), computePipAspectRatio(1920, 1080, Float.NaN))
+        assertEquals(Rational(1920, 1080), computePipAspectRatio(1920, 1080))
+        assertEquals(Rational(1080, 1920), computePipAspectRatio(1080, 1920))
+        assertEquals(Rational(239, 100), computePipAspectRatio(3840, 1600))
+        assertEquals(Rational(100, 239), computePipAspectRatio(1000, 3000))
+        assertEquals(Rational(1024, 576), computePipAspectRatio(720, 576, 1.4222f))
+
+        val events = mutableListOf<AppEvent>()
+        val controller = createController(resumePositionMs = 60_000L, durationMs = 600_000L, events = events)
+        val detach = controller.attach()
+        try {
+            prepareReadyPlayingMedia(controller, durationMs = 600_000L, positionMs = 60_000L)
+            events.clear()
+
+            controller.onLifecycleStop(suppressAutoPause = true)
+            assertFalse(controller.isLifecycleStarted)
+            assertTrue(controller.player.playWhenReady)
+
+            controller.onLifecycleStop(suppressAutoPause = false)
+            assertFalse(controller.player.playWhenReady)
+
+            controller.finish()
+            val close = events.filterIsInstance<AppEvent.ClosePlayback>().single()
+            assertEquals("mov-scrub", close.plan.itemId)
+        } finally {
+            detach()
         }
     }
 
