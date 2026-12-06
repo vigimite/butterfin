@@ -47,6 +47,8 @@ import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.DisplayProfile
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.HdrCapabilities
+import uniffi.butterfin_core.IdleBackdropItem
+import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.InternalException
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemSubtitle
@@ -70,11 +72,13 @@ import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.bitratePresets
+import uniffi.butterfin_core.idleTimeoutPresets
 import uniffi.butterfin_core.seekIntervalPresets
 
 private const val TAG = "ButterfinViewModel"
 private const val LIBRARY_PAGE_SIZE: UInt = 120u
 private const val SEARCH_LIMIT: UInt = 40u
+private const val IDLE_BACKDROPS_LIMIT: UInt = 30u
 private const val SEARCH_DEBOUNCE_MS: Long = 300L
 private const val QUICK_CONNECT_POLL_INTERVAL_MS: Long = 2_500L
 private const val QUICK_CONNECT_MAX_CONSECUTIVE_ERRORS: Int = 12
@@ -83,6 +87,12 @@ private const val LIBRARY_SCAN_POLL_INTERVAL_MS: Long = 2_000L
 private const val LIBRARY_SCAN_SETTLE_DELAY_MS: Long = 1_500L
 private const val LIBRARY_SCAN_MAX_POLL_ATTEMPTS: Int = 150
 private const val LIBRARY_SCAN_MAX_CONSECUTIVE_ERRORS: Int = 3
+
+private data class PresetOptions(
+    val bitrateOptions: List<BitrateOption>,
+    val seekIntervalOptions: List<UInt>,
+    val idleTimeoutOptions: List<IdleTimeoutOption>,
+)
 
 private enum class LoadSlot {
     DISCOVER_SERVERS,
@@ -106,7 +116,7 @@ private enum class LoadSlot {
 
 class ButterfinViewModel(application: Application) : AndroidViewModel(application) {
     private var client: ButterfinClient? = null
-    private var presetOptions: Pair<List<BitrateOption>, List<UInt>>? = null
+    private var presetOptions: PresetOptions? = null
     private var cachedCrashLog: String? = null
     private var bootstrapped = false
     private var isTvProfile = false
@@ -150,6 +160,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             is AppEvent.TriggerLibraryScan -> triggerLibraryScan(event.libraryId)
             AppEvent.ClearCrashLog -> clearCrashLog()
             is AppEvent.SetAutoPlayNextEpisode -> setAutoPlayNextEpisode(event.enabled)
+            is AppEvent.SetIdleTimeoutMinutes -> setIdleTimeoutMinutes(event.minutes)
             is AppEvent.SelectNav -> selectNav(event.nav)
             AppEvent.NavigateBack -> navigateBack()
             AppEvent.RefreshHome -> refreshHome()
@@ -243,12 +254,16 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
 
-            val (bitrateOptions, seekIntervalOptions) = try {
+            val presets = try {
                 loadPresetOptions()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 Log.w(TAG, "Failed to load preset options: ${e.displayMessage()}")
-                emptyList<BitrateOption>() to emptyList()
+                PresetOptions(
+                    bitrateOptions = emptyList(),
+                    seekIntervalOptions = emptyList(),
+                    idleTimeoutOptions = emptyList(),
+                )
             }
             val savedLibraryPrefs = loadLibraryViewPreferences(created)
             sessionGeneration += 1
@@ -268,8 +283,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 ReadyState(
                     session = session,
                     settings = loadedSettings,
-                    bitrateOptions = bitrateOptions,
-                    seekIntervalOptions = seekIntervalOptions,
+                    bitrateOptions = presets.bitrateOptions,
+                    seekIntervalOptions = presets.seekIntervalOptions,
+                    idleTimeoutOptions = presets.idleTimeoutOptions,
                     home = HomeState(
                         libraries = cached?.libraries.orEmpty(),
                         rails = cached?.rails.orEmpty(),
@@ -298,10 +314,25 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private suspend fun loadPresetOptions(): Pair<List<BitrateOption>, List<UInt>> {
+    suspend fun loadIdleBackdrops(): List<IdleBackdropItem> {
+        val core = client ?: return emptyList()
+        return try {
+            withContext(Dispatchers.IO) { core.idleBackdrops(IDLE_BACKDROPS_LIMIT) }
+        } catch (t: Throwable) {
+            val e = t.asCoreErrorOrRethrow()
+            Log.w(TAG, "Failed to load idle backdrops: ${e.displayMessage()}")
+            emptyList()
+        }
+    }
+
+    private suspend fun loadPresetOptions(): PresetOptions {
         presetOptions?.let { return it }
         val loaded = withContext(Dispatchers.IO) {
-            bitratePresets() to seekIntervalPresets()
+            PresetOptions(
+                bitrateOptions = bitratePresets(),
+                seekIntervalOptions = seekIntervalPresets(),
+                idleTimeoutOptions = idleTimeoutPresets(),
+            )
         }
         presetOptions = loaded
         return loaded
@@ -858,6 +889,12 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         persist = { it.setAutoPlayNextEpisode(enabled) },
     )
 
+    private fun setIdleTimeoutMinutes(minutes: UInt?) = updateSetting(
+        isUnchanged = { it.idleTimeoutMinutes == minutes },
+        optimistic = { it.copy(idleTimeoutMinutes = minutes) },
+        persist = { it.setIdleTimeoutMinutes(minutes) },
+    )
+
     private fun updateSetting(
         isUnchanged: (AppSettings) -> Boolean,
         optimistic: (AppSettings) -> AppSettings,
@@ -1291,7 +1328,17 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 initialSettings
             }
         }
-        val (bitrateOptions, seekIntervalOptions) = loadPresetOptions()
+        val presets = try {
+            loadPresetOptions()
+        } catch (t: Throwable) {
+            val e = t.asCoreErrorOrRethrow()
+            Log.w(TAG, "Failed to load preset options during sign-in: ${e.displayMessage()}")
+            PresetOptions(
+                bitrateOptions = emptyList(),
+                seekIntervalOptions = emptyList(),
+                idleTimeoutOptions = emptyList(),
+            )
+        }
         val savedLibraryPrefs = loadLibraryViewPreferences(core)
         if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return
         sessionGeneration += 1
@@ -1304,8 +1351,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             ReadyState(
                 session = session,
                 settings = activeSettings,
-                bitrateOptions = bitrateOptions,
-                seekIntervalOptions = seekIntervalOptions,
+                bitrateOptions = presets.bitrateOptions,
+                seekIntervalOptions = presets.seekIntervalOptions,
+                idleTimeoutOptions = presets.idleTimeoutOptions,
                 home = HomeState(isRefreshing = true),
                 libraryPrefsById = savedLibraryPrefs,
                 lastCrashLog = cachedCrashLog,

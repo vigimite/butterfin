@@ -10,7 +10,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::domain::presentation::{
-    DEFAULT_SEEK_BACK_SECONDS, DEFAULT_SEEK_FORWARD_SECONDS, is_valid_seek_interval,
+    DEFAULT_IDLE_TIMEOUT_MINUTES, DEFAULT_SEEK_BACK_SECONDS, DEFAULT_SEEK_FORWARD_SECONDS,
+    is_valid_idle_timeout_minutes, is_valid_seek_interval,
 };
 use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences,
@@ -34,6 +35,8 @@ const SEGMENT_SKIP_OUTRO_KEY: &str = "segment_skip_outro";
 const SEGMENT_SKIP_PREVIEW_KEY: &str = "segment_skip_preview";
 const SEGMENT_SKIP_COMMERCIAL_KEY: &str = "segment_skip_commercial";
 const AUTO_PLAY_NEXT_EPISODE_KEY: &str = "auto_play_next_episode";
+const IDLE_TIMEOUT_MINUTES_KEY: &str = "idle_timeout_minutes";
+const IDLE_TIMEOUT_OFF_VALUE: &str = "off";
 
 pub(crate) struct SqliteStore {
     conn: Mutex<Connection>,
@@ -238,6 +241,7 @@ impl LocalStore for SqliteStore {
             commercial: segment_skip_mode_meta(&conn, SEGMENT_SKIP_COMMERCIAL_KEY)?,
         };
         let auto_play_next_episode = bool_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, true)?;
+        let idle_timeout_minutes = idle_timeout_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY)?;
         Ok(AppSettings {
             accent,
             max_bitrate_bps,
@@ -246,6 +250,7 @@ impl LocalStore for SqliteStore {
             subtitle_style,
             segment_skip_preferences,
             auto_play_next_episode,
+            idle_timeout_minutes,
         })
     }
 
@@ -326,6 +331,10 @@ impl LocalStore for SqliteStore {
                 "false"
             },
         )?;
+        match settings.idle_timeout_minutes {
+            Some(minutes) => upsert_meta(&tx, IDLE_TIMEOUT_MINUTES_KEY, &minutes.to_string())?,
+            None => upsert_meta(&tx, IDLE_TIMEOUT_MINUTES_KEY, IDLE_TIMEOUT_OFF_VALUE)?,
+        }
 
         tx.commit().map_err(storage_err)
     }
@@ -433,6 +442,23 @@ fn bool_meta(conn: &Connection, key: &str, default: bool) -> Result<bool, Butter
             _ => None,
         })
         .unwrap_or(default))
+}
+
+fn idle_timeout_meta(conn: &Connection, key: &str) -> Result<Option<u32>, ButterfinError> {
+    let Some(raw) = meta_value(conn, key)? else {
+        return Ok(Some(DEFAULT_IDLE_TIMEOUT_MINUTES));
+    };
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case(IDLE_TIMEOUT_OFF_VALUE) {
+        return Ok(None);
+    }
+    Ok(Some(
+        trimmed
+            .parse::<u32>()
+            .ok()
+            .filter(|&minutes| is_valid_idle_timeout_minutes(minutes))
+            .unwrap_or(DEFAULT_IDLE_TIMEOUT_MINUTES),
+    ))
 }
 
 fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>, ButterfinError> {
@@ -687,6 +713,7 @@ mod tests {
                 subtitle_style: SubtitleStyle::default(),
                 segment_skip_preferences: SegmentSkipPreferences::default(),
                 auto_play_next_episode: true,
+                idle_timeout_minutes: Some(DEFAULT_IDLE_TIMEOUT_MINUTES),
             }
         );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
@@ -882,6 +909,7 @@ mod tests {
             subtitle_style: SubtitleStyle::default(),
             segment_skip_preferences: SegmentSkipPreferences::default(),
             auto_play_next_episode: false,
+            idle_timeout_minutes: Some(10),
         };
         let feed = sample_home_feed();
         store.save_session(&session).unwrap();
@@ -1021,6 +1049,7 @@ mod tests {
                 commercial: SegmentSkipMode::Off,
             },
             auto_play_next_episode: false,
+            idle_timeout_minutes: None,
         };
         store1.save_settings(&custom).unwrap();
         store1.delete_session().unwrap();
@@ -1028,6 +1057,17 @@ mod tests {
 
         let store2 = SqliteStore::open(data_dir).unwrap();
         assert_eq!(store2.settings().unwrap(), custom);
+        let conn = Connection::open(tmp.path().join("butterfin.db")).unwrap();
+        let idle_off_row: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![IDLE_TIMEOUT_MINUTES_KEY],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(idle_off_row.as_deref(), Some(IDLE_TIMEOUT_OFF_VALUE));
+        drop(conn);
 
         let cleared_bitrate = AppSettings {
             accent: AccentPalette::Lavender,
@@ -1049,6 +1089,7 @@ mod tests {
                 commercial: SegmentSkipMode::AutoSkip,
             },
             auto_play_next_episode: true,
+            idle_timeout_minutes: Some(15),
         };
         store2.save_settings(&cleared_bitrate).unwrap();
         drop(store2);
@@ -1092,6 +1133,7 @@ mod tests {
         upsert_meta(&conn, SEGMENT_SKIP_PREVIEW_KEY, "skip").unwrap();
         upsert_meta(&conn, SEGMENT_SKIP_COMMERCIAL_KEY, "invalid").unwrap();
         upsert_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, "maybe").unwrap();
+        upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "never").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1103,6 +1145,7 @@ mod tests {
         upsert_meta(&conn, SEEK_BACK_SECONDS_KEY, "4").unwrap();
         upsert_meta(&conn, SEEK_FORWARD_SECONDS_KEY, "121").unwrap();
         upsert_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, "").unwrap();
+        upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "0").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1110,11 +1153,24 @@ mod tests {
         drop(reopened);
 
         let conn = Connection::open(&db_path).unwrap();
+        upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "61").unwrap();
+        drop(conn);
+
+        let reopened = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(
+            reopened.settings().unwrap().idle_timeout_minutes,
+            Some(DEFAULT_IDLE_TIMEOUT_MINUTES)
+        );
+        drop(reopened);
+
+        let conn = Connection::open(&db_path).unwrap();
         upsert_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, "  FALSE \n").unwrap();
+        upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "  OFF \n").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
         assert!(!reopened.settings().unwrap().auto_play_next_episode);
+        assert_eq!(reopened.settings().unwrap().idle_timeout_minutes, None);
     }
 
     #[test]

@@ -120,6 +120,7 @@ fun PlayerScreen(
     autoPlayNextEpisode: Boolean = true,
     suspendPlayback: Boolean = false,
     onRegisterExitStopper: ((() -> PlaybackStopSnapshot?)?) -> Unit = {},
+    onPlaybackActiveChanged: (Boolean) -> Unit = {},
 ) {
     val controller = rememberPlayerController(
         plan = plan,
@@ -129,6 +130,7 @@ fun PlayerScreen(
         seekForwardSeconds = seekForwardSeconds,
         segmentSkipPreferences = segmentSkipPreferences,
         autoPlayNextEpisode = autoPlayNextEpisode,
+        onPlaybackActiveChanged = onPlaybackActiveChanged,
     )
     PlayerScreenContent(
         plan = plan,

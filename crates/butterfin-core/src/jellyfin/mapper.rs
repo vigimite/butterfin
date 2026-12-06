@@ -4,11 +4,11 @@ use std::collections::{HashMap, HashSet};
 use crate::domain::presentation;
 use crate::domain::{
     AdjacentEpisode, AudioChannelLayout, AudioCodec, AudioTrack, ButterfinError, CardAspect,
-    CardBadge, EpisodeItem, FavoritesFeed, ImageWidths, ItemDetail, ItemMetadata, ItemSubtitle,
-    LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryScanStatus,
-    LibrarySummary, MediaBadges, MediaCard, MediaKind, MediaSegment, MediaSegmentKind,
-    MediaStreamInfo, PersonCredit, PlayMethod, PlaybackChapter, PlaybackPlan, PublicUser,
-    QuickConnectSession, SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec,
+    CardBadge, EpisodeItem, FavoritesFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemMetadata,
+    ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind,
+    LibraryScanStatus, LibrarySummary, MediaBadges, MediaCard, MediaKind, MediaSegment,
+    MediaSegmentKind, MediaStreamInfo, PersonCredit, PlayMethod, PlaybackChapter, PlaybackPlan,
+    PublicUser, QuickConnectSession, SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec,
     SubtitleDelivery, SubtitleMode, SubtitleSelection, SubtitleTrack, TrickplayTrack,
     VideoResolutionTier,
 };
@@ -28,6 +28,9 @@ const MAX_DETAIL_ACTORS: usize = 12;
 const PERSON_IMAGE_WIDTH_PX: u32 = 240;
 const USER_AVATAR_WIDTH_PX: u32 = 240;
 const CHAPTER_IMAGE_WIDTH_PX: u32 = 320;
+const LOGO_IMAGE_WIDTH_PX: u32 = 600;
+const DEFAULT_IMAGE_QUALITY: &str = "85";
+const LOGO_IMAGE_QUALITY: &str = "90";
 const TRICKPLAY_TARGET_WIDTH: u32 = 320;
 const MAX_TRICKPLAY_TILES: u32 = 2048;
 const REFRESH_LIBRARY_TASK_KEY: &str = "RefreshLibrary";
@@ -453,6 +456,45 @@ pub(super) fn map_favorites_feed(
         }
     }
     feed
+}
+
+pub(super) fn map_idle_backdrop(
+    base_url: &str,
+    item: RawBaseItem,
+    widths: ImageWidths,
+) -> Option<IdleBackdropItem> {
+    let id = non_empty_trimmed(Some(item.id.as_str()))?;
+    let (backdrop_idx, backdrop_tag) = item
+        .backdrop_image_tags
+        .iter()
+        .enumerate()
+        .find_map(|(idx, tag)| {
+            non_empty_trimmed(Some(tag.as_str())).map(|clean| (idx, clean))
+        })?;
+    let backdrop_path = format!("Backdrop/{backdrop_idx}");
+    let backdrop_url = image_url(base_url, &id, &backdrop_path, widths.backdrop_px, &backdrop_tag);
+    let logo_url = item
+        .image_tags
+        .get("Logo")
+        .and_then(|tag| non_empty_trimmed(Some(tag.as_str())))
+        .map(|tag| {
+            image_url_with_quality(
+                base_url,
+                &id,
+                "Logo",
+                LOGO_IMAGE_WIDTH_PX,
+                LOGO_IMAGE_QUALITY,
+                &tag,
+            )
+        });
+
+    Some(IdleBackdropItem {
+        id,
+        title: item.name.trim().to_string(),
+        year: item.production_year.filter(|&y| y > 0),
+        backdrop_url,
+        logo_url,
+    })
 }
 
 pub(super) fn select_default_season_id(seasons: &[RawBaseItem]) -> Option<String> {
@@ -1542,12 +1584,30 @@ fn user_avatar_url(base_url: &str, user_id: &str, tag: &str) -> String {
 }
 
 fn image_url(base_url: &str, item_id: &str, path: &str, width: u32, tag: &str) -> String {
+    image_url_with_quality(
+        base_url,
+        item_id,
+        path,
+        width,
+        DEFAULT_IMAGE_QUALITY,
+        tag,
+    )
+}
+
+fn image_url_with_quality(
+    base_url: &str,
+    item_id: &str,
+    path: &str,
+    width: u32,
+    quality: &str,
+    tag: &str,
+) -> String {
     let width = width.to_string();
     append_query(
         &format!("{base_url}/Items/{item_id}/Images/{path}"),
         &[
             ("maxWidth", width.as_str()),
-            ("quality", "85"),
+            ("quality", quality),
             ("format", "webp"),
             ("tag", tag),
         ],
@@ -4757,5 +4817,71 @@ mod tests {
             map_quick_connect_session(missing_secret),
             Err(ButterfinError::Decode { .. })
         ));
+    }
+
+    #[test]
+    fn maps_idle_backdrop_with_and_without_logo_and_filters_missing_backdrops() {
+        let with_logo: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-1",
+                "Name": "Dune",
+                "Type": "Movie",
+                "ProductionYear": 2021,
+                "BackdropImageTags": ["bd-1"],
+                "ImageTags": { "Logo": "logo-1", "Primary": "prim-1" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let without_logo: RawBaseItem = decode(
+            &json!({
+                "Id": "ser-1",
+                "Name": "Andor",
+                "Type": "Series",
+                "ProductionYear": 0,
+                "BackdropImageTags": [" ", "bd-2"],
+                "ImageTags": { "Logo": "   " }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let missing_backdrop: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-2",
+                "Name": "No Backdrop",
+                "Type": "Movie",
+                "ProductionYear": 2023,
+                "BackdropImageTags": [],
+                "ImageTags": { "Logo": "logo-2" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let widths = DisplayProfile::Tv.image_widths();
+        assert_eq!(
+            map_idle_backdrop("https://jf.local", with_logo, widths),
+            Some(IdleBackdropItem {
+                id: "mov-1".into(),
+                title: "Dune".into(),
+                year: Some(2021),
+                backdrop_url: "https://jf.local/Items/mov-1/Images/Backdrop/0?maxWidth=1280&quality=85&format=webp&tag=bd-1".into(),
+                logo_url: Some("https://jf.local/Items/mov-1/Images/Logo?maxWidth=600&quality=90&format=webp&tag=logo-1".into()),
+            })
+        );
+        assert_eq!(
+            map_idle_backdrop("https://jf.local", without_logo, widths),
+            Some(IdleBackdropItem {
+                id: "ser-1".into(),
+                title: "Andor".into(),
+                year: None,
+                backdrop_url: "https://jf.local/Items/ser-1/Images/Backdrop/1?maxWidth=1280&quality=85&format=webp&tag=bd-2".into(),
+                logo_url: None,
+            })
+        );
+        assert_eq!(
+            map_idle_backdrop("https://jf.local", missing_backdrop, widths),
+            None
+        );
     }
 }

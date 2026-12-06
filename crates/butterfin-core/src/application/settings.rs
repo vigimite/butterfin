@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::domain::presentation::{
-    MAX_SEEK_INTERVAL_SECONDS, MIN_SEEK_INTERVAL_SECONDS, is_valid_seek_interval,
+    MAX_IDLE_TIMEOUT_MINUTES, MAX_SEEK_INTERVAL_SECONDS, MIN_IDLE_TIMEOUT_MINUTES,
+    MIN_SEEK_INTERVAL_SECONDS, is_valid_idle_timeout_minutes, is_valid_seek_interval,
 };
 use crate::domain::{
     AccentPalette, AppSettings, ButterfinError, DeviceIdentity, LanguageOption,
@@ -148,6 +149,22 @@ where
         enabled: bool,
     ) -> Result<AppSettings, ButterfinError> {
         self.update(|settings| settings.auto_play_next_episode = enabled)
+    }
+
+    pub(crate) fn set_idle_timeout_minutes(
+        &self,
+        minutes: Option<u32>,
+    ) -> Result<AppSettings, ButterfinError> {
+        if let Some(m) = minutes
+            && !is_valid_idle_timeout_minutes(m)
+        {
+            return Err(ButterfinError::InvalidInput {
+                reason: format!(
+                    "idle timeout must be between {MIN_IDLE_TIMEOUT_MINUTES} and {MAX_IDLE_TIMEOUT_MINUTES} minutes"
+                ),
+            });
+        }
+        self.update(|settings| settings.idle_timeout_minutes = minutes)
     }
 
     fn update(&self, mutate: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, ButterfinError> {

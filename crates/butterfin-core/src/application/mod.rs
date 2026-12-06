@@ -17,14 +17,15 @@ mod tests {
     use crate::domain::{
         AccentPalette, ActiveSession, AppSettings, AudioCodec, AudioCodecPreference,
         ButterfinError, CardAspect, CardClickAction, DeviceIdentity, DiscoveredServer,
-        DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, ImageWidths,
-        ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
-        LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
-        LibraryQuery, LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences,
-        LocalStore, MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo,
-        PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest,
-        PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SearchQuery, SearchScope,
-        SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo, ServerUrl, SortOrder,
+        DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, IdleBackdropItem,
+        ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LanguageOption,
+        LanguagePreferences, LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage,
+        LibraryPageRequest, LibraryQuery, LibraryScanStatus, LibrarySortBy, LibrarySummary,
+        LibraryViewPreferences, LocalStore, MediaBadges, MediaCard, MediaKind, MediaRail,
+        MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan,
+        PlaybackReport, PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus,
+        RailKind, SearchQuery, SearchScope, SegmentSkipMode, SegmentSkipPreferences,
+        SeriesOverview, ServerInfo, ServerUrl, SortOrder,
         SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitleMode, SubtitlePosition,
         SubtitleSelection, SubtitleSize, SubtitleStyle, WatchStatusFilter,
     };
@@ -123,6 +124,7 @@ mod tests {
         home_feed: Mutex<Option<HomeFeed>>,
         home_widths: Mutex<Vec<ImageWidths>>,
         favorites_requests: Mutex<Vec<(bool, ImageWidths)>>,
+        idle_backdrops_requests: Mutex<Vec<(u32, ImageWidths)>>,
         library_filter_requests: Mutex<Vec<(String, String, String)>>,
         library_filter_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
         library_filter_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
@@ -290,6 +292,30 @@ mod tests {
                 series: Vec::new(),
                 episodes: Vec::new(),
             })
+        }
+
+        async fn idle_backdrops(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            limit: u32,
+            widths: ImageWidths,
+        ) -> Result<Vec<IdleBackdropItem>, ButterfinError> {
+            self.idle_backdrops_requests
+                .lock()
+                .unwrap()
+                .push((limit, widths));
+            Ok(vec![IdleBackdropItem {
+                id: "idle-1".into(),
+                title: "Dune".into(),
+                year: Some(2021),
+                backdrop_url: "https://jf.local/Items/idle-1/Images/Backdrop/0?maxWidth=1280"
+                    .into(),
+                logo_url: Some(
+                    "https://jf.local/Items/idle-1/Images/Logo?maxWidth=600&quality=90&format=webp&tag=l1"
+                        .into(),
+                ),
+            }])
         }
 
         async fn library_page(
@@ -1266,6 +1292,7 @@ mod tests {
                 subtitle_style: SubtitleStyle::default(),
                 segment_skip_preferences: SegmentSkipPreferences::default(),
                 auto_play_next_episode: true,
+                idle_timeout_minutes: Some(5),
             }
         );
 
@@ -1280,6 +1307,7 @@ mod tests {
                 subtitle_style: SubtitleStyle::default(),
                 segment_skip_preferences: SegmentSkipPreferences::default(),
                 auto_play_next_episode: true,
+                idle_timeout_minutes: Some(5),
             }
         );
 
@@ -1294,6 +1322,7 @@ mod tests {
                 subtitle_style: SubtitleStyle::default(),
                 segment_skip_preferences: SegmentSkipPreferences::default(),
                 auto_play_next_episode: true,
+                idle_timeout_minutes: Some(5),
             }
         );
 
@@ -1314,6 +1343,7 @@ mod tests {
                 subtitle_style: SubtitleStyle::default(),
                 segment_skip_preferences: SegmentSkipPreferences::default(),
                 auto_play_next_episode: true,
+                idle_timeout_minutes: Some(5),
             }
         );
 
@@ -1370,6 +1400,58 @@ mod tests {
         let auto_play_on = service.set_auto_play_next_episode(true).unwrap();
         assert!(auto_play_on.auto_play_next_episode);
         assert_eq!(service.get().unwrap(), auto_play_on);
+
+        let idle_off = service.set_idle_timeout_minutes(None).unwrap();
+        assert_eq!(idle_off.idle_timeout_minutes, None);
+        assert_eq!(service.get().unwrap(), idle_off);
+
+        let idle_15 = service.set_idle_timeout_minutes(Some(15)).unwrap();
+        assert_eq!(idle_15.idle_timeout_minutes, Some(15));
+        let idle_60 = service.set_idle_timeout_minutes(Some(60)).unwrap();
+        assert_eq!(idle_60.idle_timeout_minutes, Some(60));
+        let idle_1 = service.set_idle_timeout_minutes(Some(1)).unwrap();
+        assert_eq!(idle_1.idle_timeout_minutes, Some(1));
+
+        for invalid in [0, 61, 120] {
+            assert!(matches!(
+                service.set_idle_timeout_minutes(Some(invalid)),
+                Err(ButterfinError::InvalidInput { .. })
+            ));
+        }
+        assert_eq!(service.get().unwrap(), idle_1);
+    }
+
+    #[tokio::test]
+    async fn catalog_service_clamps_idle_backdrops_limit_and_requires_session() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let catalog = CatalogService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+        );
+
+        assert_eq!(catalog.idle_backdrops(30).await, Err(ButterfinError::NotSignedIn));
+
+        auth.sign_in("https://jf.local", "alice", "pw")
+            .await
+            .unwrap();
+
+        let _ = catalog.idle_backdrops(0).await.unwrap();
+        let _ = catalog.idle_backdrops(30).await.unwrap();
+        let _ = catalog.idle_backdrops(99).await.unwrap();
+
+        let requests = server.idle_backdrops_requests.lock().unwrap().clone();
+        assert_eq!(
+            requests,
+            vec![
+                (1, DisplayProfile::Tv.image_widths()),
+                (30, DisplayProfile::Tv.image_widths()),
+                (50, DisplayProfile::Tv.image_widths()),
+            ]
+        );
     }
 
     #[tokio::test]

@@ -2,10 +2,10 @@ use std::future::Future;
 
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed,
-    HomeFeed, ImageWidths, ItemDetail, ItemId, LanguageOption, LanguagePreferences,
-    LibraryFilterOptions, LibraryPage, LibraryQuery, LibraryScanStatus, MediaCard, PlaybackPlan,
-    PlaybackReport, PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus,
-    SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
+    HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption,
+    LanguagePreferences, LibraryFilterOptions, LibraryPage, LibraryQuery, LibraryScanStatus,
+    MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser, QuickConnectSession,
+    QuickConnectStatus, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
 };
 
 pub(crate) trait MediaServer: Send + Sync {
@@ -67,6 +67,14 @@ pub(crate) trait MediaServer: Send + Sync {
         unwatched_only: bool,
         widths: ImageWidths,
     ) -> impl Future<Output = Result<FavoritesFeed, ButterfinError>> + Send;
+
+    fn idle_backdrops(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        limit: u32,
+        widths: ImageWidths,
+    ) -> impl Future<Output = Result<Vec<IdleBackdropItem>, ButterfinError>> + Send;
 
     fn library_page(
         &self,

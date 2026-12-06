@@ -229,6 +229,7 @@ internal class PlayerController(
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
     autoPlayNextEpisode: Boolean = true,
+    private val onPlaybackActiveChanged: (Boolean) -> Unit = {},
 ) {
     private val appContext: Context = context.applicationContext
     private val httpFactory: DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory()
@@ -297,6 +298,14 @@ internal class PlayerController(
     private var scrubStreakStartMs: Long = 0L
     private var lastScrubStepTimeMs: Long = 0L
     private var swallowKeyCodeUntilUp: Int? = null
+    private var lastReportedPlaybackActive: Boolean = false
+
+    private fun notifyPlaybackActive(isPlaying: Boolean) {
+        if (lastReportedPlaybackActive != isPlaying) {
+            lastReportedPlaybackActive = isPlaying
+            onPlaybackActiveChanged(isPlaying)
+        }
+    }
 
     init {
         subtitleCues.videoAspectRatio = initialPlan.mediaInfo.aspectRatioOrNull()
@@ -330,6 +339,7 @@ internal class PlayerController(
         handledSegmentIds.clear()
         autoSkippedNoticeGeneration += 1
         resetScrubStreak()
+        notifyPlaybackActive(false)
         subtitleCues.cues = emptyList()
         subtitleCues.videoAspectRatio = plan.mediaInfo.aspectRatioOrNull()
         hudState = hudState.copy(
@@ -972,6 +982,7 @@ internal class PlayerController(
         suppressNextUnpausedReport = false
         swallowKeyCodeUntilUp = null
         clearScrubState()
+        notifyPlaybackActive(false)
         dispatch(
             AppEvent.ClosePlayback(
                 plan = activePlan,
@@ -1014,6 +1025,7 @@ internal class PlayerController(
         suppressNextUnpausedReport = false
         swallowKeyCodeUntilUp = null
         clearScrubState()
+        notifyPlaybackActive(false)
         val pos = currentPositionMs()
         player.stop()
         return PlaybackStopSnapshot(
@@ -1155,6 +1167,7 @@ internal class PlayerController(
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 hudState = hudState.copy(isPlaying = playing)
+                notifyPlaybackActive(playing)
                 if (hudState.scrubPreviewMs != null) return
                 if (
                     !playing &&
@@ -1261,6 +1274,7 @@ internal class PlayerController(
             player.removeAnalyticsListener(analyticsListener)
             player.removeListener(playerListener)
             player.release()
+            notifyPlaybackActive(false)
             if (!closed) {
                 closed = true
                 dispatch(
@@ -1928,10 +1942,12 @@ internal fun rememberPlayerController(
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
     autoPlayNextEpisode: Boolean = true,
+    onPlaybackActiveChanged: (Boolean) -> Unit = {},
 ): PlayerController {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentDispatch = rememberUpdatedState(dispatch)
+    val currentOnPlaybackActiveChanged = rememberUpdatedState(onPlaybackActiveChanged)
 
     val controller = remember {
         PlayerController(
@@ -1942,6 +1958,7 @@ internal fun rememberPlayerController(
             seekForwardSeconds = seekForwardSeconds,
             segmentSkipPreferences = segmentSkipPreferences,
             autoPlayNextEpisode = autoPlayNextEpisode,
+            onPlaybackActiveChanged = { playing -> currentOnPlaybackActiveChanged.value(playing) },
         )
     }
 

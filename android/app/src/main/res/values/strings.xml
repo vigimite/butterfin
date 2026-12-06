@@ -301,6 +301,9 @@
     <string name="settings_subtitle_mode_desc_always">Always: Always load subtitles matching your preferred subtitle language.</string>
     <string name="settings_subtitle_mode_desc_none">Off: Do not select subtitles automatically.</string>
     <string name="settings_remember_tracks_label">Remember track selections</string>
+    <string name="settings_idle_screen_section">Idle screen</string>
+    <string name="settings_idle_screen_off">Off</string>
+    <string name="settings_idle_screen_minutes">%1$d min</string>
     <string name="settings_account_section">Account</string>
     <string name="settings_server_label">Server</string>
     <string name="settings_server_url_label">Server URL</string>

@@ -3,7 +3,9 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::ButterfinError;
-use crate::domain::presentation::{DEFAULT_SEEK_BACK_SECONDS, DEFAULT_SEEK_FORWARD_SECONDS};
+use crate::domain::presentation::{
+    DEFAULT_IDLE_TIMEOUT_MINUTES, DEFAULT_SEEK_BACK_SECONDS, DEFAULT_SEEK_FORWARD_SECONDS,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ServerUrl(String);
@@ -406,6 +408,7 @@ pub struct AppSettings {
     pub subtitle_style: SubtitleStyle,
     pub segment_skip_preferences: SegmentSkipPreferences,
     pub auto_play_next_episode: bool,
+    pub idle_timeout_minutes: Option<u32>,
 }
 
 impl Default for AppSettings {
@@ -418,6 +421,7 @@ impl Default for AppSettings {
             subtitle_style: SubtitleStyle::default(),
             segment_skip_preferences: SegmentSkipPreferences::default(),
             auto_play_next_episode: true,
+            idle_timeout_minutes: Some(DEFAULT_IDLE_TIMEOUT_MINUTES),
         }
     }
 }
@@ -425,6 +429,20 @@ impl Default for AppSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct BitrateOption {
     pub max_bitrate_bps: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct IdleTimeoutOption {
+    pub minutes: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IdleBackdropItem {
+    pub id: String,
+    pub title: String,
+    pub year: Option<u32>,
+    pub backdrop_url: String,
+    pub logo_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -1501,6 +1519,7 @@ mod tests {
                     commercial: SegmentSkipMode::Ask,
                 },
                 auto_play_next_episode: true,
+                idle_timeout_minutes: Some(DEFAULT_IDLE_TIMEOUT_MINUTES),
             }
         );
     }

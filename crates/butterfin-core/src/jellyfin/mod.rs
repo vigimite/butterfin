@@ -12,9 +12,9 @@ use crate::domain::presentation;
 use crate::domain::{
     ActiveSession, AdjacentEpisode, AudioCodec, AudioCodecPreference, ButterfinError, CardAspect,
     DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed,
-    ImageWidths, ItemDetail, ItemId, LanguageOption, LanguagePreferences, LibraryFilterOptions,
-    LibraryPage, LibraryQuery, LibraryScanStatus, LibrarySortBy, MediaCard, MediaRail,
-    MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
+    IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption, LanguagePreferences,
+    LibraryFilterOptions, LibraryPage, LibraryQuery, LibraryScanStatus, LibrarySortBy, MediaCard,
+    MediaRail, MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
     PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SearchQuery,
     SearchScope, SearchTarget, SeriesOverview, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
     WatchStatusFilter,
@@ -41,6 +41,7 @@ const MIN_PERSON_SEARCH_CHARS: usize = 3;
 const MAX_SEARCH_PERSONS: usize = 5;
 const PERSON_SEARCH_SORT_BY: &str = "CommunityRating,SortName";
 const PERSON_SEARCH_SORT_ORDER: &str = "Descending";
+const MIN_IDLE_BACKDROPS: usize = 12;
 
 pub(crate) struct JellyfinServer {
     client: HttpClient,
@@ -424,6 +425,31 @@ impl MediaServer for JellyfinServer {
             .await?;
         let envelope: RawItemsResponse = decode(&body)?;
         Ok(mapper::map_favorites_feed(base, envelope.items, widths))
+    }
+
+    async fn idle_backdrops(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        limit: u32,
+        widths: ImageWidths,
+    ) -> Result<Vec<IdleBackdropItem>, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        execute_idle_backdrops(
+            session.server_url.as_str(),
+            session.user_id.as_str(),
+            limit,
+            widths,
+            |url, params| {
+                let auth = auth.as_str();
+                async move {
+                    self.client
+                        .get_text_with_query(&url, &params, Some(auth))
+                        .await
+                }
+            },
+        )
+        .await
     }
 
     async fn library_page(
@@ -1443,6 +1469,94 @@ fn build_favorites_request(
         ("Limit", "150"),
     ];
     (url, params)
+}
+
+fn build_idle_backdrops_request(
+    base: &str,
+    user_id: &str,
+    favorites_only: bool,
+    limit: u32,
+) -> (String, Vec<(&'static str, String)>) {
+    let url = format!("{base}/Users/{user_id}/Items");
+    let mut params = vec![
+        ("Recursive", "true".into()),
+        ("IncludeItemTypes", "Movie,Series".into()),
+    ];
+    if favorites_only {
+        params.push(("Filters", "IsFavorite".into()));
+    }
+    params.extend([
+        ("SortBy", "Random".into()),
+        ("ImageTypes", "Backdrop".into()),
+        ("EnableImageTypes", "Backdrop,Logo".into()),
+        ("ImageTypeLimit", "1".into()),
+        ("EnableTotalRecordCount", "false".into()),
+        ("EnableUserData", "false".into()),
+        ("Limit", limit.to_string()),
+    ]);
+    (url, params)
+}
+
+fn append_idle_backdrops(
+    base: &str,
+    raw_items: Vec<RawBaseItem>,
+    widths: ImageWidths,
+    cap: usize,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<IdleBackdropItem>,
+) {
+    for raw in raw_items {
+        if out.len() >= cap {
+            break;
+        }
+        let Some(mapped) = mapper::map_idle_backdrop(base, raw, widths) else {
+            continue;
+        };
+        if seen.insert(mapped.id.clone()) {
+            out.push(mapped);
+        }
+    }
+}
+
+async fn execute_idle_backdrops<F, Fut>(
+    base: &str,
+    uid: &str,
+    limit: u32,
+    widths: ImageWidths,
+    fetch: F,
+) -> Result<Vec<IdleBackdropItem>, ButterfinError>
+where
+    F: Fn(String, Vec<(&'static str, String)>) -> Fut,
+    Fut: Future<Output = Result<String, ButterfinError>>,
+{
+    let clamped_limit = limit.clamp(1, presentation::MAX_IDLE_BACKDROPS);
+    let cap = clamped_limit as usize;
+    let min_pool = MIN_IDLE_BACKDROPS.min(cap);
+
+    let (fav_url, fav_params) = build_idle_backdrops_request(base, uid, true, clamped_limit);
+    let fav_body = fetch(fav_url, fav_params).await?;
+    let fav_items = decode::<RawItemsResponse>(&fav_body)?.items;
+
+    let mut seen = HashSet::with_capacity(cap);
+    let mut result = Vec::with_capacity(cap);
+    append_idle_backdrops(base, fav_items, widths, cap, &mut seen, &mut result);
+
+    if result.len() >= min_pool {
+        return Ok(result);
+    }
+
+    let (all_url, all_params) = build_idle_backdrops_request(base, uid, false, clamped_limit);
+    let all_items = match fetch(all_url, all_params)
+        .await
+        .and_then(|body| decode::<RawItemsResponse>(&body))
+    {
+        Ok(envelope) => envelope.items,
+        Err(_) if !result.is_empty() => return Ok(result),
+        Err(err) => return Err(err),
+    };
+    append_idle_backdrops(base, all_items, widths, cap, &mut seen, &mut result);
+
+    Ok(result)
 }
 
 async fn execute_search<F, Fut>(
@@ -3160,5 +3274,257 @@ mod tests {
             parse_quick_connect_poll_response(Ok("not-json".into())),
             Err(ButterfinError::Decode { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn idle_backdrops_uses_favorites_directly_when_meeting_minimum_pool() {
+        let requests = std::sync::Mutex::new(Vec::<(String, Vec<(&'static str, String)>)>::new());
+        let fav_items: Vec<serde_json::Value> = (1..=13)
+            .map(|idx| {
+                let mut item = json!({
+                    "Id": format!("fav-{idx}"),
+                    "Name": format!("Favorite {idx}"),
+                    "Type": "Movie",
+                    "ProductionYear": 2000 + idx,
+                    "BackdropImageTags": if idx == 13 { json!([]) } else { json!([format!("bd-{idx}")]) },
+                });
+                if idx == 1 {
+                    item["ImageTags"] = json!({ "Logo": "logo-1" });
+                }
+                item
+            })
+            .collect();
+        let fav_body = json!({ "Items": fav_items }).to_string();
+
+        let items = execute_idle_backdrops(
+            "https://jf.local",
+            "usr-1",
+            30,
+            crate::domain::DisplayProfile::Tv.image_widths(),
+            |url, params| {
+                requests.lock().unwrap().push((url, params));
+                let body = fav_body.clone();
+                async move { Ok(body) }
+            },
+        )
+        .await
+        .unwrap();
+
+        let recorded = requests.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].0, "https://jf.local/Users/usr-1/Items");
+        assert!(recorded[0].1.contains(&("Recursive", "true".into())));
+        assert!(recorded[0].1.contains(&("IncludeItemTypes", "Movie,Series".into())));
+        assert!(recorded[0].1.contains(&("Filters", "IsFavorite".into())));
+        assert!(recorded[0].1.contains(&("SortBy", "Random".into())));
+        assert!(recorded[0].1.contains(&("ImageTypes", "Backdrop".into())));
+        assert!(recorded[0].1.contains(&("EnableImageTypes", "Backdrop,Logo".into())));
+        assert!(recorded[0].1.contains(&("ImageTypeLimit", "1".into())));
+        assert!(recorded[0].1.contains(&("EnableTotalRecordCount", "false".into())));
+        assert!(recorded[0].1.contains(&("EnableUserData", "false".into())));
+        assert!(recorded[0].1.contains(&("Limit", "30".into())));
+
+        assert_eq!(items.len(), 12);
+        assert_eq!(items[0].id, "fav-1");
+        assert_eq!(
+            items[0].logo_url.as_deref(),
+            Some("https://jf.local/Items/fav-1/Images/Logo?maxWidth=600&quality=90&format=webp&tag=logo-1")
+        );
+        assert_eq!(items[1].logo_url, None);
+    }
+
+    #[tokio::test]
+    async fn idle_backdrops_backfills_from_library_deduplicates_filters_and_clamps_limit() {
+        let requests = std::sync::Mutex::new(Vec::<(String, Vec<(&'static str, String)>)>::new());
+        let fav_body = json!({
+            "Items": [
+                {
+                    "Id": "fav-1",
+                    "Name": "Favorite One",
+                    "Type": "Movie",
+                    "ProductionYear": 2021,
+                    "BackdropImageTags": ["bd-f1"],
+                    "ImageTags": { "Logo": "logo-f1" }
+                },
+                {
+                    "Id": "fav-no-bd",
+                    "Name": "No Backdrop Fav",
+                    "Type": "Movie",
+                    "BackdropImageTags": []
+                },
+                {
+                    "Id": "fav-2",
+                    "Name": "Favorite Two",
+                    "Type": "Series",
+                    "ProductionYear": 2022,
+                    "BackdropImageTags": ["bd-f2"]
+                }
+            ]
+        })
+        .to_string();
+        let all_body = json!({
+            "Items": [
+                {
+                    "Id": "fav-1",
+                    "Name": "Duplicate Fav One",
+                    "Type": "Movie",
+                    "BackdropImageTags": ["bd-dup"]
+                },
+                {
+                    "Id": "gen-1",
+                    "Name": "General One",
+                    "Type": "Movie",
+                    "ProductionYear": 2019,
+                    "BackdropImageTags": ["bd-g1"]
+                },
+                {
+                    "Id": "gen-no-bd",
+                    "Name": "No Backdrop Gen",
+                    "Type": "Series",
+                    "BackdropImageTags": []
+                },
+                {
+                    "Id": "gen-2",
+                    "Name": "General Two",
+                    "Type": "Series",
+                    "ProductionYear": 2020,
+                    "BackdropImageTags": ["bd-g2"],
+                    "ImageTags": { "Logo": "logo-g2" }
+                }
+            ]
+        })
+        .to_string();
+
+        let items = execute_idle_backdrops(
+            "https://jf.local",
+            "usr-1",
+            100,
+            crate::domain::DisplayProfile::Tv.image_widths(),
+            |url, params| {
+                let is_fav = params.iter().any(|(k, v)| *k == "Filters" && v == "IsFavorite");
+                requests.lock().unwrap().push((url, params));
+                let body = if is_fav { fav_body.clone() } else { all_body.clone() };
+                async move { Ok(body) }
+            },
+        )
+        .await
+        .unwrap();
+
+        let recorded = requests.lock().unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(recorded[0].1.contains(&("Filters", "IsFavorite".into())));
+        assert!(recorded[0].1.contains(&("Limit", "50".into())));
+        assert!(!recorded[1].1.iter().any(|(k, _)| *k == "Filters"));
+        assert!(recorded[1].1.contains(&("Limit", "50".into())));
+
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["fav-1", "fav-2", "gen-1", "gen-2"]);
+        assert!(items[0].logo_url.is_some());
+        assert!(items[1].logo_url.is_none());
+        assert!(items[2].logo_url.is_none());
+        assert!(items[3].logo_url.is_some());
+    }
+
+    #[tokio::test]
+    async fn idle_backdrops_returns_without_backfill_when_limit_below_min_pool_and_degrades_on_backfill_errors() {
+        let small_limit_calls = std::sync::atomic::AtomicUsize::new(0);
+        let five_favs = json!({
+            "Items": (1..=5).map(|idx| json!({
+                "Id": format!("fav-{idx}"),
+                "Name": format!("Fav {idx}"),
+                "Type": "Movie",
+                "BackdropImageTags": [format!("bd-{idx}")]
+            })).collect::<Vec<_>>()
+        })
+        .to_string();
+        let small_items = execute_idle_backdrops(
+            "https://jf.local",
+            "usr-1",
+            5,
+            crate::domain::DisplayProfile::Tv.image_widths(),
+            |_, _| {
+                small_limit_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let body = five_favs.clone();
+                async move { Ok(body) }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(small_limit_calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(small_items.len(), 5);
+
+        let two_favs = json!({
+            "Items": [
+                { "Id": "fav-1", "Name": "Fav 1", "Type": "Movie", "BackdropImageTags": ["bd-1"] },
+                { "Id": "fav-2", "Name": "Fav 2", "Type": "Series", "BackdropImageTags": ["bd-2"] }
+            ]
+        })
+        .to_string();
+        let degraded_fetch = execute_idle_backdrops(
+            "https://jf.local",
+            "usr-1",
+            30,
+            crate::domain::DisplayProfile::Tv.image_widths(),
+            |_, params| {
+                let is_fav = params.iter().any(|(k, v)| *k == "Filters" && v == "IsFavorite");
+                let body = two_favs.clone();
+                async move {
+                    if is_fav {
+                        Ok(body)
+                    } else {
+                        Err(ButterfinError::Network {
+                            reason: "backfill offline".into(),
+                        })
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(degraded_fetch.len(), 2);
+
+        let degraded_decode = execute_idle_backdrops(
+            "https://jf.local",
+            "usr-1",
+            30,
+            crate::domain::DisplayProfile::Tv.image_widths(),
+            |_, params| {
+                let is_fav = params.iter().any(|(k, v)| *k == "Filters" && v == "IsFavorite");
+                let body = two_favs.clone();
+                async move {
+                    if is_fav {
+                        Ok(body)
+                    } else {
+                        Ok("not-valid-json".into())
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(degraded_decode.len(), 2);
+
+        let empty_favs = json!({ "Items": [] }).to_string();
+        let propagated_err = execute_idle_backdrops(
+            "https://jf.local",
+            "usr-1",
+            30,
+            crate::domain::DisplayProfile::Tv.image_widths(),
+            |_, params| {
+                let is_fav = params.iter().any(|(k, v)| *k == "Filters" && v == "IsFavorite");
+                let body = empty_favs.clone();
+                async move {
+                    if is_fav {
+                        Ok(body)
+                    } else {
+                        Err(ButterfinError::Network {
+                            reason: "backfill offline".into(),
+                        })
+                    }
+                }
+            },
+        )
+        .await;
+        assert!(matches!(propagated_err, Err(ButterfinError::Network { .. })));
     }
 }

@@ -10,17 +10,17 @@ pub use crate::domain::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioChannelLayout, AudioCodec,
     AudioCodecPreference, AudioTrack, BitrateOption, ButterfinError, CardAspect, CardBadge,
     CardClickAction, DiscoveredServer, DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities,
-    HomeFeed, ItemDetail, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
-    LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
-    LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences, MediaBadges,
-    MediaCard, MediaKind,
-    MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, PersonCredit, PlayMethod,
-    PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, PublicUser,
-    QuickConnectSession, QuickConnectStatus, RailKind, SearchScope, SeasonSummary, SegmentSkipMode,
-    SegmentSkipPreferences, SeriesOverview, ServerConnectionInfo, ServerInfo, SessionSummary,
-    SortOrder, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge,
-    SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
-    TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
+    HomeFeed, IdleBackdropItem, IdleTimeoutOption, ItemDetail, ItemMetadata, ItemSubtitle,
+    LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters, LibraryKind,
+    LibraryPage, LibraryPageRequest, LibraryScanStatus, LibrarySortBy, LibrarySummary,
+    LibraryViewPreferences, MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment,
+    MediaSegmentKind, MediaStreamInfo, PersonCredit, PlayMethod, PlaybackChapter, PlaybackEvent,
+    PlaybackOptions, PlaybackPlan, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind,
+    SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
+    ServerConnectionInfo, ServerInfo, SessionSummary, SortOrder, SubtitleBackground, SubtitleCodec,
+    SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode, SubtitlePosition,
+    SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack, TrickplayTrack,
+    VideoResolutionTier, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -184,6 +184,14 @@ impl ButterfinClient {
     pub fn set_auto_play_next_episode(&self, enabled: bool) -> Result<AppSettings, ButterfinError> {
         self.settings.set_auto_play_next_episode(enabled)
     }
+
+    pub fn set_idle_timeout_minutes(
+        &self,
+        minutes: Option<u32>,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_idle_timeout_minutes(minutes)
+    }
+
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
         self.catalog.cached_home()
     }
@@ -194,6 +202,13 @@ impl ButterfinClient {
 
     pub async fn favorites(&self, unwatched_only: bool) -> Result<FavoritesFeed, ButterfinError> {
         self.catalog.favorites(unwatched_only).await
+    }
+
+    pub async fn idle_backdrops(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<IdleBackdropItem>, ButterfinError> {
+        self.catalog.idle_backdrops(limit).await
     }
 
     pub async fn library_page(
@@ -332,6 +347,11 @@ pub fn seek_interval_presets() -> Vec<u32> {
     crate::domain::presentation::seek_interval_presets()
 }
 
+#[uniffi::export]
+pub fn idle_timeout_presets() -> Vec<IdleTimeoutOption> {
+    crate::domain::presentation::idle_timeout_presets()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,8 +440,32 @@ mod tests {
                 .unwrap()
                 .auto_play_next_episode
         );
+        assert_eq!(
+            client
+                .set_idle_timeout_minutes(None)
+                .unwrap()
+                .idle_timeout_minutes,
+            None
+        );
+        assert_eq!(
+            client
+                .set_idle_timeout_minutes(Some(10))
+                .unwrap()
+                .idle_timeout_minutes,
+            Some(10)
+        );
         assert_eq!(bitrate_presets().first().unwrap().max_bitrate_bps, None);
         assert_eq!(seek_interval_presets(), vec![5, 10, 15, 20, 30, 45, 60]);
+        assert_eq!(
+            idle_timeout_presets(),
+            vec![
+                IdleTimeoutOption { minutes: None },
+                IdleTimeoutOption { minutes: Some(2) },
+                IdleTimeoutOption { minutes: Some(5) },
+                IdleTimeoutOption { minutes: Some(10) },
+                IdleTimeoutOption { minutes: Some(15) },
+            ]
+        );
         client.sign_out().unwrap();
         assert_eq!(
             client.settings().unwrap(),
@@ -433,6 +477,7 @@ mod tests {
                 subtitle_style: custom_subtitle_style,
                 segment_skip_preferences: custom_segments,
                 auto_play_next_episode: false,
+                idle_timeout_minutes: Some(10),
             }
         );
     }

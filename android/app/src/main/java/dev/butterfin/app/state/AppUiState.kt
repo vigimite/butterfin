@@ -7,6 +7,7 @@ import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.DiscoveredServer
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
+import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LanguageOption
@@ -56,6 +57,7 @@ internal val DEFAULT_SEGMENT_SKIP_PREFERENCES = SegmentSkipPreferences(
     preview = SegmentSkipMode.ASK,
     commercial = SegmentSkipMode.ASK,
 )
+internal const val DEFAULT_IDLE_TIMEOUT_MINUTES: UInt = 5u
 internal val DEFAULT_APP_SETTINGS = AppSettings(
     accent = AccentPalette.LAVENDER,
     maxBitrateBps = null,
@@ -64,6 +66,7 @@ internal val DEFAULT_APP_SETTINGS = AppSettings(
     subtitleStyle = DEFAULT_SUBTITLE_STYLE,
     segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
     autoPlayNextEpisode = true,
+    idleTimeoutMinutes = DEFAULT_IDLE_TIMEOUT_MINUTES,
 )
 internal val DEFAULT_LIBRARY_FILTERS = LibraryFilters(
     watchStatus = WatchStatusFilter.ALL,
@@ -402,6 +405,7 @@ data class ReadyState(
     val libraryScan: LibraryScanState = LibraryScanState(),
     val bitrateOptions: List<BitrateOption> = emptyList(),
     val seekIntervalOptions: List<UInt> = emptyList(),
+    val idleTimeoutOptions: List<IdleTimeoutOption> = emptyList(),
     val backStack: List<AppDestination> = listOf(AppDestination.Home),
     val home: HomeState = HomeState(),
     val favorites: FavoritesState = FavoritesState(),
@@ -628,6 +632,7 @@ sealed interface AppEvent {
     data class TriggerLibraryScan(val libraryId: String?) : AppEvent
     data object ClearCrashLog : AppEvent
     data class SetAutoPlayNextEpisode(val enabled: Boolean) : AppEvent
+    data class SetIdleTimeoutMinutes(val minutes: UInt?) : AppEvent
     data class SelectNav(val nav: NavDestination) : AppEvent
     data object NavigateBack : AppEvent
     data object RefreshHome : AppEvent

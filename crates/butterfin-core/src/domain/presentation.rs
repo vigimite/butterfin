@@ -1,4 +1,4 @@
-use crate::domain::{BitrateOption, CardClickAction, MediaKind};
+use crate::domain::{BitrateOption, CardClickAction, IdleTimeoutOption, MediaKind};
 
 const TICKS_PER_MS: u64 = 10_000;
 const TICKS_PER_MINUTE: u64 = 600_000_000;
@@ -6,7 +6,12 @@ pub(crate) const DEFAULT_SEEK_BACK_SECONDS: u32 = 10;
 pub(crate) const DEFAULT_SEEK_FORWARD_SECONDS: u32 = 30;
 pub(crate) const MIN_SEEK_INTERVAL_SECONDS: u32 = 5;
 pub(crate) const MAX_SEEK_INTERVAL_SECONDS: u32 = 120;
+pub(crate) const DEFAULT_IDLE_TIMEOUT_MINUTES: u32 = 5;
+pub(crate) const MIN_IDLE_TIMEOUT_MINUTES: u32 = 1;
+pub(crate) const MAX_IDLE_TIMEOUT_MINUTES: u32 = 60;
+pub(crate) const MAX_IDLE_BACKDROPS: u32 = 50;
 const SEEK_INTERVAL_PRESETS: [u32; 7] = [5, 10, 15, 20, 30, 45, 60];
+const IDLE_TIMEOUT_PRESETS: [Option<u32>; 5] = [None, Some(2), Some(5), Some(10), Some(15)];
 const BITRATE_PRESETS_BPS: [u32; 7] = [
     20_000_000,
     10_000_000,
@@ -23,6 +28,17 @@ pub(crate) fn is_valid_seek_interval(seconds: u32) -> bool {
 
 pub(crate) fn seek_interval_presets() -> Vec<u32> {
     SEEK_INTERVAL_PRESETS.to_vec()
+}
+
+pub(crate) fn is_valid_idle_timeout_minutes(minutes: u32) -> bool {
+    (MIN_IDLE_TIMEOUT_MINUTES..=MAX_IDLE_TIMEOUT_MINUTES).contains(&minutes)
+}
+
+pub(crate) fn idle_timeout_presets() -> Vec<IdleTimeoutOption> {
+    IDLE_TIMEOUT_PRESETS
+        .into_iter()
+        .map(|minutes| IdleTimeoutOption { minutes })
+        .collect()
 }
 
 pub(crate) fn default_bitrate_options() -> Vec<BitrateOption> {
@@ -288,5 +304,32 @@ mod tests {
         let presets = seek_interval_presets();
         assert_eq!(presets, vec![5, 10, 15, 20, 30, 45, 60]);
         assert!(presets.into_iter().all(is_valid_seek_interval));
+    }
+
+    #[test]
+    fn validates_idle_timeout_bounds_and_presets() {
+        assert!(!is_valid_idle_timeout_minutes(0));
+        assert!(is_valid_idle_timeout_minutes(1));
+        assert!(is_valid_idle_timeout_minutes(DEFAULT_IDLE_TIMEOUT_MINUTES));
+        assert!(is_valid_idle_timeout_minutes(60));
+        assert!(!is_valid_idle_timeout_minutes(61));
+
+        let presets = idle_timeout_presets();
+        assert_eq!(
+            presets,
+            vec![
+                IdleTimeoutOption { minutes: None },
+                IdleTimeoutOption { minutes: Some(2) },
+                IdleTimeoutOption { minutes: Some(5) },
+                IdleTimeoutOption { minutes: Some(10) },
+                IdleTimeoutOption { minutes: Some(15) },
+            ]
+        );
+        assert!(
+            presets
+                .into_iter()
+                .filter_map(|opt| opt.minutes)
+                .all(is_valid_idle_timeout_minutes)
+        );
     }
 }

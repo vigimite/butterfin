@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::domain::presentation::MAX_IDLE_BACKDROPS;
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DisplayProfile, EpisodeItem, FavoritesFeed,
-    HomeFeed, ItemDetail, ItemId, LibraryFilterOptions, LibraryPage, LibraryPageRequest,
-    LibraryQuery, LibraryScanStatus, LibraryViewPreferences, LocalStore, MediaCard, MediaServer,
-    SearchQuery, SearchScope, SeriesOverview,
+    HomeFeed, IdleBackdropItem, ItemDetail, ItemId, LibraryFilterOptions, LibraryPage,
+    LibraryPageRequest, LibraryQuery, LibraryScanStatus, LibraryViewPreferences, LocalStore,
+    MediaCard, MediaServer, SearchQuery, SearchScope, SeriesOverview,
 };
 
 type FilterOptionsCacheKey = (String, String, String);
@@ -85,6 +86,22 @@ where
                 &session,
                 &self.identity,
                 unwatched_only,
+                self.profile.image_widths(),
+            )
+            .await
+    }
+
+    pub(crate) async fn idle_backdrops(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<IdleBackdropItem>, ButterfinError> {
+        let session = self.store.require_session()?;
+        let clamped_limit = limit.clamp(1, MAX_IDLE_BACKDROPS);
+        self.media_server
+            .idle_backdrops(
+                &session,
+                &self.identity,
+                clamped_limit,
                 self.profile.image_widths(),
             )
             .await

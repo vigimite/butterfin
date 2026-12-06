@@ -1,7 +1,11 @@
 package dev.butterfin.app.ui.tv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,6 +54,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.tv.material3.Border
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
@@ -69,11 +76,15 @@ import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinMark
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import uniffi.butterfin_core.IdleBackdropItem
 import uniffi.butterfin_core.LibrarySummary
+import uniffi.butterfin_core.MediaRail
 
 private val RAIL_ITEM_SHAPE = RoundedCornerShape(8.dp)
 private val RAIL_INDICATOR_SHAPE = RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)
 private val EXIT_DIALOG_SHAPE = RoundedCornerShape(14.dp)
+private const val IDLE_OVERLAY_ENTER_FADE_MS = 600
+private const val IDLE_OVERLAY_EXIT_FADE_MS = 220
 
 private class FocusFlag(var isFocused: Boolean = false)
 
@@ -139,17 +150,23 @@ private suspend fun restoreFocusGroup(focusRequester: FocusRequester) {
 }
 
 @Composable
-fun TvRoot(
+internal fun TvRoot(
     state: AppUiState,
     dispatch: (AppEvent) -> Unit,
+    idleTracker: IdleTracker? = null,
+    loadIdleBackdrops: suspend () -> List<IdleBackdropItem> = { emptyList() },
     showExitDialog: Boolean = false,
     onDismissExitDialog: () -> Unit = {},
     onConfirmExit: (PlaybackStopSnapshot?) -> Unit = {},
 ) {
     val rootContentFocus = remember { FocusRequester() }
+    val rootFocusFlag = remember { FocusFlag() }
     val playbackStopper = remember { PlaybackStopperRef() }
     val registerExitStopper = remember(playbackStopper) {
         { stopper: (() -> PlaybackStopSnapshot?)? -> playbackStopper.stop = stopper }
+    }
+    val onPlaybackActiveChanged = remember(idleTracker) {
+        { isPlaying: Boolean -> idleTracker?.setPlaybackActive(isPlaying) ?: Unit }
     }
     var wasExitDialogOpen by remember { mutableStateOf(false) }
 
@@ -169,6 +186,7 @@ fun TvRoot(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onFocusChanged { rootFocusFlag.isFocused = it.hasFocus }
                 .focusRequester(rootContentFocus)
                 .focusRestorer()
                 .focusGroup(),
@@ -198,8 +216,22 @@ fun TvRoot(
                     dispatch = dispatch,
                     exitDialogOpen = showExitDialog,
                     onRegisterExitStopper = registerExitStopper,
+                    onPlaybackActiveChanged = onPlaybackActiveChanged,
                 )
             }
+        }
+
+        if (idleTracker != null) {
+            val ready = (state as? AppUiState.Ready)?.ready
+            TvIdleOverlayHost(
+                idleTracker = idleTracker,
+                enabled = ready != null && !showExitDialog,
+                timeoutMinutes = state.settings.idleTimeoutMinutes,
+                homeRails = ready?.home?.rails.orEmpty(),
+                loadIdleBackdrops = loadIdleBackdrops,
+                rootContentFocus = rootContentFocus,
+                rootFocusFlag = rootFocusFlag,
+            )
         }
 
         if (showExitDialog) {
@@ -212,11 +244,63 @@ fun TvRoot(
 }
 
 @Composable
+private fun TvIdleOverlayHost(
+    idleTracker: IdleTracker,
+    enabled: Boolean,
+    timeoutMinutes: UInt?,
+    homeRails: List<MediaRail>,
+    loadIdleBackdrops: suspend () -> List<IdleBackdropItem>,
+    rootContentFocus: FocusRequester,
+    rootFocusFlag: FocusFlag,
+) {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val activeEnabled = enabled && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+
+    LaunchedEffect(idleTracker, activeEnabled, timeoutMinutes) {
+        if (!activeEnabled || timeoutMinutes == null || timeoutMinutes == 0u) {
+            idleTracker.dismiss()
+            return@LaunchedEffect
+        }
+        idleTracker.recordInteraction()
+        idleTracker.runMonitor(timeoutMinutes.toLong() * IDLE_MS_PER_MINUTE)
+    }
+
+    val isIdle = idleTracker.isIdle
+    var wasIdle by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isIdle, activeEnabled) {
+        if (isIdle && activeEnabled) {
+            if (!wasIdle) {
+                rootContentFocus.saveFocusedChild()
+            }
+            wasIdle = true
+        } else if (wasIdle) {
+            wasIdle = false
+            if (activeEnabled && !rootFocusFlag.isFocused) {
+                restoreFocusGroup(rootContentFocus)
+            }
+        }
+    }
+
+    AnimatedVisibility(
+        visible = isIdle && activeEnabled,
+        enter = fadeIn(animationSpec = tween(durationMillis = IDLE_OVERLAY_ENTER_FADE_MS)),
+        exit = fadeOut(animationSpec = tween(durationMillis = IDLE_OVERLAY_EXIT_FADE_MS)),
+    ) {
+        TvIdleScreen(
+            homeRails = homeRails,
+            loadIdleBackdrops = loadIdleBackdrops,
+        )
+    }
+}
+
+@Composable
 private fun TvReadyContent(
     ready: ReadyState,
     dispatch: (AppEvent) -> Unit,
     exitDialogOpen: Boolean,
     onRegisterExitStopper: ((() -> PlaybackStopSnapshot?)?) -> Unit,
+    onPlaybackActiveChanged: (Boolean) -> Unit,
 ) {
     val dest = ready.currentDestination
     val screenFocus = remember(dest) { FocusRequester() }
@@ -257,6 +341,7 @@ private fun TvReadyContent(
                 autoPlayNextEpisode = ready.settings.autoPlayNextEpisode,
                 suspendPlayback = exitDialogOpen,
                 onRegisterExitStopper = onRegisterExitStopper,
+                onPlaybackActiveChanged = onPlaybackActiveChanged,
             )
         } else {
             val selectedItemId = ready.contextMenu?.itemId
@@ -424,6 +509,7 @@ private fun TvBrowseShell(
                         dispatch = dispatch,
                         railFocus = railFocus,
                         initialFocus = initialContentFocus,
+                        idleTimeoutOptions = ready.idleTimeoutOptions,
                         languageSettings = ready.languageSettings,
                         libraryScan = ready.libraryScan,
                         libraries = ready.home.libraries,

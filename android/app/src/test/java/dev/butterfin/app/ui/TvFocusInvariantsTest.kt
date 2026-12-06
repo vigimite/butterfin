@@ -3,12 +3,14 @@ package dev.butterfin.app.ui
 import android.graphics.Bitmap
 import android.os.Looper
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -45,6 +47,10 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.SilenceMediaSource
@@ -82,14 +88,19 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.formatQuickConnectCode
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.userMonogram
+import dev.butterfin.app.ui.tv.IDLE_CLOCK_TEST_TAG
+import dev.butterfin.app.ui.tv.IDLE_SCREEN_TEST_TAG
+import dev.butterfin.app.ui.tv.IdleTracker
 import dev.butterfin.app.ui.tv.LANGUAGE_PICKER_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.TvDetailScreen
 import dev.butterfin.app.ui.tv.TvExitConfirmDialog
+import dev.butterfin.app.ui.tv.TvIdleScreen
 import dev.butterfin.app.ui.tv.TvMediaCard
 import dev.butterfin.app.ui.tv.TvRoot
 import dev.butterfin.app.ui.tv.TvSearchScreen
 import dev.butterfin.app.ui.tv.TvSeriesScreen
 import dev.butterfin.app.ui.tv.TvSettingsScreen
+import dev.butterfin.app.ui.tv.fallbackIdleBackdrops
 import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -121,6 +132,8 @@ import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.DiscoveredServer
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
+import uniffi.butterfin_core.IdleBackdropItem
+import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.LanguageOption
@@ -134,6 +147,7 @@ import uniffi.butterfin_core.LibraryViewPreferences
 import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
+import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.MediaSegment
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
@@ -144,6 +158,7 @@ import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.QuickConnectSession
+import uniffi.butterfin_core.RailKind
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SeasonSummary
 import uniffi.butterfin_core.SegmentSkipMode
@@ -764,6 +779,7 @@ class TvFocusInvariantsTest {
                 subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                 autoPlayNextEpisode = true,
+                idleTimeoutMinutes = 5u,
             ),
         )
         val label5s = composeRule.activity.getString(R.string.settings_seconds, 5)
@@ -1145,6 +1161,7 @@ class TvFocusInvariantsTest {
                 subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                 autoPlayNextEpisode = true,
+                idleTimeoutMinutes = 5u,
             ),
         )
         val onLabel = composeRule.activity.getString(R.string.settings_toggle_on)
@@ -1546,6 +1563,7 @@ class TvFocusInvariantsTest {
                 subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                 autoPlayNextEpisode = true,
+                idleTimeoutMinutes = 5u,
             ),
         )
         val askLabel = composeRule.activity.getString(R.string.settings_segment_mode_ask)
@@ -1651,6 +1669,7 @@ class TvFocusInvariantsTest {
                 subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                 autoPlayNextEpisode = true,
+                idleTimeoutMinutes = 5u,
             ),
         )
         val label5s = composeRule.activity.getString(R.string.settings_seconds, 5)
@@ -4249,6 +4268,7 @@ class TvFocusInvariantsTest {
                             subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                             segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                             autoPlayNextEpisode = true,
+                            idleTimeoutMinutes = 5u,
                         ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -4415,6 +4435,7 @@ class TvFocusInvariantsTest {
                             subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                             segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                             autoPlayNextEpisode = true,
+                            idleTimeoutMinutes = 5u,
                         ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -4585,6 +4606,7 @@ class TvFocusInvariantsTest {
                         subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                         segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                         autoPlayNextEpisode = true,
+                        idleTimeoutMinutes = 5u,
                     ),
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
@@ -4748,6 +4770,7 @@ class TvFocusInvariantsTest {
                             subtitleStyle = DEFAULT_SUBTITLE_STYLE,
                             segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                             autoPlayNextEpisode = true,
+                            idleTimeoutMinutes = 5u,
                         ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -5322,6 +5345,611 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
 
         assertEquals(listOf<AppEvent>(AppEvent.StartQuickConnect), events)
+    }
+
+    @Test
+    fun idleTrackerEnforcesTimeoutResetPlaybackSuspensionAndWakeKeyConsumption() {
+        var nowMs = 10_000L
+        val tracker = IdleTracker(clockMs = { nowMs })
+        val timeoutMs = 300_000L
+
+        assertFalse(tracker.isIdle)
+        assertEquals(300_000L, tracker.evaluateIdle(timeoutMs))
+
+        nowMs += 200_000L
+        assertEquals(100_000L, tracker.evaluateIdle(timeoutMs))
+        assertFalse(tracker.isIdle)
+
+        assertFalse(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)))
+        assertFalse(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT)))
+        assertEquals(300_000L, tracker.evaluateIdle(timeoutMs))
+
+        nowMs += 300_000L
+        assertNull(tracker.evaluateIdle(timeoutMs))
+        assertTrue(tracker.isIdle)
+
+        assertTrue(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)))
+        assertFalse(tracker.isIdle)
+        assertTrue(
+            tracker.onKeyEvent(
+                KeyEvent(
+                    nowMs,
+                    nowMs,
+                    KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_DPAD_CENTER,
+                    1,
+                ),
+            ),
+        )
+        assertTrue(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER)))
+
+        assertFalse(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)))
+        assertFalse(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER)))
+
+        nowMs += 300_000L
+        tracker.evaluateIdle(timeoutMs)
+        assertTrue(tracker.isIdle)
+        assertTrue(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)))
+        assertFalse(tracker.isIdle)
+        assertFalse(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)))
+        assertFalse(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER)))
+
+        nowMs += 300_000L
+        tracker.evaluateIdle(timeoutMs)
+        assertTrue(tracker.isIdle)
+        assertTrue(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)))
+        tracker.clearPendingWakeConsumption()
+        assertFalse(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER)))
+
+        nowMs += 300_000L
+        tracker.evaluateIdle(timeoutMs)
+        assertTrue(tracker.isIdle)
+
+        val genericWake = MotionEvent.obtain(nowMs, nowMs, MotionEvent.ACTION_SCROLL, 50f, 50f, 0)
+        val genericActive = MotionEvent.obtain(nowMs + 100L, nowMs + 100L, MotionEvent.ACTION_SCROLL, 50f, 50f, 0)
+        try {
+            assertTrue(tracker.onGenericMotionEvent(genericWake))
+            assertFalse(tracker.isIdle)
+            nowMs += 100_000L
+            assertFalse(tracker.onGenericMotionEvent(genericActive))
+            assertEquals(300_000L, tracker.evaluateIdle(timeoutMs))
+        } finally {
+            genericWake.recycle()
+            genericActive.recycle()
+        }
+
+        nowMs += 300_000L
+        tracker.evaluateIdle(timeoutMs)
+        assertTrue(tracker.isIdle)
+
+        val touchDown = MotionEvent.obtain(nowMs, nowMs, MotionEvent.ACTION_DOWN, 100f, 100f, 0)
+        val touchMove = MotionEvent.obtain(nowMs, nowMs + 10L, MotionEvent.ACTION_MOVE, 110f, 100f, 0)
+        val touchUp = MotionEvent.obtain(nowMs, nowMs + 20L, MotionEvent.ACTION_UP, 110f, 100f, 0)
+        val nextTouchDown = MotionEvent.obtain(nowMs + 50L, nowMs + 50L, MotionEvent.ACTION_DOWN, 110f, 100f, 0)
+        try {
+            assertTrue(tracker.onTouchEvent(touchDown))
+            assertFalse(tracker.isIdle)
+            assertTrue(tracker.onTouchEvent(touchMove))
+            assertTrue(tracker.onTouchEvent(touchUp))
+            assertFalse(tracker.onTouchEvent(nextTouchDown))
+        } finally {
+            touchDown.recycle()
+            touchMove.recycle()
+            touchUp.recycle()
+            nextTouchDown.recycle()
+        }
+
+        tracker.setPlaybackActive(true)
+        nowMs += 600_000L
+        assertNull(tracker.evaluateIdle(timeoutMs))
+        assertFalse(tracker.isIdle)
+
+        tracker.setPlaybackActive(false)
+        assertEquals(300_000L, tracker.evaluateIdle(timeoutMs))
+        assertFalse(tracker.isIdle)
+
+        nowMs += 300_000L
+        assertNull(tracker.evaluateIdle(timeoutMs))
+        assertTrue(tracker.isIdle)
+    }
+
+    @Test
+    fun idleTrackerWakeWithShortAndLongBackCancelsBackPressHandler() {
+        var nowMs = 1_000L
+        val tracker = IdleTracker(clockMs = { nowMs })
+        var scheduled: Runnable? = null
+        var shortCount = 0
+        var longCount = 0
+        val backHandler = TvBackPressHandler(
+            longPressTimeoutMs = 400L,
+            scheduleTimeout = { _, runnable -> scheduled = runnable },
+            cancelTimeout = { runnable ->
+                if (scheduled === runnable) {
+                    scheduled = null
+                }
+            },
+            onShortBackPress = { shortCount += 1 },
+            onLongBackPress = { longCount += 1 },
+        )
+
+        fun dispatchKey(event: KeyEvent): Boolean {
+            if (tracker.onKeyEvent(event)) {
+                backHandler.cancel()
+                return true
+            }
+            return backHandler.handle(event)
+        }
+
+        nowMs += 300_000L
+        tracker.evaluateIdle(300_000L)
+        assertTrue(tracker.isIdle)
+
+        assertTrue(dispatchKey(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        assertFalse(tracker.isIdle)
+        assertNull(scheduled)
+        assertTrue(dispatchKey(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
+        assertEquals(0, shortCount)
+        assertEquals(0, longCount)
+
+        nowMs += 300_000L
+        tracker.evaluateIdle(300_000L)
+        assertTrue(tracker.isIdle)
+
+        assertTrue(dispatchKey(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        assertFalse(tracker.isIdle)
+        assertNull(scheduled)
+        assertTrue(
+            dispatchKey(
+                KeyEvent(
+                    nowMs,
+                    nowMs,
+                    KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_BACK,
+                    1,
+                    0,
+                    -1,
+                    0,
+                    KeyEvent.FLAG_LONG_PRESS,
+                ),
+            ),
+        )
+        assertNull(scheduled)
+        assertTrue(dispatchKey(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
+        assertEquals(0, shortCount)
+        assertEquals(0, longCount)
+
+        assertTrue(dispatchKey(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        assertNotNull(scheduled)
+        assertTrue(dispatchKey(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
+        assertEquals(1, shortCount)
+        assertEquals(0, longCount)
+    }
+
+    @Test
+    fun tvRootIdleOverlayDismissesOnSignOutExitDialogAndLifecyclePause() {
+        var nowMs = 1_000L
+        val tracker = IdleTracker(clockMs = { nowMs })
+        val readyState = sampleLibraryReadyState()
+        var uiState by mutableStateOf<AppUiState>(AppUiState.Ready(readyState))
+        var showExitDialog by mutableStateOf(false)
+        var loadCalls = 0
+        val lifecycleOwner = object : LifecycleOwner {
+            val registry = LifecycleRegistry(this).apply {
+                currentState = Lifecycle.State.RESUMED
+            }
+            override val lifecycle: Lifecycle
+                get() = registry
+        }
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                ButterfinTheme {
+                    TvRoot(
+                        state = uiState,
+                        dispatch = {},
+                        idleTracker = tracker,
+                        loadIdleBackdrops = {
+                            loadCalls += 1
+                            listOf(
+                                IdleBackdropItem(
+                                    id = "idle-1",
+                                    title = "Arrival",
+                                    year = 2016u,
+                                    backdropUrl = "http://127.0.0.1:1/arrival.webp",
+                                    logoUrl = null,
+                                ),
+                            )
+                        },
+                        showExitDialog = showExitDialog,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle { nowMs += 300_000L }
+        composeRule.mainClock.advanceTimeBy(300_000L, ignoreFrameDuration = true)
+        composeRule.waitForIdle()
+        assertTrue(tracker.isIdle)
+        composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertIsDisplayed()
+        assertEquals(1, loadCalls)
+
+        composeRule.runOnIdle { showExitDialog = true }
+        composeRule.waitForIdle()
+        assertFalse(tracker.isIdle)
+        composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertDoesNotExist()
+        composeRule.runOnIdle { nowMs += 300_000L }
+        composeRule.mainClock.advanceTimeBy(300_000L, ignoreFrameDuration = true)
+        composeRule.waitForIdle()
+        assertFalse(tracker.isIdle)
+        assertEquals(1, loadCalls)
+
+        composeRule.runOnIdle { showExitDialog = false }
+        composeRule.waitForIdle()
+        assertFalse(tracker.isIdle)
+        composeRule.runOnIdle { nowMs += 300_000L }
+        composeRule.mainClock.advanceTimeBy(300_000L, ignoreFrameDuration = true)
+        composeRule.waitForIdle()
+        assertTrue(tracker.isIdle)
+        composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertIsDisplayed()
+        assertEquals(2, loadCalls)
+
+        composeRule.runOnIdle { uiState = AppUiState.SignIn() }
+        composeRule.waitForIdle()
+        assertFalse(tracker.isIdle)
+        composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertDoesNotExist()
+        composeRule.runOnIdle { nowMs += 300_000L }
+        composeRule.mainClock.advanceTimeBy(300_000L, ignoreFrameDuration = true)
+        composeRule.waitForIdle()
+        assertFalse(tracker.isIdle)
+        assertEquals(2, loadCalls)
+
+        composeRule.runOnIdle { uiState = AppUiState.Ready(readyState) }
+        composeRule.waitForIdle()
+        assertFalse(tracker.isIdle)
+        composeRule.runOnIdle { nowMs += 300_000L }
+        composeRule.mainClock.advanceTimeBy(300_000L, ignoreFrameDuration = true)
+        composeRule.waitForIdle()
+        assertTrue(tracker.isIdle)
+        composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertIsDisplayed()
+        assertEquals(3, loadCalls)
+
+        composeRule.runOnIdle { lifecycleOwner.registry.currentState = Lifecycle.State.STARTED }
+        composeRule.waitForIdle()
+        assertFalse(tracker.isIdle)
+        composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertDoesNotExist()
+        composeRule.runOnIdle { nowMs += 300_000L }
+        composeRule.mainClock.advanceTimeBy(300_000L, ignoreFrameDuration = true)
+        composeRule.waitForIdle()
+        assertFalse(tracker.isIdle)
+        assertEquals(3, loadCalls)
+
+        composeRule.runOnIdle { lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED }
+        composeRule.waitForIdle()
+        assertFalse(tracker.isIdle)
+        composeRule.runOnIdle { nowMs += 300_000L }
+        composeRule.mainClock.advanceTimeBy(300_000L, ignoreFrameDuration = true)
+        composeRule.waitForIdle()
+        assertTrue(tracker.isIdle)
+        composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertIsDisplayed()
+        assertEquals(4, loadCalls)
+    }
+
+    @Test
+    fun tvIdleScreenDisplaysFetchedSlidesRotatesAndFallsBackCleanly() {
+        val slides = listOf(
+            IdleBackdropItem(
+                id = "mov-1",
+                title = "Dune",
+                year = 2021u,
+                backdropUrl = "http://127.0.0.1:1/dune.webp",
+                logoUrl = null,
+            ),
+            IdleBackdropItem(
+                id = "ser-1",
+                title = "Andor",
+                year = 2022u,
+                backdropUrl = "http://127.0.0.1:1/andor.webp",
+                logoUrl = null,
+            ),
+        )
+
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.setContent {
+                ButterfinTheme {
+                    TvIdleScreen(
+                        homeRails = emptyList(),
+                        loadIdleBackdrops = { slides },
+                        slideDurationMs = 1_500L,
+                    )
+                }
+            }
+            composeRule.mainClock.advanceTimeBy(100L)
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertIsDisplayed()
+            composeRule.onNodeWithTag(IDLE_CLOCK_TEST_TAG).assertIsDisplayed()
+            composeRule.onNodeWithText("Dune").assertIsDisplayed()
+            composeRule.onNodeWithText("2021").assertIsDisplayed()
+
+            composeRule.mainClock.advanceTimeBy(3_000L)
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText("Andor").assertIsDisplayed()
+            composeRule.onNodeWithText("2022").assertIsDisplayed()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun tvIdleScreenFallsBackToUniqueHomeRailsAndMinimalAmbientMark() {
+        val homeRails = listOf(
+            MediaRail(
+                id = "continue",
+                kind = RailKind.ContinueWatching,
+                items = listOf(
+                    sampleSearchCard("m-1", "Arrival").copy(backdropUrl = "http://127.0.0.1:1/arrival.webp"),
+                    sampleSearchCard("m-no-bd", "Missing").copy(backdropUrl = null),
+                ),
+            ),
+            MediaRail(
+                id = "latest",
+                kind = RailKind.Latest(libraryName = "Movies"),
+                items = listOf(
+                    sampleSearchCard("m-1", "Arrival").copy(backdropUrl = "http://127.0.0.1:1/arrival.webp"),
+                ),
+            ),
+        )
+        val fallback = fallbackIdleBackdrops(homeRails)
+        assertEquals(1, fallback.size)
+        assertEquals("m-1", fallback[0].id)
+
+        var useRails by mutableStateOf(true)
+        composeRule.setContent {
+            ButterfinTheme {
+                if (useRails) {
+                    TvIdleScreen(
+                        homeRails = homeRails,
+                        loadIdleBackdrops = { emptyList() },
+                    )
+                } else {
+                    TvIdleScreen(
+                        homeRails = emptyList(),
+                        loadIdleBackdrops = { emptyList() },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Arrival").assertIsDisplayed()
+        composeRule.onNodeWithTag(IDLE_CLOCK_TEST_TAG).assertIsDisplayed()
+
+        composeRule.runOnIdle { useRails = false }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.app_name)).assertIsDisplayed()
+        composeRule.onNodeWithTag(IDLE_CLOCK_TEST_TAG).assertIsDisplayed()
+    }
+
+    @Test
+    fun tvRootIdleOverlayPreservesFocusConsumesWakeKeyAndRespectsOffSetting() {
+        var nowMs = 1_000L
+        val tracker = IdleTracker(clockMs = { nowMs })
+        val events = mutableListOf<AppEvent>()
+        var readyState by mutableStateOf(sampleLibraryReadyState())
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(readyState),
+                    dispatch = { events.add(it) },
+                    idleTracker = tracker,
+                    loadIdleBackdrops = {
+                        listOf(
+                            IdleBackdropItem(
+                                id = "idle-1",
+                                title = "Blade Runner 2049",
+                                year = 2017u,
+                                backdropUrl = "http://127.0.0.1:1/br2049.webp",
+                                logoUrl = null,
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Movie 1").assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Movie 2").assertIsFocused()
+
+        composeRule.runOnIdle {
+            nowMs += 300_000L
+        }
+        composeRule.mainClock.advanceTimeBy(300_000L, ignoreFrameDuration = true)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithText("Blade Runner 2049").assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            assertTrue(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)))
+            assertTrue(tracker.onKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER)))
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertDoesNotExist()
+        assertTrue(events.isEmpty())
+        composeRule.onNodeWithContentDescription("Movie 2").assertIsFocused()
+
+        composeRule.runOnIdle {
+            readyState = readyState.copy(
+                settings = readyState.settings.copy(idleTimeoutMinutes = null),
+            )
+            nowMs += 600_000L
+        }
+        composeRule.mainClock.advanceTimeBy(600_000L, ignoreFrameDuration = true)
+        composeRule.waitForIdle()
+        assertFalse(tracker.isIdle)
+        composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertDoesNotExist()
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun tvIdleTrackerSuspendsDuringActivePlaybackAndActivatesWhenPaused() {
+        var nowMs = 5_000L
+        val tracker = IdleTracker(clockMs = { nowMs })
+        val plan = samplePlaybackPlan()
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = false,
+                    dispatch = {},
+                    onPlaybackActiveChanged = tracker::setPlaybackActive,
+                )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        prepareReadyPlayingMedia(controllerRef, durationMs = 7_200_000L, positionMs = 0L)
+
+        composeRule.runOnIdle {
+            nowMs += 600_000L
+            assertNull(tracker.evaluateIdle(300_000L))
+            assertFalse(tracker.isIdle)
+            controllerRef.player.pause()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertEquals(300_000L, tracker.evaluateIdle(300_000L))
+            assertFalse(tracker.isIdle)
+            nowMs += 300_000L
+            assertNull(tracker.evaluateIdle(300_000L))
+            assertTrue(tracker.isIdle)
+        }
+    }
+
+    @Test
+    fun tvSettingsScreenIdleScreenChipsSelectDispatchAndReturnToRail() {
+        val events = mutableListOf<AppEvent>()
+        var settings by mutableStateOf(
+            AppSettings(
+                accent = AccentPalette.LAVENDER,
+                maxBitrateBps = null,
+                seekBackSeconds = 10u,
+                seekForwardSeconds = 30u,
+                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                autoPlayNextEpisode = true,
+                idleTimeoutMinutes = 5u,
+            ),
+        )
+        val idleOffLabel = composeRule.activity.getString(R.string.settings_idle_screen_off)
+        val idle2MinLabel = composeRule.activity.getString(R.string.settings_idle_screen_minutes, 2)
+        val idle5MinLabel = composeRule.activity.getString(R.string.settings_idle_screen_minutes, 5)
+        val idle15MinLabel = composeRule.activity.getString(R.string.settings_idle_screen_minutes, 15)
+        val session = SessionSummary(
+            serverUrl = "https://jf.local",
+            serverName = "Jellyfin",
+            userId = "usr-1",
+            username = "alice",
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .focusRequester(railFocus)
+                            .focusable()
+                            .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = settings,
+                        bitrateOptions = listOf(BitrateOption(null)),
+                        seekIntervalOptions = listOf(10u),
+                        idleTimeoutOptions = listOf(
+                            IdleTimeoutOption(minutes = null),
+                            IdleTimeoutOption(minutes = 2u),
+                            IdleTimeoutOption(minutes = 5u),
+                            IdleTimeoutOption(minutes = 10u),
+                            IdleTimeoutOption(minutes = 15u),
+                        ),
+                        dispatch = { event ->
+                            events.add(event)
+                            if (event is AppEvent.SetIdleTimeoutMinutes) {
+                                settings = settings.copy(idleTimeoutMinutes = event.minutes)
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        repeat(16) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithText(idle5MinLabel).assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithText(idle2MinLabel).assertIsDisplayed().assertIsNotSelected()
+
+        composeRule.onNodeWithText(idle2MinLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+
+        val idleOffNode = composeRule.onAllNodesWithText(idleOffLabel).filterToOne(isFocused())
+        idleOffNode.assertIsDisplayed().assertIsNotSelected()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        idleOffNode.assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        repeat(4) {
+            sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(idle15MinLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(idle15MinLabel).assertIsSelected()
+
+        assertEquals(
+            listOf(
+                AppEvent.SetIdleTimeoutMinutes(null),
+                AppEvent.SetIdleTimeoutMinutes(15u),
+            ),
+            events,
+        )
     }
 }
 

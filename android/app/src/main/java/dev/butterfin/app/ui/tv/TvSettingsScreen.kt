@@ -81,6 +81,7 @@ import dev.butterfin.app.ui.shared.withMode
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SubtitleBackground
@@ -108,6 +109,7 @@ internal fun TvSettingsScreen(
     dispatch: (AppEvent) -> Unit,
     railFocus: FocusRequester,
     initialFocus: FocusRequester,
+    idleTimeoutOptions: List<IdleTimeoutOption> = emptyList(),
     languageSettings: LanguageSettingsState = LanguageSettingsState(),
     libraryScan: LibraryScanState = LibraryScanState(),
     libraries: List<LibrarySummary> = emptyList(),
@@ -517,6 +519,26 @@ internal fun TvSettingsScreen(
                                 }
                             }
                         }
+                    }
+                }
+
+                item(key = "settings-idle-screen") {
+                    TvSettingsSection(title = stringResource(R.string.settings_idle_screen_section)) {
+                        TvSettingsChipRow(
+                            items = idleTimeoutOptions,
+                            selectedItem = IdleTimeoutOption(settings.idleTimeoutMinutes),
+                            key = { it.minutes?.toInt() ?: -1 },
+                            label = { option ->
+                                val minutes = option.minutes
+                                if (minutes == null) {
+                                    stringResource(R.string.settings_idle_screen_off)
+                                } else {
+                                    stringResource(R.string.settings_idle_screen_minutes, minutes.toInt())
+                                }
+                            },
+                            onSelect = { dispatch(AppEvent.SetIdleTimeoutMinutes(it.minutes)) },
+                            railFocus = railFocus,
+                        )
                     }
                 }
 
