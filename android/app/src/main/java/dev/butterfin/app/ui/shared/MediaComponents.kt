@@ -67,6 +67,7 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.ItemContextMenu
+import java.util.Locale
 import kotlinx.coroutines.flow.distinctUntilChanged
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AudioChannelLayout
@@ -75,6 +76,7 @@ import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.ItemSubtitle
+import uniffi.butterfin_core.LanguageOption
 import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.MediaBadges
@@ -85,6 +87,7 @@ import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.SubtitleMode
 import uniffi.butterfin_core.VideoResolutionTier
 import uniffi.butterfin_core.WatchStatusFilter
 
@@ -258,6 +261,48 @@ internal fun segmentSkipModeLabel(mode: SegmentSkipMode): String = stringResourc
         SegmentSkipMode.OFF -> R.string.settings_segment_mode_off
     },
 )
+
+internal val SUBTITLE_MODES: List<SubtitleMode> = listOf(
+    SubtitleMode.DEFAULT,
+    SubtitleMode.SMART,
+    SubtitleMode.ONLY_FORCED,
+    SubtitleMode.ALWAYS,
+    SubtitleMode.NONE,
+)
+
+@Composable
+internal fun subtitleModeLabel(mode: SubtitleMode): String = stringResource(
+    when (mode) {
+        SubtitleMode.DEFAULT -> R.string.settings_subtitle_mode_default
+        SubtitleMode.SMART -> R.string.settings_subtitle_mode_smart
+        SubtitleMode.ONLY_FORCED -> R.string.settings_subtitle_mode_only_forced
+        SubtitleMode.ALWAYS -> R.string.settings_subtitle_mode_always
+        SubtitleMode.NONE -> R.string.settings_subtitle_mode_none
+    },
+)
+
+@Composable
+internal fun subtitleModeDescription(mode: SubtitleMode): String = stringResource(
+    when (mode) {
+        SubtitleMode.DEFAULT -> R.string.settings_subtitle_mode_desc_default
+        SubtitleMode.SMART -> R.string.settings_subtitle_mode_desc_smart
+        SubtitleMode.ONLY_FORCED -> R.string.settings_subtitle_mode_desc_only_forced
+        SubtitleMode.ALWAYS -> R.string.settings_subtitle_mode_desc_always
+        SubtitleMode.NONE -> R.string.settings_subtitle_mode_desc_none
+    },
+)
+
+internal fun resolveLanguageDisplayName(
+    code: String?,
+    availableLanguages: List<LanguageOption>,
+    defaultLabel: String,
+): String {
+    val trimmed = code?.trim()?.takeIf { it.isNotEmpty() } ?: return defaultLabel
+    return availableLanguages
+        .firstOrNull { it.code.equals(trimmed, ignoreCase = true) }
+        ?.displayName
+        ?: trimmed.uppercase(Locale.ROOT)
+}
 
 @Composable
 fun bitrateOptionLabel(option: BitrateOption): String {

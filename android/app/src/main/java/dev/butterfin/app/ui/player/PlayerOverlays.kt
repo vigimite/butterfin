@@ -67,6 +67,7 @@ import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
 
 private const val MS_PER_SECOND_DOUBLE = 1_000.0
@@ -628,7 +629,10 @@ private fun buildPickerEntries(
                     if (track.isForced && !primary.contains(forcedLabel, ignoreCase = true)) {
                         add(forcedLabel)
                     }
-                    if (!track.directPlaySupported) {
+                    if (
+                        !track.directPlaySupported ||
+                        (plan.playMethod == PlayMethod.TRANSCODE && track.delivery == SubtitleDelivery.BURNED_IN)
+                    ) {
                         add(burnInLabel)
                     }
                 }

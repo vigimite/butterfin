@@ -2,9 +2,9 @@ use std::future::Future;
 
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, EpisodeItem, FavoritesFeed, HomeFeed,
-    ImageWidths, ItemDetail, ItemId, LibraryFilterOptions, LibraryPage, LibraryQuery, MediaCard,
-    PlaybackPlan, PlaybackReport, PlaybackRequest, SearchQuery, SeriesOverview, ServerInfo,
-    ServerUrl,
+    ImageWidths, ItemDetail, ItemId, LanguageOption, LanguagePreferences, LibraryFilterOptions,
+    LibraryPage, LibraryQuery, MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest,
+    SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
 };
 
 pub(crate) trait MediaServer: Send + Sync {
@@ -113,4 +113,23 @@ pub(crate) trait MediaServer: Send + Sync {
         identity: &DeviceIdentity,
         report: &PlaybackReport,
     ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+
+    fn user_language_preferences(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+    ) -> impl Future<Output = Result<LanguagePreferences, ButterfinError>> + Send;
+
+    fn update_user_language_preferences(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        preferences: &LanguagePreferences,
+    ) -> impl Future<Output = Result<LanguagePreferences, ButterfinError>> + Send;
+
+    fn languages(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+    ) -> impl Future<Output = Result<Vec<LanguageOption>, ButterfinError>> + Send;
 }

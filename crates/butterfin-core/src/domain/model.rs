@@ -318,6 +318,84 @@ pub struct SegmentSkipPreferences {
     pub preview: SegmentSkipMode,
     pub commercial: SegmentSkipMode,
 }
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum SubtitleMode {
+    #[default]
+    Default,
+    Smart,
+    OnlyForced,
+    Always,
+    None,
+}
+
+impl SubtitleMode {
+    pub(crate) const fn as_jellyfin_str(self) -> &'static str {
+        match self {
+            Self::Default => "Default",
+            Self::Smart => "Smart",
+            Self::OnlyForced => "OnlyForced",
+            Self::Always => "Always",
+            Self::None => "None",
+        }
+    }
+
+    pub(crate) fn from_jellyfin_str(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "default" => Self::Default,
+            "smart" => Self::Smart,
+            "onlyforced" => Self::OnlyForced,
+            "always" => Self::Always,
+            "none" => Self::None,
+            _ => Self::Default,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LanguageOption {
+    pub code: String,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LanguagePreferences {
+    pub audio_language: Option<String>,
+    pub subtitle_language: Option<String>,
+    pub subtitle_mode: SubtitleMode,
+    pub remember_audio_selections: bool,
+    pub remember_subtitle_selections: bool,
+}
+
+impl Default for LanguagePreferences {
+    fn default() -> Self {
+        Self {
+            audio_language: None,
+            subtitle_language: None,
+            subtitle_mode: SubtitleMode::Default,
+            remember_audio_selections: true,
+            remember_subtitle_selections: true,
+        }
+    }
+}
+
+impl LanguagePreferences {
+    pub(crate) fn normalized(&self) -> Self {
+        Self {
+            audio_language: normalize_language_pref(self.audio_language.as_deref()),
+            subtitle_language: normalize_language_pref(self.subtitle_language.as_deref()),
+            subtitle_mode: self.subtitle_mode,
+            remember_audio_selections: self.remember_audio_selections,
+            remember_subtitle_selections: self.remember_subtitle_selections,
+        }
+    }
+}
+
+fn normalize_language_pref(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct AppSettings {
     pub accent: AccentPalette,
@@ -964,6 +1042,14 @@ pub struct AudioTrack {
     pub is_default: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SubtitleDelivery {
+    Embedded,
+    External,
+    Hls,
+    BurnedIn,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SubtitleTrack {
     pub index: u32,
@@ -976,9 +1062,9 @@ pub struct SubtitleTrack {
     pub url: Option<String>,
     pub is_default: bool,
     pub is_forced: bool,
-    pub is_external: bool,
     pub is_text: bool,
     pub direct_play_supported: bool,
+    pub delivery: SubtitleDelivery,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, uniffi::Record)]
@@ -1057,6 +1143,8 @@ pub(crate) struct PlaybackReport {
     pub(crate) play_session_id: String,
     pub(crate) play_method: PlayMethod,
     pub(crate) position_ms: u64,
+    pub(crate) audio_stream_index: Option<u32>,
+    pub(crate) subtitle_selection: SubtitleSelection,
     pub(crate) event: PlaybackEvent,
 }
 
@@ -1459,5 +1547,58 @@ mod tests {
         assert_eq!(SegmentSkipMode::from_key("unknown"), None);
         assert_eq!(SegmentSkipMode::from_key(""), None);
         assert_eq!(SegmentSkipMode::default(), SegmentSkipMode::Ask);
+    }
+
+    #[test]
+    fn subtitle_mode_serde_round_trips_and_language_preferences_normalize() {
+        let cases = [
+            (SubtitleMode::Default, "Default"),
+            (SubtitleMode::Smart, "Smart"),
+            (SubtitleMode::OnlyForced, "OnlyForced"),
+            (SubtitleMode::Always, "Always"),
+            (SubtitleMode::None, "None"),
+        ];
+        for (mode, expected) in cases {
+            assert_eq!(mode.as_jellyfin_str(), expected);
+            assert_eq!(SubtitleMode::from_jellyfin_str(expected), mode);
+            let encoded = serde_json::to_string(&mode).unwrap();
+            assert_eq!(encoded, format!("\"{expected}\""));
+            let decoded: SubtitleMode = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, mode);
+        }
+        assert_eq!(
+            SubtitleMode::from_jellyfin_str("  onlyforced  "),
+            SubtitleMode::OnlyForced
+        );
+        assert_eq!(
+            SubtitleMode::from_jellyfin_str("unknown"),
+            SubtitleMode::Default
+        );
+        assert_eq!(SubtitleMode::default(), SubtitleMode::Default);
+
+        assert_eq!(
+            LanguagePreferences::default(),
+            LanguagePreferences {
+                audio_language: None,
+                subtitle_language: None,
+                subtitle_mode: SubtitleMode::Default,
+                remember_audio_selections: true,
+                remember_subtitle_selections: true,
+            }
+        );
+
+        let normalized = LanguagePreferences {
+            audio_language: Some("  ENG  ".into()),
+            subtitle_language: Some("   ".into()),
+            subtitle_mode: SubtitleMode::Smart,
+            remember_audio_selections: false,
+            remember_subtitle_selections: true,
+        }
+        .normalized();
+        assert_eq!(normalized.audio_language.as_deref(), Some("eng"));
+        assert_eq!(normalized.subtitle_language, None);
+        assert_eq!(normalized.subtitle_mode, SubtitleMode::Smart);
+        assert!(!normalized.remember_audio_selections);
+        assert!(normalized.remember_subtitle_selections);
     }
 }

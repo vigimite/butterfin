@@ -9,22 +9,36 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.ui.player.SubtitleStylePreviewBox
 import dev.butterfin.app.ui.player.subtitleBackgroundLabel
 import dev.butterfin.app.ui.player.subtitleColorLabel
@@ -46,22 +61,36 @@ import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
+import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinColors
 import dev.butterfin.app.ui.shared.modeFor
+import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
+import dev.butterfin.app.ui.shared.subtitleModeDescription
+import dev.butterfin.app.ui.shared.subtitleModeLabel
 import dev.butterfin.app.ui.shared.withMode
+import java.util.Locale
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.LanguageOption
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SubtitleBackground
 import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSize
+
+private val MOBILE_LANGUAGE_ROW_SHAPE = RoundedCornerShape(10.dp)
+private val MOBILE_REMEMBER_TRACK_OPTIONS: List<Boolean> = listOf(true, false)
+
+private enum class MobileLanguagePickerKind {
+    Audio,
+    Subtitle,
+}
 
 @Composable
 internal fun MobileSettingsScreen(
@@ -71,8 +100,16 @@ internal fun MobileSettingsScreen(
     seekIntervalOptions: List<UInt>,
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
+    languageSettings: LanguageSettingsState = LanguageSettingsState(),
 ) {
     val colors = ButterfinTheme.colors
+    var activeLanguagePicker by remember { mutableStateOf<MobileLanguagePickerKind?>(null) }
+    val openLanguagePicker: (MobileLanguagePickerKind) -> Unit = { kind ->
+        if (languageSettings.availableLanguages.isEmpty() && !languageSettings.isLoading) {
+            dispatch(AppEvent.LoadLanguageSettings)
+        }
+        activeLanguagePicker = kind
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -212,6 +249,119 @@ internal fun MobileSettingsScreen(
                 )
             }
         }
+
+        item(key = "settings-audio-subtitles") {
+            MobileSettingsSection(title = stringResource(R.string.settings_audio_subtitles_section)) {
+                val prefs = languageSettings.preferences
+                if (prefs == null) {
+                    if (languageSettings.isLoading) {
+                        Text(
+                            text = stringResource(R.string.settings_language_loading),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.mutedText,
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = languageSettings.error
+                                    ?: stringResource(R.string.settings_language_unavailable),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (languageSettings.error != null) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    colors.mutedText
+                                },
+                            )
+                            OutlinedButton(onClick = { dispatch(AppEvent.LoadLanguageSettings) }) {
+                                Text(stringResource(R.string.settings_language_retry))
+                            }
+                        }
+                    }
+                } else {
+                    val audioValue = resolveLanguageDisplayName(
+                        code = prefs.audioLanguage,
+                        availableLanguages = languageSettings.availableLanguages,
+                        defaultLabel = stringResource(R.string.settings_language_original_default),
+                    )
+                    val subtitleValue = resolveLanguageDisplayName(
+                        code = prefs.subtitleLanguage,
+                        availableLanguages = languageSettings.availableLanguages,
+                        defaultLabel = stringResource(R.string.settings_language_none),
+                    )
+                    val rememberTracksEnabled =
+                        prefs.rememberAudioSelections && prefs.rememberSubtitleSelections
+
+                    if (languageSettings.error != null) {
+                        Text(
+                            text = languageSettings.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    MobileLanguagePickerButton(
+                        label = stringResource(R.string.settings_preferred_audio_language_label),
+                        value = audioValue,
+                        onClick = { openLanguagePicker(MobileLanguagePickerKind.Audio) },
+                    )
+                    MobileLanguagePickerButton(
+                        label = stringResource(R.string.settings_preferred_subtitle_language_label),
+                        value = subtitleValue,
+                        onClick = { openLanguagePicker(MobileLanguagePickerKind.Subtitle) },
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_subtitle_mode_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.mutedText,
+                        )
+                        MobileSettingsChipRow(
+                            items = SUBTITLE_MODES,
+                            selectedItem = prefs.subtitleMode,
+                            label = { subtitleModeLabel(it) },
+                            onSelect = { mode ->
+                                dispatch(
+                                    AppEvent.UpdateLanguagePreferences(
+                                        prefs.copy(subtitleMode = mode),
+                                    ),
+                                )
+                            },
+                        )
+                        Text(
+                            text = subtitleModeDescription(prefs.subtitleMode),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.mutedText,
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_remember_tracks_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.mutedText,
+                        )
+                        MobileSettingsChipRow(
+                            items = MOBILE_REMEMBER_TRACK_OPTIONS,
+                            selectedItem = rememberTracksEnabled,
+                            label = { enabled ->
+                                stringResource(
+                                    if (enabled) R.string.settings_toggle_on else R.string.settings_toggle_off,
+                                )
+                            },
+                            onSelect = { enabled ->
+                                dispatch(
+                                    AppEvent.UpdateLanguagePreferences(
+                                        prefs.copy(
+                                            rememberAudioSelections = enabled,
+                                            rememberSubtitleSelections = enabled,
+                                        ),
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
         item(key = "settings-account") {
             MobileSettingsSection(title = stringResource(R.string.settings_account_section)) {
                 val shape = RoundedCornerShape(12.dp)
@@ -244,6 +394,275 @@ internal fun MobileSettingsScreen(
                         Text(stringResource(R.string.settings_sign_out))
                     }
                 }
+            }
+        }
+    }
+
+    val activePicker = activeLanguagePicker
+    val prefs = languageSettings.preferences
+    if (activePicker != null && prefs != null) {
+        val isAudio = activePicker == MobileLanguagePickerKind.Audio
+        MobileLanguagePickerSheet(
+            title = stringResource(
+                if (isAudio) {
+                    R.string.settings_language_picker_audio_title
+                } else {
+                    R.string.settings_language_picker_subtitle_title
+                },
+            ),
+            defaultOptionLabel = stringResource(
+                if (isAudio) {
+                    R.string.settings_language_original_default
+                } else {
+                    R.string.settings_language_none
+                },
+            ),
+            selectedCode = if (isAudio) prefs.audioLanguage else prefs.subtitleLanguage,
+            languages = languageSettings.availableLanguages,
+            isLoading = languageSettings.isLoading,
+            onSelect = { selectedCode ->
+                val updated = if (isAudio) {
+                    prefs.copy(audioLanguage = selectedCode)
+                } else {
+                    prefs.copy(subtitleLanguage = selectedCode)
+                }
+                dispatch(AppEvent.UpdateLanguagePreferences(updated))
+                activeLanguagePicker = null
+            },
+            onDismiss = { activeLanguagePicker = null },
+        )
+    }
+}
+
+@Composable
+private fun MobileLanguagePickerButton(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    Surface(
+        onClick = onClick,
+        shape = MOBILE_LANGUAGE_ROW_SHAPE,
+        color = colors.railSurface,
+        contentColor = Color.White,
+        border = BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = ButterfinIcons.ChevronRight,
+                contentDescription = null,
+                tint = colors.mutedText,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MobileLanguagePickerSheet(
+    title: String,
+    defaultOptionLabel: String,
+    selectedCode: String?,
+    languages: List<LanguageOption>,
+    isLoading: Boolean,
+    onSelect: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var filterQuery by remember { mutableStateOf("") }
+    val normalizedSelected = selectedCode?.trim()?.takeIf { it.isNotEmpty() }
+    val allLanguages = remember(languages, normalizedSelected) {
+        if (
+            normalizedSelected != null &&
+            languages.none { it.code.equals(normalizedSelected, ignoreCase = true) }
+        ) {
+            listOf(
+                LanguageOption(
+                    code = normalizedSelected,
+                    displayName = normalizedSelected.uppercase(Locale.ROOT),
+                ),
+            ) + languages
+        } else {
+            languages
+        }
+    }
+    val trimmedQuery = filterQuery.trim()
+    val filteredLanguages = remember(allLanguages, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            allLanguages
+        } else {
+            allLanguages.filter { option ->
+                option.displayName.contains(trimmedQuery, ignoreCase = true) ||
+                    option.code.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.railSurface,
+        contentColor = Color.White,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+            )
+
+            OutlinedTextField(
+                value = filterQuery,
+                onValueChange = { filterQuery = it },
+                singleLine = true,
+                placeholder = {
+                    Text(stringResource(R.string.settings_language_search_placeholder))
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = ButterfinIcons.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                trailingIcon = if (filterQuery.isNotEmpty()) {
+                    {
+                        TextButton(onClick = { filterQuery = "" }) {
+                            Text(stringResource(R.string.action_clear))
+                        }
+                    }
+                } else {
+                    null
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (isLoading && languages.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_language_loading),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.mutedText,
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (trimmedQuery.isEmpty()) {
+                    item(key = "lang-default", contentType = "language-option") {
+                        MobileLanguageOptionRow(
+                            label = defaultOptionLabel,
+                            selected = normalizedSelected == null,
+                            onClick = { onSelect(null) },
+                        )
+                    }
+                }
+
+                if (trimmedQuery.isNotEmpty() && filteredLanguages.isEmpty()) {
+                    item(key = "lang-empty", contentType = "language-empty") {
+                        Text(
+                            text = stringResource(R.string.settings_language_no_matches, trimmedQuery),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.mutedText,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                    }
+                } else {
+                    items(
+                        items = filteredLanguages,
+                        key = { option -> "lang-${option.code}" },
+                        contentType = { "language-option" },
+                    ) { option ->
+                        MobileLanguageOptionRow(
+                            label = option.displayName,
+                            selected = normalizedSelected?.equals(option.code, ignoreCase = true) == true,
+                            onClick = { onSelect(option.code) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileLanguageOptionRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    Surface(
+        onClick = onClick,
+        shape = MOBILE_LANGUAGE_ROW_SHAPE,
+        color = if (selected) colors.accent.copy(alpha = 0.16f) else Color.Transparent,
+        contentColor = if (selected) colors.accent else Color.White,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+            )
+            if (selected) {
+                Icon(
+                    imageVector = ButterfinIcons.Check,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }

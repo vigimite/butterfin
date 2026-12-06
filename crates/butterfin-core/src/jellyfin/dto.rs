@@ -477,6 +477,19 @@ pub(super) struct RawMediaSegment {
     pub(super) end_ticks: Option<i64>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawCulture {
+    #[serde(default)]
+    pub(super) name: Option<String>,
+    #[serde(default)]
+    pub(super) display_name: Option<String>,
+    #[serde(rename = "ThreeLetterISOLanguageName", default)]
+    pub(super) three_letter_iso_language_name: Option<String>,
+    #[serde(rename = "ThreeLetterISOLanguageNames", default)]
+    pub(super) three_letter_iso_language_names: Vec<String>,
+}
+
 pub(super) fn decode<T: DeserializeOwned>(body: &str) -> Result<T, ButterfinError> {
     serde_json::from_str(body).map_err(|err| ButterfinError::Decode {
         reason: err.to_string(),

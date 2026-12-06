@@ -460,6 +460,7 @@ private fun MobileTabbedScaffold(
                     seekIntervalOptions = ready.seekIntervalOptions,
                     dispatch = dispatch,
                     modifier = Modifier.weight(1f),
+                    languageSettings = ready.languageSettings,
                 )
             }
         }

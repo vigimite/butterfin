@@ -18,14 +18,14 @@ mod tests {
         AccentPalette, ActiveSession, AppSettings, AudioCodec, AudioCodecPreference,
         ButterfinError, CardAspect, CardClickAction, DeviceIdentity, DisplayProfile, EpisodeItem,
         FavoritesFeed, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, ItemMetadata,
-        ItemSubtitle, LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage,
-        LibraryPageRequest, LibraryQuery, LibrarySortBy, LibrarySummary, LibraryViewPreferences,
-        LocalStore, MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo,
-        PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest,
-        RailKind, SearchQuery, SearchScope, SegmentSkipMode, SegmentSkipPreferences,
-        SeriesOverview, ServerInfo, ServerUrl, SortOrder, SubtitleBackground, SubtitleColor,
-        SubtitleEdge, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
-        WatchStatusFilter,
+        ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters,
+        LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery, LibrarySortBy, LibrarySummary,
+        LibraryViewPreferences, LocalStore, MediaBadges, MediaCard, MediaKind, MediaRail,
+        MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan,
+        PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope, SegmentSkipMode,
+        SegmentSkipPreferences, SeriesOverview, ServerInfo, ServerUrl, SortOrder,
+        SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitleMode, SubtitlePosition,
+        SubtitleSelection, SubtitleSize, SubtitleStyle, WatchStatusFilter,
     };
 
     #[derive(Default)]
@@ -126,6 +126,11 @@ mod tests {
         reported: Mutex<Vec<PlaybackReport>>,
         played_updates: Mutex<Vec<(String, bool)>>,
         favorite_updates: Mutex<Vec<(String, bool)>>,
+        language_prefs: Mutex<LanguagePreferences>,
+        language_updates: Mutex<Vec<LanguagePreferences>>,
+        languages_requests: Mutex<Vec<(String, String)>>,
+        languages_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+        languages_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     }
 
     impl MediaServer for FakeServer {
@@ -394,6 +399,56 @@ mod tests {
         ) -> Result<(), ButterfinError> {
             self.reported.lock().unwrap().push(report.clone());
             Ok(())
+        }
+
+        async fn user_language_preferences(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+        ) -> Result<LanguagePreferences, ButterfinError> {
+            Ok(self.language_prefs.lock().unwrap().clone())
+        }
+
+        async fn update_user_language_preferences(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            preferences: &LanguagePreferences,
+        ) -> Result<LanguagePreferences, ButterfinError> {
+            *self.language_prefs.lock().unwrap() = preferences.clone();
+            self.language_updates
+                .lock()
+                .unwrap()
+                .push(preferences.clone());
+            Ok(preferences.clone())
+        }
+
+        async fn languages(
+            &self,
+            session: &ActiveSession,
+            _identity: &DeviceIdentity,
+        ) -> Result<Vec<LanguageOption>, ButterfinError> {
+            self.languages_requests
+                .lock()
+                .unwrap()
+                .push((session.server_id.clone(), session.user_id.clone()));
+            if let Some(started) = self.languages_started.lock().unwrap().take() {
+                started.send(()).unwrap();
+            }
+            let release = self.languages_release.lock().unwrap().take();
+            if let Some(rx) = release {
+                rx.await.unwrap();
+            }
+            Ok(vec![
+                LanguageOption {
+                    code: "eng".into(),
+                    display_name: "English".into(),
+                },
+                LanguageOption {
+                    code: "jpn".into(),
+                    display_name: format!("Japanese ({}:{})", session.server_id, session.user_id),
+                },
+            ])
         }
     }
 
@@ -834,7 +889,7 @@ mod tests {
         let server = Arc::new(FakeServer::default());
         let store = Arc::new(FakeStore::default());
         let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
-        let settings = SettingsService::new(Arc::clone(&store));
+        let settings = SettingsService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
         let playback = PlaybackService::new(
             Arc::clone(&server),
             Arc::clone(&store),
@@ -963,6 +1018,8 @@ mod tests {
                 "ps-1".into(),
                 PlayMethod::DirectPlay,
                 12_000,
+                Some(2),
+                SubtitleSelection::Track { index: 5 },
                 PlaybackEvent::Paused,
             )
             .await
@@ -971,12 +1028,18 @@ mod tests {
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].event, PlaybackEvent::Paused);
         assert_eq!(reports[0].position_ms, 12_000);
+        assert_eq!(reports[0].audio_stream_index, Some(2));
+        assert_eq!(
+            reports[0].subtitle_selection,
+            SubtitleSelection::Track { index: 5 }
+        );
     }
 
     #[test]
     fn settings_service_updates_accent_bitrate_and_seek_intervals() {
+        let server = Arc::new(FakeServer::default());
         let store = Arc::new(FakeStore::default());
-        let service = SettingsService::new(store);
+        let service = SettingsService::new(server, store, test_identity());
 
         assert_eq!(
             service.get().unwrap(),
@@ -1080,5 +1143,86 @@ mod tests {
             .unwrap();
         assert_eq!(with_segments.segment_skip_preferences, custom_segments);
         assert_eq!(service.get().unwrap(), with_segments);
+    }
+
+    #[tokio::test]
+    async fn settings_service_syncs_language_prefs_and_caches_languages_per_session() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let service = Arc::new(SettingsService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+        ));
+
+        assert_eq!(
+            service.user_language_preferences().await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            service
+                .update_user_language_preferences(LanguagePreferences::default())
+                .await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            service.available_languages().await,
+            Err(ButterfinError::NotSignedIn)
+        );
+
+        auth.sign_in("https://jf.local", "alice", "pw")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            service.user_language_preferences().await.unwrap(),
+            LanguagePreferences::default()
+        );
+
+        let updated = service
+            .update_user_language_preferences(LanguagePreferences {
+                audio_language: Some("  JPN  ".into()),
+                subtitle_language: Some(" ENG ".into()),
+                subtitle_mode: SubtitleMode::Smart,
+                remember_audio_selections: false,
+                remember_subtitle_selections: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(updated.audio_language.as_deref(), Some("jpn"));
+        assert_eq!(updated.subtitle_language.as_deref(), Some("eng"));
+        assert_eq!(updated.subtitle_mode, SubtitleMode::Smart);
+        assert!(!updated.remember_audio_selections);
+        assert!(!updated.remember_subtitle_selections);
+        assert_eq!(service.user_language_preferences().await.unwrap(), updated);
+
+        let first = service.available_languages().await.unwrap();
+        let second = service.available_languages().await.unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first[1].display_name, "Japanese (srv-1:usr-1)");
+        assert_eq!(server.languages_requests.lock().unwrap().len(), 1);
+
+        service.clear_caches().unwrap();
+        let refetched = service.available_languages().await.unwrap();
+        assert_eq!(refetched, first);
+        assert_eq!(server.languages_requests.lock().unwrap().len(), 2);
+
+        service.clear_caches().unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        *server.languages_started.lock().unwrap() = Some(started_tx);
+        *server.languages_release.lock().unwrap() = Some(release_rx);
+        let in_flight_service = Arc::clone(&service);
+        let in_flight =
+            tokio::spawn(async move { in_flight_service.available_languages().await.unwrap() });
+        started_rx.await.unwrap();
+        service.clear_caches().unwrap();
+        release_tx.send(()).unwrap();
+        in_flight.await.unwrap();
+        assert_eq!(server.languages_requests.lock().unwrap().len(), 3);
+
+        service.available_languages().await.unwrap();
+        assert_eq!(server.languages_requests.lock().unwrap().len(), 4);
     }
 }

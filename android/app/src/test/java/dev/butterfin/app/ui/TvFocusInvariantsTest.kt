@@ -30,9 +30,12 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocusable
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -57,8 +60,10 @@ import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.FavoritesState
 import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.state.ItemContextMenu
+import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryState
 import dev.butterfin.app.state.NavDestination
+import dev.butterfin.app.state.PlaybackStopSnapshot
 import dev.butterfin.app.state.ReadyState
 import dev.butterfin.app.state.SearchState
 import dev.butterfin.app.state.SeriesState
@@ -71,6 +76,8 @@ import dev.butterfin.app.ui.player.TrickplayScrubPreview
 import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.rememberPlayerController
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
+import dev.butterfin.app.ui.tv.LANGUAGE_PICKER_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.TvDetailScreen
 import dev.butterfin.app.ui.tv.TvExitConfirmDialog
 import dev.butterfin.app.ui.tv.TvMediaCard
@@ -108,6 +115,8 @@ import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemMetadata
+import uniffi.butterfin_core.LanguageOption
+import uniffi.butterfin_core.LanguagePreferences
 import uniffi.butterfin_core.LibraryFilterOptions
 import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibraryKind
@@ -133,6 +142,7 @@ import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
+import uniffi.butterfin_core.SubtitleMode
 import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleSize
@@ -1750,7 +1760,7 @@ class TvFocusInvariantsTest {
     fun tvExitDialogDismissRestoresFocusAndConfirmExits() {
         val ready = sampleLibraryReadyState()
         var showExitDialog by mutableStateOf(false)
-        val confirmedExits = mutableListOf<Pair<PlaybackPlan, Long>?>()
+        val confirmedExits = mutableListOf<PlaybackStopSnapshot?>()
         val titleLabel = composeRule.activity.getString(R.string.exit_confirm_title)
         val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
         val exitLabel = composeRule.activity.getString(R.string.action_exit)
@@ -1816,7 +1826,7 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
-        assertEquals(listOf<Pair<PlaybackPlan, Long>?>(null), confirmedExits)
+        assertEquals(listOf<PlaybackStopSnapshot?>(null), confirmedExits)
     }
 
     @Test
@@ -1824,7 +1834,7 @@ class TvFocusInvariantsTest {
         val plan = samplePlaybackPlan()
         val events = mutableListOf<AppEvent>()
         var showExitDialog by mutableStateOf(false)
-        val confirmedExits = mutableListOf<Pair<PlaybackPlan, Long>?>()
+        val confirmedExits = mutableListOf<PlaybackStopSnapshot?>()
         val audioLabel = composeRule.activity.getString(R.string.player_audio)
         val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
         val exitLabel = composeRule.activity.getString(R.string.action_exit)
@@ -1872,8 +1882,10 @@ class TvFocusInvariantsTest {
         assertEquals(1, confirmedExits.size)
         val stopped = confirmedExits.single()
         assertNotNull(stopped)
-        assertEquals(plan, stopped!!.first)
-        assertTrue(stopped.second >= 0L)
+        assertEquals(plan, stopped!!.plan)
+        assertTrue(stopped.positionMs >= 0L)
+        assertEquals(plan.selectedAudioIndex, stopped.audioStreamIndex)
+        assertEquals(plan.selectedSubtitle, stopped.subtitleSelection)
         assertTrue(events.none { it is AppEvent.ClosePlayback })
     }
 
@@ -3769,6 +3781,283 @@ class TvFocusInvariantsTest {
             assertTrue(controller.player.isPlaying)
             assertTrue(controller.hudState.isPlaying)
         }
+    }
+
+    @Test
+    fun tvSettingsScreenAudioAndSubtitlesOpensPickerRestoresFocusAndDispatchesUpdates() {
+        val events = mutableListOf<AppEvent>()
+        val availableLanguages = listOf(
+            LanguageOption(code = "eng", displayName = "English"),
+            LanguageOption(code = "ger", displayName = "German"),
+            LanguageOption(code = "jpn", displayName = "Japanese"),
+        )
+        assertEquals(
+            "Original / Default",
+            resolveLanguageDisplayName(null, availableLanguages, "Original / Default"),
+        )
+        assertEquals(
+            "German",
+            resolveLanguageDisplayName("GER", availableLanguages, "Original / Default"),
+        )
+        assertEquals(
+            "FRA",
+            resolveLanguageDisplayName("fra", availableLanguages, "Original / Default"),
+        )
+
+        var languageSettings by mutableStateOf(
+            LanguageSettingsState(
+                preferences = LanguagePreferences(
+                    audioLanguage = null,
+                    subtitleLanguage = "ger",
+                    subtitleMode = SubtitleMode.DEFAULT,
+                    rememberAudioSelections = true,
+                    rememberSubtitleSelections = true,
+                ),
+                availableLanguages = availableLanguages,
+            ),
+        )
+        val audioPrefLabel = composeRule.activity.getString(R.string.settings_preferred_audio_language_label)
+        val originalDefaultLabel = composeRule.activity.getString(R.string.settings_language_original_default)
+        val smartModeLabel = composeRule.activity.getString(R.string.settings_subtitle_mode_smart)
+        val smartModeDesc = composeRule.activity.getString(R.string.settings_subtitle_mode_desc_smart)
+        val defaultModeDesc = composeRule.activity.getString(R.string.settings_subtitle_mode_desc_default)
+        val onLabel = composeRule.activity.getString(R.string.settings_toggle_on)
+        val offLabel = composeRule.activity.getString(R.string.settings_toggle_off)
+        val session = SessionSummary(
+            serverUrl = "https://jf.local",
+            serverName = "Jellyfin",
+            userId = "usr-1",
+            username = "alice",
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .focusRequester(railFocus)
+                            .focusable()
+                            .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = AppSettings(
+                            accent = AccentPalette.LAVENDER,
+                            maxBitrateBps = null,
+                            seekBackSeconds = 10u,
+                            seekForwardSeconds = 30u,
+                            subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                            segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                        ),
+                        bitrateOptions = listOf(BitrateOption(null)),
+                        seekIntervalOptions = listOf(10u),
+                        dispatch = { event ->
+                            events.add(event)
+                            if (event is AppEvent.UpdateLanguagePreferences) {
+                                languageSettings = languageSettings.copy(preferences = event.preferences)
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                        languageSettings = languageSettings,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        repeat(14) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+
+        val audioButton = composeRule.onNodeWithText(audioPrefLabel).assertIsDisplayed()
+        audioButton.assertIsFocused()
+        composeRule.onNodeWithText(defaultModeDesc).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        audioButton.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        val inOverlay = hasAnyAncestor(hasTestTag(LANGUAGE_PICKER_OVERLAY_TEST_TAG))
+        composeRule.onNodeWithTag(LANGUAGE_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText(originalDefaultLabel) and inOverlay)
+            .assertIsDisplayed()
+            .assertIsFocused()
+            .assertIsSelected()
+        composeRule.onNode(hasText("Japanese") and inOverlay).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(LANGUAGE_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        audioButton.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("English") and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(LANGUAGE_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        audioButton.assertIsFocused()
+        assertEquals("eng", languageSettings.preferences?.audioLanguage)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(smartModeLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(smartModeLabel).assertIsSelected()
+        composeRule.onNodeWithText(smartModeDesc).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(onLabel).requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(onLabel).assertIsSelected()
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        composeRule.onNodeWithText(onLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(offLabel).filterToOne(isFocused()).assertIsDisplayed()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(offLabel).filterToOne(isFocused()).assertIsSelected()
+
+        assertEquals(
+            listOf(
+                AppEvent.UpdateLanguagePreferences(
+                    LanguagePreferences(
+                        audioLanguage = "eng",
+                        subtitleLanguage = "ger",
+                        subtitleMode = SubtitleMode.DEFAULT,
+                        rememberAudioSelections = true,
+                        rememberSubtitleSelections = true,
+                    ),
+                ),
+                AppEvent.UpdateLanguagePreferences(
+                    LanguagePreferences(
+                        audioLanguage = "eng",
+                        subtitleLanguage = "ger",
+                        subtitleMode = SubtitleMode.SMART,
+                        rememberAudioSelections = true,
+                        rememberSubtitleSelections = true,
+                    ),
+                ),
+                AppEvent.UpdateLanguagePreferences(
+                    LanguagePreferences(
+                        audioLanguage = "eng",
+                        subtitleLanguage = "ger",
+                        subtitleMode = SubtitleMode.SMART,
+                        rememberAudioSelections = false,
+                        rememberSubtitleSelections = false,
+                    ),
+                ),
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun tvLanguagePickerDispatchesRetryWhenEmptyAndKeepsFocusWhenLanguagesLoadAsync() {
+        val events = mutableListOf<AppEvent>()
+        val loadedLanguages = listOf(
+            LanguageOption(code = "eng", displayName = "English"),
+            LanguageOption(code = "ger", displayName = "German"),
+            LanguageOption(code = "jpn", displayName = "Japanese"),
+        )
+        var languageSettings by mutableStateOf(
+            LanguageSettingsState(
+                preferences = LanguagePreferences(
+                    audioLanguage = "ger",
+                    subtitleLanguage = null,
+                    subtitleMode = SubtitleMode.DEFAULT,
+                    rememberAudioSelections = true,
+                    rememberSubtitleSelections = true,
+                ),
+                availableLanguages = emptyList(),
+                isLoading = false,
+            ),
+        )
+        val audioPrefLabel = composeRule.activity.getString(R.string.settings_preferred_audio_language_label)
+        val session = SessionSummary(
+            serverUrl = "https://jf.local",
+            serverName = "Jellyfin",
+            userId = "usr-1",
+            username = "alice",
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                TvSettingsScreen(
+                    session = session,
+                    settings = AppSettings(
+                        accent = AccentPalette.LAVENDER,
+                        maxBitrateBps = null,
+                        seekBackSeconds = 10u,
+                        seekForwardSeconds = 30u,
+                        subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                        segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                    ),
+                    bitrateOptions = listOf(BitrateOption(null)),
+                    seekIntervalOptions = listOf(10u),
+                    dispatch = { events.add(it) },
+                    railFocus = railFocus,
+                    initialFocus = initialFocus,
+                    languageSettings = languageSettings,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        repeat(14) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+
+        val audioButton = composeRule.onNodeWithText(audioPrefLabel).assertIsDisplayed()
+        audioButton.assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(listOf<AppEvent>(AppEvent.LoadLanguageSettings), events)
+        val inOverlay = hasAnyAncestor(hasTestTag(LANGUAGE_PICKER_OVERLAY_TEST_TAG))
+        composeRule.onNode(hasText("GER") and inOverlay)
+            .assertIsDisplayed()
+            .assertIsFocused()
+            .assertIsSelected()
+
+        composeRule.runOnIdle {
+            languageSettings = languageSettings.copy(availableLanguages = loadedLanguages)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasText("German") and inOverlay)
+            .assertIsDisplayed()
+            .assertIsFocused()
+            .assertIsSelected()
     }
 }
 

@@ -56,6 +56,7 @@ import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.NavDestination
+import dev.butterfin.app.state.PlaybackStopSnapshot
 import dev.butterfin.app.state.ReadyState
 import dev.butterfin.app.ui.player.PlayerScreen
 import dev.butterfin.app.ui.shared.ButterfinIcons
@@ -63,7 +64,6 @@ import dev.butterfin.app.ui.shared.ButterfinMark
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.LibrarySummary
-import uniffi.butterfin_core.PlaybackPlan
 
 private val RAIL_ITEM_SHAPE = RoundedCornerShape(8.dp)
 private val RAIL_INDICATOR_SHAPE = RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)
@@ -71,7 +71,7 @@ private val EXIT_DIALOG_SHAPE = RoundedCornerShape(14.dp)
 
 private class FocusFlag(var isFocused: Boolean = false)
 
-private class PlaybackStopperRef(var stop: (() -> Pair<PlaybackPlan, Long>?)? = null)
+private class PlaybackStopperRef(var stop: (() -> PlaybackStopSnapshot?)? = null)
 
 private suspend fun restoreFocusGroup(focusRequester: FocusRequester) {
     if (focusRequester.restoreFocusedChild()) return
@@ -87,12 +87,12 @@ fun TvRoot(
     dispatch: (AppEvent) -> Unit,
     showExitDialog: Boolean = false,
     onDismissExitDialog: () -> Unit = {},
-    onConfirmExit: (Pair<PlaybackPlan, Long>?) -> Unit = {},
+    onConfirmExit: (PlaybackStopSnapshot?) -> Unit = {},
 ) {
     val rootContentFocus = remember { FocusRequester() }
     val playbackStopper = remember { PlaybackStopperRef() }
     val registerExitStopper = remember(playbackStopper) {
-        { stopper: (() -> Pair<PlaybackPlan, Long>?)? -> playbackStopper.stop = stopper }
+        { stopper: (() -> PlaybackStopSnapshot?)? -> playbackStopper.stop = stopper }
     }
     var wasExitDialogOpen by remember { mutableStateOf(false) }
 
@@ -158,7 +158,7 @@ private fun TvReadyContent(
     ready: ReadyState,
     dispatch: (AppEvent) -> Unit,
     exitDialogOpen: Boolean,
-    onRegisterExitStopper: ((() -> Pair<PlaybackPlan, Long>?)?) -> Unit,
+    onRegisterExitStopper: ((() -> PlaybackStopSnapshot?)?) -> Unit,
 ) {
     val dest = ready.currentDestination
     val screenFocus = remember(dest) { FocusRequester() }
@@ -343,6 +343,8 @@ private fun TvBrowseShell(
                         dispatch = dispatch,
                         railFocus = railFocus,
                         initialFocus = initialContentFocus,
+                        languageSettings = ready.languageSettings,
+                        exitDialogOpen = exitDialogOpen,
                     )
                 }
             }

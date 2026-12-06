@@ -8,6 +8,8 @@ import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemSubtitle
+import uniffi.butterfin_core.LanguageOption
+import uniffi.butterfin_core.LanguagePreferences
 import uniffi.butterfin_core.LibraryFilterOptions
 import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibraryKind
@@ -357,9 +359,27 @@ data class SearchState(
 }
 
 @Immutable
+data class LanguageSettingsState(
+    val preferences: LanguagePreferences? = null,
+    val availableLanguages: List<LanguageOption> = emptyList(),
+    val isLoading: Boolean = false,
+    val isUpdating: Boolean = false,
+    val error: String? = null,
+)
+
+@Immutable
+data class PlaybackStopSnapshot(
+    val plan: PlaybackPlan,
+    val positionMs: Long,
+    val audioStreamIndex: UInt?,
+    val subtitleSelection: SubtitleSelection,
+)
+
+@Immutable
 data class ReadyState(
     val session: SessionSummary,
     val settings: AppSettings = DEFAULT_APP_SETTINGS,
+    val languageSettings: LanguageSettingsState = LanguageSettingsState(),
     val bitrateOptions: List<BitrateOption> = emptyList(),
     val seekIntervalOptions: List<UInt> = emptyList(),
     val backStack: List<AppDestination> = listOf(AppDestination.Home),
@@ -518,6 +538,8 @@ sealed interface AppEvent {
     data class SetSeekForwardSeconds(val seconds: UInt) : AppEvent
     data class SetSubtitleStyle(val style: SubtitleStyle) : AppEvent
     data class SetSegmentSkipPreferences(val preferences: SegmentSkipPreferences) : AppEvent
+    data object LoadLanguageSettings : AppEvent
+    data class UpdateLanguagePreferences(val preferences: LanguagePreferences) : AppEvent
     data class SelectNav(val nav: NavDestination) : AppEvent
     data object NavigateBack : AppEvent
     data object RefreshHome : AppEvent
@@ -552,7 +574,13 @@ sealed interface AppEvent {
     data class SearchScopeChange(val scope: SearchScope) : AppEvent
     data class SearchQueryChange(val query: String) : AppEvent
     data class SubmitSearch(val query: String) : AppEvent
-    data class ReportPlayback(val plan: PlaybackPlan, val positionMs: Long, val event: PlaybackEvent) : AppEvent
+    data class ReportPlayback(
+        val plan: PlaybackPlan,
+        val positionMs: Long,
+        val audioStreamIndex: UInt?,
+        val subtitleSelection: SubtitleSelection,
+        val event: PlaybackEvent,
+    ) : AppEvent
     data class ReloadPlayback(
         val currentPlan: PlaybackPlan,
         val positionMs: Long,
@@ -562,11 +590,20 @@ sealed interface AppEvent {
         val persistBitrate: Boolean,
         val forceSafeAudio: Boolean = false,
         val forceBurnInSubtitles: Boolean = false,
+        val previousAudioStreamIndex: UInt? = currentPlan.selectedAudioIndex,
+        val previousSubtitleSelection: SubtitleSelection = currentPlan.selectedSubtitle,
     ) : AppEvent
     data class SwitchEpisode(
         val currentPlan: PlaybackPlan,
         val currentPositionMs: Long,
         val targetEpisodeId: String,
+        val audioStreamIndex: UInt? = currentPlan.selectedAudioIndex,
+        val subtitleSelection: SubtitleSelection = currentPlan.selectedSubtitle,
     ) : AppEvent
-    data class ClosePlayback(val plan: PlaybackPlan, val finalPositionMs: Long) : AppEvent
+    data class ClosePlayback(
+        val plan: PlaybackPlan,
+        val finalPositionMs: Long,
+        val audioStreamIndex: UInt? = plan.selectedAudioIndex,
+        val subtitleSelection: SubtitleSelection = plan.selectedSubtitle,
+    ) : AppEvent
 }

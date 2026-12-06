@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::domain::{
     ButterfinError, DeviceIdentity, HdrCapabilities, ItemId, LocalStore, MediaServer, PlayMethod,
     PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest,
+    SubtitleSelection,
 };
 
 pub(crate) struct PlaybackService<M, S> {
@@ -70,6 +71,7 @@ where
         Ok(plan)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn report(
         &self,
         item_id: String,
@@ -77,6 +79,8 @@ where
         play_session_id: String,
         play_method: PlayMethod,
         position_ms: u64,
+        audio_stream_index: Option<u32>,
+        subtitle_selection: SubtitleSelection,
         event: PlaybackEvent,
     ) -> Result<(), ButterfinError> {
         let session = self.store.require_session()?;
@@ -86,6 +90,8 @@ where
             play_session_id,
             play_method,
             position_ms,
+            audio_stream_index,
+            subtitle_selection,
             event,
         };
         self.media_server

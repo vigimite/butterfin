@@ -24,7 +24,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SelectableSurfaceDefaults
@@ -46,6 +50,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.ui.player.SubtitleStylePreviewBox
 import dev.butterfin.app.ui.player.subtitleBackgroundLabel
 import dev.butterfin.app.ui.player.subtitleColorLabel
@@ -56,14 +61,18 @@ import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
+import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.butterfinColors
 import dev.butterfin.app.ui.shared.modeFor
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
+import dev.butterfin.app.ui.shared.subtitleModeDescription
+import dev.butterfin.app.ui.shared.subtitleModeLabel
 import dev.butterfin.app.ui.shared.withMode
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
@@ -75,6 +84,14 @@ import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSize
 
+private val LANGUAGE_BUTTON_SHAPE = RoundedCornerShape(10.dp)
+private val REMEMBER_TRACK_OPTIONS: List<Boolean> = listOf(true, false)
+
+private enum class TvLanguagePickerKind {
+    Audio,
+    Subtitle,
+}
+
 @Composable
 internal fun TvSettingsScreen(
     session: SessionSummary,
@@ -84,263 +101,539 @@ internal fun TvSettingsScreen(
     dispatch: (AppEvent) -> Unit,
     railFocus: FocusRequester,
     initialFocus: FocusRequester,
+    languageSettings: LanguageSettingsState = LanguageSettingsState(),
+    exitDialogOpen: Boolean = false,
 ) {
     val colors = ButterfinTheme.colors
+    val audioLanguageFocus = remember { FocusRequester() }
+    val subtitleLanguageFocus = remember { FocusRequester() }
+    val subtitleModeFirstFocus = remember { FocusRequester() }
+    var activeLanguagePicker by remember { mutableStateOf<TvLanguagePickerKind?>(null) }
+
+    val openLanguagePicker: (TvLanguagePickerKind) -> Unit = { kind ->
+        if (languageSettings.availableLanguages.isEmpty() && !languageSettings.isLoading) {
+            dispatch(AppEvent.LoadLanguageSettings)
+        }
+        activeLanguagePicker = kind
+    }
+
+    val dismissLanguagePicker = {
+        when (activeLanguagePicker) {
+            TvLanguagePickerKind.Audio -> audioLanguageFocus.requestFocusSafely()
+            TvLanguagePickerKind.Subtitle -> subtitleLanguageFocus.requestFocusSafely()
+            null -> Unit
+        }
+        activeLanguagePicker = null
+    }
 
     LaunchedEffect(Unit) {
         initialFocus.requestFocusSafely()
     }
 
-    ProvideTvPivotScroll(parentFraction = 0.22f) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .butterfinAmbientBackground(colors)
-                .focusRestorer(),
-            contentPadding = PaddingValues(
-                top = 24.dp,
-                bottom = 48.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            item(key = "settings-header") {
-                Text(
-                    text = stringResource(R.string.settings_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White,
-                    modifier = Modifier.padding(start = 32.dp, end = 44.dp),
-                )
-            }
-
-            item(key = "settings-accent") {
-                TvSettingsSection(title = stringResource(R.string.settings_accent_section)) {
-                    LazyRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRestorer(),
-                        contentPadding = PaddingValues(
-                            start = 32.dp,
-                            end = 44.dp,
-                            top = 8.dp,
-                            bottom = 8.dp,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        itemsIndexed(
-                            items = AccentPalette.entries,
-                            key = { _, palette -> palette.name },
-                        ) { index, palette ->
-                            TvAccentSwatch(
-                                palette = palette,
-                                selected = settings.accent == palette,
-                                onClick = { dispatch(AppEvent.SetAccent(palette)) },
-                                modifier = if (index == 0) {
-                                    Modifier
-                                        .focusRequester(initialFocus)
-                                        .focusProperties { left = railFocus }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "settings-bitrate") {
-                TvSettingsSection(title = stringResource(R.string.settings_max_bitrate_section)) {
-                    TvSettingsChipRow(
-                        items = bitrateOptions,
-                        selectedItem = BitrateOption(settings.maxBitrateBps),
-                        key = { it.maxBitrateBps?.toLong() ?: -1L },
-                        label = { bitrateOptionLabel(it) },
-                        onSelect = { dispatch(AppEvent.SetMaxBitrate(it.maxBitrateBps)) },
-                        railFocus = railFocus,
+    Box(modifier = Modifier.fillMaxSize()) {
+        ProvideTvPivotScroll(parentFraction = 0.36f) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .butterfinAmbientBackground(colors)
+                    .focusRestorer(),
+                contentPadding = PaddingValues(
+                    top = 24.dp,
+                    bottom = 48.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                item(key = "settings-header") {
+                    Text(
+                        text = stringResource(R.string.settings_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = Color.White,
+                        modifier = Modifier.padding(start = 32.dp, end = 44.dp),
                     )
                 }
-            }
 
-            item(key = "settings-seek-back") {
-                TvSettingsSection(title = stringResource(R.string.settings_seek_back_section)) {
-                    TvSettingsChipRow(
-                        items = seekIntervalOptions,
-                        selectedItem = settings.seekBackSeconds,
-                        key = { it.toInt() },
-                        label = { stringResource(R.string.settings_seconds, it.toInt()) },
-                        onSelect = { dispatch(AppEvent.SetSeekBackSeconds(it)) },
-                        railFocus = railFocus,
-                    )
-                }
-            }
-
-            item(key = "settings-seek-forward") {
-                TvSettingsSection(title = stringResource(R.string.settings_seek_forward_section)) {
-                    TvSettingsChipRow(
-                        items = seekIntervalOptions,
-                        selectedItem = settings.seekForwardSeconds,
-                        key = { it.toInt() },
-                        label = { stringResource(R.string.settings_seconds, it.toInt()) },
-                        onSelect = { dispatch(AppEvent.SetSeekForwardSeconds(it)) },
-                        railFocus = railFocus,
-                    )
-                }
-            }
-
-            item(key = "settings-skip-segments") {
-                TvSettingsSection(title = stringResource(R.string.settings_skip_segments_section)) {
-                    val segmentRowPadding = remember {
-                        PaddingValues(start = 6.dp, end = 44.dp, top = 6.dp, bottom = 6.dp)
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (kind in SEGMENT_SKIP_KINDS) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 32.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = segmentKindSettingsLabel(kind),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = colors.mutedText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.width(124.dp),
-                                )
-                                TvSettingsChipRow(
-                                    items = SEGMENT_SKIP_MODES,
-                                    selectedItem = settings.segmentSkipPreferences.modeFor(kind),
-                                    key = { it.name },
-                                    label = { segmentSkipModeLabel(it) },
-                                    onSelect = { mode ->
-                                        dispatch(
-                                            AppEvent.SetSegmentSkipPreferences(
-                                                settings.segmentSkipPreferences.withMode(kind, mode),
-                                            ),
-                                        )
+                item(key = "settings-accent") {
+                    TvSettingsSection(title = stringResource(R.string.settings_accent_section)) {
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRestorer(),
+                            contentPadding = PaddingValues(
+                                start = 32.dp,
+                                end = 44.dp,
+                                top = 8.dp,
+                                bottom = 8.dp,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            itemsIndexed(
+                                items = AccentPalette.entries,
+                                key = { _, palette -> palette.name },
+                            ) { index, palette ->
+                                TvAccentSwatch(
+                                    palette = palette,
+                                    selected = settings.accent == palette,
+                                    onClick = { dispatch(AppEvent.SetAccent(palette)) },
+                                    modifier = if (index == 0) {
+                                        Modifier
+                                            .focusRequester(initialFocus)
+                                            .focusProperties { left = railFocus }
+                                    } else {
+                                        Modifier
                                     },
-                                    railFocus = railFocus,
-                                    contentPadding = segmentRowPadding,
-                                    modifier = Modifier.weight(1f),
                                 )
                             }
                         }
                     }
                 }
-            }
 
-            item(key = "settings-subtitles") {
-                val subtitleStyle = settings.subtitleStyle
-                TvSettingsSection(title = stringResource(R.string.settings_subtitles_section)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(end = 44.dp),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                item(key = "settings-bitrate") {
+                    TvSettingsSection(title = stringResource(R.string.settings_max_bitrate_section)) {
+                        TvSettingsChipRow(
+                            items = bitrateOptions,
+                            selectedItem = BitrateOption(settings.maxBitrateBps),
+                            key = { it.maxBitrateBps?.toLong() ?: -1L },
+                            label = { bitrateOptionLabel(it) },
+                            onSelect = { dispatch(AppEvent.SetMaxBitrate(it.maxBitrateBps)) },
+                            railFocus = railFocus,
+                        )
+                    }
+                }
+
+                item(key = "settings-seek-back") {
+                    TvSettingsSection(title = stringResource(R.string.settings_seek_back_section)) {
+                        TvSettingsChipRow(
+                            items = seekIntervalOptions,
+                            selectedItem = settings.seekBackSeconds,
+                            key = { it.toInt() },
+                            label = { stringResource(R.string.settings_seconds, it.toInt()) },
+                            onSelect = { dispatch(AppEvent.SetSeekBackSeconds(it)) },
+                            railFocus = railFocus,
+                        )
+                    }
+                }
+
+                item(key = "settings-seek-forward") {
+                    TvSettingsSection(title = stringResource(R.string.settings_seek_forward_section)) {
+                        TvSettingsChipRow(
+                            items = seekIntervalOptions,
+                            selectedItem = settings.seekForwardSeconds,
+                            key = { it.toInt() },
+                            label = { stringResource(R.string.settings_seconds, it.toInt()) },
+                            onSelect = { dispatch(AppEvent.SetSeekForwardSeconds(it)) },
+                            railFocus = railFocus,
+                        )
+                    }
+                }
+
+                item(key = "settings-skip-segments") {
+                    TvSettingsSection(title = stringResource(R.string.settings_skip_segments_section)) {
+                        val segmentRowPadding = remember {
+                            PaddingValues(start = 6.dp, end = 44.dp, top = 6.dp, bottom = 6.dp)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (kind in SEGMENT_SKIP_KINDS) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 32.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = segmentKindSettingsLabel(kind),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = colors.mutedText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.width(124.dp),
+                                    )
+                                    TvSettingsChipRow(
+                                        items = SEGMENT_SKIP_MODES,
+                                        selectedItem = settings.segmentSkipPreferences.modeFor(kind),
+                                        key = { it.name },
+                                        label = { segmentSkipModeLabel(it) },
+                                        onSelect = { mode ->
+                                            dispatch(
+                                                AppEvent.SetSegmentSkipPreferences(
+                                                    settings.segmentSkipPreferences.withMode(kind, mode),
+                                                ),
+                                            )
+                                        },
+                                        railFocus = railFocus,
+                                        contentPadding = segmentRowPadding,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "settings-subtitles") {
+                    val subtitleStyle = settings.subtitleStyle
+                    TvSettingsSection(title = stringResource(R.string.settings_subtitles_section)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 44.dp),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
                         ) {
-                            TvSubtitleSettingRow(
-                                label = stringResource(R.string.settings_subtitle_size_label),
-                                items = SubtitleSize.entries,
-                                selectedItem = subtitleStyle.size,
-                                key = { it.name },
-                                itemLabel = { subtitleSizeLabel(it) },
-                                onSelect = {
-                                    dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(size = it)))
-                                },
-                                railFocus = railFocus,
-                            )
-                            TvSubtitleSettingRow(
-                                label = stringResource(R.string.settings_subtitle_color_label),
-                                items = SubtitleColor.entries,
-                                selectedItem = subtitleStyle.color,
-                                key = { it.name },
-                                itemLabel = { subtitleColorLabel(it) },
-                                onSelect = {
-                                    dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(color = it)))
-                                },
-                                railFocus = railFocus,
-                            )
-                            TvSubtitleSettingRow(
-                                label = stringResource(R.string.settings_subtitle_background_label),
-                                items = SubtitleBackground.entries,
-                                selectedItem = subtitleStyle.background,
-                                key = { it.name },
-                                itemLabel = { subtitleBackgroundLabel(it) },
-                                onSelect = {
-                                    dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(background = it)))
-                                },
-                                railFocus = railFocus,
-                            )
-                            TvSubtitleSettingRow(
-                                label = stringResource(R.string.settings_subtitle_edge_label),
-                                items = SubtitleEdge.entries,
-                                selectedItem = subtitleStyle.edge,
-                                key = { it.name },
-                                itemLabel = { subtitleEdgeLabel(it) },
-                                onSelect = {
-                                    dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(edge = it)))
-                                },
-                                railFocus = railFocus,
-                            )
-                            TvSubtitleSettingRow(
-                                label = stringResource(R.string.settings_subtitle_position_label),
-                                items = SubtitlePosition.entries,
-                                selectedItem = subtitleStyle.position,
-                                key = { it.name },
-                                itemLabel = { subtitlePositionLabel(it) },
-                                onSelect = {
-                                    dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(position = it)))
-                                },
-                                railFocus = railFocus,
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                TvSubtitleSettingRow(
+                                    label = stringResource(R.string.settings_subtitle_size_label),
+                                    items = SubtitleSize.entries,
+                                    selectedItem = subtitleStyle.size,
+                                    key = { it.name },
+                                    itemLabel = { subtitleSizeLabel(it) },
+                                    onSelect = {
+                                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(size = it)))
+                                    },
+                                    railFocus = railFocus,
+                                )
+                                TvSubtitleSettingRow(
+                                    label = stringResource(R.string.settings_subtitle_color_label),
+                                    items = SubtitleColor.entries,
+                                    selectedItem = subtitleStyle.color,
+                                    key = { it.name },
+                                    itemLabel = { subtitleColorLabel(it) },
+                                    onSelect = {
+                                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(color = it)))
+                                    },
+                                    railFocus = railFocus,
+                                )
+                                TvSubtitleSettingRow(
+                                    label = stringResource(R.string.settings_subtitle_background_label),
+                                    items = SubtitleBackground.entries,
+                                    selectedItem = subtitleStyle.background,
+                                    key = { it.name },
+                                    itemLabel = { subtitleBackgroundLabel(it) },
+                                    onSelect = {
+                                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(background = it)))
+                                    },
+                                    railFocus = railFocus,
+                                )
+                                TvSubtitleSettingRow(
+                                    label = stringResource(R.string.settings_subtitle_edge_label),
+                                    items = SubtitleEdge.entries,
+                                    selectedItem = subtitleStyle.edge,
+                                    key = { it.name },
+                                    itemLabel = { subtitleEdgeLabel(it) },
+                                    onSelect = {
+                                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(edge = it)))
+                                    },
+                                    railFocus = railFocus,
+                                )
+                                TvSubtitleSettingRow(
+                                    label = stringResource(R.string.settings_subtitle_position_label),
+                                    items = SubtitlePosition.entries,
+                                    selectedItem = subtitleStyle.position,
+                                    key = { it.name },
+                                    itemLabel = { subtitlePositionLabel(it) },
+                                    onSelect = {
+                                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(position = it)))
+                                    },
+                                    railFocus = railFocus,
+                                )
+                            }
+                            SubtitleStylePreviewBox(
+                                style = subtitleStyle,
+                                isTv = true,
+                                modifier = Modifier.width(380.dp),
                             )
                         }
-                        SubtitleStylePreviewBox(
-                            style = subtitleStyle,
-                            isTv = true,
-                            modifier = Modifier.width(380.dp),
-                        )
+                    }
+                }
+
+                item(key = "settings-audio-subtitles") {
+                    TvSettingsSection(title = stringResource(R.string.settings_audio_subtitles_section)) {
+                        val prefs = languageSettings.preferences
+                        if (prefs == null) {
+                            Column(
+                                modifier = Modifier.padding(start = 32.dp, end = 44.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (languageSettings.isLoading) {
+                                    Text(
+                                        text = stringResource(R.string.settings_language_loading),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.mutedText,
+                                    )
+                                } else {
+                                    Text(
+                                        text = languageSettings.error
+                                            ?: stringResource(R.string.settings_language_unavailable),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (languageSettings.error != null) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            colors.mutedText
+                                        },
+                                    )
+                                    TvActionButton(
+                                        label = stringResource(R.string.settings_language_retry),
+                                        onClick = { dispatch(AppEvent.LoadLanguageSettings) },
+                                        modifier = Modifier.focusProperties { left = railFocus },
+                                    )
+                                }
+                            }
+                        } else {
+                            val audioValue = resolveLanguageDisplayName(
+                                code = prefs.audioLanguage,
+                                availableLanguages = languageSettings.availableLanguages,
+                                defaultLabel = stringResource(R.string.settings_language_original_default),
+                            )
+                            val subtitleValue = resolveLanguageDisplayName(
+                                code = prefs.subtitleLanguage,
+                                availableLanguages = languageSettings.availableLanguages,
+                                defaultLabel = stringResource(R.string.settings_language_none),
+                            )
+                            val rememberTracksEnabled =
+                                prefs.rememberAudioSelections && prefs.rememberSubtitleSelections
+
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (languageSettings.error != null) {
+                                    Text(
+                                        text = languageSettings.error,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.padding(start = 32.dp, end = 44.dp),
+                                    )
+                                }
+                                TvLanguagePickerButton(
+                                    label = stringResource(R.string.settings_preferred_audio_language_label),
+                                    value = audioValue,
+                                    onClick = { openLanguagePicker(TvLanguagePickerKind.Audio) },
+                                    modifier = Modifier
+                                        .padding(start = 32.dp, end = 44.dp)
+                                        .widthIn(max = 640.dp)
+                                        .fillMaxWidth()
+                                        .focusRequester(audioLanguageFocus)
+                                        .focusProperties { left = railFocus },
+                                )
+                                TvLanguagePickerButton(
+                                    label = stringResource(R.string.settings_preferred_subtitle_language_label),
+                                    value = subtitleValue,
+                                    onClick = { openLanguagePicker(TvLanguagePickerKind.Subtitle) },
+                                    modifier = Modifier
+                                        .padding(start = 32.dp, end = 44.dp)
+                                        .widthIn(max = 640.dp)
+                                        .fillMaxWidth()
+                                        .focusRequester(subtitleLanguageFocus)
+                                        .focusProperties {
+                                            left = railFocus
+                                            down = subtitleModeFirstFocus
+                                        },
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.settings_subtitle_mode_label),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.mutedText,
+                                        modifier = Modifier.padding(start = 32.dp, end = 44.dp),
+                                    )
+                                    TvSettingsChipRow(
+                                        items = SUBTITLE_MODES,
+                                        selectedItem = prefs.subtitleMode,
+                                        key = { it.name },
+                                        label = { subtitleModeLabel(it) },
+                                        onSelect = { mode ->
+                                            dispatch(
+                                                AppEvent.UpdateLanguagePreferences(
+                                                    prefs.copy(subtitleMode = mode),
+                                                ),
+                                            )
+                                        },
+                                        railFocus = railFocus,
+                                        firstItemFocus = subtitleModeFirstFocus,
+                                    )
+                                    Text(
+                                        text = subtitleModeDescription(prefs.subtitleMode),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.mutedText,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = 32.dp, end = 44.dp),
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.settings_remember_tracks_label),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.mutedText,
+                                        modifier = Modifier.padding(start = 32.dp, end = 44.dp),
+                                    )
+                                    TvSettingsChipRow(
+                                        items = REMEMBER_TRACK_OPTIONS,
+                                        selectedItem = rememberTracksEnabled,
+                                        key = { it },
+                                        label = { enabled ->
+                                            stringResource(
+                                                if (enabled) R.string.settings_toggle_on else R.string.settings_toggle_off,
+                                            )
+                                        },
+                                        onSelect = { enabled ->
+                                            dispatch(
+                                                AppEvent.UpdateLanguagePreferences(
+                                                    prefs.copy(
+                                                        rememberAudioSelections = enabled,
+                                                        rememberSubtitleSelections = enabled,
+                                                    ),
+                                                ),
+                                            )
+                                        },
+                                        railFocus = railFocus,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "settings-account") {
+                    TvSettingsSection(title = stringResource(R.string.settings_account_section)) {
+                        val shape = RoundedCornerShape(12.dp)
+                        Column(
+                            modifier = Modifier
+                                .padding(start = 32.dp, end = 44.dp)
+                                .widthIn(max = 640.dp)
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .background(colors.railSurface)
+                                .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), shape)
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            TvAccountField(
+                                label = stringResource(R.string.settings_server_label),
+                                value = session.serverName,
+                            )
+                            TvAccountField(
+                                label = stringResource(R.string.settings_server_url_label),
+                                value = session.serverUrl,
+                            )
+                            TvAccountField(
+                                label = stringResource(R.string.settings_username_label),
+                                value = session.username,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            TvActionButton(
+                                label = stringResource(R.string.settings_sign_out),
+                                onClick = { dispatch(AppEvent.SignOut) },
+                                modifier = Modifier.focusProperties { left = railFocus },
+                            )
+                        }
                     }
                 }
             }
-            item(key = "settings-account") {
-                TvSettingsSection(title = stringResource(R.string.settings_account_section)) {
-                    val shape = RoundedCornerShape(12.dp)
-                    Column(
-                        modifier = Modifier
-                            .padding(start = 32.dp, end = 44.dp)
-                            .widthIn(max = 640.dp)
-                            .fillMaxWidth()
-                            .clip(shape)
-                            .background(colors.railSurface)
-                            .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), shape)
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        TvAccountField(
-                            label = stringResource(R.string.settings_server_label),
-                            value = session.serverName,
-                        )
-                        TvAccountField(
-                            label = stringResource(R.string.settings_server_url_label),
-                            value = session.serverUrl,
-                        )
-                        TvAccountField(
-                            label = stringResource(R.string.settings_username_label),
-                            value = session.username,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        TvActionButton(
-                            label = stringResource(R.string.settings_sign_out),
-                            onClick = { dispatch(AppEvent.SignOut) },
-                            modifier = Modifier.focusProperties { left = railFocus },
-                        )
+        }
+
+        val activePicker = activeLanguagePicker
+        val prefs = languageSettings.preferences
+        if (activePicker != null && prefs != null) {
+            val isAudio = activePicker == TvLanguagePickerKind.Audio
+            TvLanguagePickerOverlay(
+                title = stringResource(
+                    if (isAudio) {
+                        R.string.settings_language_picker_audio_title
+                    } else {
+                        R.string.settings_language_picker_subtitle_title
+                    },
+                ),
+                defaultOptionLabel = stringResource(
+                    if (isAudio) {
+                        R.string.settings_language_original_default
+                    } else {
+                        R.string.settings_language_none
+                    },
+                ),
+                selectedCode = if (isAudio) prefs.audioLanguage else prefs.subtitleLanguage,
+                languages = languageSettings.availableLanguages,
+                isLoading = languageSettings.isLoading,
+                onSelect = { selectedCode ->
+                    val updated = if (isAudio) {
+                        prefs.copy(audioLanguage = selectedCode)
+                    } else {
+                        prefs.copy(subtitleLanguage = selectedCode)
                     }
-                }
+                    dispatch(AppEvent.UpdateLanguagePreferences(updated))
+                    dismissLanguagePicker()
+                },
+                onDismiss = dismissLanguagePicker,
+                backEnabled = !exitDialogOpen,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvLanguagePickerButton(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val defaultBorder = remember(colors.subtleBorder) {
+        Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.65f)), shape = LANGUAGE_BUTTON_SHAPE)
+    }
+    val focusedBorder = remember(colors.accent) {
+        Border(BorderStroke(2.dp, colors.accent), shape = LANGUAGE_BUTTON_SHAPE)
+    }
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape = LANGUAGE_BUTTON_SHAPE),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = colors.railSurface,
+            contentColor = Color.White,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+        border = ClickableSurfaceDefaults.border(
+            border = defaultBorder,
+            focusedBorder = focusedBorder,
+        ),
+        glow = ClickableSurfaceDefaults.glow(),
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    imageVector = ButterfinIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.mutedText,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
@@ -408,6 +701,7 @@ private fun <T> TvSettingsChipRow(
     onSelect: (T) -> Unit,
     railFocus: FocusRequester,
     modifier: Modifier = Modifier,
+    firstItemFocus: FocusRequester? = null,
     contentPadding: PaddingValues = PaddingValues(
         start = 32.dp,
         end = 44.dp,
@@ -434,7 +728,15 @@ private fun <T> TvSettingsChipRow(
                 label = label(item),
                 selected = item == selectedItem,
                 onClick = { onSelect(item) },
-                modifier = if (index == 0) leftToRail else Modifier,
+                modifier = if (index == 0) {
+                    if (firstItemFocus != null) {
+                        leftToRail.focusRequester(firstItemFocus)
+                    } else {
+                        leftToRail
+                    }
+                } else {
+                    Modifier
+                },
             )
         }
     }

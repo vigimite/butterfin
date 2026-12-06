@@ -11,15 +11,16 @@ use crate::domain::presentation;
 use crate::domain::{
     ActiveSession, AdjacentEpisode, AudioCodec, AudioCodecPreference, ButterfinError, CardAspect,
     DeviceIdentity, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail,
-    ItemId, LibraryFilterOptions, LibraryPage, LibraryQuery, LibrarySortBy, MediaCard, MediaRail,
-    MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
-    PlaybackRequest, RailKind, SearchQuery, SearchScope, SearchTarget, SeriesOverview, ServerInfo,
-    ServerUrl, SortOrder, SubtitleSelection, WatchStatusFilter,
+    ItemId, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryPage, LibraryQuery,
+    LibrarySortBy, MediaCard, MediaRail, MediaSegment, MediaServer, PlayMethod, PlaybackEvent,
+    PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope,
+    SearchTarget, SeriesOverview, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
+    WatchStatusFilter,
 };
 
 use client::{HttpClient, append_query, build_auth_header};
 use dto::{
-    AuthByNameRequest, RawAuthResponse, RawBaseItem, RawCollectionType, RawItemType,
+    AuthByNameRequest, RawAuthResponse, RawBaseItem, RawCollectionType, RawCulture, RawItemType,
     RawItemsResponse, RawMediaSegmentsResponse, RawPersonsResponse, decode,
 };
 
@@ -616,6 +617,47 @@ impl MediaServer for JellyfinServer {
         let (endpoint, payload) = build_playback_report(base, report);
         self.client.post_json_empty(&endpoint, &auth, &payload).await
     }
+
+    async fn user_language_preferences(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+    ) -> Result<LanguagePreferences, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let url = build_user_url(session.server_url.as_str(), &session.user_id);
+        let body = self.client.get_text(&url, Some(&auth)).await?;
+        mapper::parse_user_language_preferences(&body)
+    }
+
+    async fn update_user_language_preferences(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        preferences: &LanguagePreferences,
+    ) -> Result<LanguagePreferences, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let base = session.server_url.as_str();
+        let user_url = build_user_url(base, &session.user_id);
+        let body = self.client.get_text(&user_url, Some(&auth)).await?;
+        let (patched_config, normalized) = mapper::patch_user_configuration(&body, preferences)?;
+        let config_url = build_user_configuration_url(base, &session.user_id);
+        self.client
+            .post_json_empty(&config_url, &auth, &patched_config)
+            .await?;
+        Ok(normalized)
+    }
+
+    async fn languages(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+    ) -> Result<Vec<LanguageOption>, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let url = build_localization_cultures_url(session.server_url.as_str());
+        let body = self.client.get_text(&url, Some(&auth)).await?;
+        let cultures: Vec<RawCulture> = decode(&body)?;
+        Ok(mapper::map_language_options(cultures))
+    }
 }
 
 #[derive(Serialize)]
@@ -652,6 +694,10 @@ struct PlaybackPlayingPayload<'a> {
     is_paused: bool,
     can_seek: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    audio_stream_index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subtitle_stream_index: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     event_name: Option<PlaybackProgressEvent>,
 }
 
@@ -662,6 +708,10 @@ struct PlaybackStopPayload<'a> {
     media_source_id: &'a str,
     play_session_id: &'a str,
     position_ticks: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_stream_index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subtitle_stream_index: Option<i32>,
 }
 
 #[derive(Serialize)]
@@ -671,11 +721,19 @@ enum PlaybackReportPayload<'a> {
     Stopped(PlaybackStopPayload<'a>),
 }
 
+fn subtitle_stream_index(selection: SubtitleSelection) -> Option<i32> {
+    match selection {
+        SubtitleSelection::Off => Some(JELLYFIN_SUBTITLE_OFF_INDEX),
+        SubtitleSelection::Track { index } => i32::try_from(index).ok(),
+    }
+}
+
 fn build_playback_report<'a>(
     base: &str,
     report: &'a PlaybackReport,
 ) -> (String, PlaybackReportPayload<'a>) {
     let position_ticks = presentation::ms_to_ticks(report.position_ms);
+    let subtitle_stream_index = subtitle_stream_index(report.subtitle_selection);
     let playing = |event_name, is_paused| {
         PlaybackReportPayload::Playing(PlaybackPlayingPayload {
             item_id: report.item_id.as_str(),
@@ -685,6 +743,8 @@ fn build_playback_report<'a>(
             play_method: report.play_method.into(),
             is_paused,
             can_seek: true,
+            audio_stream_index: report.audio_stream_index,
+            subtitle_stream_index,
             event_name,
         })
     };
@@ -710,6 +770,8 @@ fn build_playback_report<'a>(
                 media_source_id: &report.media_source_id,
                 play_session_id: &report.play_session_id,
                 position_ticks,
+                audio_stream_index: report.audio_stream_index,
+                subtitle_stream_index,
             }),
         ),
     };
@@ -847,26 +909,6 @@ const TRANSCODING_PROFILES: &[TranscodingProfile] = &[TranscodingProfile {
 
 const SUBTITLE_PROFILES: &[SubtitleProfile] = &[
     SubtitleProfile {
-        format: "vtt",
-        method: SubtitleDeliveryMethod::External,
-    },
-    SubtitleProfile {
-        format: "srt",
-        method: SubtitleDeliveryMethod::External,
-    },
-    SubtitleProfile {
-        format: "ass",
-        method: SubtitleDeliveryMethod::External,
-    },
-    SubtitleProfile {
-        format: "ssa",
-        method: SubtitleDeliveryMethod::External,
-    },
-    SubtitleProfile {
-        format: "ttml",
-        method: SubtitleDeliveryMethod::External,
-    },
-    SubtitleProfile {
         format: "subrip",
         method: SubtitleDeliveryMethod::Embed,
     },
@@ -891,12 +933,44 @@ const SUBTITLE_PROFILES: &[SubtitleProfile] = &[
         method: SubtitleDeliveryMethod::Embed,
     },
     SubtitleProfile {
+        format: "subrip",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "srt",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "vtt",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "ass",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "ssa",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "ttml",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
         format: "pgssub",
         method: SubtitleDeliveryMethod::Embed,
     },
     SubtitleProfile {
         format: "dvdsub",
         method: SubtitleDeliveryMethod::Embed,
+    },
+    SubtitleProfile {
+        format: "pgssub",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "dvdsub",
+        method: SubtitleDeliveryMethod::Encode,
     },
 ];
 
@@ -1046,10 +1120,7 @@ fn build_android_playback_request<'a>(
         SUBTITLE_PROFILES
     };
 
-    let subtitle_stream_index = request.subtitle_selection.and_then(|selection| match selection {
-        SubtitleSelection::Off => Some(JELLYFIN_SUBTITLE_OFF_INDEX),
-        SubtitleSelection::Track { index } => i32::try_from(index).ok(),
-    });
+    let subtitle_stream_index = request.subtitle_selection.and_then(subtitle_stream_index);
 
     PlaybackInfoRequest {
         user_id,
@@ -1524,6 +1595,18 @@ fn build_media_segments_url(base: &str, item_id: &str) -> String {
     format!("{base}/MediaSegments/{item_id}")
 }
 
+fn build_user_url(base: &str, uid: &str) -> String {
+    format!("{base}/Users/{uid}")
+}
+
+fn build_user_configuration_url(base: &str, uid: &str) -> String {
+    append_query(&format!("{base}/Users/Configuration"), &[("userId", uid)])
+}
+
+fn build_localization_cultures_url(base: &str) -> String {
+    format!("{base}/Localization/Cultures")
+}
+
 fn parse_media_segments_response(response: Result<String, ButterfinError>) -> Vec<MediaSegment> {
     match response {
         Ok(body) => match decode::<RawMediaSegmentsResponse>(&body) {
@@ -1611,19 +1694,27 @@ mod tests {
         let subtitle_profiles = value["DeviceProfile"]["SubtitleProfiles"]
             .as_array()
             .unwrap();
-        assert_eq!(
-            subtitle_profiles[0],
-            json!({ "Format": "vtt", "Method": "External" })
-        );
-        assert!(subtitle_profiles.contains(&json!({ "Format": "ass", "Method": "External" })));
-        assert!(subtitle_profiles.contains(&json!({ "Format": "ass", "Method": "Embed" })));
-        assert!(subtitle_profiles.contains(&json!({ "Format": "ssa", "Method": "External" })));
-        assert!(subtitle_profiles.contains(&json!({ "Format": "ssa", "Method": "Embed" })));
-        assert!(subtitle_profiles.contains(&json!({ "Format": "ttml", "Method": "External" })));
-        assert!(subtitle_profiles.contains(&json!({ "Format": "pgssub", "Method": "Embed" })));
-        assert!(subtitle_profiles.contains(&json!({ "Format": "dvdsub", "Method": "Embed" })));
-        assert!(!subtitle_profiles.contains(&json!({ "Format": "pgssub", "Method": "Encode" })));
-        assert!(!subtitle_profiles.contains(&json!({ "Format": "dvdsub", "Method": "Encode" })));
+        let profile_pos = |format: &str, method: &str| {
+            subtitle_profiles
+                .iter()
+                .position(|p| p == &json!({ "Format": format, "Method": method }))
+        };
+        for format in ["subrip", "srt", "vtt", "ass", "ssa", "ttml"] {
+            let embed_pos = profile_pos(format, "Embed").unwrap();
+            let external_pos = profile_pos(format, "External").unwrap();
+            assert!(
+                embed_pos < external_pos,
+                "expected Embed before External for {format}"
+            );
+        }
+        for format in ["pgssub", "dvdsub"] {
+            let embed_pos = profile_pos(format, "Embed").unwrap();
+            let encode_pos = profile_pos(format, "Encode").unwrap();
+            assert!(
+                embed_pos < encode_pos,
+                "expected Embed before Encode for {format}"
+            );
+        }
 
         let empty_device_request = PlaybackRequest {
             item_id: ItemId::parse("mov-1").unwrap(),
@@ -1799,16 +1890,22 @@ mod tests {
 
     #[test]
     fn serializes_playback_reports_for_all_events() {
-        let make = |event| PlaybackReport {
+        let make = |event, audio_stream_index, subtitle_selection| PlaybackReport {
             item_id: ItemId::parse("mov-1").unwrap(),
             media_source_id: "src-1".into(),
             play_session_id: "ps-1".into(),
             play_method: PlayMethod::DirectPlay,
             position_ms: 12_000,
+            audio_stream_index,
+            subtitle_selection,
             event,
         };
 
-        let started = make(PlaybackEvent::Started);
+        let started = make(
+            PlaybackEvent::Started,
+            Some(1),
+            SubtitleSelection::Track { index: 3 },
+        );
         let (url, payload) = build_playback_report("https://jf.local", &started);
         assert_eq!(url, "https://jf.local/Sessions/Playing");
         assert_eq!(
@@ -1820,19 +1917,21 @@ mod tests {
                 "PositionTicks": 120_000_000_u64,
                 "PlayMethod": "DirectPlay",
                 "IsPaused": false,
-                "CanSeek": true
+                "CanSeek": true,
+                "AudioStreamIndex": 1,
+                "SubtitleStreamIndex": 3
             })
         );
 
-        let progress = make(PlaybackEvent::Progress);
+        let progress = make(PlaybackEvent::Progress, None, SubtitleSelection::Off);
         let (url, payload) = build_playback_report("https://jf.local", &progress);
         assert_eq!(url, "https://jf.local/Sessions/Playing/Progress");
-        assert_eq!(
-            serde_json::to_value(payload).unwrap()["EventName"],
-            "timeupdate"
-        );
+        let progress_value = serde_json::to_value(payload).unwrap();
+        assert_eq!(progress_value["EventName"], "timeupdate");
+        assert!(progress_value.get("AudioStreamIndex").is_none());
+        assert_eq!(progress_value["SubtitleStreamIndex"], -1);
 
-        let paused = make(PlaybackEvent::Paused);
+        let paused = make(PlaybackEvent::Paused, Some(2), SubtitleSelection::Off);
         let (url, payload) = build_playback_report("https://jf.local", &paused);
         assert_eq!(url, "https://jf.local/Sessions/Playing/Progress");
         assert_eq!(
@@ -1845,19 +1944,29 @@ mod tests {
                 "PlayMethod": "DirectPlay",
                 "IsPaused": true,
                 "CanSeek": true,
+                "AudioStreamIndex": 2,
+                "SubtitleStreamIndex": -1,
                 "EventName": "pause"
             })
         );
 
-        let unpaused = make(PlaybackEvent::Unpaused);
+        let unpaused = make(
+            PlaybackEvent::Unpaused,
+            Some(2),
+            SubtitleSelection::Track { index: 4 },
+        );
         let (url, payload) = build_playback_report("https://jf.local", &unpaused);
         assert_eq!(url, "https://jf.local/Sessions/Playing/Progress");
-        assert_eq!(
-            serde_json::to_value(payload).unwrap()["EventName"],
-            "unpause"
-        );
+        let unpaused_value = serde_json::to_value(payload).unwrap();
+        assert_eq!(unpaused_value["EventName"], "unpause");
+        assert_eq!(unpaused_value["AudioStreamIndex"], 2);
+        assert_eq!(unpaused_value["SubtitleStreamIndex"], 4);
 
-        let stopped = make(PlaybackEvent::Stopped);
+        let stopped = make(
+            PlaybackEvent::Stopped,
+            Some(2),
+            SubtitleSelection::Track { index: 4 },
+        );
         let (url, payload) = build_playback_report("https://jf.local", &stopped);
         assert_eq!(url, "https://jf.local/Sessions/Playing/Stopped");
         assert_eq!(
@@ -1866,8 +1975,39 @@ mod tests {
                 "ItemId": "mov-1",
                 "MediaSourceId": "src-1",
                 "PlaySessionId": "ps-1",
-                "PositionTicks": 120_000_000_u64
+                "PositionTicks": 120_000_000_u64,
+                "AudioStreamIndex": 2,
+                "SubtitleStreamIndex": 4
             })
+        );
+
+        let stopped_off = make(PlaybackEvent::Stopped, None, SubtitleSelection::Off);
+        let (_, payload) = build_playback_report("https://jf.local", &stopped_off);
+        assert_eq!(
+            serde_json::to_value(payload).unwrap(),
+            json!({
+                "ItemId": "mov-1",
+                "MediaSourceId": "src-1",
+                "PlaySessionId": "ps-1",
+                "PositionTicks": 120_000_000_u64,
+                "SubtitleStreamIndex": -1
+            })
+        );
+    }
+
+    #[test]
+    fn builds_user_configuration_and_localization_urls() {
+        assert_eq!(
+            build_user_url("https://jf.local", "usr-1"),
+            "https://jf.local/Users/usr-1"
+        );
+        assert_eq!(
+            build_user_configuration_url("https://jf.local", "usr-1"),
+            "https://jf.local/Users/Configuration?userId=usr-1"
+        );
+        assert_eq!(
+            build_localization_cultures_url("https://jf.local"),
+            "https://jf.local/Localization/Cultures"
         );
     }
 

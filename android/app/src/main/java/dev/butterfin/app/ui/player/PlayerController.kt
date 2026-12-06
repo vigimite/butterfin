@@ -49,6 +49,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
+import dev.butterfin.app.state.PlaybackStopSnapshot
 import dev.butterfin.app.ui.shared.modeFor
 import java.util.Locale
 import kotlin.math.pow
@@ -67,6 +68,7 @@ import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SubtitleCodec
+import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleTrack
 
@@ -647,9 +649,10 @@ internal class PlayerController(
         if (track.index == hudState.selectedAudioIndex) return
         when (activePlan.playMethod) {
             PlayMethod.DIRECT_PLAY -> {
-                if (applyDirectPlayAudioTrack(player.currentTracks, track)) {
+                if (applyAudioTrack(player.currentTracks, track)) {
                     hudState = hudState.copy(selectedAudioIndex = track.index)
                     bumpHud()
+                    reportCurrentTrackSelection()
                 } else {
                     reloadCurrent(
                         maxBitrateBps = activePlan.maxBitrateBps,
@@ -675,22 +678,38 @@ internal class PlayerController(
     fun selectSubtitleTrack(selection: SubtitleSelection) {
         closePicker()
         if (selection == hudState.selectedSubtitle) return
+        val currentTrack = (hudState.selectedSubtitle as? SubtitleSelection.Track)?.let { current ->
+            activePlan.subtitleTracks.firstOrNull { it.index == current.index }
+        }
+        val currentIsExternalOrOff = currentTrack == null || currentTrack.delivery == SubtitleDelivery.EXTERNAL
         when (selection) {
             SubtitleSelection.Off -> {
                 when (activePlan.playMethod) {
                     PlayMethod.DIRECT_PLAY -> {
                         disableTextTracks()
+                        if (player.currentTracks.groups.isNotEmpty()) {
+                            appliedInitialTracksForSession = activePlan.playSessionId
+                        }
                         hudState = hudState.copy(selectedSubtitle = SubtitleSelection.Off)
                         bumpHud()
+                        reportCurrentTrackSelection()
                     }
 
                     PlayMethod.TRANSCODE -> {
-                        reloadCurrent(
-                            maxBitrateBps = activePlan.maxBitrateBps,
-                            audioStreamIndex = hudState.selectedAudioIndex,
-                            subtitleSelection = SubtitleSelection.Off,
-                            persistBitrate = false,
-                        )
+                        if (currentIsExternalOrOff) {
+                            disableTextTracks()
+                            appliedInitialTracksForSession = activePlan.playSessionId
+                            hudState = hudState.copy(selectedSubtitle = SubtitleSelection.Off)
+                            bumpHud()
+                            reportCurrentTrackSelection()
+                        } else {
+                            reloadCurrent(
+                                maxBitrateBps = activePlan.maxBitrateBps,
+                                audioStreamIndex = hudState.selectedAudioIndex,
+                                subtitleSelection = SubtitleSelection.Off,
+                                persistBitrate = false,
+                            )
+                        }
                     }
                 }
             }
@@ -699,10 +718,12 @@ internal class PlayerController(
                 val track = activePlan.subtitleTracks.firstOrNull { it.index == selection.index } ?: return
                 when (activePlan.playMethod) {
                     PlayMethod.DIRECT_PLAY -> {
-                        if (track.directPlaySupported && applyDirectPlaySubtitleTrack(player.currentTracks, track)) {
+                        if (track.directPlaySupported && applySubtitleTrack(player.currentTracks, track)) {
+                            appliedInitialTracksForSession = activePlan.playSessionId
                             subtitleCues.cues = emptyList()
                             hudState = hudState.copy(selectedSubtitle = selection)
                             bumpHud()
+                            reportCurrentTrackSelection()
                         } else {
                             subtitleFallbackAttemptedForKey = "${activePlan.itemId}:${selection.index}"
                             reloadCurrent(
@@ -716,12 +737,33 @@ internal class PlayerController(
                     }
 
                     PlayMethod.TRANSCODE -> {
-                        reloadCurrent(
-                            maxBitrateBps = activePlan.maxBitrateBps,
-                            audioStreamIndex = hudState.selectedAudioIndex,
-                            subtitleSelection = selection,
-                            persistBitrate = false,
-                        )
+                        val currentTracks = player.currentTracks
+                        if (
+                            currentIsExternalOrOff &&
+                            track.delivery == SubtitleDelivery.EXTERNAL &&
+                            track.directPlaySupported &&
+                            applySubtitleTrack(currentTracks, track)
+                        ) {
+                            appliedInitialTracksForSession = activePlan.playSessionId
+                            subtitleCues.cues = emptyList()
+                            hudState = hudState.copy(selectedSubtitle = selection)
+                            bumpHud()
+                            reportCurrentTrackSelection()
+                        } else {
+                            val shouldForceBurnIn = currentIsExternalOrOff &&
+                                track.delivery == SubtitleDelivery.EXTERNAL &&
+                                (!track.directPlaySupported || currentTracks.groups.isNotEmpty())
+                            if (shouldForceBurnIn) {
+                                subtitleFallbackAttemptedForKey = "${activePlan.itemId}:${selection.index}"
+                            }
+                            reloadCurrent(
+                                maxBitrateBps = activePlan.maxBitrateBps,
+                                audioStreamIndex = hudState.selectedAudioIndex,
+                                subtitleSelection = selection,
+                                persistBitrate = false,
+                                forceBurnInSubtitles = shouldForceBurnIn,
+                            )
+                        }
                     }
                 }
             }
@@ -772,7 +814,14 @@ internal class PlayerController(
         suppressNextUnpausedReport = false
         swallowKeyCodeUntilUp = null
         clearScrubState()
-        dispatch(AppEvent.ClosePlayback(activePlan, currentPositionMs()))
+        dispatch(
+            AppEvent.ClosePlayback(
+                plan = activePlan,
+                finalPositionMs = currentPositionMs(),
+                audioStreamIndex = hudState.selectedAudioIndex,
+                subtitleSelection = hudState.selectedSubtitle,
+            ),
+        )
     }
 
     internal fun setExternallyPaused(paused: Boolean) {
@@ -798,7 +847,7 @@ internal class PlayerController(
         }
     }
 
-    internal fun stopForExit(): Pair<PlaybackPlan, Long>? {
+    internal fun stopForExit(): PlaybackStopSnapshot? {
         if (closed) return null
         closed = true
         externallyPaused = false
@@ -809,7 +858,12 @@ internal class PlayerController(
         clearScrubState()
         val pos = currentPositionMs()
         player.stop()
-        return activePlan to pos
+        return PlaybackStopSnapshot(
+            plan = activePlan,
+            positionMs = pos,
+            audioStreamIndex = hudState.selectedAudioIndex,
+            subtitleSelection = hudState.selectedSubtitle,
+        )
     }
 
     fun handleKeyEvent(keyEvent: KeyEvent): Boolean {
@@ -979,7 +1033,7 @@ internal class PlayerController(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
-                applyInitialDirectPlayTracksIfNeeded(tracks)
+                applyInitialTracksIfNeeded(tracks)
             }
 
             override fun onCues(cueGroup: CueGroup) {
@@ -1047,7 +1101,14 @@ internal class PlayerController(
             player.release()
             if (!closed) {
                 closed = true
-                dispatch(AppEvent.ClosePlayback(activePlan, finalPos))
+                dispatch(
+                    AppEvent.ClosePlayback(
+                        plan = activePlan,
+                        finalPositionMs = finalPos,
+                        audioStreamIndex = hudState.selectedAudioIndex,
+                        subtitleSelection = hudState.selectedSubtitle,
+                    ),
+                )
             }
         }
     }
@@ -1075,10 +1136,12 @@ internal class PlayerController(
 
     private fun loadPlanIntoPlayer(plan: PlaybackPlan) {
         httpFactory.setDefaultRequestProperties(mapOf(AUTH_HEADER_NAME to plan.authHeader))
-        val disableText = when (plan.selectedSubtitle) {
-            SubtitleSelection.Off -> true
-            is SubtitleSelection.Track -> false
+        val selectedSubTrack = when (val selection = plan.selectedSubtitle) {
+            SubtitleSelection.Off -> null
+            is SubtitleSelection.Track -> plan.subtitleTracks.firstOrNull { it.index == selection.index }
         }
+        val disableText = selectedSubTrack == null ||
+            selectedSubTrack.delivery == SubtitleDelivery.BURNED_IN
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
@@ -1087,7 +1150,7 @@ internal class PlayerController(
             .build()
 
         val subtitles = plan.subtitleTracks.mapNotNull { sub ->
-            if (!sub.isExternal) return@mapNotNull null
+            if (sub.delivery != SubtitleDelivery.EXTERNAL) return@mapNotNull null
             val url = sub.url ?: return@mapNotNull null
             val mimeType = sub.mimeType ?: return@mapNotNull null
             val label = sub.title
@@ -1116,58 +1179,98 @@ internal class PlayerController(
         player.prepare()
     }
 
-    private fun applyInitialDirectPlayTracksIfNeeded(tracks: Tracks) {
-        if (activePlan.playMethod != PlayMethod.DIRECT_PLAY) return
+    internal fun applyInitialTracksIfNeeded(tracks: Tracks) {
         if (appliedInitialTracksForSession == activePlan.playSessionId) return
         if (tracks.groups.isEmpty()) return
 
-        appliedInitialTracksForSession = activePlan.playSessionId
-        val hasAudioGroups = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
-        if (hasAudioGroups && collectSupportedCandidates(tracks, C.TRACK_TYPE_AUDIO).isEmpty()) {
-            if (safeAudioFallbackAttemptedForItem != activePlan.itemId) {
-                safeAudioFallbackAttemptedForItem = activePlan.itemId
-                reloadCurrent(
-                    maxBitrateBps = activePlan.maxBitrateBps,
-                    audioStreamIndex = activePlan.selectedAudioIndex,
-                    subtitleSelection = hudState.selectedSubtitle,
-                    persistBitrate = false,
-                    forceSafeAudio = true,
-                )
-            }
-            return
-        }
+        when (activePlan.playMethod) {
+            PlayMethod.DIRECT_PLAY -> {
+                appliedInitialTracksForSession = activePlan.playSessionId
+                val hasAudioGroups = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
+                if (hasAudioGroups && collectSupportedCandidates(tracks, C.TRACK_TYPE_AUDIO).isEmpty()) {
+                    if (safeAudioFallbackAttemptedForItem != activePlan.itemId) {
+                        safeAudioFallbackAttemptedForItem = activePlan.itemId
+                        reloadCurrent(
+                            maxBitrateBps = activePlan.maxBitrateBps,
+                            audioStreamIndex = hudState.selectedAudioIndex,
+                            subtitleSelection = hudState.selectedSubtitle,
+                            persistBitrate = false,
+                            forceSafeAudio = true,
+                        )
+                    }
+                    return
+                }
 
-        val initialAudio = activePlan.selectedAudioIndex
-        if (initialAudio != null) {
-            val audioTrack = activePlan.audioTracks.firstOrNull { it.index == initialAudio }
-            if (audioTrack != null) {
-                applyDirectPlayAudioTrack(tracks, audioTrack)
+                val initialAudio = hudState.selectedAudioIndex
+                if (initialAudio != null) {
+                    val audioTrack = activePlan.audioTracks.firstOrNull { it.index == initialAudio }
+                    if (audioTrack != null) {
+                        applyAudioTrack(tracks, audioTrack)
+                    }
+                }
+                applyInitialSubtitleSelection(tracks)
+            }
+
+            PlayMethod.TRANSCODE -> {
+                val selectedSub = hudState.selectedSubtitle
+                if (selectedSub is SubtitleSelection.Track) {
+                    val subTrack = activePlan.subtitleTracks.firstOrNull { it.index == selectedSub.index }
+                    if (subTrack != null && subTrack.delivery != SubtitleDelivery.BURNED_IN) {
+                        val hasMatchingCandidate = findMatchingSubtitleCandidate(
+                            tracks = tracks,
+                            planTracks = activePlan.subtitleTracks,
+                            target = subTrack,
+                        ) != null
+                        val externalArrivedOrUnrenderable = subTrack.delivery == SubtitleDelivery.EXTERNAL && (
+                            !subTrack.directPlaySupported ||
+                                subTrack.url == null ||
+                                subTrack.mimeType == null ||
+                                hasTrackWithId(
+                                    tracks = tracks,
+                                    trackType = C.TRACK_TYPE_TEXT,
+                                    id = "$EXTERNAL_SUBTITLE_ID_PREFIX${subTrack.index}",
+                                )
+                        )
+                        if (!hasMatchingCandidate && !externalArrivedOrUnrenderable) {
+                            return
+                        }
+                    }
+                }
+                appliedInitialTracksForSession = activePlan.playSessionId
+                applyInitialSubtitleSelection(tracks)
             }
         }
-        when (val initialSub = activePlan.selectedSubtitle) {
+    }
+
+    private fun applyInitialSubtitleSelection(tracks: Tracks) {
+        when (val selectedSub = hudState.selectedSubtitle) {
             SubtitleSelection.Off -> disableTextTracks()
             is SubtitleSelection.Track -> {
-                val subTrack = activePlan.subtitleTracks.firstOrNull { it.index == initialSub.index }
+                val subTrack = activePlan.subtitleTracks.firstOrNull { it.index == selectedSub.index }
                 if (subTrack == null) {
                     disableTextTracks()
                     hudState = hudState.copy(selectedSubtitle = SubtitleSelection.Off)
-                } else {
-                    val applied = subTrack.directPlaySupported &&
-                        applyDirectPlaySubtitleTrack(tracks, subTrack)
-                    if (!applied) {
-                        val fallbackKey = "${activePlan.itemId}:${initialSub.index}"
-                        if (subtitleFallbackAttemptedForKey != fallbackKey) {
-                            subtitleFallbackAttemptedForKey = fallbackKey
-                            reloadCurrent(
-                                maxBitrateBps = activePlan.maxBitrateBps,
-                                audioStreamIndex = hudState.selectedAudioIndex,
-                                subtitleSelection = initialSub,
-                                persistBitrate = false,
-                                forceBurnInSubtitles = true,
-                            )
+                    return
+                }
+                when (subTrack.delivery) {
+                    SubtitleDelivery.BURNED_IN -> {
+                        if (activePlan.playMethod == PlayMethod.DIRECT_PLAY && !subTrack.directPlaySupported) {
+                            fallbackToBurnInSubtitle(selectedSub)
                         } else {
                             disableTextTracks()
-                            hudState = hudState.copy(selectedSubtitle = SubtitleSelection.Off)
+                        }
+                    }
+
+                    SubtitleDelivery.EXTERNAL,
+                    SubtitleDelivery.HLS,
+                    SubtitleDelivery.EMBEDDED -> {
+                        val canApplyDirectly = (
+                            activePlan.playMethod == PlayMethod.TRANSCODE &&
+                                subTrack.delivery == SubtitleDelivery.HLS
+                        ) || subTrack.directPlaySupported
+                        val applied = canApplyDirectly && applySubtitleTrack(tracks, subTrack)
+                        if (!applied) {
+                            fallbackToBurnInSubtitle(selectedSub)
                         }
                     }
                 }
@@ -1175,7 +1278,24 @@ internal class PlayerController(
         }
     }
 
-    private fun applyDirectPlayAudioTrack(tracks: Tracks, target: AudioTrack): Boolean {
+    private fun fallbackToBurnInSubtitle(selection: SubtitleSelection.Track) {
+        val fallbackKey = "${activePlan.itemId}:${selection.index}"
+        if (subtitleFallbackAttemptedForKey != fallbackKey) {
+            subtitleFallbackAttemptedForKey = fallbackKey
+            reloadCurrent(
+                maxBitrateBps = activePlan.maxBitrateBps,
+                audioStreamIndex = hudState.selectedAudioIndex,
+                subtitleSelection = selection,
+                persistBitrate = false,
+                forceBurnInSubtitles = true,
+            )
+        } else {
+            disableTextTracks()
+            hudState = hudState.copy(selectedSubtitle = SubtitleSelection.Off)
+        }
+    }
+
+    private fun applyAudioTrack(tracks: Tracks, target: AudioTrack): Boolean {
         val match = findMatchingAudioCandidate(tracks, activePlan.audioTracks, target) ?: return false
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
@@ -1186,7 +1306,7 @@ internal class PlayerController(
         return true
     }
 
-    private fun applyDirectPlaySubtitleTrack(tracks: Tracks, target: SubtitleTrack): Boolean {
+    private fun applySubtitleTrack(tracks: Tracks, target: SubtitleTrack): Boolean {
         val match = findMatchingSubtitleCandidate(tracks, activePlan.subtitleTracks, target) ?: return false
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
@@ -1227,6 +1347,8 @@ internal class PlayerController(
                 persistBitrate = persistBitrate,
                 forceSafeAudio = forceSafeAudio,
                 forceBurnInSubtitles = forceBurnInSubtitles,
+                previousAudioStreamIndex = hudState.selectedAudioIndex,
+                previousSubtitleSelection = hudState.selectedSubtitle,
             ),
         )
     }
@@ -1241,6 +1363,8 @@ internal class PlayerController(
                 currentPlan = activePlan,
                 currentPositionMs = positionMs,
                 targetEpisodeId = targetEpisodeId,
+                audioStreamIndex = hudState.selectedAudioIndex,
+                subtitleSelection = hudState.selectedSubtitle,
             ),
         )
     }
@@ -1344,8 +1468,22 @@ internal class PlayerController(
 
     private fun currentPositionMs(): Long = player.currentPosition.coerceAtLeast(0L)
 
+    private fun reportCurrentTrackSelection() {
+        if (closed) return
+        val playing = !externallyPaused && (player.playWhenReady || player.isPlaying)
+        report(currentPositionMs(), if (playing) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
+    }
+
     private fun report(positionMs: Long, event: PlaybackEvent) {
-        dispatch(AppEvent.ReportPlayback(activePlan, positionMs, event))
+        dispatch(
+            AppEvent.ReportPlayback(
+                plan = activePlan,
+                positionMs = positionMs,
+                audioStreamIndex = hudState.selectedAudioIndex,
+                subtitleSelection = hudState.selectedSubtitle,
+                event = event,
+            ),
+        )
     }
 }
 
@@ -1586,17 +1724,29 @@ private fun findMatchingSubtitleCandidate(
     val candidates = collectSupportedCandidates(tracks, C.TRACK_TYPE_TEXT)
     if (candidates.isEmpty()) return null
 
-    if (target.isExternal) {
+    if (target.delivery == SubtitleDelivery.EXTERNAL) {
         val expectedId = "$EXTERNAL_SUBTITLE_ID_PREFIX${target.index}"
         return candidates.firstOrNull { it.format.id == expectedId }
     }
 
     val embeddedCandidates = candidates
-        .filter { it.format.id?.startsWith(EXTERNAL_SUBTITLE_ID_PREFIX) != true }
+        .filter { candidate ->
+            if (candidate.format.id?.startsWith(EXTERNAL_SUBTITLE_ID_PREFIX) == true) {
+                return@filter false
+            }
+            val mime = candidate.format.sampleMimeType?.lowercase(Locale.ROOT)
+            if (target.codecKind != null && (mime == MimeTypes.APPLICATION_CEA608 || mime == MimeTypes.APPLICATION_CEA708)) {
+                return@filter false
+            }
+            true
+        }
         .mapIndexed { idx, candidate -> candidate.copy(ordinal = idx) }
     if (embeddedCandidates.isEmpty()) return null
 
-    val embeddedPlanTracks = planTracks.filter { !it.isExternal && it.directPlaySupported }
+    val embeddedPlanTracks = planTracks.filter {
+        it.delivery == SubtitleDelivery.HLS ||
+            (it.delivery == SubtitleDelivery.EMBEDDED && it.directPlaySupported)
+    }
     val targetOrdinal = embeddedPlanTracks.indexOfFirst { it.index == target.index }
     val targetLang = target.normalizedLanguage
     val targetTitle = target.title?.trim()?.lowercase(Locale.ROOT)
@@ -1648,8 +1798,21 @@ private fun findMatchingSubtitleCandidate(
     return when {
         best != null && bestScore > 0 -> best
         sameCount && targetOrdinal in embeddedCandidates.indices -> embeddedCandidates[targetOrdinal]
+        target.delivery == SubtitleDelivery.HLS && embeddedCandidates.size == 1 -> embeddedCandidates[0]
         else -> null
     }
+}
+
+private fun hasTrackWithId(tracks: Tracks, trackType: Int, id: String): Boolean {
+    for (group in tracks.groups) {
+        if (group.type != trackType) continue
+        for (i in 0 until group.length) {
+            if (group.getTrackFormat(i).id == id) {
+                return true
+            }
+        }
+    }
+    return false
 }
 
 private fun collectSupportedCandidates(tracks: Tracks, trackType: Int): List<TrackCandidate> {

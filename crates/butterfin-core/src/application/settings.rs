@@ -1,22 +1,48 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::domain::presentation::{
     MAX_SEEK_INTERVAL_SECONDS, MIN_SEEK_INTERVAL_SECONDS, is_valid_seek_interval,
 };
 use crate::domain::{
-    AccentPalette, AppSettings, ButterfinError, LocalStore, SegmentSkipPreferences, SubtitleStyle,
+    AccentPalette, AppSettings, ButterfinError, DeviceIdentity, LanguageOption,
+    LanguagePreferences, LocalStore, MediaServer, SegmentSkipPreferences, SubtitleStyle,
 };
 
-pub(crate) struct SettingsService<S> {
-    store: Arc<S>,
+type LanguagesCacheKey = (String, String);
+
+#[derive(Default)]
+struct LanguagesCache {
+    generation: u64,
+    entries: HashMap<LanguagesCacheKey, Vec<LanguageOption>>,
 }
 
-impl<S> SettingsService<S>
+pub(crate) struct SettingsService<M, S> {
+    media_server: Arc<M>,
+    store: Arc<S>,
+    identity: DeviceIdentity,
+    languages_cache: Mutex<LanguagesCache>,
+}
+
+impl<M, S> SettingsService<M, S>
 where
+    M: MediaServer,
     S: LocalStore,
 {
-    pub(crate) fn new(store: Arc<S>) -> Self {
-        Self { store }
+    pub(crate) fn new(media_server: Arc<M>, store: Arc<S>, identity: DeviceIdentity) -> Self {
+        Self {
+            media_server,
+            store,
+            identity,
+            languages_cache: Mutex::new(LanguagesCache::default()),
+        }
+    }
+
+    pub(crate) fn clear_caches(&self) -> Result<(), ButterfinError> {
+        let mut cache = self.lock_languages_cache()?;
+        cache.generation = cache.generation.wrapping_add(1);
+        cache.entries.clear();
+        Ok(())
     }
 
     pub(crate) fn get(&self) -> Result<AppSettings, ButterfinError> {
@@ -65,6 +91,58 @@ where
     ) -> Result<AppSettings, ButterfinError> {
         self.update(|settings| settings.segment_skip_preferences = preferences)
     }
+
+    pub(crate) async fn user_language_preferences(
+        &self,
+    ) -> Result<LanguagePreferences, ButterfinError> {
+        let session = self.store.require_session()?;
+        self.media_server
+            .user_language_preferences(&session, &self.identity)
+            .await
+    }
+
+    pub(crate) async fn update_user_language_preferences(
+        &self,
+        preferences: LanguagePreferences,
+    ) -> Result<LanguagePreferences, ButterfinError> {
+        let session = self.store.require_session()?;
+        let normalized = preferences.normalized();
+        self.media_server
+            .update_user_language_preferences(&session, &self.identity, &normalized)
+            .await
+    }
+
+    pub(crate) async fn available_languages(&self) -> Result<Vec<LanguageOption>, ButterfinError> {
+        let session = self.store.require_session()?;
+        let cache_key = (session.server_id.clone(), session.user_id.clone());
+        let generation = {
+            let cache = self.lock_languages_cache()?;
+            if let Some(cached) = cache.entries.get(&cache_key) {
+                return Ok(cached.clone());
+            }
+            cache.generation
+        };
+        let languages = self
+            .media_server
+            .languages(&session, &self.identity)
+            .await?;
+        {
+            let mut cache = self.lock_languages_cache()?;
+            if cache.generation == generation {
+                cache.entries.insert(cache_key, languages.clone());
+            }
+        }
+        Ok(languages)
+    }
+
+    fn lock_languages_cache(&self) -> Result<MutexGuard<'_, LanguagesCache>, ButterfinError> {
+        self.languages_cache
+            .lock()
+            .map_err(|_| ButterfinError::Storage {
+                reason: "languages cache lock poisoned".into(),
+            })
+    }
+
     fn update(&self, mutate: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, ButterfinError> {
         let mut current = self.store.settings()?;
         mutate(&mut current);

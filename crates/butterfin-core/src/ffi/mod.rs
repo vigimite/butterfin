@@ -10,13 +10,15 @@ pub use crate::domain::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioChannelLayout, AudioCodec,
     AudioCodecPreference, AudioTrack, BitrateOption, ButterfinError, CardAspect, CardBadge,
     CardClickAction, DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed,
-    ItemDetail, ItemMetadata, ItemSubtitle, LibraryFilterOptions, LibraryFilters, LibraryKind,
-    LibraryPage, LibraryPageRequest, LibrarySortBy, LibrarySummary, LibraryViewPreferences,
-    MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo,
-    PersonCredit, PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan,
-    RailKind, SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
-    ServerInfo, SessionSummary, SortOrder, SubtitleBackground, SubtitleCodec, SubtitleColor,
-    SubtitleEdge, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
+    ItemDetail, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
+    LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
+    LibrarySortBy, LibrarySummary, LibraryViewPreferences, MediaBadges, MediaCard, MediaKind,
+    MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, PersonCredit, PlayMethod,
+    PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope,
+    SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo,
+    SessionSummary, SortOrder, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery,
+    SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
+    SubtitleTrack,
     TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
 };
 
@@ -25,7 +27,7 @@ pub struct ButterfinClient {
     auth: AuthService<JellyfinServer, SqliteStore>,
     catalog: CatalogService<JellyfinServer, SqliteStore>,
     playback: PlaybackService<JellyfinServer, SqliteStore>,
-    settings: SettingsService<SqliteStore>,
+    settings: SettingsService<JellyfinServer, SqliteStore>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -53,7 +55,11 @@ impl ButterfinClient {
             identity.clone(),
             profile,
         );
-        let settings = SettingsService::new(Arc::clone(&store));
+        let settings = SettingsService::new(
+            Arc::clone(&media_server),
+            Arc::clone(&store),
+            identity.clone(),
+        );
         let playback = PlaybackService::new(media_server, store, identity, hdr);
 
         Ok(Self {
@@ -83,7 +89,8 @@ impl ButterfinClient {
 
     pub fn sign_out(&self) -> Result<(), ButterfinError> {
         self.auth.sign_out()?;
-        self.catalog.clear_caches()
+        self.catalog.clear_caches()?;
+        self.settings.clear_caches()
     }
 
     pub fn settings(&self) -> Result<AppSettings, ButterfinError> {
@@ -122,6 +129,24 @@ impl ButterfinClient {
     ) -> Result<AppSettings, ButterfinError> {
         self.settings.set_segment_skip_preferences(preferences)
     }
+
+    pub async fn user_language_preferences(&self) -> Result<LanguagePreferences, ButterfinError> {
+        self.settings.user_language_preferences().await
+    }
+
+    pub async fn update_user_language_preferences(
+        &self,
+        preferences: LanguagePreferences,
+    ) -> Result<LanguagePreferences, ButterfinError> {
+        self.settings
+            .update_user_language_preferences(preferences)
+            .await
+    }
+
+    pub async fn available_languages(&self) -> Result<Vec<LanguageOption>, ButterfinError> {
+        self.settings.available_languages().await
+    }
+
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
         self.catalog.cached_home()
     }
@@ -218,6 +243,7 @@ impl ButterfinClient {
         self.playback.resolve(item_id, options).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn report_playback(
         &self,
         item_id: String,
@@ -225,6 +251,8 @@ impl ButterfinClient {
         play_session_id: String,
         play_method: PlayMethod,
         position_ms: u64,
+        audio_stream_index: Option<u32>,
+        subtitle_selection: SubtitleSelection,
         event: PlaybackEvent,
     ) -> Result<(), ButterfinError> {
         self.playback
@@ -234,6 +262,8 @@ impl ButterfinClient {
                 play_session_id,
                 play_method,
                 position_ms,
+                audio_stream_index,
+                subtitle_selection,
                 event,
             )
             .await

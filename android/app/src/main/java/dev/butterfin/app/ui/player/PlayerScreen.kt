@@ -85,6 +85,7 @@ import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.state.DEFAULT_SUBTITLE_STYLE
+import dev.butterfin.app.state.PlaybackStopSnapshot
 import dev.butterfin.app.ui.shared.AnchorBoundsRef
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
@@ -112,7 +113,7 @@ fun PlayerScreen(
     subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE,
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
     suspendPlayback: Boolean = false,
-    onRegisterExitStopper: ((() -> Pair<PlaybackPlan, Long>?)?) -> Unit = {},
+    onRegisterExitStopper: ((() -> PlaybackStopSnapshot?)?) -> Unit = {},
 ) {
     val controller = rememberPlayerController(
         plan = plan,
@@ -148,7 +149,7 @@ internal fun PlayerScreenContent(
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE,
     suspendPlayback: Boolean = false,
-    onRegisterExitStopper: ((() -> Pair<PlaybackPlan, Long>?)?) -> Unit = {},
+    onRegisterExitStopper: ((() -> PlaybackStopSnapshot?)?) -> Unit = {},
 ) {
     val hudState = controller.hudState
     val colors = ButterfinTheme.colors

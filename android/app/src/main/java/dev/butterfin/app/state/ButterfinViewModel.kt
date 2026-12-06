@@ -20,6 +20,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +47,8 @@ import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.HdrCapabilities
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemSubtitle
+import uniffi.butterfin_core.LanguageOption
+import uniffi.butterfin_core.LanguagePreferences
 import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibraryPageRequest
 import uniffi.butterfin_core.LibrarySortBy
@@ -57,6 +61,7 @@ import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.bitratePresets
 import uniffi.butterfin_core.seekIntervalPresets
@@ -78,6 +83,7 @@ private enum class LoadSlot {
     DETAIL,
     SEARCH,
     PLAYBACK,
+    LANGUAGE_SETTINGS,
 }
 
 class ButterfinViewModel(application: Application) : AndroidViewModel(application) {
@@ -86,8 +92,13 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     private var bootstrapped = false
     private var isTvProfile = false
     private val jobs = mutableMapOf<LoadSlot, Job>()
+    private var sessionGeneration = 0L
     private val settingsMutex = Mutex()
     private var pendingSettingUpdates = 0
+    private val languagePrefsMutex = Mutex()
+    private val languagePrefsJobs = mutableListOf<Job>()
+    private var pendingLanguageUpdates = 0
+    private var confirmedLanguagePrefs: LanguagePreferences? = null
     private val libraryPrefsMutex = Mutex()
     private val libraryPrefsJobs = mutableMapOf<String, Job>()
     private val pendingPlayedUpdates = mutableSetOf<String>()
@@ -106,6 +117,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             is AppEvent.SetSeekForwardSeconds -> setSeekForwardSeconds(event.seconds)
             is AppEvent.SetSubtitleStyle -> setSubtitleStyle(event.style)
             is AppEvent.SetSegmentSkipPreferences -> setSegmentSkipPreferences(event.preferences)
+            AppEvent.LoadLanguageSettings -> loadLanguageSettings(force = true)
+            is AppEvent.UpdateLanguagePreferences -> updateLanguagePreferences(event.preferences)
             is AppEvent.SelectNav -> selectNav(event.nav)
             AppEvent.NavigateBack -> navigateBack()
             AppEvent.RefreshHome -> refreshHome()
@@ -136,10 +149,21 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             is AppEvent.SearchScopeChange -> setSearchScope(event.scope)
             is AppEvent.SearchQueryChange -> updateSearchQuery(event.query)
             is AppEvent.SubmitSearch -> runSearchNow(event.query)
-            is AppEvent.ReportPlayback -> reportPlayback(event.plan, event.positionMs, event.event)
+            is AppEvent.ReportPlayback -> reportPlayback(
+                plan = event.plan,
+                positionMs = event.positionMs,
+                audioStreamIndex = event.audioStreamIndex,
+                subtitleSelection = event.subtitleSelection,
+                event = event.event,
+            )
             is AppEvent.ReloadPlayback -> reloadPlayback(event)
             is AppEvent.SwitchEpisode -> switchEpisode(event)
-            is AppEvent.ClosePlayback -> closePlayback(event.plan, event.finalPositionMs)
+            is AppEvent.ClosePlayback -> closePlayback(
+                plan = event.plan,
+                finalPositionMs = event.finalPositionMs,
+                audioStreamIndex = event.audioStreamIndex,
+                subtitleSelection = event.subtitleSelection,
+            )
         }
     }
 
@@ -184,6 +208,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
 
             val (bitrateOptions, seekIntervalOptions) = loadPresetOptions()
             val savedLibraryPrefs = loadLibraryViewPreferences(created)
+            sessionGeneration += 1
+            confirmedLanguagePrefs = null
+            cancelLanguagePrefsWrites()
             cancelLibraryPrefsWrites()
             var cacheError: String? = null
             val cached = try {
@@ -212,11 +239,17 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    suspend fun reportPlaybackStoppedForExit(plan: PlaybackPlan, positionMs: Long) {
+    suspend fun reportPlaybackStoppedForExit(snapshot: PlaybackStopSnapshot) {
         val core = client ?: return
         cancelSlot(LoadSlot.PLAYBACK)
         withTimeoutOrNull(EXIT_STOP_REPORT_TIMEOUT_MS) {
-            reportPlaybackStoppedSilently(core, plan, positionMs)
+            reportPlaybackStoppedSilently(
+                core = core,
+                plan = snapshot.plan,
+                positionMs = snapshot.positionMs,
+                audioStreamIndex = snapshot.audioStreamIndex,
+                subtitleSelection = snapshot.subtitleSelection,
+            )
         }
     }
 
@@ -312,6 +345,194 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         optimistic = { it.copy(segmentSkipPreferences = preferences) },
         persist = { it.setSegmentSkipPreferences(preferences) },
     )
+
+    private fun loadLanguageSettings(force: Boolean = false) {
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        val current = ready.languageSettings
+        if (!force && current.isLoading) return
+        val expectedGeneration = sessionGeneration
+        val shouldFetchLanguages = current.availableLanguages.isEmpty()
+
+        updateReady {
+            it.copy(
+                languageSettings = it.languageSettings.copy(
+                    isLoading = true,
+                    error = null,
+                ),
+            )
+        }
+        launchSlot(LoadSlot.LANGUAGE_SETTINGS) {
+            val (prefsResult, languagesResult) = coroutineScope {
+                val prefsDeferred = async(Dispatchers.IO) {
+                    try {
+                        Result.success(core.userLanguagePreferences())
+                    } catch (e: ButterfinException) {
+                        Result.failure(e)
+                    }
+                }
+                val languagesDeferred = if (shouldFetchLanguages) {
+                    async(Dispatchers.IO) {
+                        try {
+                            Result.success(core.availableLanguages())
+                        } catch (e: ButterfinException) {
+                            Result.failure(e)
+                        }
+                    }
+                } else {
+                    null
+                }
+                prefsDeferred.await() to languagesDeferred?.await()
+            }
+            if (sessionGeneration != expectedGeneration) return@launchSlot
+
+            val prefsError = prefsResult.exceptionOrNull() as? ButterfinException
+            val languagesError = languagesResult?.exceptionOrNull() as? ButterfinException
+
+            val loadedPrefs = prefsResult.getOrNull()
+            val loadedLanguages: List<LanguageOption>? = languagesResult?.getOrNull()
+            val errorMessage = prefsError?.displayMessage() ?: languagesError?.displayMessage()
+
+            if (loadedPrefs != null && pendingLanguageUpdates == 0) {
+                confirmedLanguagePrefs = loadedPrefs
+            }
+
+            updateReady { state ->
+                val active = state.languageSettings
+                val nextPrefs = if (loadedPrefs != null && pendingLanguageUpdates == 0) {
+                    loadedPrefs
+                } else {
+                    active.preferences
+                }
+                state.copy(
+                    languageSettings = active.copy(
+                        preferences = nextPrefs,
+                        availableLanguages = loadedLanguages ?: active.availableLanguages,
+                        isLoading = false,
+                        error = errorMessage,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun updateLanguagePreferences(preferences: LanguagePreferences) {
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        val expectedGeneration = sessionGeneration
+        if (ready.languageSettings.preferences == preferences) return
+
+        updateReady { state ->
+            state.copy(
+                languageSettings = state.languageSettings.copy(
+                    preferences = preferences,
+                    isUpdating = true,
+                    error = null,
+                ),
+                transientError = null,
+            )
+        }
+        pendingLanguageUpdates += 1
+        lateinit var job: Job
+        job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            var decremented = false
+            fun releasePendingUpdate() {
+                if (decremented) return
+                decremented = true
+                if (sessionGeneration == expectedGeneration) {
+                    pendingLanguageUpdates = (pendingLanguageUpdates - 1).coerceAtLeast(0)
+                    if (pendingLanguageUpdates == 0) {
+                        updateReady { state ->
+                            if (!state.languageSettings.isUpdating) {
+                                state
+                            } else {
+                                state.copy(
+                                    languageSettings = state.languageSettings.copy(isUpdating = false),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            try {
+                languagePrefsMutex.withLock {
+                    try {
+                        if (sessionGeneration != expectedGeneration) return@withLock
+                        val persisted = withContext(Dispatchers.IO) {
+                            core.updateUserLanguagePreferences(preferences)
+                        }
+                        if (sessionGeneration != expectedGeneration) return@withLock
+                        confirmedLanguagePrefs = persisted
+                        if (pendingLanguageUpdates == 1) {
+                            updateReady { state ->
+                                state.copy(
+                                    languageSettings = state.languageSettings.copy(
+                                        preferences = persisted,
+                                        isUpdating = false,
+                                        error = null,
+                                    ),
+                                )
+                            }
+                        }
+                    } catch (e: ButterfinException) {
+                        if (sessionGeneration != expectedGeneration) return@withLock
+                        val rolledBack = if (pendingLanguageUpdates == 1) {
+                            try {
+                                val reloaded = withContext(Dispatchers.IO) { core.userLanguagePreferences() }
+                                if (sessionGeneration != expectedGeneration) return@withLock
+                                confirmedLanguagePrefs = reloaded
+                                reloaded
+                            } catch (reloadError: ButterfinException) {
+                                if (sessionGeneration != expectedGeneration) return@withLock
+                                Log.w(
+                                    TAG,
+                                    "Failed to reload language preferences after error: ${reloadError.displayMessage()}",
+                                )
+                                confirmedLanguagePrefs
+                            }
+                        } else {
+                            null
+                        }
+                        if (sessionGeneration != expectedGeneration) return@withLock
+                        val message = e.displayMessage()
+                        updateReady { state ->
+                            state.copy(
+                                languageSettings = state.languageSettings.copy(
+                                    preferences = if (pendingLanguageUpdates == 1) {
+                                        rolledBack
+                                    } else {
+                                        state.languageSettings.preferences
+                                    },
+                                    isUpdating = pendingLanguageUpdates > 1,
+                                    error = message,
+                                ),
+                                transientError = if (state.currentDestination == AppDestination.Settings) {
+                                    state.transientError
+                                } else {
+                                    message
+                                },
+                            )
+                        }
+                    } finally {
+                        releasePendingUpdate()
+                    }
+                }
+            } finally {
+                languagePrefsJobs.remove(job)
+                releasePendingUpdate()
+            }
+        }
+        languagePrefsJobs.add(job)
+        job.start()
+    }
+
+    private fun cancelLanguagePrefsWrites() {
+        val pending = languagePrefsJobs.toList()
+        languagePrefsJobs.clear()
+        pendingLanguageUpdates = 0
+        pending.forEach { it.cancel() }
+    }
+
     private fun updateSetting(
         isUnchanged: (AppSettings) -> Boolean,
         optimistic: (AppSettings) -> AppSettings,
@@ -379,6 +600,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     core.signIn(serverUrl, username, password)
                 }
                 val savedLibraryPrefs = loadLibraryViewPreferences(core)
+                sessionGeneration += 1
+                confirmedLanguagePrefs = null
+                cancelLanguagePrefsWrites()
                 cancelLibraryPrefsWrites()
                 _state.value = AppUiState.Ready(
                     ReadyState(
@@ -407,11 +631,20 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         val core = client ?: return
         val previous = currentReady()?.session
         val preservedSettings = _state.value.settings
+        sessionGeneration += 1
+        confirmedLanguagePrefs = null
+        cancelSlot(LoadSlot.LANGUAGE_SETTINGS)
+        cancelLanguagePrefsWrites()
         viewModelScope.launch {
             try {
                 libraryPrefsMutex.withLock {
-                    withContext(Dispatchers.IO) { core.signOut() }
-                    cancelLibraryPrefsWrites()
+                    languagePrefsMutex.withLock {
+                        sessionGeneration += 1
+                        confirmedLanguagePrefs = null
+                        cancelLanguagePrefsWrites()
+                        withContext(Dispatchers.IO) { core.signOut() }
+                        cancelLibraryPrefsWrites()
+                    }
                 }
                 cancelAllSlots()
                 _state.value = AppUiState.SignIn(
@@ -459,12 +692,15 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
 
-            NavDestination.Settings -> updateReady { ready ->
-                ready.copy(
-                    backStack = listOf(AppDestination.Settings),
-                    contextMenu = null,
-                    transientError = null,
-                ).pruneOffStackStates()
+            NavDestination.Settings -> {
+                updateReady { ready ->
+                    ready.copy(
+                        backStack = listOf(AppDestination.Settings),
+                        contextMenu = null,
+                        transientError = null,
+                    ).pruneOffStackStates()
+                }
+                loadLanguageSettings()
             }
 
             is NavDestination.Library -> {
@@ -1472,7 +1708,13 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun reportPlayback(plan: PlaybackPlan, positionMs: Long, event: PlaybackEvent) {
+    private fun reportPlayback(
+        plan: PlaybackPlan,
+        positionMs: Long,
+        audioStreamIndex: UInt?,
+        subtitleSelection: SubtitleSelection,
+        event: PlaybackEvent,
+    ) {
         val core = client ?: return
         viewModelScope.launch {
             try {
@@ -1483,6 +1725,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         playSessionId = plan.playSessionId,
                         playMethod = plan.playMethod,
                         positionMs = positionMs.coerceAtLeast(0L).toULong(),
+                        audioStreamIndex = audioStreamIndex,
+                        subtitleSelection = subtitleSelection,
                         event = event,
                     )
                 }
@@ -1503,7 +1747,13 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         launchSlot(LoadSlot.PLAYBACK) {
-            reportPlaybackStoppedSilently(core, event.currentPlan, event.positionMs)
+            reportPlaybackStoppedSilently(
+                core = core,
+                plan = event.currentPlan,
+                positionMs = event.positionMs,
+                audioStreamIndex = event.previousAudioStreamIndex,
+                subtitleSelection = event.previousSubtitleSelection,
+            )
             if (event.persistBitrate) {
                 try {
                     val persisted = settingsMutex.withLock {
@@ -1571,7 +1821,13 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         launchSlot(LoadSlot.PLAYBACK) {
-            reportPlaybackStoppedSilently(core, event.currentPlan, event.currentPositionMs)
+            reportPlaybackStoppedSilently(
+                core = core,
+                plan = event.currentPlan,
+                positionMs = event.currentPositionMs,
+                audioStreamIndex = event.audioStreamIndex,
+                subtitleSelection = event.subtitleSelection,
+            )
             try {
                 val audioCodecs = withContext(Dispatchers.Default) {
                     detectSupportedAudioCodecs(getApplication())
@@ -1623,6 +1879,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         core: ButterfinClient,
         plan: PlaybackPlan,
         positionMs: Long,
+        audioStreamIndex: UInt?,
+        subtitleSelection: SubtitleSelection,
     ) {
         try {
             withContext(Dispatchers.IO) {
@@ -1632,6 +1890,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     playSessionId = plan.playSessionId,
                     playMethod = plan.playMethod,
                     positionMs = positionMs.coerceAtLeast(0L).toULong(),
+                    audioStreamIndex = audioStreamIndex,
+                    subtitleSelection = subtitleSelection,
                     event = PlaybackEvent.STOPPED,
                 )
             }
@@ -1640,7 +1900,12 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun closePlayback(plan: PlaybackPlan, finalPositionMs: Long) {
+    private fun closePlayback(
+        plan: PlaybackPlan,
+        finalPositionMs: Long,
+        audioStreamIndex: UInt?,
+        subtitleSelection: SubtitleSelection,
+    ) {
         val core = client ?: return
         cancelSlot(LoadSlot.PLAYBACK)
         updateReady { ready ->
@@ -1668,6 +1933,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         playSessionId = plan.playSessionId,
                         playMethod = plan.playMethod,
                         positionMs = finalPositionMs.coerceAtLeast(0L).toULong(),
+                        audioStreamIndex = audioStreamIndex,
+                        subtitleSelection = subtitleSelection,
                         event = PlaybackEvent.STOPPED,
                     )
                 }
@@ -1786,7 +2053,10 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     override fun onCleared() {
+        sessionGeneration += 1
+        confirmedLanguagePrefs = null
         cancelAllSlots()
+        cancelLanguagePrefsWrites()
         cancelLibraryPrefsWrites()
         val closing = client
         client = null

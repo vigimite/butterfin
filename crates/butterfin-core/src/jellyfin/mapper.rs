@@ -5,15 +5,16 @@ use crate::domain::presentation;
 use crate::domain::{
     AdjacentEpisode, AudioChannelLayout, AudioCodec, AudioTrack, ButterfinError, CardAspect,
     CardBadge, EpisodeItem, FavoritesFeed, ImageWidths, ItemDetail, ItemMetadata, ItemSubtitle,
-    LibraryFilterOptions, LibraryKind, LibrarySummary, MediaBadges, MediaCard, MediaKind,
-    MediaSegment, MediaSegmentKind, MediaStreamInfo, PersonCredit, PlayMethod, PlaybackChapter,
-    PlaybackPlan, SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec, SubtitleSelection,
-    SubtitleTrack, TrickplayTrack, VideoResolutionTier,
+    LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind, LibrarySummary,
+    MediaBadges, MediaCard, MediaKind, MediaSegment, MediaSegmentKind, MediaStreamInfo,
+    PersonCredit, PlayMethod, PlaybackChapter, PlaybackPlan, SeasonSummary, SeriesOverview,
+    ServerInfo, SubtitleCodec, SubtitleDelivery, SubtitleMode, SubtitleSelection, SubtitleTrack,
+    TrickplayTrack, VideoResolutionTier,
 };
 
 use super::client::append_query;
 use super::dto::{
-    RawBaseItem, RawChapterInfo, RawCollectionType, RawDeliveryMethod, RawItemType,
+    RawBaseItem, RawChapterInfo, RawCollectionType, RawCulture, RawDeliveryMethod, RawItemType,
     RawMediaSegment, RawMediaSegmentType, RawMediaSource, RawMediaStream, RawPerson,
     RawPlaybackInfoResponse, RawPublicServerInfo, RawQueryFilters, RawStreamType, RawTrickplayInfo,
     RawTrickplayMap,
@@ -78,6 +79,150 @@ pub(super) fn map_server_info(raw: RawPublicServerInfo) -> ServerInfo {
         product_name: raw.product_name,
         startup_wizard_completed: raw.startup_wizard_completed,
     }
+}
+
+pub(super) fn parse_user_language_preferences(
+    body: &str,
+) -> Result<LanguagePreferences, ButterfinError> {
+    let root: serde_json::Value = super::dto::decode(body)?;
+    let obj = root.as_object().ok_or_else(|| ButterfinError::Decode {
+        reason: "user payload must be a JSON object".into(),
+    })?;
+    let Some(config_value) = obj.get("Configuration") else {
+        return Ok(LanguagePreferences::default());
+    };
+    if config_value.is_null() {
+        return Ok(LanguagePreferences::default());
+    }
+    let cfg = config_value
+        .as_object()
+        .ok_or_else(|| ButterfinError::Decode {
+            reason: "user Configuration must be a JSON object".into(),
+        })?;
+
+    let play_default_audio = cfg
+        .get("PlayDefaultAudioTrack")
+        .and_then(serde_json::Value::as_bool);
+    let audio_language = if play_default_audio == Some(true) {
+        None
+    } else {
+        non_empty_trimmed(
+            cfg.get("AudioLanguagePreference")
+                .and_then(serde_json::Value::as_str),
+        )
+        .map(|code| code.to_ascii_lowercase())
+    };
+    let subtitle_language = non_empty_trimmed(
+        cfg.get("SubtitleLanguagePreference")
+            .and_then(serde_json::Value::as_str),
+    )
+    .map(|code| code.to_ascii_lowercase());
+    let subtitle_mode = cfg
+        .get("SubtitleMode")
+        .and_then(serde_json::Value::as_str)
+        .map(SubtitleMode::from_jellyfin_str)
+        .unwrap_or_default();
+    let remember_audio_selections = cfg
+        .get("RememberAudioSelections")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+    let remember_subtitle_selections = cfg
+        .get("RememberSubtitleSelections")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+
+    Ok(LanguagePreferences {
+        audio_language,
+        subtitle_language,
+        subtitle_mode,
+        remember_audio_selections,
+        remember_subtitle_selections,
+    })
+}
+
+pub(super) fn patch_user_configuration(
+    body: &str,
+    prefs: &LanguagePreferences,
+) -> Result<(serde_json::Value, LanguagePreferences), ButterfinError> {
+    let mut root: serde_json::Value = super::dto::decode(body)?;
+    let config_value = root
+        .as_object_mut()
+        .and_then(|obj| obj.remove("Configuration"))
+        .ok_or_else(|| ButterfinError::Decode {
+            reason: "user Configuration missing from server response".into(),
+        })?;
+    let serde_json::Value::Object(mut config) = config_value else {
+        return Err(ButterfinError::Decode {
+            reason: "user Configuration must be a JSON object".into(),
+        });
+    };
+
+    let normalized = prefs.normalized();
+    config.insert(
+        "AudioLanguagePreference".into(),
+        normalized
+            .audio_language
+            .clone()
+            .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null),
+    );
+    config.insert(
+        "PlayDefaultAudioTrack".into(),
+        serde_json::Value::Bool(normalized.audio_language.is_none()),
+    );
+    config.insert(
+        "SubtitleLanguagePreference".into(),
+        normalized
+            .subtitle_language
+            .clone()
+            .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null),
+    );
+    config.insert(
+        "SubtitleMode".into(),
+        serde_json::Value::String(normalized.subtitle_mode.as_jellyfin_str().to_string()),
+    );
+    config.insert(
+        "RememberAudioSelections".into(),
+        serde_json::Value::Bool(normalized.remember_audio_selections),
+    );
+    config.insert(
+        "RememberSubtitleSelections".into(),
+        serde_json::Value::Bool(normalized.remember_subtitle_selections),
+    );
+
+    Ok((serde_json::Value::Object(config), normalized))
+}
+
+pub(super) fn map_language_options(raw_cultures: Vec<RawCulture>) -> Vec<LanguageOption> {
+    let mut seen_codes = HashSet::new();
+    let mut options: Vec<LanguageOption> = raw_cultures
+        .into_iter()
+        .filter_map(|culture| {
+            let code = non_empty_trimmed(culture.three_letter_iso_language_name.as_deref())
+                .or_else(|| {
+                    culture
+                        .three_letter_iso_language_names
+                        .iter()
+                        .find_map(|c| non_empty_trimmed(Some(c.as_str())))
+                })?
+                .to_ascii_lowercase();
+            let display_name = non_empty_trimmed(culture.display_name.as_deref())
+                .or_else(|| non_empty_trimmed(culture.name.as_deref()))?;
+            seen_codes
+                .insert(code.clone())
+                .then_some(LanguageOption { code, display_name })
+        })
+        .collect();
+
+    options.sort_by(|a, b| {
+        a.display_name
+            .to_ascii_lowercase()
+            .cmp(&b.display_name.to_ascii_lowercase())
+            .then_with(|| a.display_name.cmp(&b.display_name))
+            .then_with(|| a.code.cmp(&b.code))
+    });
+    options
 }
 
 pub(super) fn map_library_summary(raw: &RawBaseItem) -> LibrarySummary {
@@ -993,17 +1138,20 @@ fn map_audio_track(stream: RawMediaStream) -> AudioTrack {
 }
 
 fn map_subtitle_track(base_url: &str, stream: RawMediaStream) -> SubtitleTrack {
-    let is_external = stream.is_external
-        || match stream.delivery_method {
-            Some(RawDeliveryMethod::External) => true,
-            Some(
-                RawDeliveryMethod::Embed
-                | RawDeliveryMethod::Encode
-                | RawDeliveryMethod::Hls
-                | RawDeliveryMethod::Other,
-            )
-            | None => false,
-        };
+    let delivery = match stream.delivery_method {
+        Some(RawDeliveryMethod::External) => SubtitleDelivery::External,
+        Some(RawDeliveryMethod::Hls) => SubtitleDelivery::Hls,
+        Some(RawDeliveryMethod::Encode) => SubtitleDelivery::BurnedIn,
+        Some(RawDeliveryMethod::Embed) => SubtitleDelivery::Embedded,
+        Some(RawDeliveryMethod::Other) | None => {
+            if stream.is_external {
+                SubtitleDelivery::External
+            } else {
+                SubtitleDelivery::Embedded
+            }
+        }
+    };
+    let is_external = delivery == SubtitleDelivery::External;
     let raw_codec = stream.codec.as_deref();
     let raw_language = stream.language.as_deref();
     let codec = non_empty_uppercase(raw_codec);
@@ -1039,9 +1187,9 @@ fn map_subtitle_track(base_url: &str, stream: RawMediaStream) -> SubtitleTrack {
         url,
         is_default: stream.is_default,
         is_forced: stream.is_forced,
-        is_external,
         is_text,
         direct_play_supported,
+        delivery,
     }
 }
 
@@ -2373,9 +2521,9 @@ mod tests {
                 url: Some("https://jf.local/Videos/mov-42/src-42/Subtitles/3/0/Stream.srt".into()),
                 is_default: true,
                 is_forced: false,
-                is_external: true,
                 is_text: true,
                 direct_play_supported: true,
+                delivery: SubtitleDelivery::External,
             }
         );
         assert_eq!(plan.subtitle_tracks[1].title.as_deref(), Some("Spanish ASS"));
@@ -2384,9 +2532,9 @@ mod tests {
         assert_eq!(plan.subtitle_tracks[1].codec.as_deref(), Some("ASS"));
         assert_eq!(plan.subtitle_tracks[1].codec_kind, Some(SubtitleCodec::Ass));
         assert!(plan.subtitle_tracks[1].is_forced);
-        assert!(!plan.subtitle_tracks[1].is_external);
         assert!(plan.subtitle_tracks[1].is_text);
         assert!(plan.subtitle_tracks[1].direct_play_supported);
+        assert_eq!(plan.subtitle_tracks[1].delivery, SubtitleDelivery::Embedded);
         assert_eq!(plan.subtitle_tracks[1].url, None);
         assert_eq!(plan.subtitle_tracks[1].mime_type, None);
 
@@ -2394,10 +2542,12 @@ mod tests {
         assert_eq!(plan.subtitle_tracks[2].codec_kind, Some(SubtitleCodec::Pgs));
         assert!(!plan.subtitle_tracks[2].is_text);
         assert!(plan.subtitle_tracks[2].direct_play_supported);
+        assert_eq!(plan.subtitle_tracks[2].delivery, SubtitleDelivery::BurnedIn);
         assert_eq!(plan.subtitle_tracks[3].codec_kind, Some(SubtitleCodec::VobSub));
         assert_eq!(plan.subtitle_tracks[3].normalized_language.as_deref(), Some("fr"));
         assert!(!plan.subtitle_tracks[3].is_text);
         assert!(plan.subtitle_tracks[3].direct_play_supported);
+        assert_eq!(plan.subtitle_tracks[3].delivery, SubtitleDelivery::BurnedIn);
 
         assert_eq!(
             plan.media_info,
@@ -3756,7 +3906,6 @@ mod tests {
             ]
         );
     }
-
     #[test]
     fn maps_favorites_feed_partitioning_types_and_card_aspects() {
         let json = json!({
@@ -3835,5 +3984,267 @@ mod tests {
         assert_eq!(feed.episodes[0].click_action, CardClickAction::Play);
         assert_eq!(feed.episodes[0].series_id.as_deref(), Some("ser-1"));
         assert!(feed.episodes[0].is_favorite);
+    }
+
+    #[test]
+    fn parses_and_patches_user_configuration_preserving_unknown_fields() {
+        let raw_user = json!({
+            "Id": "usr-1",
+            "Name": "alice",
+            "Configuration": {
+                "AudioLanguagePreference": "ENG",
+                "PlayDefaultAudioTrack": false,
+                "SubtitleLanguagePreference": "ger",
+                "SubtitleMode": "Smart",
+                "RememberAudioSelections": false,
+                "RememberSubtitleSelections": true,
+                "DisplayMissingEpisodes": true,
+                "GroupedFolders": ["lib-1", "lib-2"],
+                "OrderedViews": ["lib-2", "lib-1"],
+                "CustomPluginData": { "nested": 42, "enabled": true }
+            }
+        })
+        .to_string();
+
+        let parsed = parse_user_language_preferences(&raw_user).unwrap();
+        assert_eq!(
+            parsed,
+            LanguagePreferences {
+                audio_language: Some("eng".into()),
+                subtitle_language: Some("ger".into()),
+                subtitle_mode: SubtitleMode::Smart,
+                remember_audio_selections: false,
+                remember_subtitle_selections: true,
+            }
+        );
+
+        let default_audio_user = json!({
+            "Id": "usr-1",
+            "Configuration": {
+                "AudioLanguagePreference": "eng",
+                "PlayDefaultAudioTrack": true,
+                "SubtitleLanguagePreference": "",
+                "SubtitleMode": "OnlyForced"
+            }
+        })
+        .to_string();
+        assert_eq!(
+            parse_user_language_preferences(&default_audio_user).unwrap(),
+            LanguagePreferences {
+                audio_language: None,
+                subtitle_language: None,
+                subtitle_mode: SubtitleMode::OnlyForced,
+                remember_audio_selections: true,
+                remember_subtitle_selections: true,
+            }
+        );
+
+        let sparse_user = json!({ "Id": "usr-1" }).to_string();
+        assert_eq!(
+            parse_user_language_preferences(&sparse_user).unwrap(),
+            LanguagePreferences::default()
+        );
+
+        let selected_prefs = LanguagePreferences {
+            audio_language: Some("  JPN ".into()),
+            subtitle_language: Some(" ENG ".into()),
+            subtitle_mode: SubtitleMode::Always,
+            remember_audio_selections: true,
+            remember_subtitle_selections: false,
+        };
+        let (patched_selected, normalized_selected) =
+            patch_user_configuration(&raw_user, &selected_prefs).unwrap();
+        assert_eq!(normalized_selected.audio_language.as_deref(), Some("jpn"));
+        assert_eq!(normalized_selected.subtitle_language.as_deref(), Some("eng"));
+        assert_eq!(patched_selected["AudioLanguagePreference"], "jpn");
+        assert_eq!(patched_selected["PlayDefaultAudioTrack"], false);
+        assert_eq!(patched_selected["SubtitleLanguagePreference"], "eng");
+        assert_eq!(patched_selected["SubtitleMode"], "Always");
+        assert_eq!(patched_selected["RememberAudioSelections"], true);
+        assert_eq!(patched_selected["RememberSubtitleSelections"], false);
+        assert_eq!(patched_selected["DisplayMissingEpisodes"], true);
+        assert_eq!(patched_selected["GroupedFolders"], json!(["lib-1", "lib-2"]));
+        assert_eq!(patched_selected["OrderedViews"], json!(["lib-2", "lib-1"]));
+        assert_eq!(
+            patched_selected["CustomPluginData"],
+            json!({ "nested": 42, "enabled": true })
+        );
+
+        let original_audio_prefs = LanguagePreferences {
+            audio_language: None,
+            subtitle_language: None,
+            subtitle_mode: SubtitleMode::None,
+            remember_audio_selections: false,
+            remember_subtitle_selections: false,
+        };
+        let (patched_original, _) =
+            patch_user_configuration(&raw_user, &original_audio_prefs).unwrap();
+        assert!(patched_original["AudioLanguagePreference"].is_null());
+        assert_eq!(patched_original["PlayDefaultAudioTrack"], true);
+        assert!(patched_original["SubtitleLanguagePreference"].is_null());
+        assert_eq!(patched_original["SubtitleMode"], "None");
+        assert_eq!(patched_original["RememberAudioSelections"], false);
+        assert_eq!(patched_original["RememberSubtitleSelections"], false);
+        assert_eq!(patched_original["DisplayMissingEpisodes"], true);
+
+        assert!(matches!(
+            patch_user_configuration(&sparse_user, &original_audio_prefs),
+            Err(ButterfinError::Decode { .. })
+        ));
+    }
+
+    #[test]
+    fn maps_localization_cultures_deduplicating_and_sorting() {
+        let json = json!([
+            {
+                "Name": "Japanese",
+                "DisplayName": "Japanese",
+                "ThreeLetterISOLanguageName": "jpn",
+                "ThreeLetterISOLanguageNames": ["jpn"]
+            },
+            {
+                "Name": "Invariant Language",
+                "DisplayName": "Invariant Language",
+                "ThreeLetterISOLanguageName": "",
+                "ThreeLetterISOLanguageNames": []
+            },
+            {
+                "Name": "German",
+                "DisplayName": "german",
+                "ThreeLetterISOLanguageName": null,
+                "ThreeLetterISOLanguageNames": ["GER", "deu"]
+            },
+            {
+                "Name": "English",
+                "DisplayName": "English",
+                "ThreeLetterISOLanguageName": "ENG",
+                "ThreeLetterISOLanguageNames": ["eng"]
+            },
+            {
+                "Name": "English Duplicate",
+                "DisplayName": "English (US)",
+                "ThreeLetterISOLanguageName": "eng",
+                "ThreeLetterISOLanguageNames": ["eng"]
+            },
+            {
+                "Name": "French",
+                "DisplayName": "   ",
+                "ThreeLetterISOLanguageName": "fre",
+                "ThreeLetterISOLanguageNames": ["fra", "fre"]
+            }
+        ])
+        .to_string();
+
+        let cultures: Vec<RawCulture> = decode(&json).unwrap();
+        let options = map_language_options(cultures);
+        assert_eq!(
+            options,
+            vec![
+                LanguageOption {
+                    code: "eng".into(),
+                    display_name: "English".into(),
+                },
+                LanguageOption {
+                    code: "fre".into(),
+                    display_name: "French".into(),
+                },
+                LanguageOption {
+                    code: "ger".into(),
+                    display_name: "german".into(),
+                },
+                LanguageOption {
+                    code: "jpn".into(),
+                    display_name: "Japanese".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn maps_subtitle_delivery_for_transcode_external_hls_embedded_and_burned_in() {
+        let item: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-hls",
+                "Name": "Dune",
+                "Type": "Movie"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let playback: RawPlaybackInfoResponse = decode(
+            &json!({
+                "PlaySessionId": "sess-hls",
+                "MediaSources": [{
+                    "Id": "src-hls",
+                    "Container": "mkv",
+                    "SupportsDirectPlay": false,
+                    "TranscodingUrl": "/videos/mov-hls/master.m3u8?PlaySessionId=sess-hls",
+                    "DefaultSubtitleStreamIndex": 3,
+                    "MediaStreams": [
+                        {
+                            "Index": 3,
+                            "Type": "Subtitle",
+                            "Codec": "subrip",
+                            "Language": "eng",
+                            "IsExternal": false,
+                            "DeliveryMethod": "External",
+                            "DeliveryUrl": "/Videos/mov-hls/src-hls/Subtitles/3/0/Stream.srt"
+                        },
+                        {
+                            "Index": 4,
+                            "Type": "Subtitle",
+                            "Codec": "vtt",
+                            "Language": "ger",
+                            "IsExternal": false,
+                            "DeliveryMethod": "Hls"
+                        },
+                        {
+                            "Index": 5,
+                            "Type": "Subtitle",
+                            "Codec": "pgssub",
+                            "Language": "jpn",
+                            "IsExternal": false,
+                            "DeliveryMethod": "Encode"
+                        },
+                        {
+                            "Index": 6,
+                            "Type": "Subtitle",
+                            "Codec": "srt",
+                            "Language": "spa",
+                            "IsExternal": true,
+                            "DeliveryMethod": "Encode",
+                            "DeliveryUrl": "/Videos/mov-hls/src-hls/Subtitles/6/0/Stream.srt"
+                        },
+                        {
+                            "Index": 7,
+                            "Type": "Subtitle",
+                            "Codec": "srt",
+                            "Language": "ita",
+                            "IsExternal": true,
+                            "DeliveryUrl": "/Videos/mov-hls/src-hls/Subtitles/7/0/Stream.srt"
+                        }
+                    ]
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let plan = map_playback_plan(default_playback_context(), &item, playback).unwrap();
+        assert_eq!(plan.play_method, PlayMethod::Transcode);
+        assert_eq!(plan.subtitle_tracks[0].delivery, SubtitleDelivery::External);
+        assert_eq!(
+            plan.subtitle_tracks[0].url.as_deref(),
+            Some("https://jf.local/Videos/mov-hls/src-hls/Subtitles/3/0/Stream.srt")
+        );
+        assert_eq!(
+            plan.subtitle_tracks[0].mime_type.as_deref(),
+            Some("application/x-subrip")
+        );
+        assert_eq!(plan.subtitle_tracks[1].delivery, SubtitleDelivery::Hls);
+        assert_eq!(plan.subtitle_tracks[2].delivery, SubtitleDelivery::BurnedIn);
+        assert_eq!(plan.subtitle_tracks[3].delivery, SubtitleDelivery::BurnedIn);
+        assert_eq!(plan.subtitle_tracks[3].url, None);
+        assert_eq!(plan.subtitle_tracks[4].delivery, SubtitleDelivery::External);
     }
 }
