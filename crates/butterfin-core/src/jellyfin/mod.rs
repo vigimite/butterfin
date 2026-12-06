@@ -6,10 +6,10 @@ use serde::Serialize;
 
 use crate::domain::presentation;
 use crate::domain::{
-    ActiveSession, ButterfinError, CardAspect, DeviceIdentity, EpisodeItem, HdrCapabilities,
-    HomeFeed, ImageWidths, ItemDetail, ItemId, LibraryPage, LibraryQuery, LibrarySort, MediaCard,
-    MediaRail, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport, RailKind,
-    SeriesOverview, ServerInfo, ServerUrl,
+    ActiveSession, AdjacentEpisode, ButterfinError, CardAspect, DeviceIdentity, EpisodeItem,
+    HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, LibraryPage, LibraryQuery,
+    LibrarySort, MediaCard, MediaRail, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan,
+    PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
 };
 
 use client::{HttpClient, append_query, build_auth_header};
@@ -25,6 +25,7 @@ const EPISODE_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryIma
 const RAIL_CONTINUE_WATCHING: &str = "continue-watching";
 const RAIL_NEXT_UP: &str = "next-up";
 const RAIL_LATEST: &str = "latest";
+const DEFAULT_MAX_STREAMING_BITRATE: u32 = 120_000_000;
 
 pub(crate) struct JellyfinServer {
     client: HttpClient,
@@ -114,6 +115,23 @@ impl JellyfinServer {
             .get_text_with_query(&url, &query, Some(auth))
             .await?;
         Ok(decode::<RawItemsResponse>(&body)?.items)
+    }
+
+    async fn adjacent_episodes(
+        &self,
+        base: &str,
+        uid: &str,
+        item: &RawBaseItem,
+        auth: &str,
+    ) -> (Option<AdjacentEpisode>, Option<AdjacentEpisode>) {
+        let Some((url, query)) = build_adjacent_episodes_request(base, uid, item) else {
+            return (None, None);
+        };
+        let response = self
+            .client
+            .get_text_with_query(&url, &query, Some(auth))
+            .await;
+        parse_adjacent_episodes_response(&item.id, response)
     }
 }
 
@@ -235,7 +253,6 @@ impl MediaServer for JellyfinServer {
         if !resume_items.is_empty() {
             rails.push(MediaRail {
                 id: RAIL_CONTINUE_WATCHING.into(),
-                title: "Continue Watching".into(),
                 kind: RailKind::ContinueWatching,
                 items: resume_items
                     .into_iter()
@@ -247,7 +264,6 @@ impl MediaServer for JellyfinServer {
         if !next_up_items.is_empty() {
             rails.push(MediaRail {
                 id: RAIL_NEXT_UP.into(),
-                title: "Next Up".into(),
                 kind: RailKind::NextUp,
                 items: next_up_items
                     .into_iter()
@@ -267,8 +283,9 @@ impl MediaServer for JellyfinServer {
             }
             rails.push(MediaRail {
                 id: format!("{RAIL_LATEST}-{}", lib.id),
-                title: format!("Latest in {}", lib.name),
-                kind: RailKind::Latest,
+                kind: RailKind::Latest {
+                    library_name: lib.name,
+                },
                 items: items
                     .into_iter()
                     .map(|item| mapper::map_card(base, item, CardAspect::Poster, widths))
@@ -452,23 +469,12 @@ impl MediaServer for JellyfinServer {
         &self,
         session: &ActiveSession,
         identity: &DeviceIdentity,
-        query: &str,
-        limit: u32,
+        query: &SearchQuery,
         widths: ImageWidths,
     ) -> Result<Vec<MediaCard>, ButterfinError> {
         let auth = build_auth_header(identity, Some(&session.access_token));
         let base = session.server_url.as_str();
-        let url = format!("{base}/Users/{}/Items", session.user_id);
-        let limit_str = limit.to_string();
-        let params = [
-            ("SearchTerm", query),
-            ("Recursive", "true"),
-            ("IncludeItemTypes", "Movie,Series,Episode"),
-            ("Fields", LIBRARY_FIELDS),
-            ("ImageTypeLimit", "1"),
-            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
-            ("Limit", limit_str.as_str()),
-        ];
+        let (url, params) = build_search_request(base, &session.user_id, query);
 
         let body = self
             .client
@@ -494,14 +500,15 @@ impl MediaServer for JellyfinServer {
         &self,
         session: &ActiveSession,
         identity: &DeviceIdentity,
-        item_id: &ItemId,
-        hdr: HdrCapabilities,
+        request: &PlaybackRequest,
     ) -> Result<PlaybackPlan, ButterfinError> {
         let auth = build_auth_header(identity, Some(&session.access_token));
         let base = session.server_url.as_str();
         let uid = session.user_id.as_str();
 
-        let mut item = self.get_item(base, uid, item_id.as_str(), &auth).await?;
+        let mut item = self
+            .get_item(base, uid, request.item_id.as_str(), &auth)
+            .await?;
 
         if item.item_type == RawItemType::Series {
             item = self
@@ -513,14 +520,30 @@ impl MediaServer for JellyfinServer {
             &format!("{base}/Items/{}/PlaybackInfo", item.id),
             &[("UserId", uid)],
         );
-        let request_body = build_android_playback_request(uid, hdr);
-        let playback_json = self
-            .client
-            .post_json_text(&playback_url, &auth, &request_body)
-            .await?;
+        let request_body = build_android_playback_request(uid, request);
+
+        let (playback_result, (previous_episode, next_episode)) = tokio::join!(
+            self.client
+                .post_json_text(&playback_url, &auth, &request_body),
+            self.adjacent_episodes(base, uid, &item, &auth),
+        );
+        let playback_json = playback_result?;
         let playback_info = decode(&playback_json)?;
 
-        mapper::map_playback_plan(base, &identity.device_id, &auth, &item, playback_info)
+        mapper::map_playback_plan(
+            mapper::PlaybackContext {
+                base_url: base,
+                device_id: &identity.device_id,
+                auth_header: &auth,
+                max_bitrate_bps: request.max_bitrate_bps,
+                audio_stream_index: request.audio_stream_index,
+                subtitle_stream_index: request.subtitle_stream_index,
+                previous_episode,
+                next_episode,
+            },
+            &item,
+            playback_info,
+        )
     }
 
     async fn report_playback(
@@ -639,6 +662,11 @@ fn build_playback_report<'a>(
 #[serde(rename_all = "PascalCase")]
 struct PlaybackInfoRequest<'a> {
     user_id: &'a str,
+    max_streaming_bitrate: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_stream_index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subtitle_stream_index: Option<i32>,
     auto_open_live_stream: bool,
     device_profile: DeviceProfilePayload,
 }
@@ -721,6 +749,7 @@ struct TranscodingProfile {
 enum SubtitleDeliveryMethod {
     External,
     Embed,
+    Encode,
 }
 
 #[derive(Serialize)]
@@ -784,6 +813,14 @@ const SUBTITLE_PROFILES: &[SubtitleProfile] = &[
         format: "ttml",
         method: SubtitleDeliveryMethod::Embed,
     },
+    SubtitleProfile {
+        format: "pgssub",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "dvdsub",
+        method: SubtitleDeliveryMethod::Encode,
+    },
 ];
 
 fn video_range_types(hdr: HdrCapabilities) -> String {
@@ -806,11 +843,17 @@ fn video_range_types(hdr: HdrCapabilities) -> String {
     ranges.join("|")
 }
 
-fn build_android_playback_request(user_id: &str, hdr: HdrCapabilities) -> PlaybackInfoRequest<'_> {
+fn build_android_playback_request<'a>(
+    user_id: &'a str,
+    request: &PlaybackRequest,
+) -> PlaybackInfoRequest<'a> {
+    let max_streaming_bitrate = request
+        .max_bitrate_bps
+        .unwrap_or(DEFAULT_MAX_STREAMING_BITRATE);
     let range_condition = ProfileCondition {
         condition: ProfileConditionType::EqualsAny,
         property: ProfileConditionProperty::VideoRangeType,
-        value: video_range_types(hdr),
+        value: video_range_types(request.hdr),
         is_required: false,
     };
 
@@ -822,15 +865,74 @@ fn build_android_playback_request(user_id: &str, hdr: HdrCapabilities) -> Playba
 
     PlaybackInfoRequest {
         user_id,
+        max_streaming_bitrate,
+        audio_stream_index: request.audio_stream_index,
+        subtitle_stream_index: request.subtitle_stream_index,
         auto_open_live_stream: true,
         device_profile: DeviceProfilePayload {
             name: "Butterfin Android Media3",
-            max_streaming_bitrate: 120_000_000,
+            max_streaming_bitrate,
             direct_play_profiles: DIRECT_PLAY_PROFILES,
             codec_profiles,
             transcoding_profiles: TRANSCODING_PROFILES,
             subtitle_profiles: SUBTITLE_PROFILES,
         },
+    }
+}
+
+fn build_search_request(
+    base: &str,
+    user_id: &str,
+    query: &SearchQuery,
+) -> (String, Vec<(&'static str, String)>) {
+    let url = format!("{base}/Users/{user_id}/Items");
+    let mut params: Vec<(&'static str, String)> = vec![
+        ("SearchTerm", query.term.clone()),
+        ("Recursive", "true".into()),
+        ("IncludeItemTypes", "Movie,Series,Episode".into()),
+        ("Fields", LIBRARY_FIELDS.into()),
+        ("ImageTypeLimit", "1".into()),
+        ("EnableImageTypes", "Primary,Backdrop,Thumb".into()),
+        ("Limit", query.limit.to_string()),
+    ];
+    if let Some(library_id) = &query.library_id {
+        params.push(("ParentId", library_id.as_str().to_string()));
+    }
+    (url, params)
+}
+
+fn build_adjacent_episodes_request<'a>(
+    base: &str,
+    uid: &'a str,
+    item: &'a RawBaseItem,
+) -> Option<(String, [(&'static str, &'a str); 3])> {
+    if item.item_type != RawItemType::Episode {
+        return None;
+    }
+    let series_id = item
+        .series_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let url = format!("{base}/Shows/{series_id}/Episodes");
+    let query = [
+        ("UserId", uid),
+        ("AdjacentTo", item.id.as_str()),
+        ("Limit", "3"),
+    ];
+    Some((url, query))
+}
+
+fn parse_adjacent_episodes_response(
+    item_id: &str,
+    response: Result<String, ButterfinError>,
+) -> (Option<AdjacentEpisode>, Option<AdjacentEpisode>) {
+    match response {
+        Ok(body) => match decode::<RawItemsResponse>(&body) {
+            Ok(envelope) => mapper::extract_adjacent_episodes(item_id, &envelope.items),
+            Err(_) => (None, None),
+        },
+        Err(_) => (None, None),
     }
 }
 
@@ -857,13 +959,26 @@ mod tests {
 
     #[test]
     fn serializes_playback_info_request_with_jellyfin_schema() {
-        let req = build_android_playback_request("usr-1", HdrCapabilities::SDR_ONLY);
-        let value = serde_json::to_value(req).unwrap();
+        let auto_request = PlaybackRequest {
+            item_id: ItemId::parse("mov-1").unwrap(),
+            hdr: HdrCapabilities::SDR_ONLY,
+            max_bitrate_bps: None,
+            audio_stream_index: None,
+            subtitle_stream_index: None,
+        };
+        let value = serde_json::to_value(build_android_playback_request("usr-1", &auto_request))
+            .unwrap();
         assert_eq!(value["UserId"], "usr-1");
+        assert_eq!(value["MaxStreamingBitrate"], 120_000_000);
+        assert!(value.get("AudioStreamIndex").is_none());
+        assert!(value.get("SubtitleStreamIndex").is_none());
         assert_eq!(value["AutoOpenLiveStream"], true);
         assert_eq!(value["DeviceProfile"]["Name"], "Butterfin Android Media3");
         assert_eq!(value["DeviceProfile"]["MaxStreamingBitrate"], 120_000_000);
-        assert_eq!(value["DeviceProfile"]["DirectPlayProfiles"][0]["Type"], "Video");
+        assert_eq!(
+            value["DeviceProfile"]["DirectPlayProfiles"][0]["Type"],
+            "Video"
+        );
         assert_eq!(
             value["DeviceProfile"]["CodecProfiles"][1],
             json!({
@@ -881,9 +996,122 @@ mod tests {
             value["DeviceProfile"]["TranscodingProfiles"][0]["Context"],
             "Streaming"
         );
+        let subtitle_profiles = value["DeviceProfile"]["SubtitleProfiles"]
+            .as_array()
+            .unwrap();
         assert_eq!(
-            value["DeviceProfile"]["SubtitleProfiles"][0],
+            subtitle_profiles[0],
             json!({ "Format": "vtt", "Method": "External" })
+        );
+        assert!(subtitle_profiles.contains(&json!({ "Format": "pgssub", "Method": "Encode" })));
+        assert!(subtitle_profiles.contains(&json!({ "Format": "dvdsub", "Method": "Encode" })));
+
+        let override_request = PlaybackRequest {
+            item_id: ItemId::parse("mov-1").unwrap(),
+            hdr: HdrCapabilities::SDR_ONLY,
+            max_bitrate_bps: Some(10_000_000),
+            audio_stream_index: Some(2),
+            subtitle_stream_index: Some(-1),
+        };
+        let override_value =
+            serde_json::to_value(build_android_playback_request("usr-1", &override_request))
+                .unwrap();
+        assert_eq!(override_value["MaxStreamingBitrate"], 10_000_000);
+        assert_eq!(
+            override_value["DeviceProfile"]["MaxStreamingBitrate"],
+            10_000_000
+        );
+        assert_eq!(override_value["AudioStreamIndex"], 2);
+        assert_eq!(override_value["SubtitleStreamIndex"], -1);
+    }
+
+    #[test]
+    fn adjacent_episodes_builds_episode_request_and_degrades_on_errors() {
+        let movie: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-1",
+                "Name": "Dune",
+                "Type": "Movie"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            build_adjacent_episodes_request("https://jf.local", "usr-1", &movie),
+            None
+        );
+
+        let episode_without_series: RawBaseItem = decode(
+            &json!({
+                "Id": "ep-2",
+                "Name": "Half Loop",
+                "Type": "Episode",
+                "SeriesId": "   "
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            build_adjacent_episodes_request("https://jf.local", "usr-1", &episode_without_series),
+            None
+        );
+
+        let episode: RawBaseItem = decode(
+            &json!({
+                "Id": "ep-2",
+                "Name": "Half Loop",
+                "Type": "Episode",
+                "SeriesId": "ser-1"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            build_adjacent_episodes_request("https://jf.local", "usr-1", &episode),
+            Some((
+                "https://jf.local/Shows/ser-1/Episodes".into(),
+                [("UserId", "usr-1"), ("AdjacentTo", "ep-2"), ("Limit", "3")],
+            ))
+        );
+
+        let ok_body = json!({
+            "Items": [
+                { "Id": "ep-1", "Name": "Ep 1", "Type": "Episode", "ParentIndexNumber": 1, "IndexNumber": 1 },
+                { "Id": "ep-2", "Name": "Ep 2", "Type": "Episode", "ParentIndexNumber": 1, "IndexNumber": 2 },
+                { "Id": "ep-3", "Name": "Ep 3", "Type": "Episode", "ParentIndexNumber": 1, "IndexNumber": 3 }
+            ]
+        })
+        .to_string();
+        let (prev, next) = parse_adjacent_episodes_response("ep-2", Ok(ok_body));
+        assert_eq!(prev.as_ref().map(|e| e.id.as_str()), Some("ep-1"));
+        assert_eq!(next.as_ref().map(|e| e.id.as_str()), Some("ep-3"));
+
+        assert_eq!(
+            parse_adjacent_episodes_response("ep-2", Ok(json!({ "Items": [] }).to_string())),
+            (None, None)
+        );
+        assert_eq!(
+            parse_adjacent_episodes_response("ep-2", Ok("not-json".into())),
+            (None, None)
+        );
+        assert_eq!(
+            parse_adjacent_episodes_response(
+                "ep-2",
+                Err(ButterfinError::Http {
+                    status: 404,
+                    reason: "Not Found".into(),
+                }),
+            ),
+            (None, None)
+        );
+        assert_eq!(
+            parse_adjacent_episodes_response(
+                "ep-2",
+                Err(ButterfinError::Network {
+                    reason: "timeout".into(),
+                }),
+            ),
+            (None, None)
         );
     }
 
@@ -959,5 +1187,33 @@ mod tests {
                 "PositionTicks": 120_000_000_u64
             })
         );
+    }
+
+    #[test]
+    fn builds_search_request_with_or_without_parent_id() {
+        let global_query = SearchQuery::new("dune", None, 40).unwrap();
+        let (url, params) = build_search_request("https://jf.local", "usr-1", &global_query);
+        assert_eq!(url, "https://jf.local/Users/usr-1/Items");
+        assert!(params.contains(&("SearchTerm", "dune".into())));
+        assert!(params.contains(&("Recursive", "true".into())));
+        assert!(params.contains(&("IncludeItemTypes", "Movie,Series,Episode".into())));
+        assert!(params.contains(&("Fields", LIBRARY_FIELDS.into())));
+        assert!(params.contains(&("ImageTypeLimit", "1".into())));
+        assert!(params.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb".into())));
+        assert!(params.contains(&("Limit", "40".into())));
+        assert!(!params.iter().any(|(k, _)| *k == "ParentId"));
+        let global_url = append_query(&url, &params);
+        assert!(!global_url.contains("ParentId="));
+
+        let scoped_query =
+            SearchQuery::new("andor", Some(ItemId::parse("lib-tv").unwrap()), 25).unwrap();
+        let (scoped_url, scoped_params) =
+            build_search_request("https://jf.local", "usr-1", &scoped_query);
+        assert_eq!(scoped_url, "https://jf.local/Users/usr-1/Items");
+        assert!(scoped_params.contains(&("SearchTerm", "andor".into())));
+        assert!(scoped_params.contains(&("Limit", "25".into())));
+        assert!(scoped_params.contains(&("ParentId", "lib-tv".into())));
+        let full_scoped_url = append_query(&scoped_url, &scoped_params);
+        assert!(full_scoped_url.contains("ParentId=lib-tv"));
     }
 }

@@ -17,6 +17,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
+import dev.butterfin.app.ui.shared.cardBadgeText
+import dev.butterfin.app.ui.shared.itemSubtitleText
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
 
@@ -56,7 +58,7 @@ internal fun MobileMediaCard(
         MediaThumbnailBox(
             imageUrl = card.imageUrl,
             contentDescription = card.title,
-            badge = card.badge,
+            badge = cardBadgeText(card.badge),
             progressFraction = card.progressFraction,
             modifier = artworkModifier.clip(shape),
         )
@@ -67,7 +69,7 @@ internal fun MobileMediaCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        val subtitle = card.subtitle
+        val subtitle = itemSubtitleText(card.subtitle)
         if (!subtitle.isNullOrBlank()) {
             Text(
                 text = subtitle,

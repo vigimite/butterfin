@@ -1,0 +1,206 @@
+package dev.butterfin.app.ui.mobile
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.butterfin.app.R
+import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.ui.shared.ButterfinIcons
+import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.accentLabel
+import dev.butterfin.app.ui.shared.bitrateOptionLabel
+import dev.butterfin.app.ui.shared.butterfinColors
+import uniffi.butterfin_core.AccentPalette
+import uniffi.butterfin_core.AppSettings
+import uniffi.butterfin_core.SessionSummary
+import uniffi.butterfin_core.bitratePresets
+
+@Composable
+internal fun MobileSettingsScreen(
+    session: SessionSummary,
+    settings: AppSettings,
+    dispatch: (AppEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val presets = remember { bitratePresets() }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        item(key = "settings-accent") {
+            MobileSettingsSection(title = stringResource(R.string.settings_accent_section)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    for (palette in AccentPalette.entries) {
+                        MobileAccentSwatch(
+                            palette = palette,
+                            selected = settings.accent == palette,
+                            onClick = { dispatch(AppEvent.SetAccent(palette)) },
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "settings-bitrate") {
+            MobileSettingsSection(title = stringResource(R.string.settings_max_bitrate_section)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for (option in presets) {
+                        FilterChip(
+                            selected = settings.maxBitrateBps == option.maxBitrateBps,
+                            onClick = { dispatch(AppEvent.SetMaxBitrate(option.maxBitrateBps)) },
+                            label = { Text(bitrateOptionLabel(option)) },
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "settings-account") {
+            MobileSettingsSection(title = stringResource(R.string.settings_account_section)) {
+                val shape = RoundedCornerShape(12.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(colors.railSurface)
+                        .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), shape)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MobileAccountField(
+                        label = stringResource(R.string.settings_server_label),
+                        value = session.serverName,
+                    )
+                    MobileAccountField(
+                        label = stringResource(R.string.settings_server_url_label),
+                        value = session.serverUrl,
+                    )
+                    MobileAccountField(
+                        label = stringResource(R.string.settings_username_label),
+                        value = session.username,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = { dispatch(AppEvent.SignOut) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.settings_sign_out))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileAccentSwatch(
+    palette: AccentPalette,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val swatchColors = butterfinColors(palette)
+    val label = accentLabel(palette)
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        shape = CircleShape,
+        color = swatchColors.accent,
+        contentColor = swatchColors.onAccent,
+        border = BorderStroke(
+            width = if (selected) 2.5.dp else 1.dp,
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.16f),
+        ),
+        modifier = Modifier
+            .size(42.dp)
+            .semantics { contentDescription = label },
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = ButterfinIcons.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileSettingsSection(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+        )
+        content()
+    }
+}
+
+@Composable
+private fun MobileAccountField(
+    label: String,
+    value: String,
+) {
+    val colors = ButterfinTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.mutedText,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

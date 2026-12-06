@@ -5,17 +5,21 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -29,13 +33,18 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
+import dev.butterfin.app.ui.shared.cardBadgeText
+import dev.butterfin.app.ui.shared.itemSubtitleText
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
 
@@ -107,7 +116,7 @@ internal fun TvMediaCard(
             MediaThumbnailBox(
                 imageUrl = card.imageUrl,
                 contentDescription = card.title,
-                badge = card.badge,
+                badge = cardBadgeText(card.badge),
                 progressFraction = card.progressFraction,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -120,7 +129,7 @@ internal fun TvMediaCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        val subtitle = card.subtitle
+        val subtitle = itemSubtitleText(card.subtitle)
         if (!subtitle.isNullOrBlank()) {
             Text(
                 text = subtitle,
@@ -229,6 +238,51 @@ internal fun TvFilterChip(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
         )
+    }
+}
+
+@Composable
+internal fun TvSearchTrigger(
+    placeholder: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val shape = RoundedCornerShape(999.dp)
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape = shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = colors.railSurface.copy(alpha = 0.86f),
+            contentColor = colors.mutedText,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.85f)), shape = shape),
+            focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
+        ),
+        glow = ClickableSurfaceDefaults.glow(),
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = ButterfinIcons.Search,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = placeholder,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

@@ -1,0 +1,595 @@
+package dev.butterfin.app.ui.player
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon as M3Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface as M3Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Border
+import androidx.tv.material3.Icon as TvIcon
+import androidx.tv.material3.SelectableSurfaceDefaults
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text as TvText
+import dev.butterfin.app.R
+import dev.butterfin.app.ui.shared.ButterfinIcons
+import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.bitrateBpsLabel
+import dev.butterfin.app.ui.shared.bitrateOptionLabel
+import dev.butterfin.app.ui.shared.requestFocusSafely
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import uniffi.butterfin_core.AudioTrack
+import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.SubtitleTrack
+
+private const val MS_PER_SECOND_DOUBLE = 1_000.0
+private const val FPS_INTEGER_TOLERANCE = 0.02f
+
+internal enum class PlayerPicker {
+    Quality,
+    Audio,
+    Subtitles,
+}
+
+private data class PickerEntry(
+    val key: String,
+    val title: String,
+    val detail: String?,
+    val selected: Boolean,
+    val onSelect: () -> Unit,
+)
+
+@Composable
+internal fun PlayerPickerOverlay(
+    picker: PlayerPicker,
+    plan: PlaybackPlan,
+    selectedAudioIndex: UInt?,
+    selectedSubtitleIndex: Int?,
+    isTv: Boolean,
+    onSelectBitrate: (BitrateOption) -> Unit,
+    onSelectAudio: (AudioTrack) -> Unit,
+    onSelectSubtitle: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val title = when (picker) {
+        PlayerPicker.Quality -> stringResource(R.string.player_quality)
+        PlayerPicker.Audio -> stringResource(R.string.player_audio)
+        PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles)
+    }
+    val entries = buildPickerEntries(
+        picker = picker,
+        plan = plan,
+        selectedAudioIndex = selectedAudioIndex,
+        selectedSubtitleIndex = selectedSubtitleIndex,
+        onSelectBitrate = onSelectBitrate,
+        onSelectAudio = onSelectAudio,
+        onSelectSubtitle = onSelectSubtitle,
+    )
+    val focusIndex = entries.indexOfFirst { it.selected }.let { if (it >= 0) it else 0 }
+    val activeItemFocus = remember(picker) { FocusRequester() }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(picker, entries.size) {
+        if (entries.isNotEmpty()) {
+            listState.scrollToItem(focusIndex)
+            if (isTv) {
+                activeItemFocus.requestFocusSafely()
+            }
+        }
+    }
+
+    val sheetShape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.52f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
+            .padding(
+                horizontal = if (isTv) 48.dp else 20.dp,
+                vertical = if (isTv) 40.dp else 24.dp,
+            ),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(if (isTv) Alignment.CenterEnd else Alignment.Center)
+                .then(
+                    if (isTv) {
+                        Modifier.width(360.dp)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 360.dp)
+                    },
+                )
+                .heightIn(max = if (isTv) 440.dp else 380.dp)
+                .clip(sheetShape)
+                .background(colors.railSurface.copy(alpha = 0.96f))
+                .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), sheetShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .focusGroup()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+            )
+
+            if (entries.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.player_no_audio_tracks),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.mutedText,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    itemsIndexed(
+                        items = entries,
+                        key = { _, entry -> entry.key },
+                    ) { index, entry ->
+                        val isFirst = index == 0
+                        val isLast = index == entries.lastIndex
+                        PickerOptionRow(
+                            title = entry.title,
+                            detail = entry.detail,
+                            selected = entry.selected,
+                            isTv = isTv,
+                            onClick = entry.onSelect,
+                            modifier = Modifier
+                                .then(
+                                    if (index == focusIndex) {
+                                        Modifier.focusRequester(activeItemFocus)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .focusProperties {
+                                    left = FocusRequester.Cancel
+                                    right = FocusRequester.Cancel
+                                    if (isFirst) up = FocusRequester.Cancel
+                                    if (isLast) down = FocusRequester.Cancel
+                                },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StatsForNerdsOverlay(
+    plan: PlaybackPlan,
+    selectedAudioIndex: UInt?,
+    telemetry: PlayerTelemetry,
+    isTv: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val unknown = stringResource(R.string.player_stats_unknown)
+    val separator = stringResource(R.string.metadata_separator)
+    val mediaInfo = plan.mediaInfo
+
+    val playMethodText = when (plan.playMethod) {
+        PlayMethod.DIRECT_PLAY -> stringResource(R.string.player_method_direct_play)
+        PlayMethod.TRANSCODE -> if (plan.isHls) {
+            stringResource(R.string.player_method_transcode_hls)
+        } else {
+            stringResource(R.string.player_method_transcode)
+        }
+    }
+    val containerText = mediaInfo.container?.uppercase(Locale.ROOT) ?: unknown
+    val sourceBitrate = mediaInfo.sourceBitrateBps?.toLong()
+    val capBitrate = plan.maxBitrateBps?.toLong()
+    val bitrateText = when {
+        sourceBitrate != null && capBitrate != null -> stringResource(
+            R.string.player_stats_bitrate_capped,
+            bitrateBpsLabel(sourceBitrate),
+            bitrateBpsLabel(capBitrate),
+        )
+
+        sourceBitrate != null -> bitrateBpsLabel(sourceBitrate)
+        capBitrate != null -> stringResource(
+            R.string.player_stats_bitrate_cap_only,
+            bitrateBpsLabel(capBitrate),
+        )
+
+        else -> unknown
+    }
+
+    val videoParts = buildList {
+        mediaInfo.videoCodec?.uppercase(Locale.ROOT)?.let { add(it) }
+        val w = mediaInfo.videoWidth
+        val h = mediaInfo.videoHeight
+        if (w != null && h != null) {
+            add(stringResource(R.string.player_stats_resolution, w.toInt(), h.toInt()))
+        }
+        mediaInfo.videoFps
+            ?.takeIf { it.isFinite() && it > 0f }
+            ?.let { add(stringResource(R.string.player_stats_fps, formatFps(it))) }
+        mediaInfo.videoRange?.let { add(it) }
+    }
+    val videoText = if (videoParts.isEmpty()) unknown else videoParts.joinToString(separator)
+
+    val activeAudio = plan.audioTracks.firstOrNull { it.index == selectedAudioIndex }
+    val audioCodec = (activeAudio?.codec ?: mediaInfo.audioCodec)?.uppercase(Locale.ROOT)
+    val audioChannels = activeAudio?.channelLayout
+        ?: (activeAudio?.channels ?: mediaInfo.audioChannels)?.let {
+            stringResource(R.string.player_stats_channels, it.toInt())
+        }
+    val audioLang = (activeAudio?.language ?: mediaInfo.audioLanguage)?.uppercase(Locale.ROOT)
+    val audioParts = listOfNotNull(audioCodec, audioChannels, audioLang)
+    val audioText = if (audioParts.isEmpty()) unknown else audioParts.joinToString(separator)
+
+    val bufferText = stringResource(
+        R.string.player_stats_buffer_seconds,
+        telemetry.bufferedAheadMs / MS_PER_SECOND_DOUBLE,
+    )
+
+    val cardShape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = modifier
+            .width(if (isTv) 320.dp else 264.dp)
+            .clip(cardShape)
+            .background(colors.railSurface.copy(alpha = 0.88f))
+            .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), cardShape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.player_stats_title),
+            style = MaterialTheme.typography.titleSmall,
+            color = colors.accent,
+        )
+        StatsRow(
+            label = stringResource(R.string.player_stats_play_method),
+            value = playMethodText,
+        )
+        StatsRow(
+            label = stringResource(R.string.player_stats_container),
+            value = containerText,
+        )
+        StatsRow(
+            label = stringResource(R.string.player_stats_bitrate),
+            value = bitrateText,
+        )
+        StatsRow(
+            label = stringResource(R.string.player_stats_video),
+            value = videoText,
+        )
+        StatsRow(
+            label = stringResource(R.string.player_stats_audio),
+            value = audioText,
+        )
+        StatsRow(
+            label = stringResource(R.string.player_stats_video_decoder),
+            value = telemetry.videoDecoderName ?: unknown,
+        )
+        StatsRow(
+            label = stringResource(R.string.player_stats_audio_decoder),
+            value = telemetry.audioDecoderName ?: unknown,
+        )
+        StatsRow(
+            label = stringResource(R.string.player_stats_buffer),
+            value = bufferText,
+        )
+        StatsRow(
+            label = stringResource(R.string.player_stats_dropped_frames),
+            value = telemetry.droppedFrames.toString(),
+        )
+    }
+}
+
+@Composable
+private fun buildPickerEntries(
+    picker: PlayerPicker,
+    plan: PlaybackPlan,
+    selectedAudioIndex: UInt?,
+    selectedSubtitleIndex: Int?,
+    onSelectBitrate: (BitrateOption) -> Unit,
+    onSelectAudio: (AudioTrack) -> Unit,
+    onSelectSubtitle: (Int) -> Unit,
+): List<PickerEntry> {
+    val separator = stringResource(R.string.metadata_separator)
+    return when (picker) {
+        PlayerPicker.Quality -> {
+            val sourceDetail = plan.mediaInfo.sourceBitrateBps?.let { bitrateBpsLabel(it.toLong()) }
+            plan.bitrateOptions.map { option ->
+                val label = bitrateOptionLabel(option)
+                val detail = if (option.maxBitrateBps == null) sourceDetail else null
+                PickerEntry(
+                    key = "q-${option.maxBitrateBps?.toLong() ?: -1L}",
+                    title = label,
+                    detail = detail,
+                    selected = option.maxBitrateBps == plan.maxBitrateBps,
+                    onSelect = { onSelectBitrate(option) },
+                )
+            }
+        }
+
+        PlayerPicker.Audio -> plan.audioTracks.map { track ->
+            val primary = track.title
+                ?: track.language?.uppercase(Locale.ROOT)
+                ?: stringResource(R.string.player_audio_fallback, track.index.toInt())
+            val detailParts = buildList {
+                track.codec?.uppercase(Locale.ROOT)?.let { codec ->
+                    if (!primary.contains(codec, ignoreCase = true)) {
+                        add(codec)
+                    }
+                }
+                val ch = track.channelLayout ?: track.channels?.let {
+                    stringResource(R.string.player_stats_channels, it.toInt())
+                }
+                if (ch != null && !primary.contains(ch, ignoreCase = true)) {
+                    add(ch)
+                }
+            }
+            PickerEntry(
+                key = "a-${track.index}",
+                title = primary,
+                detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
+                selected = track.index == selectedAudioIndex,
+                onSelect = { onSelectAudio(track) },
+            )
+        }
+
+        PlayerPicker.Subtitles -> buildList {
+            add(
+                PickerEntry(
+                    key = "s-off",
+                    title = stringResource(R.string.player_subtitles_off),
+                    detail = null,
+                    selected = selectedSubtitleIndex == null || selectedSubtitleIndex < 0,
+                    onSelect = { onSelectSubtitle(SUBTITLE_OFF_INDEX) },
+                ),
+            )
+            val forcedLabel = stringResource(R.string.player_subtitle_forced)
+            val burnInLabel = stringResource(R.string.player_subtitle_burn_in)
+            for (track in plan.subtitleTracks) {
+                val primary = track.title
+                    ?: track.language?.uppercase(Locale.ROOT)
+                    ?: stringResource(R.string.player_subtitle_fallback, track.index.toInt())
+                val detailParts = buildList {
+                    track.codec?.uppercase(Locale.ROOT)?.let { codec ->
+                        if (!primary.contains(codec, ignoreCase = true)) {
+                            add(codec)
+                        }
+                    }
+                    if (track.isForced && !primary.contains(forcedLabel, ignoreCase = true)) {
+                        add(forcedLabel)
+                    }
+                    if (!track.isText) {
+                        add(burnInLabel)
+                    }
+                }
+                add(
+                    PickerEntry(
+                        key = "s-${track.index}",
+                        title = primary,
+                        detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
+                        selected = track.index.toInt() == selectedSubtitleIndex,
+                        onSelect = { onSelectSubtitle(track.index.toInt()) },
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerOptionRow(
+    title: String,
+    detail: String?,
+    selected: Boolean,
+    isTv: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val shape = RoundedCornerShape(10.dp)
+    if (isTv) {
+        Surface(
+            selected = selected,
+            onClick = onClick,
+            shape = SelectableSurfaceDefaults.shape(shape = shape),
+            colors = SelectableSurfaceDefaults.colors(
+                containerColor = Color.Transparent,
+                contentColor = Color.White,
+                selectedContainerColor = colors.accent.copy(alpha = 0.16f),
+                selectedContentColor = colors.accent,
+                focusedContainerColor = colors.cardPlaceholder,
+                focusedContentColor = Color.White,
+                focusedSelectedContainerColor = colors.accent.copy(alpha = 0.28f),
+                focusedSelectedContentColor = Color.White,
+            ),
+            scale = SelectableSurfaceDefaults.scale(
+                focusedScale = 1.01f,
+                focusedSelectedScale = 1.01f,
+            ),
+            border = SelectableSurfaceDefaults.border(
+                focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
+                focusedSelectedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
+            ),
+            glow = SelectableSurfaceDefaults.glow(),
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    TvText(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!detail.isNullOrBlank()) {
+                        TvText(
+                            text = detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (selected) {
+                    Spacer(Modifier.width(10.dp))
+                    TvIcon(
+                        imageVector = ButterfinIcons.Check,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    } else {
+        M3Surface(
+            selected = selected,
+            onClick = onClick,
+            shape = shape,
+            color = if (selected) colors.accent.copy(alpha = 0.18f) else Color.Transparent,
+            contentColor = if (selected) colors.accent else Color.White,
+            border = if (selected) BorderStroke(1.dp, colors.accent.copy(alpha = 0.55f)) else null,
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!detail.isNullOrBlank()) {
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (selected) {
+                    Spacer(Modifier.width(10.dp))
+                    M3Icon(
+                        imageVector = ButterfinIcons.Check,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsRow(
+    label: String,
+    value: String,
+) {
+    val colors = ButterfinTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.mutedText,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+private fun formatFps(fps: Float): String {
+    val rounded = fps.roundToInt()
+    return if (abs(fps - rounded) < FPS_INTEGER_TOLERANCE) {
+        rounded.toString()
+    } else {
+        String.format(Locale.US, "%.2f", fps)
+    }
+}

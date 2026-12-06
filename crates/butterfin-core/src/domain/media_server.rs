@@ -1,9 +1,9 @@
 use std::future::Future;
 
 use crate::domain::{
-    ActiveSession, ButterfinError, DeviceIdentity, EpisodeItem, HdrCapabilities, HomeFeed,
-    ImageWidths, ItemDetail, ItemId, LibraryPage, LibraryQuery, MediaCard, PlaybackPlan,
-    PlaybackReport, SeriesOverview, ServerInfo, ServerUrl,
+    ActiveSession, ButterfinError, DeviceIdentity, EpisodeItem, HomeFeed, ImageWidths, ItemDetail,
+    ItemId, LibraryPage, LibraryQuery, MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest,
+    SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
 };
 
 pub(crate) trait MediaServer: Send + Sync {
@@ -72,8 +72,7 @@ pub(crate) trait MediaServer: Send + Sync {
         &self,
         session: &ActiveSession,
         identity: &DeviceIdentity,
-        query: &str,
-        limit: u32,
+        query: &SearchQuery,
         widths: ImageWidths,
     ) -> impl Future<Output = Result<Vec<MediaCard>, ButterfinError>> + Send;
 
@@ -81,8 +80,7 @@ pub(crate) trait MediaServer: Send + Sync {
         &self,
         session: &ActiveSession,
         identity: &DeviceIdentity,
-        item_id: &ItemId,
-        hdr: HdrCapabilities,
+        request: &PlaybackRequest,
     ) -> impl Future<Output = Result<PlaybackPlan, ButterfinError>> + Send;
 
     fn report_playback(

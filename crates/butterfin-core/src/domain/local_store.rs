@@ -1,4 +1,4 @@
-use crate::domain::{ActiveSession, ButterfinError, HomeFeed};
+use crate::domain::{ActiveSession, AppSettings, ButterfinError, HomeFeed};
 
 pub(crate) trait LocalStore: Send + Sync {
     fn device_id(&self) -> Result<String, ButterfinError>;
@@ -7,6 +7,8 @@ pub(crate) trait LocalStore: Send + Sync {
     fn delete_session(&self) -> Result<(), ButterfinError>;
     fn home_cache(&self, cache_key: &str) -> Result<Option<HomeFeed>, ButterfinError>;
     fn save_home_cache(&self, cache_key: &str, feed: &HomeFeed) -> Result<(), ButterfinError>;
+    fn settings(&self) -> Result<AppSettings, ButterfinError>;
+    fn save_settings(&self, settings: &AppSettings) -> Result<(), ButterfinError>;
 
     fn require_session(&self) -> Result<ActiveSession, ButterfinError> {
         self.session()?.ok_or(ButterfinError::NotSignedIn)

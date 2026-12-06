@@ -27,12 +27,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DetailState
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaArtwork
+import dev.butterfin.app.ui.shared.itemSubtitleText
+import dev.butterfin.app.ui.shared.metadataLineText
+import dev.butterfin.app.ui.shared.playActionLabel
 import uniffi.butterfin_core.MediaKind
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -44,7 +49,9 @@ internal fun MobileDetailScreen(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    val barTitle = detailState.detail?.title ?: detailState.titleHint ?: "Details"
+    val barTitle = detailState.detail?.title
+        ?: detailState.titleHint
+        ?: stringResource(R.string.detail_fallback_title)
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -52,7 +59,7 @@ internal fun MobileDetailScreen(
             TopAppBar(
                 navigationIcon = {
                     TextButton(onClick = { dispatch(AppEvent.NavigateBack) }) {
-                        Text("Back")
+                        Text(stringResource(R.string.action_back))
                     }
                 },
                 title = {
@@ -81,7 +88,7 @@ internal fun MobileDetailScreen(
 
                 detail == null -> {
                     Text(
-                        text = detailState.error ?: "Unable to load item details.",
+                        text = detailState.error ?: stringResource(R.string.detail_load_error),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier
@@ -138,7 +145,7 @@ internal fun MobileDetailScreen(
                                         text = detail.title,
                                         style = MaterialTheme.typography.headlineSmall,
                                     )
-                                    val subtitle = detail.subtitle
+                                    val subtitle = itemSubtitleText(detail.subtitle, includeYear = detail.metadata.year == null)
                                     if (!subtitle.isNullOrBlank()) {
                                         Text(
                                             text = subtitle,
@@ -146,7 +153,7 @@ internal fun MobileDetailScreen(
                                             color = colors.accent,
                                         )
                                     }
-                                    val metaLine = detail.metaLine
+                                    val metaLine = metadataLineText(detail.metadata)
                                     if (!metaLine.isNullOrBlank()) {
                                         Text(
                                             text = metaLine,
@@ -172,7 +179,7 @@ internal fun MobileDetailScreen(
                                     enabled = !isOpeningPlayback,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text(detail.primaryActionLabel)
+                                    Text(playActionLabel(detail.resumePositionMs))
                                 }
 
                                 if (detail.canStartOver) {
@@ -181,7 +188,7 @@ internal fun MobileDetailScreen(
                                         enabled = !isOpeningPlayback,
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Text("Start Over")
+                                        Text(stringResource(R.string.action_start_over))
                                     }
                                 }
 
@@ -191,18 +198,20 @@ internal fun MobileDetailScreen(
                                             onClick = { dispatch(AppEvent.OpenSeries(detail.id, detail.title)) },
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            Text("Episodes")
+                                            Text(stringResource(R.string.action_episodes))
                                         }
                                     }
 
                                     MediaKind.EPISODE -> {
                                         val seriesId = detail.seriesId
                                         if (seriesId != null) {
+                                            val seriesName = detail.seriesName
+                                                ?: stringResource(R.string.series_fallback_title)
                                             FilledTonalButton(
                                                 onClick = { dispatch(AppEvent.OpenSeries(seriesId, detail.seriesName)) },
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) {
-                                                Text("Go to ${detail.seriesName ?: "Series"}")
+                                                Text(stringResource(R.string.action_go_to_series, seriesName))
                                             }
                                         }
                                     }
@@ -216,7 +225,15 @@ internal fun MobileDetailScreen(
                                     enabled = !detailState.isUpdatingPlayed,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text(if (detail.isPlayed) "Mark Unwatched" else "Mark Watched")
+                                    Text(
+                                        stringResource(
+                                            if (detail.isPlayed) {
+                                                R.string.action_mark_unwatched
+                                            } else {
+                                                R.string.action_mark_watched
+                                            },
+                                        ),
+                                    )
                                 }
                             }
 

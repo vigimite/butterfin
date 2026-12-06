@@ -1,14 +1,15 @@
 use crate::domain::presentation;
 use crate::domain::{
-    ButterfinError, CardAspect, EpisodeItem, ImageWidths, ItemDetail, LibraryKind, LibrarySummary,
-    MediaCard, MediaKind, PlayMethod, PlaybackPlan, SeasonSummary, SeriesOverview, ServerInfo,
+    AdjacentEpisode, AudioTrack, ButterfinError, CardAspect, CardBadge, EpisodeItem, ImageWidths,
+    ItemDetail, ItemMetadata, ItemSubtitle, LibraryKind, LibrarySummary, MediaCard, MediaKind,
+    MediaStreamInfo, PlayMethod, PlaybackPlan, SeasonSummary, SeriesOverview, ServerInfo,
     SubtitleTrack,
 };
 
 use super::client::append_query;
 use super::dto::{
-    RawBaseItem, RawCollectionType, RawDeliveryMethod, RawItemType, RawPlaybackInfoResponse,
-    RawPublicServerInfo, RawStreamType,
+    RawBaseItem, RawCollectionType, RawDeliveryMethod, RawItemType, RawMediaStream,
+    RawPlaybackInfoResponse, RawPublicServerInfo, RawStreamType,
 };
 
 #[derive(Clone, Copy)]
@@ -90,20 +91,21 @@ pub(super) fn map_card(
     widths: ImageWidths,
 ) -> MediaCard {
     let kind = map_media_kind(item.item_type);
-    let (title, subtitle) = format_item_titles(&item);
-    let meta_line = item_meta_line(&item);
+    let (title, subtitle) = map_item_titles(&item);
+    let metadata = map_item_metadata(&item);
     let overview = non_empty_trimmed(item.overview.as_deref());
 
     let user_data = item.user_data.as_ref();
     let position_ticks = user_data.and_then(|u| u.playback_position_ticks);
     let played_percentage = user_data.and_then(|u| u.played_percentage);
 
-    let badge = presentation::format_remaining_badge(position_ticks, item.run_time_ticks)
+    let badge = presentation::remaining_minutes(position_ticks, item.run_time_ticks)
+        .map(|minutes| CardBadge::RemainingMinutes { minutes })
         .or_else(|| match kind {
             MediaKind::Series => user_data
                 .and_then(|u| u.unplayed_item_count)
-                .filter(|&n| n > 0)
-                .map(|n| format!("{n} unwatched")),
+                .filter(|&count| count > 0)
+                .map(|count| CardBadge::UnwatchedCount { count }),
             MediaKind::Movie | MediaKind::Episode | MediaKind::Other => None,
         });
 
@@ -120,7 +122,7 @@ pub(super) fn map_card(
         id: item.id,
         title,
         subtitle,
-        meta_line,
+        metadata,
         overview,
         badge,
         kind,
@@ -155,7 +157,7 @@ pub(super) fn map_episode_item(
     item: RawBaseItem,
     widths: ImageWidths,
 ) -> EpisodeItem {
-    let meta_line = item_meta_line(&item);
+    let metadata = map_item_metadata(&item);
     let overview = non_empty_trimmed(item.overview.as_deref());
     let image_url = resolve_image_url(base_url, &item, widths.card_px, EPISODE_SLOTS);
 
@@ -170,11 +172,9 @@ pub(super) fn map_episode_item(
     EpisodeItem {
         id: item.id,
         title: item.name,
-        episode_label: presentation::format_episode_label(
-            item.parent_index_number,
-            item.index_number,
-        ),
-        meta_line,
+        season_number: item.parent_index_number,
+        episode_number: item.index_number,
+        metadata,
         overview,
         image_url,
         progress_fraction,
@@ -190,7 +190,7 @@ pub(super) fn map_series_overview(
     episodes: Vec<RawBaseItem>,
     widths: ImageWidths,
 ) -> SeriesOverview {
-    let meta_line = item_meta_line(&series);
+    let metadata = map_item_metadata(&series);
     let overview = non_empty_trimmed(series.overview.as_deref());
     let backdrop_url =
         resolve_image_url(base_url, &series, widths.backdrop_px, HERO_BACKDROP_SLOTS);
@@ -204,7 +204,7 @@ pub(super) fn map_series_overview(
     SeriesOverview {
         id: series.id,
         title: series.name,
-        meta_line,
+        metadata,
         overview,
         backdrop_url,
         seasons,
@@ -219,8 +219,8 @@ pub(super) fn map_item_detail(
     widths: ImageWidths,
 ) -> ItemDetail {
     let kind = map_media_kind(item.item_type);
-    let (title, subtitle) = format_item_titles(&item);
-    let meta_line = item_meta_line(&item);
+    let (title, subtitle) = map_item_titles(&item);
+    let metadata = map_item_metadata(&item);
     let overview = non_empty_trimmed(item.overview.as_deref());
     let backdrop_url = resolve_image_url(base_url, &item, widths.backdrop_px, HERO_BACKDROP_SLOTS);
     let poster_url = resolve_image_url(base_url, &item, widths.card_px, POSTER_CARD_SLOTS);
@@ -238,24 +238,47 @@ pub(super) fn map_item_detail(
         id: item.id,
         title,
         subtitle,
-        meta_line,
+        metadata,
         overview,
         kind,
         backdrop_url,
         poster_url,
         series_id,
         series_name,
-        primary_action_label: presentation::format_resume_action(resume_position_ms),
         can_start_over: resume_position_ms > 0,
         is_played,
         resume_position_ms,
     }
 }
 
+pub(super) struct PlaybackContext<'a> {
+    pub(super) base_url: &'a str,
+    pub(super) device_id: &'a str,
+    pub(super) auth_header: &'a str,
+    pub(super) max_bitrate_bps: Option<u32>,
+    pub(super) audio_stream_index: Option<u32>,
+    pub(super) subtitle_stream_index: Option<i32>,
+    pub(super) previous_episode: Option<AdjacentEpisode>,
+    pub(super) next_episode: Option<AdjacentEpisode>,
+}
+
+pub(super) fn extract_adjacent_episodes(
+    current_item_id: &str,
+    items: &[RawBaseItem],
+) -> (Option<AdjacentEpisode>, Option<AdjacentEpisode>) {
+    let Some(pos) = items.iter().position(|ep| ep.id == current_item_id) else {
+        return (None, None);
+    };
+    let previous = pos
+        .checked_sub(1)
+        .and_then(|idx| items.get(idx))
+        .map(map_adjacent_episode);
+    let next = items.get(pos + 1).map(map_adjacent_episode);
+    (previous, next)
+}
+
 pub(super) fn map_playback_plan(
-    base_url: &str,
-    device_id: &str,
-    auth_header: &str,
+    ctx: PlaybackContext<'_>,
     item: &RawBaseItem,
     info: RawPlaybackInfoResponse,
 ) -> Result<PlaybackPlan, ButterfinError> {
@@ -270,28 +293,28 @@ pub(super) fn map_playback_plan(
     let (stream_url, play_method, is_hls) = if source.supports_direct_play {
         (
             append_query(
-                &format!("{base_url}/Videos/{}/stream", item.id),
+                &format!("{}/Videos/{}/stream", ctx.base_url, item.id),
                 &[
                     ("Static", "true"),
                     ("MediaSourceId", source.id.as_str()),
-                    ("DeviceId", device_id),
+                    ("DeviceId", ctx.device_id),
                 ],
             ),
             PlayMethod::DirectPlay,
             false,
         )
     } else if let Some(transcoding_url) = source.transcoding_url.as_deref() {
-        let full = resolve_server_relative_url(base_url, transcoding_url);
+        let full = resolve_server_relative_url(ctx.base_url, transcoding_url);
         let is_hls = full.contains(".m3u8");
         (full, PlayMethod::Transcode, is_hls)
     } else if source.supports_direct_stream {
         let ext = source.container.as_deref().unwrap_or("mkv");
         (
             append_query(
-                &format!("{base_url}/Videos/{}/stream.{ext}", item.id),
+                &format!("{}/Videos/{}/stream.{ext}", ctx.base_url, item.id),
                 &[
                     ("MediaSourceId", source.id.as_str()),
-                    ("DeviceId", device_id),
+                    ("DeviceId", ctx.device_id),
                 ],
             ),
             PlayMethod::DirectPlay,
@@ -303,30 +326,84 @@ pub(super) fn map_playback_plan(
         });
     };
 
-    let external_subtitles = source
-        .media_streams
-        .into_iter()
-        .filter(|s| s.stream_type == RawStreamType::Subtitle)
-        .filter(|s| s.is_external || s.delivery_method == Some(RawDeliveryMethod::External))
-        .filter_map(|s| {
-            let delivery = s.delivery_url?;
-            let mime = subtitle_mime_type(s.codec.as_deref(), &delivery)?;
-            let url = resolve_server_relative_url(base_url, &delivery);
-            Some(SubtitleTrack {
-                index: s.index,
-                title: s
-                    .display_title
-                    .or_else(|| s.language.clone())
-                    .unwrap_or_else(|| format!("Subtitle {}", s.index)),
-                language: s.language,
-                mime_type: mime.into(),
-                url,
-                is_default: s.is_default,
-            })
-        })
-        .collect();
+    let mut video_stream: Option<RawMediaStream> = None;
+    let mut audio_tracks = Vec::new();
+    let mut subtitle_tracks = Vec::new();
 
-    let (title, subtitle) = format_item_titles(item);
+    for stream in source.media_streams {
+        match stream.stream_type {
+            RawStreamType::Video => {
+                if video_stream
+                    .as_ref()
+                    .is_none_or(|v| !v.is_default && stream.is_default)
+                {
+                    video_stream = Some(stream);
+                }
+            }
+            RawStreamType::Audio => audio_tracks.push(map_audio_track(stream)),
+            RawStreamType::Subtitle => {
+                subtitle_tracks.push(map_subtitle_track(ctx.base_url, stream));
+            }
+            RawStreamType::Other => {}
+        }
+    }
+
+    let selected_audio_index = ctx
+        .audio_stream_index
+        .or_else(|| {
+            source
+                .default_audio_stream_index
+                .and_then(|idx| u32::try_from(idx).ok())
+        })
+        .or_else(|| audio_tracks.iter().find(|t| t.is_default).map(|t| t.index))
+        .or_else(|| audio_tracks.first().map(|t| t.index));
+
+    let selected_subtitle_index = ctx
+        .subtitle_stream_index
+        .or(source.default_subtitle_stream_index)
+        .or_else(|| {
+            subtitle_tracks
+                .iter()
+                .find(|t| t.is_default)
+                .and_then(|t| i32::try_from(t.index).ok())
+        })
+        .or(Some(-1));
+
+    let source_bitrate_bps = source
+        .bitrate
+        .filter(|&b| b > 0)
+        .or_else(|| video_stream.as_ref().and_then(|v| v.bit_rate).filter(|&b| b > 0));
+    let active_audio = selected_audio_index
+        .and_then(|idx| audio_tracks.iter().find(|t| t.index == idx))
+        .or_else(|| audio_tracks.first());
+    let valid_fps = |fps: Option<f32>| fps.filter(|f| f.is_finite() && *f > 0.0);
+
+    let media_info = MediaStreamInfo {
+        container: non_empty_trimmed(source.container.as_deref()),
+        source_bitrate_bps,
+        video_codec: video_stream
+            .as_ref()
+            .and_then(|v| non_empty_trimmed(v.codec.as_deref())),
+        video_width: video_stream.as_ref().and_then(|v| v.width).filter(|&w| w > 0),
+        video_height: video_stream
+            .as_ref()
+            .and_then(|v| v.height)
+            .filter(|&h| h > 0),
+        video_fps: video_stream
+            .as_ref()
+            .and_then(|v| valid_fps(v.average_frame_rate).or_else(|| valid_fps(v.real_frame_rate))),
+        video_range: video_stream.as_ref().and_then(|v| {
+            non_empty_trimmed(v.video_range_type.as_deref())
+                .or_else(|| non_empty_trimmed(v.video_range.as_deref()))
+        }),
+        audio_codec: active_audio.and_then(|a| a.codec.clone()),
+        audio_channels: active_audio.and_then(|a| a.channels),
+        audio_language: active_audio.and_then(|a| a.language.clone()),
+    };
+
+    let bitrate_options = presentation::bitrate_options_for(source_bitrate_bps, ctx.max_bitrate_bps);
+
+    let (title, subtitle) = map_item_titles(item);
     let resume_position_ms = item
         .user_data
         .as_ref()
@@ -345,23 +422,94 @@ pub(super) fn map_playback_plan(
         title,
         subtitle,
         stream_url,
-        auth_header: auth_header.to_string(),
+        auth_header: ctx.auth_header.to_string(),
         play_method,
-        method_label: presentation::play_method_label(play_method),
         is_hls,
         resume_position_ms,
         duration_ms,
-        external_subtitles,
+        audio_tracks,
+        subtitle_tracks,
+        previous_episode: ctx.previous_episode,
+        next_episode: ctx.next_episode,
+        selected_audio_index,
+        selected_subtitle_index,
+        max_bitrate_bps: ctx.max_bitrate_bps,
+        bitrate_options,
+        media_info,
     })
 }
 
-fn item_meta_line(item: &RawBaseItem) -> Option<String> {
-    presentation::format_meta_line(
-        item.production_year,
-        presentation::format_duration_minutes(item.run_time_ticks),
-        item.community_rating,
-        item.official_rating.as_deref(),
-    )
+fn map_adjacent_episode(item: &RawBaseItem) -> AdjacentEpisode {
+    AdjacentEpisode {
+        id: item.id.clone(),
+        season_number: item.parent_index_number,
+        episode_number: item.index_number,
+        title: item.name.clone(),
+    }
+}
+
+fn map_audio_track(stream: RawMediaStream) -> AudioTrack {
+    AudioTrack {
+        index: stream.index,
+        title: non_empty_trimmed(stream.display_title.as_deref())
+            .or_else(|| non_empty_trimmed(stream.title.as_deref())),
+        language: non_empty_trimmed(stream.language.as_deref()),
+        codec: non_empty_trimmed(stream.codec.as_deref()),
+        channels: stream.channels.filter(|&c| c > 0),
+        channel_layout: non_empty_trimmed(stream.channel_layout.as_deref()),
+        is_default: stream.is_default,
+    }
+}
+
+fn map_subtitle_track(base_url: &str, stream: RawMediaStream) -> SubtitleTrack {
+    let is_external = stream.is_external
+        || match stream.delivery_method {
+            Some(RawDeliveryMethod::External) => true,
+            Some(
+                RawDeliveryMethod::Embed
+                | RawDeliveryMethod::Encode
+                | RawDeliveryMethod::Hls
+                | RawDeliveryMethod::Other,
+            )
+            | None => false,
+        };
+    let codec = non_empty_trimmed(stream.codec.as_deref());
+    let url = is_external
+        .then(|| {
+            non_empty_trimmed(stream.delivery_url.as_deref())
+                .map(|path| resolve_server_relative_url(base_url, &path))
+        })
+        .flatten();
+    let mime_type = url
+        .as_deref()
+        .and_then(|resolved| subtitle_mime_type(codec.as_deref(), resolved))
+        .map(str::to_owned);
+    let is_text = is_text_subtitle_codec(codec.as_deref(), mime_type.as_deref());
+
+    SubtitleTrack {
+        index: stream.index,
+        title: non_empty_trimmed(stream.display_title.as_deref())
+            .or_else(|| non_empty_trimmed(stream.title.as_deref())),
+        language: non_empty_trimmed(stream.language.as_deref()),
+        codec,
+        mime_type,
+        url,
+        is_default: stream.is_default,
+        is_forced: stream.is_forced,
+        is_external,
+        is_text,
+    }
+}
+
+fn map_item_metadata(item: &RawBaseItem) -> ItemMetadata {
+    ItemMetadata {
+        year: item.production_year.filter(|&y| y > 0),
+        runtime_minutes: presentation::duration_minutes(item.run_time_ticks),
+        community_rating: item
+            .community_rating
+            .filter(|r| r.is_finite() && *r > 0.0),
+        official_rating: non_empty_trimmed(item.official_rating.as_deref()),
+    }
 }
 
 fn map_season_summary(item: &RawBaseItem) -> SeasonSummary {
@@ -398,37 +546,58 @@ fn resolve_server_relative_url(base_url: &str, path: &str) -> String {
 }
 
 fn subtitle_mime_type(codec: Option<&str>, url: &str) -> Option<&'static str> {
-    let c = codec.unwrap_or("").to_ascii_lowercase();
-    if c.contains("vtt") || url.contains(".vtt") {
+    let c = codec.unwrap_or("").trim().to_ascii_lowercase();
+    let u = url.to_ascii_lowercase();
+    if c.contains("vtt") || u.contains(".vtt") {
         Some("text/vtt")
-    } else if c.contains("srt") || c.contains("subrip") || url.contains(".srt") {
+    } else if c.contains("srt") || c.contains("subrip") || u.contains(".srt") {
         Some("application/x-subrip")
-    } else if c.contains("ttml") || url.contains(".ttml") {
+    } else if c.contains("ttml") || u.contains(".ttml") {
         Some("application/ttml+xml")
+    } else if c == "ass" || c == "ssa" || u.contains(".ass") || u.contains(".ssa") {
+        Some("text/x-ssa")
     } else {
         None
     }
 }
 
-fn format_item_titles(item: &RawBaseItem) -> (String, Option<String>) {
+fn is_text_subtitle_codec(codec: Option<&str>, mime_type: Option<&str>) -> bool {
+    match codec.map(|c| c.trim().to_ascii_lowercase()).as_deref() {
+        Some(
+            "srt" | "subrip" | "vtt" | "webvtt" | "ass" | "ssa" | "ttml" | "mov_text" | "tx3g",
+        ) => true,
+        Some("pgssub" | "hdmv_pgs_subtitle" | "dvdsub" | "dvd_subtitle" | "dvbsub" | "xsub") => {
+            false
+        }
+        _ => mime_type.is_some(),
+    }
+}
+
+fn map_item_titles(item: &RawBaseItem) -> (String, Option<ItemSubtitle>) {
     if item.item_type == RawItemType::Episode {
-        let show = item
-            .series_name
-            .clone()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| item.name.clone());
-        let ep_code = item.index_number.is_some().then(|| {
-            presentation::format_episode_label(item.parent_index_number, item.index_number)
-        });
-        let sub = match (ep_code, item.name.is_empty()) {
-            (Some(code), false) => Some(format!("{code} · {}", item.name)),
-            (Some(code), true) => Some(code),
-            (None, false) if show != item.name => Some(item.name.clone()),
-            (None, _) => None,
+        let series_name = non_empty_trimmed(item.series_name.as_deref());
+        let episode_name = non_empty_trimmed(Some(&item.name));
+        let show = series_name.clone().unwrap_or_else(|| item.name.clone());
+        let episode_number = item.index_number;
+        let season_number = episode_number.and(item.parent_index_number);
+        let episode_title = episode_name.filter(|_| series_name.is_some());
+        let subtitle = if episode_number.is_some() || episode_title.is_some() {
+            Some(ItemSubtitle::Episode {
+                season_number,
+                episode_number,
+                episode_title,
+            })
+        } else {
+            None
         };
-        (show, sub)
+        (show, subtitle)
     } else {
-        (item.name.clone(), item.production_year.map(|y| y.to_string()))
+        (
+            item.name.clone(),
+            item.production_year
+                .filter(|&y| y > 0)
+                .map(|year| ItemSubtitle::Year { year }),
+        )
     }
 }
 
@@ -577,9 +746,24 @@ mod tests {
             DisplayProfile::Tv.image_widths(),
         );
         assert_eq!(card.title, "Breaking Bad");
-        assert_eq!(card.subtitle.as_deref(), Some("S5 E14 · Ozymandias"));
-        assert_eq!(card.meta_line.as_deref(), Some("48m · ★ 9.9 · TV-MA"));
-        assert_eq!(card.badge.as_deref(), Some("24m left"));
+        assert_eq!(
+            card.subtitle,
+            Some(ItemSubtitle::Episode {
+                season_number: Some(5),
+                episode_number: Some(14),
+                episode_title: Some("Ozymandias".into()),
+            })
+        );
+        assert_eq!(
+            card.metadata,
+            ItemMetadata {
+                year: None,
+                runtime_minutes: Some(48),
+                community_rating: Some(9.9),
+                official_rating: Some("TV-MA".into()),
+            }
+        );
+        assert_eq!(card.badge, Some(CardBadge::RemainingMinutes { minutes: 24 }));
         assert_eq!(card.kind, MediaKind::Episode);
         assert_eq!(card.click_action, CardClickAction::Play);
         assert_eq!(
@@ -621,10 +805,15 @@ mod tests {
             DisplayProfile::Mobile.image_widths(),
         );
         assert_eq!(card.title, "Dune");
-        assert_eq!(card.subtitle.as_deref(), Some("2021"));
+        assert_eq!(card.subtitle, Some(ItemSubtitle::Year { year: 2021 }));
         assert_eq!(
-            card.meta_line.as_deref(),
-            Some("2021 · 2h 35m · ★ 8.0 · PG-13")
+            card.metadata,
+            ItemMetadata {
+                year: Some(2021),
+                runtime_minutes: Some(155),
+                community_rating: Some(8.0),
+                official_rating: Some("PG-13".into()),
+            }
         );
         assert_eq!(card.click_action, CardClickAction::Play);
         assert_eq!(
@@ -713,7 +902,15 @@ mod tests {
             DisplayProfile::Tv.image_widths(),
         );
         assert_eq!(overview.title, "Andor");
-        assert_eq!(overview.meta_line.as_deref(), Some("2022 · ★ 8.4 · TV-14"));
+        assert_eq!(
+            overview.metadata,
+            ItemMetadata {
+                year: Some(2022),
+                runtime_minutes: None,
+                community_rating: Some(8.4),
+                official_rating: Some("TV-14".into()),
+            }
+        );
         assert_eq!(
             overview.backdrop_url.as_deref(),
             Some(
@@ -724,7 +921,17 @@ mod tests {
         assert_eq!(overview.seasons[2].episode_count, Some(12));
         assert_eq!(overview.selected_season_id.as_deref(), Some("s2"));
         assert_eq!(overview.episodes.len(), 1);
-        assert_eq!(overview.episodes[0].episode_label, "S2 E1");
+        assert_eq!(overview.episodes[0].season_number, Some(2));
+        assert_eq!(overview.episodes[0].episode_number, Some(1));
+        assert_eq!(
+            overview.episodes[0].metadata,
+            ItemMetadata {
+                year: None,
+                runtime_minutes: Some(50),
+                community_rating: None,
+                official_rating: None,
+            }
+        );
         assert_eq!(overview.episodes[0].progress_fraction, Some(0.2));
         assert!(!overview.episodes[0].is_played);
         assert_eq!(
@@ -758,7 +965,7 @@ mod tests {
         );
         assert_eq!(card.kind, MediaKind::Series);
         assert_eq!(card.click_action, CardClickAction::OpenSeries);
-        assert_eq!(card.badge.as_deref(), Some("9 unwatched"));
+        assert_eq!(card.badge, Some(CardBadge::UnwatchedCount { count: 9 }));
         assert_eq!(
             card.image_url.as_deref(),
             Some("https://jf.local/Items/ser-7/Images/Primary?maxWidth=480&quality=90&tag=sp7")
@@ -806,12 +1013,17 @@ mod tests {
 
         let detail = map_item_detail("https://jf.local", item, DisplayProfile::Tv.image_widths());
         assert_eq!(detail.title, "Blade Runner 2049");
+        assert_eq!(detail.subtitle, Some(ItemSubtitle::Year { year: 2017 }));
         assert_eq!(
-            detail.meta_line.as_deref(),
-            Some("2017 · 2h 44m · ★ 8.0 · R")
+            detail.metadata,
+            ItemMetadata {
+                year: Some(2017),
+                runtime_minutes: Some(164),
+                community_rating: Some(8.0),
+                official_rating: Some("R".into()),
+            }
         );
         assert_eq!(detail.resume_position_ms, 1_200_000);
-        assert_eq!(detail.primary_action_label, "Resume 20:00");
         assert!(detail.can_start_over);
         assert!(!detail.is_played);
         assert_eq!(
@@ -826,8 +1038,21 @@ mod tests {
         );
     }
 
+    fn default_playback_context() -> PlaybackContext<'static> {
+        PlaybackContext {
+            base_url: "https://jf.local",
+            device_id: "dev-1",
+            auth_header: "MediaBrowser ...",
+            max_bitrate_bps: None,
+            audio_stream_index: None,
+            subtitle_stream_index: None,
+            previous_episode: None,
+            next_episode: None,
+        }
+    }
+
     #[test]
-    fn resolves_direct_play_plan_with_resume_and_external_subtitles() {
+    fn resolves_direct_play_plan_with_tracks_stream_info_and_bitrate_options() {
         let item_json = json!({
             "Id": "mov-42",
             "Name": "Blade Runner 2049",
@@ -844,19 +1069,86 @@ mod tests {
             "MediaSources": [{
                 "Id": "src-42",
                 "Container": "mkv",
+                "Bitrate": 25_000_000,
                 "SupportsDirectPlay": true,
                 "SupportsDirectStream": true,
+                "DefaultAudioStreamIndex": 1,
+                "DefaultSubtitleStreamIndex": 3,
                 "MediaStreams": [
                     {
+                        "Index": 0,
+                        "Type": "Video",
+                        "Codec": "hevc",
+                        "Width": 3840,
+                        "Height": 2160,
+                        "AverageFrameRate": 23.976,
+                        "RealFrameRate": 24.0,
+                        "VideoRange": "HDR",
+                        "VideoRangeType": "HDR10",
+                        "BitRate": 22_000_000,
+                        "IsDefault": true
+                    },
+                    {
+                        "Index": 1,
+                        "Type": "Audio",
+                        "Codec": "eac3",
+                        "Language": "eng",
+                        "DisplayTitle": "English Dolby Digital+ 5.1",
+                        "Channels": 6,
+                        "ChannelLayout": "5.1",
+                        "IsDefault": true
+                    },
+                    {
                         "Index": 2,
+                        "Type": "Audio",
+                        "Codec": "aac",
+                        "Language": "jpn",
+                        "Title": "Commentary",
+                        "Channels": 2,
+                        "ChannelLayout": "stereo",
+                        "IsDefault": false
+                    },
+                    {
+                        "Index": 3,
                         "Type": "Subtitle",
                         "Codec": "subrip",
                         "Language": "eng",
                         "DisplayTitle": "English",
                         "IsDefault": true,
+                        "IsForced": false,
                         "IsExternal": true,
                         "DeliveryMethod": "External",
-                        "DeliveryUrl": "/Videos/mov-42/src-42/Subtitles/2/0/Stream.srt"
+                        "DeliveryUrl": "/Videos/mov-42/src-42/Subtitles/3/0/Stream.srt"
+                    },
+                    {
+                        "Index": 4,
+                        "Type": "Subtitle",
+                        "Codec": "ass",
+                        "Language": "spa",
+                        "Title": "Spanish ASS",
+                        "IsDefault": false,
+                        "IsForced": true,
+                        "IsExternal": false,
+                        "DeliveryMethod": "Embed"
+                    },
+                    {
+                        "Index": 5,
+                        "Type": "Subtitle",
+                        "Codec": "pgssub",
+                        "Language": "eng",
+                        "IsDefault": false,
+                        "IsForced": false,
+                        "IsExternal": false,
+                        "DeliveryMethod": "Encode"
+                    },
+                    {
+                        "Index": 6,
+                        "Type": "Subtitle",
+                        "Codec": "dvdsub",
+                        "Language": "fra",
+                        "DisplayTitle": "French VobSub",
+                        "IsExternal": false,
+                        "DeliveryMethod": "Encode"
                     }
                 ]
             }]
@@ -864,16 +1156,8 @@ mod tests {
         .to_string();
         let playback_info = decode(&playback_json).unwrap();
 
-        let plan = map_playback_plan(
-            "https://jf.local",
-            "dev-1",
-            "MediaBrowser ...",
-            &item,
-            playback_info,
-        )
-        .unwrap();
+        let plan = map_playback_plan(default_playback_context(), &item, playback_info).unwrap();
         assert_eq!(plan.play_method, PlayMethod::DirectPlay);
-        assert_eq!(plan.method_label, "Direct Play");
         assert!(!plan.is_hls);
         assert_eq!(
             plan.stream_url,
@@ -881,11 +1165,189 @@ mod tests {
         );
         assert_eq!(plan.resume_position_ms, 120_000);
         assert_eq!(plan.duration_ms, Some(9_800_000));
-        assert_eq!(plan.external_subtitles.len(), 1);
-        assert_eq!(plan.external_subtitles[0].mime_type, "application/x-subrip");
+        assert_eq!(plan.selected_audio_index, Some(1));
+        assert_eq!(plan.selected_subtitle_index, Some(3));
+        assert_eq!(plan.max_bitrate_bps, None);
+
+        assert_eq!(plan.audio_tracks.len(), 2);
         assert_eq!(
-            plan.external_subtitles[0].url,
-            "https://jf.local/Videos/mov-42/src-42/Subtitles/2/0/Stream.srt"
+            plan.audio_tracks[0],
+            AudioTrack {
+                index: 1,
+                title: Some("English Dolby Digital+ 5.1".into()),
+                language: Some("eng".into()),
+                codec: Some("eac3".into()),
+                channels: Some(6),
+                channel_layout: Some("5.1".into()),
+                is_default: true,
+            }
+        );
+        assert_eq!(plan.audio_tracks[1].title.as_deref(), Some("Commentary"));
+
+        assert_eq!(plan.subtitle_tracks.len(), 4);
+        assert_eq!(
+            plan.subtitle_tracks[0],
+            SubtitleTrack {
+                index: 3,
+                title: Some("English".into()),
+                language: Some("eng".into()),
+                codec: Some("subrip".into()),
+                mime_type: Some("application/x-subrip".into()),
+                url: Some("https://jf.local/Videos/mov-42/src-42/Subtitles/3/0/Stream.srt".into()),
+                is_default: true,
+                is_forced: false,
+                is_external: true,
+                is_text: true,
+            }
+        );
+        assert_eq!(plan.subtitle_tracks[1].title.as_deref(), Some("Spanish ASS"));
+        assert!(plan.subtitle_tracks[1].is_forced);
+        assert!(!plan.subtitle_tracks[1].is_external);
+        assert!(plan.subtitle_tracks[1].is_text);
+        assert_eq!(plan.subtitle_tracks[1].url, None);
+        assert_eq!(plan.subtitle_tracks[1].mime_type, None);
+
+        assert_eq!(plan.subtitle_tracks[2].title, None);
+        assert!(!plan.subtitle_tracks[2].is_text);
+        assert!(!plan.subtitle_tracks[3].is_text);
+
+        assert_eq!(
+            plan.media_info,
+            MediaStreamInfo {
+                container: Some("mkv".into()),
+                source_bitrate_bps: Some(25_000_000),
+                video_codec: Some("hevc".into()),
+                video_width: Some(3840),
+                video_height: Some(2160),
+                video_fps: Some(23.976),
+                video_range: Some("HDR10".into()),
+                audio_codec: Some("eac3".into()),
+                audio_channels: Some(6),
+                audio_language: Some("eng".into()),
+            }
+        );
+
+        let caps: Vec<Option<u32>> = plan
+            .bitrate_options
+            .iter()
+            .map(|o| o.max_bitrate_bps)
+            .collect();
+        assert_eq!(
+            caps,
+            vec![
+                None,
+                Some(20_000_000),
+                Some(10_000_000),
+                Some(6_000_000),
+                Some(4_000_000),
+                Some(3_000_000),
+                Some(2_000_000),
+                Some(1_000_000),
+            ]
+        );
+    }
+
+    #[test]
+    fn resolves_track_selection_precedence_and_stream_info_fallbacks() {
+        let item_json = json!({
+            "Id": "mov-2",
+            "Name": "Arrival",
+            "Type": "Movie"
+        })
+        .to_string();
+        let item: RawBaseItem = decode(&item_json).unwrap();
+
+        let playback_json = json!({
+            "PlaySessionId": "sess-2",
+            "MediaSources": [{
+                "Id": "src-2",
+                "Container": "mp4",
+                "SupportsDirectPlay": true,
+                "MediaStreams": [
+                    {
+                        "Index": 0,
+                        "Type": "Video",
+                        "Codec": "h264",
+                        "Width": 1920,
+                        "Height": 1080,
+                        "RealFrameRate": 24.0,
+                        "VideoRange": "SDR",
+                        "BitRate": 8_500_000
+                    },
+                    {
+                        "Index": 1,
+                        "Type": "Audio",
+                        "Codec": "aac",
+                        "Language": "eng",
+                        "Channels": 2,
+                        "IsDefault": false
+                    },
+                    {
+                        "Index": 2,
+                        "Type": "Audio",
+                        "Codec": "ac3",
+                        "Language": "deu",
+                        "Channels": 6,
+                        "IsDefault": true
+                    },
+                    {
+                        "Index": 3,
+                        "Type": "Subtitle",
+                        "Codec": "vtt",
+                        "Language": "eng",
+                        "IsDefault": false
+                    }
+                ]
+            }]
+        })
+        .to_string();
+
+        let fallback_plan = map_playback_plan(
+            default_playback_context(),
+            &item,
+            decode(&playback_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(fallback_plan.selected_audio_index, Some(2));
+        assert_eq!(fallback_plan.selected_subtitle_index, Some(-1));
+        assert_eq!(fallback_plan.media_info.source_bitrate_bps, Some(8_500_000));
+        assert_eq!(fallback_plan.media_info.video_fps, Some(24.0));
+        assert_eq!(fallback_plan.media_info.video_range.as_deref(), Some("SDR"));
+        assert_eq!(fallback_plan.media_info.audio_codec.as_deref(), Some("ac3"));
+        assert_eq!(fallback_plan.media_info.audio_channels, Some(6));
+        assert_eq!(fallback_plan.media_info.audio_language.as_deref(), Some("deu"));
+
+        let explicit_plan = map_playback_plan(
+            PlaybackContext {
+                max_bitrate_bps: Some(6_000_000),
+                audio_stream_index: Some(1),
+                subtitle_stream_index: Some(3),
+                ..default_playback_context()
+            },
+            &item,
+            decode(&playback_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(explicit_plan.selected_audio_index, Some(1));
+        assert_eq!(explicit_plan.selected_subtitle_index, Some(3));
+        assert_eq!(explicit_plan.max_bitrate_bps, Some(6_000_000));
+        assert_eq!(explicit_plan.media_info.audio_codec.as_deref(), Some("aac"));
+        assert_eq!(explicit_plan.media_info.audio_language.as_deref(), Some("eng"));
+        let caps: Vec<Option<u32>> = explicit_plan
+            .bitrate_options
+            .iter()
+            .map(|o| o.max_bitrate_bps)
+            .collect();
+        assert_eq!(
+            caps,
+            vec![
+                None,
+                Some(6_000_000),
+                Some(4_000_000),
+                Some(3_000_000),
+                Some(2_000_000),
+                Some(1_000_000),
+            ]
         );
     }
 
@@ -913,22 +1375,175 @@ mod tests {
         .to_string();
         let playback_info = decode(&playback_json).unwrap();
 
-        let plan = map_playback_plan(
-            "https://jf.local",
-            "dev-1",
-            "MediaBrowser ...",
-            &item,
-            playback_info,
-        )
-        .unwrap();
+        let plan = map_playback_plan(default_playback_context(), &item, playback_info).unwrap();
         assert_eq!(plan.play_method, PlayMethod::Transcode);
-        assert_eq!(plan.method_label, "Transcode (HLS)");
         assert!(plan.is_hls);
         assert_eq!(plan.title, "Severance");
-        assert_eq!(plan.subtitle.as_deref(), Some("S1 E1 · Pilot"));
+        assert_eq!(
+            plan.subtitle,
+            Some(ItemSubtitle::Episode {
+                season_number: Some(1),
+                episode_number: Some(1),
+                episode_title: Some("Pilot".into()),
+            })
+        );
         assert_eq!(
             plan.stream_url,
             "https://jf.local/videos/ep-9/master.m3u8?MediaSourceId=src-9&PlaySessionId=sess-100"
         );
+    }
+
+    #[test]
+    fn classifies_text_and_bitmap_subtitle_codecs() {
+        for codec in [
+            "srt", "subrip", "vtt", "webvtt", "ass", "ssa", "ttml", "mov_text", "tx3g", "SRT",
+        ] {
+            assert!(
+                is_text_subtitle_codec(Some(codec), None),
+                "expected text codec: {codec}"
+            );
+        }
+        for codec in [
+            "pgssub",
+            "hdmv_pgs_subtitle",
+            "dvdsub",
+            "dvd_subtitle",
+            "dvbsub",
+            "xsub",
+            "PGSSUB",
+        ] {
+            assert!(
+                !is_text_subtitle_codec(Some(codec), None),
+                "expected bitmap codec: {codec}"
+            );
+        }
+        assert!(is_text_subtitle_codec(None, Some("text/vtt")));
+        assert!(!is_text_subtitle_codec(None, None));
+    }
+
+    #[test]
+    fn extracts_adjacent_episodes_across_boundary_positions() {
+        let episodes_json = json!({
+            "Items": [
+                {
+                    "Id": "ep-1",
+                    "Name": "Good News About Hell",
+                    "Type": "Episode",
+                    "ParentIndexNumber": 1,
+                    "IndexNumber": 1
+                },
+                {
+                    "Id": "ep-2",
+                    "Name": "Half Loop",
+                    "Type": "Episode",
+                    "ParentIndexNumber": 1,
+                    "IndexNumber": 2
+                },
+                {
+                    "Id": "ep-3",
+                    "Name": "In Perpetuity",
+                    "Type": "Episode",
+                    "ParentIndexNumber": 1,
+                    "IndexNumber": 3
+                }
+            ]
+        })
+        .to_string();
+        let items = decode::<RawItemsResponse>(&episodes_json).unwrap().items;
+
+        let (prev, next) = extract_adjacent_episodes("ep-2", &items);
+        assert_eq!(
+            prev,
+            Some(AdjacentEpisode {
+                id: "ep-1".into(),
+                season_number: Some(1),
+                episode_number: Some(1),
+                title: "Good News About Hell".into(),
+            })
+        );
+        assert_eq!(
+            next,
+            Some(AdjacentEpisode {
+                id: "ep-3".into(),
+                season_number: Some(1),
+                episode_number: Some(3),
+                title: "In Perpetuity".into(),
+            })
+        );
+
+        let (first_prev, first_next) = extract_adjacent_episodes("ep-1", &items[..2]);
+        assert_eq!(first_prev, None);
+        assert_eq!(first_next.as_ref().map(|e| e.id.as_str()), Some("ep-2"));
+
+        let (last_prev, last_next) = extract_adjacent_episodes("ep-3", &items[1..]);
+        assert_eq!(last_prev.as_ref().map(|e| e.id.as_str()), Some("ep-2"));
+        assert_eq!(last_next, None);
+
+        assert_eq!(extract_adjacent_episodes("ep-missing", &items), (None, None));
+        assert_eq!(extract_adjacent_episodes("ep-1", &[]), (None, None));
+    }
+
+    #[test]
+    fn maps_item_titles_and_metadata_edge_cases() {
+        let ep_no_series: RawBaseItem = decode(
+            &json!({
+                "Id": "ep-a",
+                "Name": "Pilot",
+                "Type": "Episode",
+                "ParentIndexNumber": 1,
+                "IndexNumber": 1
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_item_titles(&ep_no_series),
+            (
+                "Pilot".into(),
+                Some(ItemSubtitle::Episode {
+                    season_number: Some(1),
+                    episode_number: Some(1),
+                    episode_title: None,
+                }),
+            )
+        );
+
+        let ep_special: RawBaseItem = decode(
+            &json!({
+                "Id": "ep-b",
+                "Name": "Behind the Scenes",
+                "Type": "Episode",
+                "SeriesName": "Andor"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_item_titles(&ep_special),
+            (
+                "Andor".into(),
+                Some(ItemSubtitle::Episode {
+                    season_number: None,
+                    episode_number: None,
+                    episode_title: Some("Behind the Scenes".into()),
+                }),
+            )
+        );
+
+        let movie_zeroed: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-0",
+                "Name": "Untitled",
+                "Type": "Movie",
+                "ProductionYear": 0,
+                "RunTimeTicks": 0,
+                "CommunityRating": 0.0,
+                "OfficialRating": "   "
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(map_item_titles(&movie_zeroed), ("Untitled".into(), None));
+        assert_eq!(map_item_metadata(&movie_zeroed), ItemMetadata::default());
     }
 }

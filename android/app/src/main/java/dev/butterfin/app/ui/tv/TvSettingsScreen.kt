@@ -1,0 +1,291 @@
+package dev.butterfin.app.ui.tv
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Border
+import androidx.tv.material3.Icon
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.SelectableSurfaceDefaults
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
+import dev.butterfin.app.R
+import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.ui.shared.ButterfinIcons
+import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.accentLabel
+import dev.butterfin.app.ui.shared.bitrateOptionLabel
+import dev.butterfin.app.ui.shared.butterfinAmbientBackground
+import dev.butterfin.app.ui.shared.butterfinColors
+import dev.butterfin.app.ui.shared.requestFocusSafely
+import uniffi.butterfin_core.AccentPalette
+import uniffi.butterfin_core.AppSettings
+import uniffi.butterfin_core.SessionSummary
+import uniffi.butterfin_core.bitratePresets
+
+@Composable
+internal fun TvSettingsScreen(
+    session: SessionSummary,
+    settings: AppSettings,
+    dispatch: (AppEvent) -> Unit,
+    railFocus: FocusRequester,
+    initialFocus: FocusRequester,
+) {
+    val colors = ButterfinTheme.colors
+    val presets = remember { bitratePresets() }
+
+    LaunchedEffect(Unit) {
+        initialFocus.requestFocusSafely()
+    }
+
+    ProvideTvPivotScroll(parentFraction = 0.22f) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .butterfinAmbientBackground(colors)
+                .focusRestorer(),
+            contentPadding = PaddingValues(
+                top = 24.dp,
+                bottom = 48.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            item(key = "settings-header") {
+                Text(
+                    text = stringResource(R.string.settings_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White,
+                    modifier = Modifier.padding(start = 32.dp, end = 44.dp),
+                )
+            }
+
+            item(key = "settings-accent") {
+                TvSettingsSection(title = stringResource(R.string.settings_accent_section)) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRestorer(),
+                        contentPadding = PaddingValues(
+                            start = 32.dp,
+                            end = 44.dp,
+                            top = 8.dp,
+                            bottom = 8.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        itemsIndexed(
+                            items = AccentPalette.entries,
+                            key = { _, palette -> palette.name },
+                        ) { index, palette ->
+                            TvAccentSwatch(
+                                palette = palette,
+                                selected = settings.accent == palette,
+                                onClick = { dispatch(AppEvent.SetAccent(palette)) },
+                                modifier = if (index == 0) {
+                                    Modifier
+                                        .focusRequester(initialFocus)
+                                        .focusProperties { left = railFocus }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "settings-bitrate") {
+                TvSettingsSection(title = stringResource(R.string.settings_max_bitrate_section)) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRestorer(),
+                        contentPadding = PaddingValues(
+                            start = 32.dp,
+                            end = 44.dp,
+                            top = 6.dp,
+                            bottom = 6.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        itemsIndexed(
+                            items = presets,
+                            key = { _, option -> option.maxBitrateBps?.toLong() ?: -1L },
+                        ) { index, option ->
+                            TvFilterChip(
+                                label = bitrateOptionLabel(option),
+                                selected = settings.maxBitrateBps == option.maxBitrateBps,
+                                onClick = { dispatch(AppEvent.SetMaxBitrate(option.maxBitrateBps)) },
+                                modifier = if (index == 0) {
+                                    Modifier.focusProperties { left = railFocus }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "settings-account") {
+                TvSettingsSection(title = stringResource(R.string.settings_account_section)) {
+                    val shape = RoundedCornerShape(12.dp)
+                    Column(
+                        modifier = Modifier
+                            .padding(start = 32.dp, end = 44.dp)
+                            .widthIn(max = 640.dp)
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .background(colors.railSurface)
+                            .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), shape)
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        TvAccountField(
+                            label = stringResource(R.string.settings_server_label),
+                            value = session.serverName,
+                        )
+                        TvAccountField(
+                            label = stringResource(R.string.settings_server_url_label),
+                            value = session.serverUrl,
+                        )
+                        TvAccountField(
+                            label = stringResource(R.string.settings_username_label),
+                            value = session.username,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        TvActionButton(
+                            label = stringResource(R.string.settings_sign_out),
+                            onClick = { dispatch(AppEvent.SignOut) },
+                            modifier = Modifier.focusProperties { left = railFocus },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvAccentSwatch(
+    palette: AccentPalette,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val swatchColors = butterfinColors(palette)
+    val label = accentLabel(palette)
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        shape = SelectableSurfaceDefaults.shape(shape = CircleShape),
+        colors = SelectableSurfaceDefaults.colors(
+            containerColor = swatchColors.accent,
+            contentColor = swatchColors.onAccent,
+            focusedContainerColor = swatchColors.accent,
+            focusedContentColor = swatchColors.onAccent,
+            selectedContainerColor = swatchColors.accent,
+            selectedContentColor = swatchColors.onAccent,
+            focusedSelectedContainerColor = swatchColors.accent,
+            focusedSelectedContentColor = swatchColors.onAccent,
+        ),
+        scale = SelectableSurfaceDefaults.scale(
+            focusedScale = 1.12f,
+            focusedSelectedScale = 1.12f,
+        ),
+        border = SelectableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)), shape = CircleShape),
+            selectedBorder = Border(BorderStroke(2.dp, Color.White.copy(alpha = 0.78f)), shape = CircleShape),
+            focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = CircleShape),
+            focusedSelectedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = CircleShape),
+        ),
+        glow = SelectableSurfaceDefaults.glow(),
+        modifier = modifier
+            .size(38.dp)
+            .semantics { contentDescription = label },
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = ButterfinIcons.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvSettingsSection(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+            modifier = Modifier.padding(start = 32.dp, end = 44.dp),
+        )
+        content()
+    }
+}
+
+@Composable
+private fun TvAccountField(
+    label: String,
+    value: String,
+) {
+    val colors = ButterfinTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.mutedText,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyLarge,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

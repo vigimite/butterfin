@@ -1,3 +1,5 @@
 <resources>
-    <style name="Theme.Butterfin" parent="android:Theme.Material.NoActionBar" />
+    <style name="Theme.Butterfin" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#12100C</item>
+    </style>
 </resources>

@@ -22,14 +22,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DetailState
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaArtwork
+import dev.butterfin.app.ui.shared.itemSubtitleText
+import dev.butterfin.app.ui.shared.metadataLineText
+import dev.butterfin.app.ui.shared.playActionLabel
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.MediaKind
 
@@ -97,7 +102,7 @@ internal fun TvDetailScreen(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val subtitle = detail.subtitle
+                    val subtitle = itemSubtitleText(detail.subtitle, includeYear = detail.metadata.year == null)
                     if (!subtitle.isNullOrBlank()) {
                         Text(
                             text = subtitle,
@@ -107,7 +112,7 @@ internal fun TvDetailScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    val metaLine = detail.metaLine
+                    val metaLine = metadataLineText(detail.metadata)
                     if (!metaLine.isNullOrBlank()) {
                         Text(
                             text = metaLine,
@@ -142,7 +147,7 @@ internal fun TvDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         TvActionButton(
-                            label = detail.primaryActionLabel,
+                            label = playActionLabel(detail.resumePositionMs),
                             onClick = { dispatch(AppEvent.PlayItem(detail.id, true)) },
                             primary = true,
                             modifier = Modifier.focusRequester(primaryFocus),
@@ -150,7 +155,7 @@ internal fun TvDetailScreen(
 
                         if (detail.canStartOver) {
                             TvActionButton(
-                                label = "Start Over",
+                                label = stringResource(R.string.action_start_over),
                                 onClick = { dispatch(AppEvent.PlayItem(detail.id, false)) },
                             )
                         }
@@ -158,7 +163,7 @@ internal fun TvDetailScreen(
                         when (detail.kind) {
                             MediaKind.SERIES -> {
                                 TvActionButton(
-                                    label = "Episodes",
+                                    label = stringResource(R.string.action_episodes),
                                     onClick = { dispatch(AppEvent.OpenSeries(detail.id, detail.title)) },
                                 )
                             }
@@ -166,8 +171,9 @@ internal fun TvDetailScreen(
                             MediaKind.EPISODE -> {
                                 val seriesId = detail.seriesId
                                 if (seriesId != null) {
+                                    val seriesName = detail.seriesName ?: stringResource(R.string.series_fallback_title)
                                     TvActionButton(
-                                        label = "Go to ${detail.seriesName ?: "Series"}",
+                                        label = stringResource(R.string.action_go_to_series, seriesName),
                                         onClick = { dispatch(AppEvent.OpenSeries(seriesId, detail.seriesName)) },
                                     )
                                 }
@@ -178,13 +184,15 @@ internal fun TvDetailScreen(
                         }
 
                         TvActionButton(
-                            label = if (detail.isPlayed) "Mark Unwatched" else "Mark Watched",
+                            label = stringResource(
+                                if (detail.isPlayed) R.string.action_mark_unwatched else R.string.action_mark_watched,
+                            ),
                             onClick = { dispatch(AppEvent.TogglePlayed(detail.id, !detail.isPlayed)) },
                             enabled = !state.isUpdatingPlayed,
                         )
 
                         TvActionButton(
-                            label = "Back",
+                            label = stringResource(R.string.action_back),
                             onClick = { dispatch(AppEvent.NavigateBack) },
                         )
                     }
@@ -223,14 +231,14 @@ internal fun TvDetailScreen(
 
                     else -> {
                         Text(
-                            text = "Item details unavailable.",
+                            text = stringResource(R.string.detail_unavailable),
                             style = MaterialTheme.typography.bodyLarge,
                             color = colors.mutedText,
                         )
                     }
                 }
                 TvActionButton(
-                    label = "Back",
+                    label = stringResource(R.string.action_back),
                     onClick = { dispatch(AppEvent.NavigateBack) },
                     modifier = Modifier.focusRequester(errorBackFocus),
                 )

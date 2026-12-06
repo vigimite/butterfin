@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::domain::{
     ButterfinError, DeviceIdentity, HdrCapabilities, ItemId, LocalStore, MediaServer, PlayMethod,
-    PlaybackEvent, PlaybackPlan, PlaybackReport,
+    PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest,
 };
 
 pub(crate) struct PlaybackService<M, S> {
@@ -34,17 +34,37 @@ where
     pub(crate) async fn resolve(
         &self,
         item_id: String,
-        resume: bool,
+        options: PlaybackOptions,
     ) -> Result<PlaybackPlan, ButterfinError> {
         let session = self.store.require_session()?;
         let item_id = ItemId::parse(item_id)?;
+        let max_bitrate_bps = options
+            .max_bitrate_bps
+            .or(self.store.settings()?.max_bitrate_bps);
+        if max_bitrate_bps == Some(0) {
+            return Err(ButterfinError::InvalidInput {
+                reason: "max bitrate must be greater than zero".into(),
+            });
+        }
+
+        let request = PlaybackRequest {
+            item_id,
+            hdr: self.hdr,
+            max_bitrate_bps,
+            audio_stream_index: options.audio_stream_index,
+            subtitle_stream_index: options.subtitle_stream_index,
+        };
         let mut plan = self
             .media_server
-            .playback(&session, &self.identity, &item_id, self.hdr)
+            .playback(&session, &self.identity, &request)
             .await?;
-        if !resume {
-            plan.resume_position_ms = 0;
-        }
+        plan.resume_position_ms = if let Some(pos) = options.start_position_ms {
+            pos
+        } else if !options.resume {
+            0
+        } else {
+            plan.resume_position_ms
+        };
         Ok(plan)
     }
 

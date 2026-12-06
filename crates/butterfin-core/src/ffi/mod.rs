@@ -1,15 +1,17 @@
 use std::sync::Arc;
 
-use crate::application::{AuthService, CatalogService, PlaybackService};
+use crate::application::{AuthService, CatalogService, PlaybackService, SettingsService};
 use crate::domain::{DeviceIdentity, LocalStore};
 use crate::jellyfin::JellyfinServer;
 use crate::sqlite::SqliteStore;
 
 pub use crate::domain::{
-    ButterfinError, CardAspect, CardClickAction, DisplayProfile, EpisodeItem, HdrCapabilities,
-    HomeFeed, ItemDetail, LibraryKind, LibraryPage, LibrarySort, LibrarySummary, MediaCard,
-    MediaKind, MediaRail, PlayMethod, PlaybackEvent, PlaybackPlan, RailKind, SeasonSummary,
-    SeriesOverview, ServerInfo, SessionSummary, SubtitleTrack,
+    AccentPalette, AdjacentEpisode, AppSettings, AudioTrack, BitrateOption, ButterfinError,
+    CardAspect, CardBadge, CardClickAction, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed,
+    ItemDetail, ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage, LibrarySort, LibrarySummary,
+    MediaCard, MediaKind, MediaRail, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
+    PlaybackPlan, RailKind, SeasonSummary, SeriesOverview, ServerInfo, SessionSummary,
+    SubtitleTrack,
 };
 
 #[derive(uniffi::Object)]
@@ -17,6 +19,7 @@ pub struct ButterfinClient {
     auth: AuthService<JellyfinServer, SqliteStore>,
     catalog: CatalogService<JellyfinServer, SqliteStore>,
     playback: PlaybackService<JellyfinServer, SqliteStore>,
+    settings: SettingsService<SqliteStore>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -44,12 +47,14 @@ impl ButterfinClient {
             identity.clone(),
             profile,
         );
+        let settings = SettingsService::new(Arc::clone(&store));
         let playback = PlaybackService::new(media_server, store, identity, hdr);
 
         Ok(Self {
             auth,
             catalog,
             playback,
+            settings,
         })
     }
 
@@ -72,6 +77,21 @@ impl ButterfinClient {
 
     pub fn sign_out(&self) -> Result<(), ButterfinError> {
         self.auth.sign_out()
+    }
+
+    pub fn settings(&self) -> Result<AppSettings, ButterfinError> {
+        self.settings.get()
+    }
+
+    pub fn set_accent(&self, accent: AccentPalette) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_accent(accent)
+    }
+
+    pub fn set_max_bitrate(
+        &self,
+        max_bitrate_bps: Option<u32>,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_max_bitrate(max_bitrate_bps)
     }
 
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
@@ -115,16 +135,21 @@ impl ButterfinClient {
         self.catalog.set_played(item_id, played).await
     }
 
-    pub async fn search(&self, query: String, limit: u32) -> Result<Vec<MediaCard>, ButterfinError> {
-        self.catalog.search(query, limit).await
+    pub async fn search(
+        &self,
+        query: String,
+        library_id: Option<String>,
+        limit: u32,
+    ) -> Result<Vec<MediaCard>, ButterfinError> {
+        self.catalog.search(query, library_id, limit).await
     }
 
     pub async fn resolve_playback(
         &self,
         item_id: String,
-        resume: bool,
+        options: PlaybackOptions,
     ) -> Result<PlaybackPlan, ButterfinError> {
-        self.playback.resolve(item_id, resume).await
+        self.playback.resolve(item_id, options).await
     }
 
     pub async fn report_playback(
@@ -147,6 +172,11 @@ impl ButterfinClient {
             )
             .await
     }
+}
+
+#[uniffi::export]
+pub fn bitrate_presets() -> Vec<BitrateOption> {
+    crate::domain::presentation::default_bitrate_options()
 }
 
 #[cfg(test)]
@@ -172,6 +202,26 @@ mod tests {
         .unwrap();
         assert_eq!(client.active_session().unwrap(), None);
         assert_eq!(client.cached_home().unwrap(), None);
+        assert_eq!(client.settings().unwrap(), AppSettings::default());
+        assert_eq!(
+            client.set_accent(AccentPalette::Amber).unwrap().accent,
+            AccentPalette::Amber
+        );
+        assert_eq!(
+            client
+                .set_max_bitrate(Some(4_000_000))
+                .unwrap()
+                .max_bitrate_bps,
+            Some(4_000_000)
+        );
+        assert_eq!(bitrate_presets().first().unwrap().max_bitrate_bps, None);
         client.sign_out().unwrap();
+        assert_eq!(
+            client.settings().unwrap(),
+            AppSettings {
+                accent: AccentPalette::Amber,
+                max_bitrate_bps: Some(4_000_000),
+            }
+        );
     }
 }

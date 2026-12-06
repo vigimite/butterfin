@@ -1,3 +1,157 @@
 <resources>
-    <string name="app_name">Butterfin</string>
+    <!-- Brand -->
+    <string name="app_name" translatable="false">Butterfin</string>
+    <string name="app_name_tv" translatable="false">Butterfin TV</string>
+
+    <!-- Common actions and badges -->
+    <string name="action_back">Back</string>
+    <string name="action_refresh">Refresh</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume %1$s</string>
+    <string name="action_start_over">Start Over</string>
+    <string name="action_episodes">Episodes</string>
+    <string name="action_go_to_series">Go to %1$s</string>
+    <string name="action_mark_watched">Mark Watched</string>
+    <string name="action_mark_unwatched">Mark Unwatched</string>
+    <string name="badge_watched">Watched</string>
+    <string name="badge_remaining">%1$s left</string>
+    <plurals name="badge_unwatched">
+        <item quantity="one">%1$d unwatched</item>
+        <item quantity="other">%1$d unwatched</item>
+    </plurals>
+
+    <!-- Navigation and shell -->
+    <string name="nav_home">Home</string>
+    <string name="nav_libraries">Libraries</string>
+    <string name="boot_loading">Loading Butterfin…</string>
+    <string name="playback_starting">Starting playback…</string>
+    <string name="home_session_header">%1$s · %2$s</string>
+
+    <!-- Sign-in -->
+    <string name="sign_in_server_url_label">Server URL</string>
+    <string name="sign_in_username_label">Username</string>
+    <string name="sign_in_password_label">Password</string>
+    <string name="sign_in_submit">Sign in</string>
+    <string name="sign_in_submitting">Signing in…</string>
+
+    <!-- Home -->
+    <string name="rail_continue_watching">Continue Watching</string>
+    <string name="rail_next_up">Next Up</string>
+    <string name="rail_latest_in">Latest in %1$s</string>
+    <string name="home_loading_libraries">Loading your libraries…</string>
+    <string name="home_no_libraries">No video libraries found for this user.</string>
+    <string name="home_refreshing">Refreshing…</string>
+    <string name="home_hint_play">Select to play · Hold Select for details</string>
+    <string name="home_hint_series">Select for episodes · Hold Select for details</string>
+
+    <!-- Library -->
+    <string name="sort_title_asc">A–Z</string>
+    <string name="sort_recently_added">Recently Added</string>
+    <string name="sort_unwatched">Unwatched</string>
+    <plurals name="library_item_count">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <string name="library_active_letter">%1$s ×</string>
+    <string name="library_loading">Loading %1$s…</string>
+    <string name="library_loading_more">Loading more…</string>
+    <string name="library_empty_starts_with">No items starting with %1$s.</string>
+    <string name="library_empty_in">No items in %1$s.</string>
+    <string name="library_empty">No items found.</string>
+
+    <!-- Search -->
+    <string name="search_title">Search</string>
+    <string name="search_trigger_all">Search all libraries…</string>
+    <string name="search_trigger_library">Search %1$s…</string>
+    <string name="search_placeholder_all">Search movies, shows, and episodes…</string>
+    <string name="search_scope_all">All</string>
+    <string name="search_submit">Search</string>
+    <string name="search_submitting">Searching…</string>
+    <string name="search_no_results_all">No results for “%1$s”.</string>
+    <string name="search_no_results_library">No results for “%1$s” in %2$s.</string>
+    <string name="search_prompt_all">Search across all your Jellyfin libraries.</string>
+    <string name="search_prompt_library">Search in %1$s.</string>
+    <string name="search_all_libraries">Search all libraries</string>
+
+    <!-- Series and detail -->
+    <string name="series_fallback_title">Series</string>
+    <string name="series_load_error">Unable to load series.</string>
+    <string name="series_no_episodes_season">No episodes found for this season.</string>
+    <string name="series_no_episodes">No episodes available.</string>
+    <string name="detail_fallback_title">Details</string>
+    <string name="detail_unavailable">Item details unavailable.</string>
+    <string name="detail_load_error">Unable to load item details.</string>
+
+    <!-- Metadata and episodes -->
+    <string name="duration_hours">%1$dh</string>
+    <string name="duration_minutes">%1$dm</string>
+    <string name="duration_hours_minutes">%1$dh %2$dm</string>
+    <string name="metadata_rating">★ %1$.1f</string>
+    <string name="metadata_separator">" · "</string>
+    <string name="episode_season_number">S%1$d E%2$d</string>
+    <string name="episode_number_only">E%1$d</string>
+    <string name="episode_season_only">S%1$d</string>
+    <string name="episode_fallback">Episode</string>
+    <string name="episode_subtitle_with_title">%1$s · %2$s</string>
+
+    <!-- Player -->
+    <string name="player_playback_failed">Playback failed</string>
+    <string name="player_seek_back_10s">-10s</string>
+    <string name="player_seek_forward_30s">+30s</string>
+    <string name="player_previous_episode">Previous episode</string>
+    <string name="player_next_episode">Next episode</string>
+    <string name="player_timeline">Playback timeline</string>
+    <string name="player_scrub_preview">%1$s (%2$s%3$s)</string>
+    <string name="player_quality">Quality</string>
+    <string name="player_audio">Audio</string>
+    <string name="player_subtitles">Subtitles</string>
+    <string name="player_subtitles_off">Off</string>
+    <string name="player_subtitle_forced">Forced</string>
+    <string name="player_subtitle_burn_in">Burn-in</string>
+    <string name="player_method_direct_play">Direct Play</string>
+    <string name="player_method_transcode_hls">Transcode (HLS)</string>
+    <string name="player_method_transcode">Transcode</string>
+    <string name="player_subtitle_fallback">Subtitle %1$d</string>
+    <string name="player_audio_fallback">Audio %1$d</string>
+    <string name="player_no_audio_tracks">No audio tracks available</string>
+    <string name="player_stats_toggle">Media info</string>
+    <string name="player_stats_title">Stats for Nerds</string>
+    <string name="player_stats_play_method">Play method</string>
+    <string name="player_stats_container">Container</string>
+    <string name="player_stats_bitrate">Bitrate</string>
+    <string name="player_stats_bitrate_capped">%1$s (cap %2$s)</string>
+    <string name="player_stats_bitrate_cap_only">Cap %1$s</string>
+    <string name="player_stats_video">Video</string>
+    <string name="player_stats_audio">Audio</string>
+    <string name="player_stats_resolution">%1$d×%2$d</string>
+    <string name="player_stats_fps">%1$s fps</string>
+    <string name="player_stats_channels">%1$dch</string>
+    <string name="player_stats_video_decoder">Video decoder</string>
+    <string name="player_stats_audio_decoder">Audio decoder</string>
+    <string name="player_stats_buffer">Buffer</string>
+    <string name="player_stats_buffer_seconds">%1$.1fs</string>
+    <string name="player_stats_dropped_frames">Dropped frames</string>
+    <string name="player_stats_unknown">—</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_accent_section">Accent</string>
+    <string name="settings_max_bitrate_section">Max bitrate</string>
+    <string name="settings_account_section">Account</string>
+    <string name="settings_server_label">Server</string>
+    <string name="settings_server_url_label">Server URL</string>
+    <string name="settings_username_label">Username</string>
+    <string name="settings_sign_out">Sign out</string>
+    <string name="accent_butter">Butter</string>
+    <string name="accent_sky">Sky</string>
+    <string name="accent_coral">Coral</string>
+    <string name="accent_sage">Sage</string>
+    <string name="accent_lavender">Lavender</string>
+    <string name="accent_amber">Amber</string>
+    <string name="quality_auto_original">Original</string>
+    <string name="bitrate_mbps">%1$d Mbps</string>
+    <string name="bitrate_mbps_decimal">%1$.1f Mbps</string>
+    <string name="bitrate_kbps">%1$d kbps</string>
 </resources>

@@ -2,7 +2,6 @@ package dev.butterfin.app.ui.tv
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -30,15 +29,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.HomeState
+import dev.butterfin.app.state.SearchScope
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.itemSubtitleText
+import dev.butterfin.app.ui.shared.metadataLineText
+import dev.butterfin.app.ui.shared.railTitle
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.CardClickAction
@@ -50,17 +57,18 @@ import uniffi.butterfin_core.MediaRail
 internal fun TvHomeScreen(
     home: HomeState,
     dispatch: (AppEvent) -> Unit,
+    railFocus: FocusRequester,
+    initialFocus: FocusRequester,
 ) {
     val colors = ButterfinTheme.colors
     var focusedCardId by remember { mutableStateOf<String?>(null) }
     val firstNonEmptyRailIndex = home.rails.indexOfFirst { it.items.isNotEmpty() }
-    val firstCardFocus = remember { FocusRequester() }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
 
     LaunchedEffect(firstNonEmptyRailIndex) {
         if (!hasRequestedInitialFocus && firstNonEmptyRailIndex >= 0) {
             hasRequestedInitialFocus = true
-            firstCardFocus.requestFocusSafely()
+            initialFocus.requestFocusSafely()
         }
     }
 
@@ -90,6 +98,8 @@ internal fun TvHomeScreen(
             backdropUrl = settledBackdrop,
             isRefreshing = home.isRefreshing,
             error = home.error,
+            railFocus = railFocus,
+            onSearchClick = { dispatch(AppEvent.OpenSearch(SearchScope.All)) },
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(0.37f),
@@ -100,7 +110,8 @@ internal fun TvHomeScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.63f),
+                    .weight(0.63f)
+                    .focusRestorer(),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
@@ -111,18 +122,23 @@ internal fun TvHomeScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                text = if (home.isRefreshing) {
-                                    "Loading your libraries..."
-                                } else {
-                                    "No video libraries found for this user."
-                                },
+                                text = stringResource(
+                                    if (home.isRefreshing) {
+                                        R.string.home_loading_libraries
+                                    } else {
+                                        R.string.home_no_libraries
+                                    },
+                                ),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = colors.mutedText,
                             )
                             if (!home.isRefreshing) {
                                 TvActionButton(
-                                    label = "Refresh",
+                                    label = stringResource(R.string.action_refresh),
                                     onClick = { dispatch(AppEvent.RefreshHome) },
+                                    modifier = Modifier
+                                        .focusRequester(initialFocus)
+                                        .focusProperties { left = railFocus },
                                 )
                             }
                         }
@@ -139,7 +155,8 @@ internal fun TvHomeScreen(
                         onCardLongClick = { card -> dispatch(AppEvent.CardLongPress(card)) },
                         onCardFocused = { card -> focusedCardId = card.id },
                         horizontalBringIntoView = horizontalBringIntoView,
-                        firstCardFocus = if (index == firstNonEmptyRailIndex) firstCardFocus else null,
+                        railFocus = railFocus,
+                        firstCardFocus = if (index == firstNonEmptyRailIndex) initialFocus else null,
                     )
                 }
             }
@@ -153,6 +170,8 @@ private fun TvHomeHero(
     backdropUrl: String?,
     isRefreshing: Boolean,
     error: String?,
+    railFocus: FocusRequester,
+    onSearchClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
@@ -164,8 +183,17 @@ private fun TvHomeHero(
             modifier = Modifier.fillMaxSize(),
         )
 
+        TvSearchTrigger(
+            placeholder = stringResource(R.string.search_trigger_all),
+            onClick = onSearchClick,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 28.dp, top = 14.dp)
+                .focusProperties { left = railFocus },
+        )
+
         if (isRefreshing || error != null) {
-            val statusText = error ?: "Refreshing..."
+            val statusText = error ?: stringResource(R.string.home_refreshing)
             val statusColor = if (error != null) MaterialTheme.colorScheme.error else colors.accent
             Text(
                 text = statusText,
@@ -184,16 +212,18 @@ private fun TvHomeHero(
         }
 
         if (card != null) {
-            val actionHint = when (card.clickAction) {
-                CardClickAction.PLAY -> "Select to play · Hold Select for details"
-                CardClickAction.OPEN_SERIES -> "Select for episodes · Hold Select for details"
-            }
+            val actionHint = stringResource(
+                when (card.clickAction) {
+                    CardClickAction.PLAY -> R.string.home_hint_play
+                    CardClickAction.OPEN_SERIES -> R.string.home_hint_series
+                },
+            )
 
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth(0.58f)
-                    .padding(start = 28.dp, end = 24.dp, top = 14.dp, bottom = 10.dp),
+                    .padding(start = 28.dp, end = 24.dp, top = 56.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
@@ -203,11 +233,9 @@ private fun TvHomeHero(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitle = card.subtitle
-                val metaLine = card.metaLine
-                val showSubtitle = !subtitle.isNullOrBlank() &&
-                    (metaLine == null || (metaLine != subtitle && !metaLine.startsWith("$subtitle ·")))
-                if (showSubtitle) {
+                val subtitle = itemSubtitleText(card.subtitle, includeYear = card.metadata.year == null)
+                val metaLine = metadataLineText(card.metadata)
+                if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelLarge,
@@ -257,6 +285,7 @@ private fun TvHomeRail(
     onCardLongClick: (MediaCard) -> Unit,
     onCardFocused: (MediaCard) -> Unit,
     horizontalBringIntoView: BringIntoViewSpec,
+    railFocus: FocusRequester,
     modifier: Modifier = Modifier,
     firstCardFocus: FocusRequester? = null,
 ) {
@@ -265,7 +294,7 @@ private fun TvHomeRail(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            text = rail.title,
+            text = railTitle(rail.kind),
             style = MaterialTheme.typography.titleSmall,
             color = Color.White,
             modifier = Modifier.padding(horizontal = 28.dp),
@@ -274,9 +303,7 @@ private fun TvHomeRail(
             LocalBringIntoViewSpec provides horizontalBringIntoView,
         ) {
             LazyRow(
-                modifier = Modifier
-                    .focusRestorer()
-                    .focusGroup(),
+                modifier = Modifier.focusRestorer(),
                 contentPadding = PaddingValues(horizontal = 28.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -290,6 +317,11 @@ private fun TvHomeRail(
                         onClick = { onCardClick(card) },
                         onLongClick = { onCardLongClick(card) },
                         onFocused = { onCardFocused(card) },
+                        modifier = if (cardIndex == 0) {
+                            Modifier.focusProperties { left = railFocus }
+                        } else {
+                            Modifier
+                        },
                         focusRequester = if (cardIndex == 0) firstCardFocus else null,
                     )
                 }

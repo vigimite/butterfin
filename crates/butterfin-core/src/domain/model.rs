@@ -85,6 +85,53 @@ impl DeviceIdentity {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AccentPalette {
+    #[default]
+    Butter,
+    Sky,
+    Coral,
+    Sage,
+    Lavender,
+    Amber,
+}
+
+impl AccentPalette {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::Butter => "butter",
+            Self::Sky => "sky",
+            Self::Coral => "coral",
+            Self::Sage => "sage",
+            Self::Lavender => "lavender",
+            Self::Amber => "amber",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "butter" => Some(Self::Butter),
+            "sky" => Some(Self::Sky),
+            "coral" => Some(Self::Coral),
+            "sage" => Some(Self::Sage),
+            "lavender" => Some(Self::Lavender),
+            "amber" => Some(Self::Amber),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct AppSettings {
+    pub accent: AccentPalette,
+    pub max_bitrate_bps: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct BitrateOption {
+    pub max_bitrate_bps: Option<u32>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct HdrCapabilities {
     pub hdr10: bool,
@@ -189,11 +236,11 @@ pub struct LibrarySummary {
     pub kind: LibraryKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RailKind {
     ContinueWatching,
     NextUp,
-    Latest,
+    Latest { library_name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -216,14 +263,40 @@ pub enum CardClickAction {
     OpenSeries,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum CardBadge {
+    RemainingMinutes { minutes: u32 },
+    UnwatchedCount { count: u32 },
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct ItemMetadata {
+    pub year: Option<u32>,
+    pub runtime_minutes: Option<u32>,
+    pub community_rating: Option<f32>,
+    pub official_rating: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum ItemSubtitle {
+    Year {
+        year: u32,
+    },
+    Episode {
+        season_number: Option<u32>,
+        episode_number: Option<u32>,
+        episode_title: Option<String>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
 pub struct MediaCard {
     pub id: String,
     pub title: String,
-    pub subtitle: Option<String>,
-    pub meta_line: Option<String>,
+    pub subtitle: Option<ItemSubtitle>,
+    pub metadata: ItemMetadata,
     pub overview: Option<String>,
-    pub badge: Option<String>,
+    pub badge: Option<CardBadge>,
     pub kind: MediaKind,
     pub aspect: CardAspect,
     pub click_action: CardClickAction,
@@ -235,7 +308,6 @@ pub struct MediaCard {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
 pub struct MediaRail {
     pub id: String,
-    pub title: String,
     pub kind: RailKind,
     pub items: Vec<MediaCard>,
 }
@@ -306,6 +378,34 @@ impl LibraryQuery {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SearchQuery {
+    pub(crate) term: String,
+    pub(crate) library_id: Option<ItemId>,
+    pub(crate) limit: u32,
+}
+
+impl SearchQuery {
+    pub(crate) fn new(
+        term: impl Into<String>,
+        library_id: Option<ItemId>,
+        limit: u32,
+    ) -> Result<Self, ButterfinError> {
+        let raw = term.into();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(ButterfinError::InvalidInput {
+                reason: "search query cannot be empty".into(),
+            });
+        }
+        Ok(Self {
+            term: trimmed.to_string(),
+            library_id,
+            limit: limit.clamp(1, 100),
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct LibraryPage {
     pub items: Vec<MediaCard>,
@@ -325,8 +425,9 @@ pub struct SeasonSummary {
 pub struct EpisodeItem {
     pub id: String,
     pub title: String,
-    pub episode_label: String,
-    pub meta_line: Option<String>,
+    pub season_number: Option<u32>,
+    pub episode_number: Option<u32>,
+    pub metadata: ItemMetadata,
     pub overview: Option<String>,
     pub image_url: Option<String>,
     pub progress_fraction: Option<f32>,
@@ -337,7 +438,7 @@ pub struct EpisodeItem {
 pub struct SeriesOverview {
     pub id: String,
     pub title: String,
-    pub meta_line: Option<String>,
+    pub metadata: ItemMetadata,
     pub overview: Option<String>,
     pub backdrop_url: Option<String>,
     pub seasons: Vec<SeasonSummary>,
@@ -345,19 +446,18 @@ pub struct SeriesOverview {
     pub episodes: Vec<EpisodeItem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ItemDetail {
     pub id: String,
     pub title: String,
-    pub subtitle: Option<String>,
-    pub meta_line: Option<String>,
+    pub subtitle: Option<ItemSubtitle>,
+    pub metadata: ItemMetadata,
     pub overview: Option<String>,
     pub kind: MediaKind,
     pub backdrop_url: Option<String>,
     pub poster_url: Option<String>,
     pub series_id: Option<String>,
     pub series_name: Option<String>,
-    pub primary_action_label: String,
     pub can_start_over: bool,
     pub is_played: bool,
     pub resume_position_ms: u64,
@@ -378,31 +478,93 @@ pub enum PlaybackEvent {
     Stopped,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct PlaybackOptions {
+    pub resume: bool,
+    pub start_position_ms: Option<u64>,
+    pub max_bitrate_bps: Option<u32>,
+    pub audio_stream_index: Option<u32>,
+    pub subtitle_stream_index: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PlaybackRequest {
+    pub(crate) item_id: ItemId,
+    pub(crate) hdr: HdrCapabilities,
+    pub(crate) max_bitrate_bps: Option<u32>,
+    pub(crate) audio_stream_index: Option<u32>,
+    pub(crate) subtitle_stream_index: Option<i32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct SubtitleTrack {
-    pub index: u32,
+pub struct AdjacentEpisode {
+    pub id: String,
+    pub season_number: Option<u32>,
+    pub episode_number: Option<u32>,
     pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AudioTrack {
+    pub index: u32,
+    pub title: Option<String>,
     pub language: Option<String>,
-    pub mime_type: String,
-    pub url: String,
+    pub codec: Option<String>,
+    pub channels: Option<u32>,
+    pub channel_layout: Option<String>,
     pub is_default: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SubtitleTrack {
+    pub index: u32,
+    pub title: Option<String>,
+    pub language: Option<String>,
+    pub codec: Option<String>,
+    pub mime_type: Option<String>,
+    pub url: Option<String>,
+    pub is_default: bool,
+    pub is_forced: bool,
+    pub is_external: bool,
+    pub is_text: bool,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, uniffi::Record)]
+pub struct MediaStreamInfo {
+    pub container: Option<String>,
+    pub source_bitrate_bps: Option<u32>,
+    pub video_codec: Option<String>,
+    pub video_width: Option<u32>,
+    pub video_height: Option<u32>,
+    pub video_fps: Option<f32>,
+    pub video_range: Option<String>,
+    pub audio_codec: Option<String>,
+    pub audio_channels: Option<u32>,
+    pub audio_language: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PlaybackPlan {
     pub item_id: String,
     pub media_source_id: String,
     pub play_session_id: String,
     pub title: String,
-    pub subtitle: Option<String>,
+    pub subtitle: Option<ItemSubtitle>,
     pub stream_url: String,
     pub auth_header: String,
     pub play_method: PlayMethod,
-    pub method_label: String,
     pub is_hls: bool,
     pub resume_position_ms: u64,
     pub duration_ms: Option<u64>,
-    pub external_subtitles: Vec<SubtitleTrack>,
+    pub audio_tracks: Vec<AudioTrack>,
+    pub subtitle_tracks: Vec<SubtitleTrack>,
+    pub previous_episode: Option<AdjacentEpisode>,
+    pub next_episode: Option<AdjacentEpisode>,
+    pub selected_audio_index: Option<u32>,
+    pub selected_subtitle_index: Option<i32>,
+    pub max_bitrate_bps: Option<u32>,
+    pub bitrate_options: Vec<BitrateOption>,
+    pub media_info: MediaStreamInfo,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -504,6 +666,62 @@ mod tests {
 
         assert!(
             LibraryQuery::new(id, LibrarySort::TitleAsc, Some("AB".into()), 0, 20).is_err()
+        );
+    }
+
+    #[test]
+    fn search_query_trims_validates_and_clamps_limit() {
+        let global = SearchQuery::new("  dune  ", None, 500).unwrap();
+        assert_eq!(global.term, "dune");
+        assert_eq!(global.library_id, None);
+        assert_eq!(global.limit, 100);
+
+        let library_id = ItemId::parse("lib-movies").unwrap();
+        let scoped = SearchQuery::new("andor", Some(library_id.clone()), 0).unwrap();
+        assert_eq!(scoped.term, "andor");
+        assert_eq!(scoped.library_id, Some(library_id));
+        assert_eq!(scoped.limit, 1);
+
+        let normal = SearchQuery::new("arrival", None, 40).unwrap();
+        assert_eq!(normal.limit, 40);
+
+        assert!(matches!(
+            SearchQuery::new("", None, 20),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            SearchQuery::new("   \t\n  ", None, 20),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+    }
+
+    #[test]
+    fn accent_palette_keys_round_trip_and_reject_unknown() {
+        let all = [
+            AccentPalette::Butter,
+            AccentPalette::Sky,
+            AccentPalette::Coral,
+            AccentPalette::Sage,
+            AccentPalette::Lavender,
+            AccentPalette::Amber,
+        ];
+        for palette in all {
+            assert_eq!(AccentPalette::from_key(palette.as_key()), Some(palette));
+        }
+
+        assert_eq!(
+            AccentPalette::from_key("  LAVENDER \n"),
+            Some(AccentPalette::Lavender)
+        );
+        assert_eq!(AccentPalette::from_key("unknown"), None);
+        assert_eq!(AccentPalette::from_key(""), None);
+        assert_eq!(AccentPalette::default(), AccentPalette::Butter);
+        assert_eq!(
+            AppSettings::default(),
+            AppSettings {
+                accent: AccentPalette::Butter,
+                max_bitrate_bps: None,
+            }
         );
     }
 }

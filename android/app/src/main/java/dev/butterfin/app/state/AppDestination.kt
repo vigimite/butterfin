@@ -7,7 +7,7 @@ import uniffi.butterfin_core.PlaybackPlan
 sealed interface NavDestination {
     data object Home : NavDestination
     data class Library(val libraryId: String, val name: String) : NavDestination
-    data object Search : NavDestination
+    data object Settings : NavDestination
 }
 
 @Immutable
@@ -15,7 +15,11 @@ sealed interface AppDestination {
     data object Home : AppDestination
     data class Library(val libraryId: String, val name: String) : AppDestination
     data object Search : AppDestination
+    data object Settings : AppDestination
     data class Series(val seriesId: String, val titleHint: String? = null) : AppDestination
     data class Detail(val itemId: String, val titleHint: String? = null) : AppDestination
-    data class Player(val plan: PlaybackPlan) : AppDestination
+    data class Player(
+        val plan: PlaybackPlan,
+        val isReloading: Boolean = false,
+    ) : AppDestination
 }

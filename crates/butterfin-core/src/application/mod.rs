@@ -1,10 +1,12 @@
 mod auth;
 mod catalog;
 mod playback;
+mod settings;
 
 pub(crate) use auth::AuthService;
 pub(crate) use catalog::CatalogService;
 pub(crate) use playback::PlaybackService;
+pub(crate) use settings::SettingsService;
 
 #[cfg(test)]
 mod tests {
@@ -13,17 +15,19 @@ mod tests {
 
     use super::*;
     use crate::domain::{
-        ActiveSession, ButterfinError, CardAspect, CardClickAction, DeviceIdentity, DisplayProfile,
-        EpisodeItem, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, LibraryKind,
-        LibraryPage, LibraryQuery, LibrarySort, LibrarySummary, LocalStore, MediaCard, MediaKind,
-        MediaRail, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport, RailKind,
-        SeriesOverview, ServerInfo, ServerUrl,
+        AccentPalette, ActiveSession, AppSettings, ButterfinError, CardAspect, CardClickAction,
+        DeviceIdentity, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed, ImageWidths,
+        ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage, LibraryQuery,
+        LibrarySort, LibrarySummary, LocalStore, MediaCard, MediaKind, MediaRail, MediaServer,
+        MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
+        PlaybackRequest, RailKind, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
     };
 
     #[derive(Default)]
     struct FakeStore {
         session: Mutex<Option<ActiveSession>>,
         cache: Mutex<HashMap<String, HomeFeed>>,
+        settings: Mutex<AppSettings>,
     }
 
     impl LocalStore for FakeStore {
@@ -57,14 +61,24 @@ mod tests {
                 .insert(cache_key.to_string(), feed.clone());
             Ok(())
         }
+
+        fn settings(&self) -> Result<AppSettings, ButterfinError> {
+            Ok(*self.settings.lock().unwrap())
+        }
+
+        fn save_settings(&self, settings: &AppSettings) -> Result<(), ButterfinError> {
+            *self.settings.lock().unwrap() = *settings;
+            Ok(())
+        }
     }
 
     #[derive(Default)]
     struct FakeServer {
         home_feed: Mutex<Option<HomeFeed>>,
         home_widths: Mutex<Vec<ImageWidths>>,
-        search_queries: Mutex<Vec<(String, u32)>>,
+        search_queries: Mutex<Vec<SearchQuery>>,
         playback_plan: Mutex<Option<PlaybackPlan>>,
+        playback_requests: Mutex<Vec<PlaybackRequest>>,
         reported: Mutex<Vec<PlaybackReport>>,
         played_updates: Mutex<Vec<(String, bool)>>,
     }
@@ -117,7 +131,6 @@ mod tests {
                     }],
                     rails: vec![MediaRail {
                         id: "continue-watching".into(),
-                        title: "Continue Watching".into(),
                         kind: RailKind::ContinueWatching,
                         items: vec![sample_card("mov-1")],
                     }],
@@ -148,7 +161,7 @@ mod tests {
             Ok(SeriesOverview {
                 id: series_id.as_str().into(),
                 title: "Andor".into(),
-                meta_line: None,
+                metadata: ItemMetadata::default(),
                 overview: None,
                 backdrop_url: None,
                 seasons: Vec::new(),
@@ -178,15 +191,19 @@ mod tests {
             Ok(ItemDetail {
                 id: item_id.as_str().into(),
                 title: "Dune".into(),
-                subtitle: Some("2021".into()),
-                meta_line: Some("2021 · 2h 35m".into()),
+                subtitle: Some(ItemSubtitle::Year { year: 2021 }),
+                metadata: ItemMetadata {
+                    year: Some(2021),
+                    runtime_minutes: Some(155),
+                    community_rating: None,
+                    official_rating: None,
+                },
                 overview: None,
                 kind: MediaKind::Movie,
                 backdrop_url: None,
                 poster_url: None,
                 series_id: None,
                 series_name: None,
-                primary_action_label: "Play".into(),
                 can_start_over: false,
                 is_played: false,
                 resume_position_ms: 0,
@@ -211,14 +228,10 @@ mod tests {
             &self,
             _session: &ActiveSession,
             _identity: &DeviceIdentity,
-            query: &str,
-            limit: u32,
+            query: &SearchQuery,
             _widths: ImageWidths,
         ) -> Result<Vec<MediaCard>, ButterfinError> {
-            self.search_queries
-                .lock()
-                .unwrap()
-                .push((query.to_string(), limit));
+            self.search_queries.lock().unwrap().push(query.clone());
             Ok(vec![sample_card("found-1")])
         }
 
@@ -226,28 +239,35 @@ mod tests {
             &self,
             _session: &ActiveSession,
             _identity: &DeviceIdentity,
-            item_id: &ItemId,
-            _hdr: HdrCapabilities,
+            request: &PlaybackRequest,
         ) -> Result<PlaybackPlan, ButterfinError> {
+            self.playback_requests.lock().unwrap().push(request.clone());
             Ok(self
                 .playback_plan
                 .lock()
                 .unwrap()
                 .clone()
                 .unwrap_or(PlaybackPlan {
-                    item_id: item_id.as_str().into(),
+                    item_id: request.item_id.as_str().into(),
                     media_source_id: "src-1".into(),
                     play_session_id: "ps-1".into(),
                     title: "Dune".into(),
-                    subtitle: Some("2021".into()),
+                    subtitle: Some(ItemSubtitle::Year { year: 2021 }),
                     stream_url: "https://jf.local/Videos/mov-1/stream".into(),
                     auth_header: "MediaBrowser ...".into(),
                     play_method: PlayMethod::DirectPlay,
-                    method_label: "Direct Play".into(),
                     is_hls: false,
                     resume_position_ms: 95_000,
                     duration_ms: Some(9_300_000),
-                    external_subtitles: Vec::new(),
+                    audio_tracks: Vec::new(),
+                    subtitle_tracks: Vec::new(),
+                    previous_episode: None,
+                    next_episode: None,
+                    selected_audio_index: request.audio_stream_index,
+                    selected_subtitle_index: request.subtitle_stream_index,
+                    max_bitrate_bps: request.max_bitrate_bps,
+                    bitrate_options: crate::domain::presentation::default_bitrate_options(),
+                    media_info: MediaStreamInfo::default(),
                 }))
         }
 
@@ -266,8 +286,13 @@ mod tests {
         MediaCard {
             id: id.into(),
             title: "Dune".into(),
-            subtitle: Some("2021".into()),
-            meta_line: Some("2021 · 2h 35m".into()),
+            subtitle: Some(ItemSubtitle::Year { year: 2021 }),
+            metadata: ItemMetadata {
+                year: Some(2021),
+                runtime_minutes: Some(155),
+                community_rating: None,
+                official_rating: None,
+            },
             overview: None,
             badge: None,
             kind: MediaKind::Movie,
@@ -327,7 +352,28 @@ mod tests {
         assert_eq!(catalog.cached_home().unwrap(), None);
         assert_eq!(catalog.refresh_home().await, Err(ButterfinError::NotSignedIn));
 
-        assert!(catalog.search("   ".into(), 20).await.unwrap().is_empty());
+        assert!(
+            catalog
+                .search("   ".into(), None, 20)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            catalog
+                .search("   ".into(), Some("lib-1".into()), 20)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            catalog.search("dune".into(), Some("   ".into()), 20).await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            catalog.search("   ".into(), Some("".into()), 20).await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
         assert!(server.search_queries.lock().unwrap().is_empty());
 
         auth.sign_in("https://jf.local", "alice", "pw")
@@ -344,11 +390,19 @@ mod tests {
         );
         assert_eq!(catalog.cached_home().unwrap(), Some(refreshed));
 
-        let hits = catalog.search("  dune  ".into(), 999).await.unwrap();
+        let hits = catalog.search("  dune  ".into(), None, 999).await.unwrap();
         assert_eq!(hits.len(), 1);
+        let scoped_hits = catalog
+            .search("  andor  ".into(), Some("  lib-1 ".into()), 0)
+            .await
+            .unwrap();
+        assert_eq!(scoped_hits.len(), 1);
         assert_eq!(
             *server.search_queries.lock().unwrap(),
-            vec![("dune".to_string(), 100)]
+            vec![
+                SearchQuery::new("dune", None, 100).unwrap(),
+                SearchQuery::new("andor", Some(ItemId::parse("lib-1").unwrap()), 1).unwrap(),
+            ]
         );
 
         let page = catalog
@@ -368,10 +422,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn playback_service_zeroes_resume_position_when_start_over_requested() {
+    async fn playback_service_honors_position_precedence_bitrate_caps_and_overrides() {
         let server = Arc::new(FakeServer::default());
         let store = Arc::new(FakeStore::default());
         let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let settings = SettingsService::new(Arc::clone(&store));
         let playback = PlaybackService::new(
             Arc::clone(&server),
             Arc::clone(&store),
@@ -379,8 +434,12 @@ mod tests {
             HdrCapabilities::SDR_ONLY,
         );
 
+        let resume_default = PlaybackOptions {
+            resume: true,
+            ..PlaybackOptions::default()
+        };
         assert_eq!(
-            playback.resolve("mov-1".into(), true).await,
+            playback.resolve("mov-1".into(), resume_default).await,
             Err(ButterfinError::NotSignedIn)
         );
 
@@ -388,11 +447,76 @@ mod tests {
             .await
             .unwrap();
 
-        let resumed = playback.resolve("mov-1".into(), true).await.unwrap();
+        let resumed = playback
+            .resolve("mov-1".into(), resume_default)
+            .await
+            .unwrap();
         assert_eq!(resumed.resume_position_ms, 95_000);
+        assert_eq!(resumed.max_bitrate_bps, None);
 
-        let fresh = playback.resolve("mov-1".into(), false).await.unwrap();
+        let fresh = playback
+            .resolve("mov-1".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
         assert_eq!(fresh.resume_position_ms, 0);
+
+        settings.set_max_bitrate(Some(10_000_000)).unwrap();
+
+        let inherited_cap = playback
+            .resolve(
+                "mov-1".into(),
+                PlaybackOptions {
+                    resume: false,
+                    start_position_ms: Some(42_000),
+                    max_bitrate_bps: None,
+                    audio_stream_index: Some(1),
+                    subtitle_stream_index: Some(-1),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(inherited_cap.resume_position_ms, 42_000);
+        assert_eq!(inherited_cap.max_bitrate_bps, Some(10_000_000));
+
+        let explicit_override = playback
+            .resolve(
+                "mov-1".into(),
+                PlaybackOptions {
+                    resume: true,
+                    start_position_ms: Some(0),
+                    max_bitrate_bps: Some(4_000_000),
+                    audio_stream_index: Some(2),
+                    subtitle_stream_index: Some(5),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(explicit_override.resume_position_ms, 0);
+        assert_eq!(explicit_override.max_bitrate_bps, Some(4_000_000));
+
+        let requests_before_invalid = server.playback_requests.lock().unwrap().len();
+        assert!(matches!(
+            playback
+                .resolve(
+                    "mov-1".into(),
+                    PlaybackOptions {
+                        max_bitrate_bps: Some(0),
+                        ..PlaybackOptions::default()
+                    },
+                )
+                .await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        {
+            let requests = server.playback_requests.lock().unwrap();
+            assert_eq!(requests.len(), requests_before_invalid);
+            assert_eq!(requests[2].max_bitrate_bps, Some(10_000_000));
+            assert_eq!(requests[2].audio_stream_index, Some(1));
+            assert_eq!(requests[2].subtitle_stream_index, Some(-1));
+            assert_eq!(requests[3].max_bitrate_bps, Some(4_000_000));
+            assert_eq!(requests[3].audio_stream_index, Some(2));
+            assert_eq!(requests[3].subtitle_stream_index, Some(5));
+        }
 
         playback
             .report(
@@ -409,5 +533,52 @@ mod tests {
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].event, PlaybackEvent::Paused);
         assert_eq!(reports[0].position_ms, 12_000);
+    }
+
+    #[test]
+    fn settings_service_updates_accent_and_validates_max_bitrate() {
+        let store = Arc::new(FakeStore::default());
+        let service = SettingsService::new(store);
+
+        assert_eq!(
+            service.get().unwrap(),
+            AppSettings {
+                accent: AccentPalette::Butter,
+                max_bitrate_bps: None,
+            }
+        );
+
+        let updated = service.set_accent(AccentPalette::Coral).unwrap();
+        assert_eq!(
+            updated,
+            AppSettings {
+                accent: AccentPalette::Coral,
+                max_bitrate_bps: None,
+            }
+        );
+
+        let capped = service.set_max_bitrate(Some(10_000_000)).unwrap();
+        assert_eq!(
+            capped,
+            AppSettings {
+                accent: AccentPalette::Coral,
+                max_bitrate_bps: Some(10_000_000),
+            }
+        );
+
+        assert!(matches!(
+            service.set_max_bitrate(Some(0)),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert_eq!(service.get().unwrap(), capped);
+
+        let cleared = service.set_max_bitrate(None).unwrap();
+        assert_eq!(
+            cleared,
+            AppSettings {
+                accent: AccentPalette::Coral,
+                max_bitrate_bps: None,
+            }
+        );
     }
 }

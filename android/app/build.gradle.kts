@@ -37,6 +37,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
+    androidResources {
+        generateLocaleConfig = true
+    }
+
     buildFeatures {
         compose = true
     }
@@ -50,7 +54,7 @@ android {
     lint {
         warningsAsErrors = true
         abortOnError = true
-        disable += setOf("AndroidGradlePluginVersion", "GradleDependency")
+        disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "MissingTranslation")
     }
 }
 

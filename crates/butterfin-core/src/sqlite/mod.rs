@@ -6,10 +6,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use crate::domain::{ActiveSession, ButterfinError, HomeFeed, LocalStore, ServerUrl};
+use crate::domain::{
+    AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LocalStore, ServerUrl,
+};
 
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
 const DEVICE_ID_KEY: &str = "device_id";
+const ACCENT_PALETTE_KEY: &str = "accent_palette";
+const MAX_BITRATE_BPS_KEY: &str = "max_bitrate_bps";
 
 pub(crate) struct SqliteStore {
     conn: Mutex<Connection>,
@@ -76,16 +80,7 @@ impl SqliteStore {
 impl LocalStore for SqliteStore {
     fn device_id(&self) -> Result<String, ButterfinError> {
         let conn = self.lock()?;
-        let existing: Option<String> = conn
-            .query_row(
-                "SELECT value FROM meta WHERE key = ?1",
-                params![DEVICE_ID_KEY],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(storage_err)?;
-
-        if let Some(id) = existing {
+        if let Some(id) = meta_value(&conn, DEVICE_ID_KEY)? {
             return Ok(id);
         }
 
@@ -213,6 +208,59 @@ impl LocalStore for SqliteStore {
         .map_err(storage_err)?;
         Ok(())
     }
+
+    fn settings(&self) -> Result<AppSettings, ButterfinError> {
+        let conn = self.lock()?;
+        let accent = meta_value(&conn, ACCENT_PALETTE_KEY)?
+            .and_then(|raw| AccentPalette::from_key(&raw))
+            .unwrap_or_default();
+        let max_bitrate_bps = meta_value(&conn, MAX_BITRATE_BPS_KEY)?
+            .and_then(|raw| raw.trim().parse::<u32>().ok())
+            .filter(|&bps| bps > 0);
+        Ok(AppSettings {
+            accent,
+            max_bitrate_bps,
+        })
+    }
+
+    fn save_settings(&self, settings: &AppSettings) -> Result<(), ButterfinError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![ACCENT_PALETTE_KEY, settings.accent.as_key()],
+        )
+        .map_err(storage_err)?;
+
+        match settings.max_bitrate_bps {
+            Some(bps) => {
+                tx.execute(
+                    "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![MAX_BITRATE_BPS_KEY, bps.to_string()],
+                )
+                .map_err(storage_err)?;
+            }
+            None => {
+                tx.execute(
+                    "DELETE FROM meta WHERE key = ?1",
+                    params![MAX_BITRATE_BPS_KEY],
+                )
+                .map_err(storage_err)?;
+            }
+        }
+
+        tx.commit().map_err(storage_err)
+    }
+}
+
+fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>, ButterfinError> {
+    conn.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |row| {
+        row.get(0)
+    })
+    .optional()
+    .map_err(storage_err)
 }
 
 fn storage_err(err: rusqlite::Error) -> ButterfinError {
@@ -225,8 +273,8 @@ fn storage_err(err: rusqlite::Error) -> ButterfinError {
 mod tests {
     use super::*;
     use crate::domain::{
-        CardAspect, CardClickAction, LibraryKind, LibrarySummary, MediaCard, MediaKind, MediaRail,
-        RailKind,
+        CardAspect, CardBadge, CardClickAction, ItemMetadata, ItemSubtitle, LibraryKind,
+        LibrarySummary, MediaCard, MediaKind, MediaRail, RailKind,
     };
 
     fn sample_home_feed() -> HomeFeed {
@@ -243,31 +291,48 @@ mod tests {
                     kind: LibraryKind::TvShows,
                 },
             ],
-            rails: vec![MediaRail {
-                id: "continue-watching".into(),
-                title: "Continue Watching".into(),
-                kind: RailKind::ContinueWatching,
-                items: vec![MediaCard {
-                    id: "item-1".into(),
-                    title: "Andor".into(),
-                    subtitle: Some("S1 E1 · Kassa".into()),
-                    meta_line: Some("42m · ★ 8.4 · TV-14".into()),
-                    overview: Some("Cassian searches for his sister.".into()),
-                    badge: Some("21m left".into()),
-                    kind: MediaKind::Episode,
-                    aspect: CardAspect::Backdrop,
-                    click_action: CardClickAction::Play,
-                    image_url: Some(
-                        "https://jellyfin.example.com/Items/item-1/Images/Backdrop/0?maxWidth=480"
-                            .into(),
-                    ),
-                    backdrop_url: Some(
-                        "https://jellyfin.example.com/Items/item-1/Images/Backdrop/0?maxWidth=1280"
-                            .into(),
-                    ),
-                    progress_fraction: Some(0.5),
-                }],
-            }],
+            rails: vec![
+                MediaRail {
+                    id: "continue-watching".into(),
+                    kind: RailKind::ContinueWatching,
+                    items: vec![MediaCard {
+                        id: "item-1".into(),
+                        title: "Andor".into(),
+                        subtitle: Some(ItemSubtitle::Episode {
+                            season_number: Some(1),
+                            episode_number: Some(1),
+                            episode_title: Some("Kassa".into()),
+                        }),
+                        metadata: ItemMetadata {
+                            year: None,
+                            runtime_minutes: Some(42),
+                            community_rating: Some(8.4),
+                            official_rating: Some("TV-14".into()),
+                        },
+                        overview: Some("Cassian searches for his sister.".into()),
+                        badge: Some(CardBadge::RemainingMinutes { minutes: 21 }),
+                        kind: MediaKind::Episode,
+                        aspect: CardAspect::Backdrop,
+                        click_action: CardClickAction::Play,
+                        image_url: Some(
+                            "https://jellyfin.example.com/Items/item-1/Images/Backdrop/0?maxWidth=480"
+                                .into(),
+                        ),
+                        backdrop_url: Some(
+                            "https://jellyfin.example.com/Items/item-1/Images/Backdrop/0?maxWidth=1280"
+                                .into(),
+                        ),
+                        progress_fraction: Some(0.5),
+                    }],
+                },
+                MediaRail {
+                    id: "latest-lib-mov".into(),
+                    kind: RailKind::Latest {
+                        library_name: "Movies".into(),
+                    },
+                    items: Vec::new(),
+                },
+            ],
         }
     }
 
@@ -306,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn migrates_v1_schema_by_clearing_incompatible_home_cache() {
+    fn migrates_older_schema_by_clearing_incompatible_home_cache() {
         let tmp = tempfile::tempdir().unwrap();
         let data_dir = tmp.path().to_str().unwrap();
         let db_path = tmp.path().join("butterfin.db");
@@ -331,15 +396,15 @@ mod tests {
                      updated_at INTEGER NOT NULL
                  );
                  INSERT INTO home_cache (cache_key, payload_json, updated_at)
-                 VALUES ('srv-1:usr-1:480', '[{\"id\":\"legacy-rail\"}]', 1700000000);
-                 PRAGMA user_version = 1;",
+                 VALUES ('srv-1:usr-1:tv', '{\"libraries\":[],\"rails\":[{\"id\":\"continue-watching\",\"title\":\"Continue Watching\"}]}', 1700000000);
+                 PRAGMA user_version = 2;",
             )
             .unwrap();
         }
 
         let store = SqliteStore::open(data_dir).unwrap();
         assert_eq!(store.device_id().unwrap(), "existing-dev-id");
-        assert_eq!(store.home_cache("srv-1:usr-1:480").unwrap(), None);
+        assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
 
         let feed = sample_home_feed();
         store.save_home_cache("srv-1:usr-1:tv", &feed).unwrap();
@@ -347,5 +412,95 @@ mod tests {
 
         let reopened = SqliteStore::open(data_dir).unwrap();
         assert_eq!(reopened.home_cache("srv-1:usr-1:tv").unwrap(), Some(feed));
+    }
+
+    #[test]
+    fn persists_settings_across_reopen_and_sign_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+
+        let store1 = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(store1.settings().unwrap(), AppSettings::default());
+
+        let session = ActiveSession {
+            server_url: ServerUrl::parse("https://jellyfin.example.com").unwrap(),
+            server_name: "Home".into(),
+            server_id: "srv-1".into(),
+            user_id: "usr-1".into(),
+            username: "alice".into(),
+            access_token: "secret-tok".into(),
+        };
+        store1.save_session(&session).unwrap();
+
+        let custom = AppSettings {
+            accent: AccentPalette::Sage,
+            max_bitrate_bps: Some(20_000_000),
+        };
+        store1.save_settings(&custom).unwrap();
+        store1.delete_session().unwrap();
+        drop(store1);
+
+        let store2 = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(store2.settings().unwrap(), custom);
+
+        let cleared_bitrate = AppSettings {
+            accent: AccentPalette::Lavender,
+            max_bitrate_bps: None,
+        };
+        store2.save_settings(&cleared_bitrate).unwrap();
+        drop(store2);
+
+        let store3 = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(store3.settings().unwrap(), cleared_bitrate);
+        let conn = Connection::open(tmp.path().join("butterfin.db")).unwrap();
+        let bitrate_row: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![MAX_BITRATE_BPS_KEY],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(bitrate_row, None);
+    }
+
+    #[test]
+    fn falls_back_to_defaults_on_corrupt_settings_meta_values() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let db_path = tmp.path().join("butterfin.db");
+
+        let store = SqliteStore::open(data_dir).unwrap();
+        drop(store);
+
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![ACCENT_PALETTE_KEY, "neon-invalid"],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![MAX_BITRATE_BPS_KEY, "not-a-number"],
+        )
+        .unwrap();
+        drop(conn);
+
+        let reopened = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(reopened.settings().unwrap(), AppSettings::default());
+        drop(reopened);
+
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute(
+            "UPDATE meta SET value = '0' WHERE key = ?1",
+            params![MAX_BITRATE_BPS_KEY],
+        )
+        .unwrap();
+        drop(conn);
+
+        let reopened = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(reopened.settings().unwrap(), AppSettings::default());
     }
 }

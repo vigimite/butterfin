@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DisplayProfile, EpisodeItem, HomeFeed,
     ItemDetail, ItemId, LibraryPage, LibraryQuery, LibrarySort, LocalStore, MediaCard, MediaServer,
-    SeriesOverview,
+    SearchQuery, SeriesOverview,
 };
 
 pub(crate) struct CatalogService<M, S> {
@@ -135,20 +135,21 @@ where
     pub(crate) async fn search(
         &self,
         query: String,
+        library_id: Option<String>,
         limit: u32,
     ) -> Result<Vec<MediaCard>, ButterfinError> {
+        let library_id = library_id.map(ItemId::parse).transpose()?;
         let trimmed = query.trim();
         if trimmed.is_empty() {
             return Ok(Vec::new());
         }
         let session = self.store.require_session()?;
-        let limit = limit.clamp(1, 100);
+        let search_query = SearchQuery::new(trimmed, library_id, limit)?;
         self.media_server
             .search(
                 &session,
                 &self.identity,
-                trimmed,
-                limit,
+                &search_query,
                 self.profile.image_widths(),
             )
             .await

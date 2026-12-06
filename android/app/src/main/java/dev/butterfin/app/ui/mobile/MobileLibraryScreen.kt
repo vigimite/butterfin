@@ -23,7 +23,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.LibraryState
 import dev.butterfin.app.state.NavDestination
@@ -98,7 +100,7 @@ internal fun MobileLibraryScreen(
                     FilterChip(
                         selected = false,
                         onClick = { dispatch(AppEvent.LibraryJumpLetter(null)) },
-                        label = { Text("Clear") },
+                        label = { Text(stringResource(R.string.action_clear)) },
                     )
                 }
             }
@@ -140,7 +142,7 @@ internal fun MobileLibraryScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "No items found.",
+                        text = stringResource(R.string.library_empty),
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.mutedText,
                     )

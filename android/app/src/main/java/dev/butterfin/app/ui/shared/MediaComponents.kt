@@ -1,5 +1,6 @@
 package dev.butterfin.app.ui.shared
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -32,10 +34,17 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -47,22 +56,267 @@ import androidx.tv.material3.darkColorScheme as tvDarkColorScheme
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import dev.butterfin.app.R
 import dev.butterfin.app.state.AppUiState
 import kotlinx.coroutines.flow.distinctUntilChanged
+import uniffi.butterfin_core.AccentPalette
+import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.CardBadge
+import uniffi.butterfin_core.ItemMetadata
+import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LibrarySort
+import uniffi.butterfin_core.RailKind
 
 private const val PAGINATION_PREFETCH_THRESHOLD = 10
+private val BUTTERFIN_MARK_BACKGROUND = Color(0xFFFFF8E1)
+private const val BUTTERFIN_MARK_CORNER_RATIO = 0.22f
+private const val BUTTERFIN_MARK_FOREGROUND_SCALE = 1.35f
+private const val BPS_PER_MBPS = 1_000_000L
+private const val BPS_PER_KBPS = 1_000L
+private const val MINUTES_PER_HOUR = 60
+private const val MS_PER_SECOND = 1_000L
+private const val SECONDS_PER_MINUTE = 60L
+private const val SECONDS_PER_HOUR = 3_600L
 
 @Immutable
 data class ButterfinColors(
-    val background: Color = Color(0xFF0B0F17),
-    val railSurface: Color = Color(0xFF111827),
-    val cardPlaceholder: Color = Color(0xFF1F2937),
-    val accent: Color = Color(0xFF38BDF8),
-    val onAccent: Color = Color(0xFF07131A),
-    val mutedText: Color = Color(0xFF9CA3AF),
-    val subtleBorder: Color = Color(0xFF374151),
+    val background: Color = Color(0xFF12100C),
+    val railSurface: Color = Color(0xFF1C1913),
+    val cardPlaceholder: Color = Color(0xFF2A251C),
+    val accent: Color = Color(0xFFE8C15A),
+    val onAccent: Color = Color(0xFF151107),
+    val mutedText: Color = Color(0xFFB2A99A),
+    val subtleBorder: Color = Color(0xFF443C2E),
 )
+
+fun butterfinColors(accent: AccentPalette): ButterfinColors = when (accent) {
+    AccentPalette.BUTTER -> ButterfinColors(
+        background = Color(0xFF12100C),
+        railSurface = Color(0xFF1C1913),
+        cardPlaceholder = Color(0xFF2A251C),
+        accent = Color(0xFFE8C15A),
+        onAccent = Color(0xFF151107),
+        mutedText = Color(0xFFB2A99A),
+        subtleBorder = Color(0xFF443C2E),
+    )
+
+    AccentPalette.SKY -> ButterfinColors(
+        background = Color(0xFF0A1017),
+        railSurface = Color(0xFF121B26),
+        cardPlaceholder = Color(0xFF1D2A3A),
+        accent = Color(0xFF38BDF8),
+        onAccent = Color(0xFF06131C),
+        mutedText = Color(0xFF94A8BF),
+        subtleBorder = Color(0xFF314359),
+    )
+
+    AccentPalette.CORAL -> ButterfinColors(
+        background = Color(0xFF150E0F),
+        railSurface = Color(0xFF201517),
+        cardPlaceholder = Color(0xFF2F2023),
+        accent = Color(0xFFF47265),
+        onAccent = Color(0xFF1D0A09),
+        mutedText = Color(0xFFB9A0A4),
+        subtleBorder = Color(0xFF4D3539),
+    )
+
+    AccentPalette.SAGE -> ButterfinColors(
+        background = Color(0xFF0B1310),
+        railSurface = Color(0xFF131F1B),
+        cardPlaceholder = Color(0xFF1E302A),
+        accent = Color(0xFF6EE7B7),
+        onAccent = Color(0xFF061A12),
+        mutedText = Color(0xFF96B2A7),
+        subtleBorder = Color(0xFF324C42),
+    )
+
+    AccentPalette.LAVENDER -> ButterfinColors(
+        background = Color(0xFF100D17),
+        railSurface = Color(0xFF191525),
+        cardPlaceholder = Color(0xFF272138),
+        accent = Color(0xFFA78BFA),
+        onAccent = Color(0xFF120C21),
+        mutedText = Color(0xFFA8A0BF),
+        subtleBorder = Color(0xFF403759),
+    )
+
+    AccentPalette.AMBER -> ButterfinColors(
+        background = Color(0xFF140F0A),
+        railSurface = Color(0xFF1F1710),
+        cardPlaceholder = Color(0xFF2F2319),
+        accent = Color(0xFFF59E0B),
+        onAccent = Color(0xFF1A1002),
+        mutedText = Color(0xFFB7A494),
+        subtleBorder = Color(0xFF4D3A2B),
+    )
+}
+
+fun Modifier.butterfinAmbientBackground(colors: ButterfinColors): Modifier = drawBehind {
+    drawRect(colors.background)
+    drawRect(
+        brush = Brush.radialGradient(
+            colorStops = arrayOf(
+                0.0f to colors.accent.copy(alpha = 0.12f),
+                0.45f to colors.accent.copy(alpha = 0.04f),
+                1.0f to Color.Transparent,
+            ),
+            center = Offset(size.width * 0.85f, size.height * 0.08f),
+            radius = size.maxDimension * 0.85f,
+        ),
+    )
+}
+
+@Composable
+fun accentLabel(accent: AccentPalette): String = stringResource(
+    when (accent) {
+        AccentPalette.BUTTER -> R.string.accent_butter
+        AccentPalette.SKY -> R.string.accent_sky
+        AccentPalette.CORAL -> R.string.accent_coral
+        AccentPalette.SAGE -> R.string.accent_sage
+        AccentPalette.LAVENDER -> R.string.accent_lavender
+        AccentPalette.AMBER -> R.string.accent_amber
+    },
+)
+
+@Composable
+fun bitrateOptionLabel(option: BitrateOption): String {
+    val bps = option.maxBitrateBps?.toLong()
+        ?: return stringResource(R.string.quality_auto_original)
+    return bitrateBpsLabel(bps)
+}
+
+@Composable
+fun bitrateBpsLabel(bps: Long): String = when {
+    bps >= BPS_PER_MBPS && bps % BPS_PER_MBPS == 0L ->
+        stringResource(R.string.bitrate_mbps, (bps / BPS_PER_MBPS).toInt())
+
+    bps >= BPS_PER_MBPS ->
+        stringResource(R.string.bitrate_mbps_decimal, bps.toDouble() / BPS_PER_MBPS.toDouble())
+
+    else ->
+        stringResource(
+            R.string.bitrate_kbps,
+            ((bps + BPS_PER_KBPS / 2L) / BPS_PER_KBPS).toInt().coerceAtLeast(1),
+        )
+}
+
+@Composable
+fun railTitle(kind: RailKind): String = when (kind) {
+    RailKind.ContinueWatching -> stringResource(R.string.rail_continue_watching)
+    RailKind.NextUp -> stringResource(R.string.rail_next_up)
+    is RailKind.Latest -> stringResource(R.string.rail_latest_in, kind.libraryName)
+}
+
+@Composable
+fun cardBadgeText(badge: CardBadge?): String? = when (badge) {
+    null -> null
+    is CardBadge.RemainingMinutes ->
+        stringResource(R.string.badge_remaining, durationMinutesText(badge.minutes))
+
+    is CardBadge.UnwatchedCount -> {
+        val count = badge.count.toInt()
+        pluralStringResource(R.plurals.badge_unwatched, count, count)
+    }
+}
+
+@Composable
+fun episodeLabelText(
+    seasonNumber: UInt?,
+    episodeNumber: UInt?,
+): String = episodeCodeText(seasonNumber, episodeNumber)
+    ?: stringResource(R.string.episode_fallback)
+
+@Composable
+fun itemSubtitleText(
+    subtitle: ItemSubtitle?,
+    includeYear: Boolean = true,
+): String? = when (subtitle) {
+    null -> null
+    is ItemSubtitle.Year -> if (includeYear) subtitle.year.toString() else null
+    is ItemSubtitle.Episode -> {
+        val code = episodeCodeText(subtitle.seasonNumber, subtitle.episodeNumber)
+        val title = subtitle.episodeTitle?.takeIf { it.isNotBlank() }
+        when {
+            code != null && title != null ->
+                stringResource(R.string.episode_subtitle_with_title, code, title)
+
+            code != null -> code
+            title != null -> title
+            else -> null
+        }
+    }
+}
+
+@Composable
+fun metadataLineText(metadata: ItemMetadata): String? {
+    val parts = buildList {
+        metadata.year?.takeIf { it > 0u }?.let { add(it.toString()) }
+        metadata.runtimeMinutes?.takeIf { it > 0u }?.let { add(durationMinutesText(it)) }
+        metadata.communityRating?.takeIf { it.isFinite() && it > 0f }?.let {
+            add(stringResource(R.string.metadata_rating, it))
+        }
+        metadata.officialRating?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+    }
+    return if (parts.isEmpty()) {
+        null
+    } else {
+        parts.joinToString(stringResource(R.string.metadata_separator))
+    }
+}
+
+@Composable
+fun playActionLabel(resumePositionMs: ULong): String = if (resumePositionMs == 0UL) {
+    stringResource(R.string.action_play)
+} else {
+    stringResource(R.string.action_resume, formatTimestampMs(resumePositionMs.toLong()))
+}
+
+fun formatTimestampMs(ms: Long): String {
+    val totalSeconds = (ms / MS_PER_SECOND).coerceAtLeast(0L)
+    val hours = totalSeconds / SECONDS_PER_HOUR
+    val minutes = (totalSeconds % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE
+    val seconds = totalSeconds % SECONDS_PER_MINUTE
+    val sec = seconds.toString().padStart(2, '0')
+    return if (hours > 0L) {
+        val min = minutes.toString().padStart(2, '0')
+        "$hours:$min:$sec"
+    } else {
+        "$minutes:$sec"
+    }
+}
+
+@Composable
+private fun episodeCodeText(
+    seasonNumber: UInt?,
+    episodeNumber: UInt?,
+): String? = when {
+    seasonNumber != null && episodeNumber != null ->
+        stringResource(R.string.episode_season_number, seasonNumber.toInt(), episodeNumber.toInt())
+
+    episodeNumber != null ->
+        stringResource(R.string.episode_number_only, episodeNumber.toInt())
+
+    seasonNumber != null ->
+        stringResource(R.string.episode_season_only, seasonNumber.toInt())
+
+    else -> null
+}
+
+@Composable
+private fun durationMinutesText(minutes: UInt): String {
+    val total = minutes.toInt()
+    return if (total >= MINUTES_PER_HOUR) {
+        val hours = total / MINUTES_PER_HOUR
+        val rem = total % MINUTES_PER_HOUR
+        if (rem == 0) {
+            stringResource(R.string.duration_hours, hours)
+        } else {
+            stringResource(R.string.duration_hours_minutes, hours, rem)
+        }
+    } else {
+        stringResource(R.string.duration_minutes, total)
+    }
+}
 
 val LocalButterfinColors = staticCompositionLocalOf { ButterfinColors() }
 
@@ -83,16 +337,25 @@ fun ButterfinTheme(
             colorScheme = m3DarkColorScheme(
                 primary = colors.accent,
                 onPrimary = colors.onAccent,
+                secondary = colors.accent,
+                onSecondary = colors.onAccent,
+                secondaryContainer = colors.accent.copy(alpha = 0.22f),
+                onSecondaryContainer = colors.accent,
                 background = colors.background,
                 surface = colors.railSurface,
+                surfaceContainer = colors.railSurface,
+                outline = colors.subtleBorder,
             ),
         ) {
             TvMaterialTheme(
                 colorScheme = tvDarkColorScheme(
                     primary = colors.accent,
                     onPrimary = colors.onAccent,
+                    secondary = colors.accent,
+                    onSecondary = colors.onAccent,
                     background = colors.background,
                     surface = colors.railSurface,
+                    border = colors.subtleBorder,
                 ),
                 content = content,
             )
@@ -102,17 +365,42 @@ fun ButterfinTheme(
 
 val LibraryAlphabet: List<String> = listOf("#") + ('A'..'Z').map { it.toString() }
 
-fun sortLabel(sort: LibrarySort): String = when (sort) {
-    LibrarySort.TITLE_ASC -> "A–Z"
-    LibrarySort.RECENTLY_ADDED -> "Recently Added"
-    LibrarySort.UNWATCHED -> "Unwatched"
-}
+@Composable
+fun sortLabel(sort: LibrarySort): String = stringResource(
+    when (sort) {
+        LibrarySort.TITLE_ASC -> R.string.sort_title_asc
+        LibrarySort.RECENTLY_ADDED -> R.string.sort_recently_added
+        LibrarySort.UNWATCHED -> R.string.sort_unwatched
+    },
+)
 
 fun FocusRequester.requestFocusSafely(): Boolean = try {
     requestFocus()
     true
 } catch (_: IllegalStateException) {
     false
+}
+
+@Composable
+fun ButterfinMark(
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * BUTTERFIN_MARK_CORNER_RATIO))
+            .background(BUTTERFIN_MARK_BACKGROUND),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_launcher_foreground),
+            contentDescription = null,
+            modifier = Modifier
+                .fillMaxSize()
+                .scale(BUTTERFIN_MARK_FOREGROUND_SCALE),
+        )
+    }
 }
 
 @Composable
@@ -240,7 +528,7 @@ fun SignInFormFields(
         OutlinedTextField(
             value = serverUrl,
             onValueChange = { serverUrl = it },
-            label = { Text("Server URL") },
+            label = { Text(stringResource(R.string.sign_in_server_url_label)) },
             singleLine = true,
             enabled = !state.isSubmitting,
             keyboardOptions = KeyboardOptions(
@@ -252,7 +540,7 @@ fun SignInFormFields(
         OutlinedTextField(
             value = username,
             onValueChange = { username = it },
-            label = { Text("Username") },
+            label = { Text(stringResource(R.string.sign_in_username_label)) },
             singleLine = true,
             enabled = !state.isSubmitting,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
@@ -261,7 +549,7 @@ fun SignInFormFields(
         OutlinedTextField(
             value = password,
             onValueChange = { password = it },
-            label = { Text("Password") },
+            label = { Text(stringResource(R.string.sign_in_password_label)) },
             singleLine = true,
             enabled = !state.isSubmitting,
             visualTransformation = PasswordVisualTransformation(),

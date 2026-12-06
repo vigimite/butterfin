@@ -14,7 +14,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import uniffi.butterfin_core.AccentPalette
+import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.ButterfinClient
 import uniffi.butterfin_core.ButterfinException
 import uniffi.butterfin_core.CardClickAction
@@ -23,6 +27,7 @@ import uniffi.butterfin_core.HdrCapabilities
 import uniffi.butterfin_core.LibrarySort
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.PlaybackEvent
+import uniffi.butterfin_core.PlaybackOptions
 import uniffi.butterfin_core.PlaybackPlan
 
 private const val TAG = "ButterfinViewModel"
@@ -38,6 +43,7 @@ private enum class LoadSlot {
     SEASON,
     DETAIL,
     SEARCH,
+    PLAYBACK,
 }
 
 class ButterfinViewModel(application: Application) : AndroidViewModel(application) {
@@ -45,14 +51,17 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     private var bootstrapped = false
     private var isTvProfile = false
     private val jobs = mutableMapOf<LoadSlot, Job>()
+    private val settingsMutex = Mutex()
 
-    private val _state = MutableStateFlow<AppUiState>(AppUiState.Booting)
+    private val _state = MutableStateFlow<AppUiState>(AppUiState.Booting())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
     fun dispatch(event: AppEvent) {
         when (event) {
             is AppEvent.SignIn -> signIn(event.serverUrl, event.username, event.password)
             AppEvent.SignOut -> signOut()
+            is AppEvent.SetAccent -> setAccent(event.accent)
+            is AppEvent.SetMaxBitrate -> setMaxBitrate(event.maxBitrateBps)
             is AppEvent.SelectNav -> selectNav(event.nav)
             AppEvent.NavigateBack -> navigateBack()
             AppEvent.RefreshHome -> refreshHome()
@@ -66,9 +75,13 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             is AppEvent.OpenSeries -> openSeries(event.seriesId, event.titleHint)
             is AppEvent.OpenDetail -> openDetail(event.itemId, event.titleHint)
             is AppEvent.TogglePlayed -> togglePlayed(event.itemId, event.played)
+            is AppEvent.OpenSearch -> openSearch(event.scope)
+            is AppEvent.SearchScopeChange -> setSearchScope(event.scope)
             is AppEvent.SearchQueryChange -> updateSearchQuery(event.query)
             is AppEvent.SubmitSearch -> runSearchNow(event.query)
             is AppEvent.ReportPlayback -> reportPlayback(event.plan, event.positionMs, event.event)
+            is AppEvent.ReloadPlayback -> reloadPlayback(event)
+            is AppEvent.SwitchEpisode -> switchEpisode(event)
             is AppEvent.ClosePlayback -> closePlayback(event.plan, event.finalPositionMs)
         }
     }
@@ -82,19 +95,33 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             val created = try {
                 ensureClient()
             } catch (e: ButterfinException) {
-                _state.value = AppUiState.SignIn(error = e.displayMessage())
+                _state.value = AppUiState.SignIn(
+                    error = e.displayMessage(),
+                    settings = _state.value.settings,
+                )
                 return@launch
             }
+
+            val loadedSettings = try {
+                withContext(Dispatchers.IO) { created.settings() }
+            } catch (e: ButterfinException) {
+                Log.w(TAG, "Failed to load persisted settings: ${e.displayMessage()}")
+                DEFAULT_APP_SETTINGS
+            }
+            _state.value = AppUiState.Booting(settings = loadedSettings)
 
             val session = try {
                 withContext(Dispatchers.IO) { created.activeSession() }
             } catch (e: ButterfinException) {
-                _state.value = AppUiState.SignIn(error = e.displayMessage())
+                _state.value = AppUiState.SignIn(
+                    error = e.displayMessage(),
+                    settings = loadedSettings,
+                )
                 return@launch
             }
 
             if (session == null) {
-                _state.value = AppUiState.SignIn()
+                _state.value = AppUiState.SignIn(settings = loadedSettings)
                 return@launch
             }
 
@@ -109,6 +136,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             _state.value = AppUiState.Ready(
                 ReadyState(
                     session = session,
+                    settings = loadedSettings,
                     home = HomeState(
                         libraries = cached?.libraries.orEmpty(),
                         rails = cached?.rails.orEmpty(),
@@ -159,20 +187,84 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun currentReady(): ReadyState? = (_state.value as? AppUiState.Ready)?.ready
 
+    private inline fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        _state.value = when (val current = _state.value) {
+            is AppUiState.Booting -> current.copy(settings = transform(current.settings))
+            is AppUiState.SignIn -> current.copy(settings = transform(current.settings))
+            is AppUiState.Ready -> AppUiState.Ready(
+                current.ready.copy(settings = transform(current.ready.settings)),
+            )
+        }
+    }
+
+    private fun setAccent(accent: AccentPalette) {
+        val core = client ?: return
+        if (_state.value.settings.accent == accent) return
+        updateSettings { it.copy(accent = accent) }
+        viewModelScope.launch {
+            settingsMutex.withLock {
+                try {
+                    withContext(Dispatchers.IO) { core.setAccent(accent) }
+                } catch (e: ButterfinException) {
+                    reloadSettingsAfterError(core, e)
+                }
+            }
+        }
+    }
+
+    private fun setMaxBitrate(maxBitrateBps: UInt?) {
+        val core = client ?: return
+        if (_state.value.settings.maxBitrateBps == maxBitrateBps) return
+        updateSettings { it.copy(maxBitrateBps = maxBitrateBps) }
+        viewModelScope.launch {
+            settingsMutex.withLock {
+                try {
+                    withContext(Dispatchers.IO) { core.setMaxBitrate(maxBitrateBps) }
+                } catch (e: ButterfinException) {
+                    reloadSettingsAfterError(core, e)
+                }
+            }
+        }
+    }
+
+    private suspend fun reloadSettingsAfterError(core: ButterfinClient, error: ButterfinException) {
+        try {
+            val persisted = withContext(Dispatchers.IO) { core.settings() }
+            updateSettings { persisted }
+        } catch (reloadError: ButterfinException) {
+            Log.w(TAG, "Failed to reload settings after error: ${reloadError.displayMessage()}")
+        }
+        updateReady { it.copy(transientError = error.displayMessage()) }
+    }
+
     private fun signIn(serverUrl: String, username: String, password: String) {
         if ((_state.value as? AppUiState.SignIn)?.isSubmitting == true) return
+        val initialSettings = _state.value.settings
         viewModelScope.launch {
             _state.value = AppUiState.SignIn(
                 serverUrl = serverUrl,
                 username = username,
                 isSubmitting = true,
+                settings = initialSettings,
             )
             try {
+                val hadClient = client != null
                 val core = ensureClient()
+                val activeSettings = if (hadClient) {
+                    _state.value.settings
+                } else {
+                    try {
+                        withContext(Dispatchers.IO) { core.settings() }
+                    } catch (e: ButterfinException) {
+                        Log.w(TAG, "Failed to load persisted settings during sign-in: ${e.displayMessage()}")
+                        initialSettings
+                    }
+                }
                 val session = core.signIn(serverUrl, username, password)
                 _state.value = AppUiState.Ready(
                     ReadyState(
                         session = session,
+                        settings = activeSettings,
                         home = HomeState(isRefreshing = true),
                     ),
                 )
@@ -183,6 +275,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     username = username,
                     isSubmitting = false,
                     error = e.displayMessage(),
+                    settings = _state.value.settings,
                 )
             }
         }
@@ -191,6 +284,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     private fun signOut() {
         val core = client ?: return
         val previous = currentReady()?.session
+        val preservedSettings = _state.value.settings
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { core.signOut() }
@@ -198,6 +292,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 _state.value = AppUiState.SignIn(
                     serverUrl = previous?.serverUrl ?: DEFAULT_SERVER_URL,
                     username = previous?.username ?: "",
+                    settings = preservedSettings,
                 )
             } catch (e: ButterfinException) {
                 updateReady { it.copy(transientError = e.displayMessage()) }
@@ -209,6 +304,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         cancelSlot(LoadSlot.SERIES)
         cancelSlot(LoadSlot.SEASON)
         cancelSlot(LoadSlot.DETAIL)
+        cancelSlot(LoadSlot.SEARCH)
+        cancelSlot(LoadSlot.PLAYBACK)
         when (nav) {
             NavDestination.Home -> updateReady { ready ->
                 ready.copy(
@@ -217,9 +314,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 ).pruneOffStackStates()
             }
 
-            NavDestination.Search -> updateReady { ready ->
+            NavDestination.Settings -> updateReady { ready ->
                 ready.copy(
-                    backStack = listOf(AppDestination.Search),
+                    backStack = listOf(AppDestination.Settings),
                     transientError = null,
                 ).pruneOffStackStates()
             }
@@ -258,10 +355,13 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
 
             is AppDestination.Detail -> cancelSlot(LoadSlot.DETAIL)
 
+            is AppDestination.Player -> cancelSlot(LoadSlot.PLAYBACK)
+
+            AppDestination.Search -> cancelSlot(LoadSlot.SEARCH)
+
             AppDestination.Home,
             is AppDestination.Library,
-            AppDestination.Search,
-            is AppDestination.Player -> Unit
+            AppDestination.Settings -> Unit
         }
         updateReady { current ->
             current.copy(
@@ -648,7 +748,49 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun openSearch(scope: SearchScope) {
+        cancelSlot(LoadSlot.SEARCH)
+        updateReady { ready ->
+            val nextBackStack = if (ready.backStack.lastOrNull() == AppDestination.Search) {
+                ready.backStack
+            } else {
+                ready.backStack + AppDestination.Search
+            }
+            ready.copy(
+                backStack = nextBackStack,
+                search = SearchState(scope = scope),
+                transientError = null,
+            )
+        }
+    }
+
+    private fun setSearchScope(scope: SearchScope) {
+        val current = currentReady()?.search ?: return
+        if (current.scope == scope) return
+        cancelSlot(LoadSlot.SEARCH)
+        if (current.query.isBlank()) {
+            updateReady { ready ->
+                ready.copy(search = SearchState(scope = scope, query = current.query))
+            }
+            return
+        }
+        val query = current.query
+        updateReady { ready ->
+            ready.copy(
+                search = SearchState(
+                    scope = scope,
+                    query = query,
+                    isSearching = true,
+                ),
+            )
+        }
+        launchSlot(LoadSlot.SEARCH) {
+            executeSearch(query, scope)
+        }
+    }
+
     private fun updateSearchQuery(query: String) {
+        val scope = currentReady()?.search?.scope ?: return
         updateReady { ready ->
             ready.copy(search = ready.search.copy(query = query, error = null))
         }
@@ -656,37 +798,49 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         if (query.trim().length < 2) {
             if (query.isBlank()) {
                 updateReady { ready ->
-                    ready.copy(search = SearchState(query = query))
+                    ready.copy(search = SearchState(scope = ready.search.scope, query = query))
                 }
             }
             return
         }
         launchSlot(LoadSlot.SEARCH) {
             delay(SEARCH_DEBOUNCE_MS)
-            executeSearch(query)
+            executeSearch(query, scope)
         }
     }
 
     private fun runSearchNow(query: String) {
+        val scope = currentReady()?.search?.scope ?: return
         cancelSlot(LoadSlot.SEARCH)
         updateReady { ready ->
             ready.copy(search = ready.search.copy(query = query, error = null))
         }
-        if (query.isBlank()) return
+        if (query.isBlank()) {
+            updateReady { ready ->
+                ready.copy(search = SearchState(scope = ready.search.scope, query = query))
+            }
+            return
+        }
         launchSlot(LoadSlot.SEARCH) {
-            executeSearch(query)
+            executeSearch(query, scope)
         }
     }
 
-    private suspend fun executeSearch(query: String) {
+    private suspend fun executeSearch(query: String, scope: SearchScope) {
         val core = client ?: return
+        val libraryId = when (scope) {
+            SearchScope.All -> null
+            is SearchScope.Library -> scope.libraryId
+        }
         updateReady { ready ->
             ready.copy(search = ready.search.copy(isSearching = true, error = null))
         }
         try {
-            val results = core.search(query, SEARCH_LIMIT)
+            val results = core.search(query, libraryId, SEARCH_LIMIT)
             updateReady { ready ->
-                if (ready.search.query != query) return@updateReady ready
+                if (ready.search.query != query || ready.search.scope != scope) {
+                    return@updateReady ready
+                }
                 ready.copy(
                     search = ready.search.copy(
                         results = results,
@@ -698,7 +852,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             }
         } catch (e: ButterfinException) {
             updateReady { ready ->
-                if (ready.search.query != query) return@updateReady ready
+                if (ready.search.query != query || ready.search.scope != scope) {
+                    return@updateReady ready
+                }
                 ready.copy(
                     search = ready.search.copy(
                         isSearching = false,
@@ -716,7 +872,16 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             updateReady { it.copy(isOpeningPlayback = true, transientError = null) }
             try {
-                val plan = core.resolvePlayback(itemId, resume)
+                val plan = core.resolvePlayback(
+                    itemId,
+                    PlaybackOptions(
+                        resume = resume,
+                        startPositionMs = null,
+                        maxBitrateBps = null,
+                        audioStreamIndex = null,
+                        subtitleStreamIndex = null,
+                    ),
+                )
                 updateReady { ready ->
                     ready.copy(
                         isOpeningPlayback = false,
@@ -753,15 +918,137 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun reloadPlayback(event: AppEvent.ReloadPlayback) {
+        val core = client ?: return
+        if (currentReady()?.currentDestination !is AppDestination.Player) return
+        updateReady { ready ->
+            val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
+            ready.copy(
+                backStack = ready.backStack.dropLast(1) + top.copy(isReloading = true),
+                transientError = null,
+            )
+        }
+        launchSlot(LoadSlot.PLAYBACK) {
+            reportPlaybackStoppedSilently(core, event.currentPlan, event.positionMs)
+            if (event.persistBitrate) {
+                try {
+                    val persisted = settingsMutex.withLock {
+                        withContext(Dispatchers.IO) { core.setMaxBitrate(event.maxBitrateBps) }
+                    }
+                    updateSettings { persisted }
+                } catch (e: ButterfinException) {
+                    Log.w(TAG, "Failed to persist max bitrate during reload: ${e.displayMessage()}")
+                }
+            }
+            try {
+                val nextPlan = core.resolvePlayback(
+                    event.currentPlan.itemId,
+                    PlaybackOptions(
+                        resume = true,
+                        startPositionMs = event.positionMs.coerceAtLeast(0L).toULong(),
+                        maxBitrateBps = event.maxBitrateBps,
+                        audioStreamIndex = event.audioStreamIndex,
+                        subtitleStreamIndex = event.subtitleStreamIndex,
+                    ),
+                )
+                updateReady { ready ->
+                    val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
+                    ready.copy(
+                        backStack = ready.backStack.dropLast(1) + top.copy(
+                            plan = nextPlan,
+                            isReloading = false,
+                        ),
+                        transientError = null,
+                    )
+                }
+            } catch (e: ButterfinException) {
+                updateReady { ready ->
+                    val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
+                    ready.copy(
+                        backStack = ready.backStack.dropLast(1) + top.copy(isReloading = false),
+                        transientError = e.displayMessage(),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun switchEpisode(event: AppEvent.SwitchEpisode) {
+        val core = client ?: return
+        if (currentReady()?.currentDestination !is AppDestination.Player) return
+        updateReady { ready ->
+            val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
+            ready.copy(
+                backStack = ready.backStack.dropLast(1) + top.copy(isReloading = true),
+                transientError = null,
+            )
+        }
+        launchSlot(LoadSlot.PLAYBACK) {
+            reportPlaybackStoppedSilently(core, event.currentPlan, event.currentPositionMs)
+            try {
+                val nextPlan = core.resolvePlayback(
+                    event.targetEpisodeId,
+                    PlaybackOptions(
+                        resume = false,
+                        startPositionMs = null,
+                        maxBitrateBps = null,
+                        audioStreamIndex = null,
+                        subtitleStreamIndex = null,
+                    ),
+                )
+                updateReady { ready ->
+                    val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
+                    ready.copy(
+                        backStack = ready.backStack.dropLast(1) + top.copy(
+                            plan = nextPlan,
+                            isReloading = false,
+                        ),
+                        transientError = null,
+                    )
+                }
+                refreshHome()
+                refreshActiveBackStack()
+            } catch (e: ButterfinException) {
+                updateReady { ready ->
+                    val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
+                    ready.copy(
+                        backStack = ready.backStack.dropLast(1) + top.copy(isReloading = false),
+                        transientError = e.displayMessage(),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun reportPlaybackStoppedSilently(
+        core: ButterfinClient,
+        plan: PlaybackPlan,
+        positionMs: Long,
+    ) {
+        try {
+            core.reportPlayback(
+                itemId = plan.itemId,
+                mediaSourceId = plan.mediaSourceId,
+                playSessionId = plan.playSessionId,
+                playMethod = plan.playMethod,
+                positionMs = positionMs.coerceAtLeast(0L).toULong(),
+                event = PlaybackEvent.STOPPED,
+            )
+        } catch (e: ButterfinException) {
+            Log.w(TAG, "Playback stop report failed during transition for ${plan.itemId}: ${e.displayMessage()}")
+        }
+    }
+
     private fun closePlayback(plan: PlaybackPlan, finalPositionMs: Long) {
         val core = client ?: return
+        cancelSlot(LoadSlot.PLAYBACK)
         updateReady { ready ->
-            val popped = if ((ready.currentDestination as? AppDestination.Player)?.plan?.playSessionId == plan.playSessionId) {
+            val popped = if (ready.currentDestination is AppDestination.Player) {
                 ready.backStack.dropLast(1).ifEmpty { listOf(AppDestination.Home) }
             } else {
                 ready.backStack
             }
-            ready.copy(backStack = popped)
+            ready.copy(backStack = popped, transientError = null)
         }
         viewModelScope.launch {
             try {

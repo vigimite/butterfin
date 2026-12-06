@@ -28,13 +28,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.SeriesState
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
+import dev.butterfin.app.ui.shared.episodeLabelText
+import dev.butterfin.app.ui.shared.metadataLineText
 import uniffi.butterfin_core.EpisodeItem
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -46,7 +50,9 @@ internal fun MobileSeriesScreen(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    val barTitle = series.overview?.title ?: series.titleHint ?: "Series"
+    val barTitle = series.overview?.title
+        ?: series.titleHint
+        ?: stringResource(R.string.series_fallback_title)
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -54,7 +60,7 @@ internal fun MobileSeriesScreen(
             TopAppBar(
                 navigationIcon = {
                     TextButton(onClick = { dispatch(AppEvent.NavigateBack) }) {
-                        Text("Back")
+                        Text(stringResource(R.string.action_back))
                     }
                 },
                 title = {
@@ -83,7 +89,7 @@ internal fun MobileSeriesScreen(
 
                 overview == null -> {
                     Text(
-                        text = series.error ?: "Unable to load series.",
+                        text = series.error ?: stringResource(R.string.series_load_error),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier
@@ -115,7 +121,7 @@ internal fun MobileSeriesScreen(
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                val metaLine = overview.metaLine
+                                val metaLine = metadataLineText(overview.metadata)
                                 if (!metaLine.isNullOrBlank()) {
                                     Text(
                                         text = metaLine,
@@ -179,7 +185,7 @@ internal fun MobileSeriesScreen(
                             overview.episodes.isEmpty() -> {
                                 item(key = "episodes-empty") {
                                     Text(
-                                        text = "No episodes available.",
+                                        text = stringResource(R.string.series_no_episodes),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = colors.mutedText,
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -232,7 +238,7 @@ private fun MobileEpisodeRow(
         MediaThumbnailBox(
             imageUrl = episode.imageUrl,
             contentDescription = episode.title,
-            badge = if (episode.isPlayed) "Watched" else null,
+            badge = if (episode.isPlayed) stringResource(R.string.badge_watched) else null,
             progressFraction = episode.progressFraction,
             modifier = Modifier
                 .width(136.dp)
@@ -245,7 +251,7 @@ private fun MobileEpisodeRow(
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
-                text = episode.episodeLabel,
+                text = episodeLabelText(episode.seasonNumber, episode.episodeNumber),
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.accent,
                 maxLines = 1,
@@ -257,7 +263,7 @@ private fun MobileEpisodeRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            val metaLine = episode.metaLine
+            val metaLine = metadataLineText(episode.metadata)
             if (!metaLine.isNullOrBlank()) {
                 Text(
                     text = metaLine,

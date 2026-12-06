@@ -30,6 +30,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
@@ -37,10 +38,13 @@ import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.SeriesState
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
+import dev.butterfin.app.ui.shared.episodeLabelText
+import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.EpisodeItem
 
@@ -51,7 +55,7 @@ internal fun TvSeriesScreen(
 ) {
     val colors = ButterfinTheme.colors
     val overview = state.overview
-    val heroTitle = overview?.title ?: state.titleHint ?: "Series"
+    val heroTitle = overview?.title ?: state.titleHint ?: stringResource(R.string.series_fallback_title)
     val firstEpisodeFocus = remember(state.seriesId) { FocusRequester() }
 
     LaunchedEffect(overview?.id) {
@@ -95,7 +99,7 @@ internal fun TvSeriesScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val metaLine = overview?.metaLine
+                    val metaLine = overview?.let { metadataLineText(it.metadata) }
                     if (!metaLine.isNullOrBlank()) {
                         Text(
                             text = metaLine,
@@ -117,7 +121,7 @@ internal fun TvSeriesScreen(
                     }
                 }
                 TvActionButton(
-                    label = "Back",
+                    label = stringResource(R.string.action_back),
                     onClick = { dispatch(AppEvent.NavigateBack) },
                     modifier = Modifier.align(Alignment.Top),
                 )
@@ -177,7 +181,7 @@ internal fun TvSeriesScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = state.error ?: "No episodes found for this season.",
+                            text = state.error ?: stringResource(R.string.series_no_episodes_season),
                             style = MaterialTheme.typography.bodyLarge,
                             color = if (state.error != null) MaterialTheme.colorScheme.error else colors.mutedText,
                         )
@@ -257,7 +261,7 @@ private fun TvEpisodeRow(
             MediaThumbnailBox(
                 imageUrl = episode.imageUrl,
                 contentDescription = episode.title,
-                badge = if (episode.isPlayed) "Watched" else null,
+                badge = if (episode.isPlayed) stringResource(R.string.badge_watched) else null,
                 progressFraction = episode.progressFraction,
                 modifier = Modifier
                     .width(216.dp)
@@ -270,7 +274,7 @@ private fun TvEpisodeRow(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = episode.episodeLabel,
+                    text = episodeLabelText(episode.seasonNumber, episode.episodeNumber),
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.accent,
                     maxLines = 1,
@@ -282,7 +286,7 @@ private fun TvEpisodeRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val metaLine = episode.metaLine
+                val metaLine = metadataLineText(episode.metadata)
                 if (!metaLine.isNullOrBlank()) {
                     Text(
                         text = metaLine,

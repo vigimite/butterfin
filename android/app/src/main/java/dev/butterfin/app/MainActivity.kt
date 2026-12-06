@@ -13,6 +13,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.butterfin.app.state.ButterfinViewModel
 import dev.butterfin.app.ui.mobile.MobileRoot
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.butterfinColors
 import dev.butterfin.app.ui.tv.TvRoot
 
 class MainActivity : ComponentActivity() {
@@ -32,7 +33,7 @@ class MainActivity : ComponentActivity() {
             }
             val state by vm.state.collectAsStateWithLifecycle()
 
-            ButterfinTheme {
+            ButterfinTheme(colors = butterfinColors(state.settings.accent)) {
                 if (isTv) {
                     TvRoot(state = state, dispatch = vm::dispatch)
                 } else {

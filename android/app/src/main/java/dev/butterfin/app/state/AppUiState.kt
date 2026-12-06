@@ -1,6 +1,8 @@
 package dev.butterfin.app.state
 
 import androidx.compose.runtime.Immutable
+import uniffi.butterfin_core.AccentPalette
+import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.LibrarySort
 import uniffi.butterfin_core.LibrarySummary
@@ -12,6 +14,10 @@ import uniffi.butterfin_core.SeriesOverview
 import uniffi.butterfin_core.SessionSummary
 
 internal const val DEFAULT_SERVER_URL = "https://"
+internal val DEFAULT_APP_SETTINGS = AppSettings(
+    accent = AccentPalette.BUTTER,
+    maxBitrateBps = null,
+)
 
 @Immutable
 data class HomeState(
@@ -56,7 +62,14 @@ data class DetailState(
 )
 
 @Immutable
+sealed interface SearchScope {
+    data object All : SearchScope
+    data class Library(val libraryId: String, val name: String) : SearchScope
+}
+
+@Immutable
 data class SearchState(
+    val scope: SearchScope = SearchScope.All,
     val query: String = "",
     val results: List<MediaCard> = emptyList(),
     val isSearching: Boolean = false,
@@ -67,6 +80,7 @@ data class SearchState(
 @Immutable
 data class ReadyState(
     val session: SessionSummary,
+    val settings: AppSettings = DEFAULT_APP_SETTINGS,
     val backStack: List<AppDestination> = listOf(AppDestination.Home),
     val home: HomeState = HomeState(),
     val library: LibraryState? = null,
@@ -84,7 +98,8 @@ data class ReadyState(
             when (dest) {
                 AppDestination.Home -> NavDestination.Home
                 is AppDestination.Library -> NavDestination.Library(dest.libraryId, dest.name)
-                AppDestination.Search -> NavDestination.Search
+                AppDestination.Settings -> NavDestination.Settings
+                AppDestination.Search,
                 is AppDestination.Series,
                 is AppDestination.Detail,
                 is AppDestination.Player -> null
@@ -115,7 +130,12 @@ data class ReadyState(
 
 @Immutable
 sealed interface AppUiState {
-    data object Booting : AppUiState
+    val settings: AppSettings
+
+    @Immutable
+    data class Booting(
+        override val settings: AppSettings = DEFAULT_APP_SETTINGS,
+    ) : AppUiState
 
     @Immutable
     data class SignIn(
@@ -123,16 +143,22 @@ sealed interface AppUiState {
         val username: String = "",
         val isSubmitting: Boolean = false,
         val error: String? = null,
+        override val settings: AppSettings = DEFAULT_APP_SETTINGS,
     ) : AppUiState
 
     @Immutable
-    data class Ready(val ready: ReadyState) : AppUiState
+    data class Ready(val ready: ReadyState) : AppUiState {
+        override val settings: AppSettings
+            get() = ready.settings
+    }
 }
 
 @Immutable
 sealed interface AppEvent {
     data class SignIn(val serverUrl: String, val username: String, val password: String) : AppEvent
     data object SignOut : AppEvent
+    data class SetAccent(val accent: AccentPalette) : AppEvent
+    data class SetMaxBitrate(val maxBitrateBps: UInt?) : AppEvent
     data class SelectNav(val nav: NavDestination) : AppEvent
     data object NavigateBack : AppEvent
     data object RefreshHome : AppEvent
@@ -146,8 +172,23 @@ sealed interface AppEvent {
     data class OpenSeries(val seriesId: String, val titleHint: String?) : AppEvent
     data class OpenDetail(val itemId: String, val titleHint: String?) : AppEvent
     data class TogglePlayed(val itemId: String, val played: Boolean) : AppEvent
+    data class OpenSearch(val scope: SearchScope) : AppEvent
+    data class SearchScopeChange(val scope: SearchScope) : AppEvent
     data class SearchQueryChange(val query: String) : AppEvent
     data class SubmitSearch(val query: String) : AppEvent
     data class ReportPlayback(val plan: PlaybackPlan, val positionMs: Long, val event: PlaybackEvent) : AppEvent
+    data class ReloadPlayback(
+        val currentPlan: PlaybackPlan,
+        val positionMs: Long,
+        val maxBitrateBps: UInt?,
+        val audioStreamIndex: UInt?,
+        val subtitleStreamIndex: Int?,
+        val persistBitrate: Boolean,
+    ) : AppEvent
+    data class SwitchEpisode(
+        val currentPlan: PlaybackPlan,
+        val currentPositionMs: Long,
+        val targetEpisodeId: String,
+    ) : AppEvent
     data class ClosePlayback(val plan: PlaybackPlan, val finalPositionMs: Long) : AppEvent
 }

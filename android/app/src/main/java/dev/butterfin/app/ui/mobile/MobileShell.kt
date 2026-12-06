@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -17,19 +18,25 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.butterfin.app.R
 import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.state.ReadyState
+import dev.butterfin.app.state.SearchScope
 import dev.butterfin.app.ui.player.PlayerScreen
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 
 @Composable
 fun MobileRoot(
@@ -37,7 +44,7 @@ fun MobileRoot(
     dispatch: (AppEvent) -> Unit,
 ) {
     when (state) {
-        AppUiState.Booting -> Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+        is AppUiState.Booting -> Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -68,6 +75,8 @@ private fun MobileReadyShell(
     when (val dest = ready.currentDestination) {
         is AppDestination.Player -> PlayerScreen(
             plan = dest.plan,
+            isReloading = dest.isReloading,
+            reloadError = ready.transientError,
             isTv = false,
             dispatch = dispatch,
         )
@@ -92,9 +101,20 @@ private fun MobileReadyShell(
             )
         }
 
+        AppDestination.Search -> {
+            BackHandler { dispatch(AppEvent.NavigateBack) }
+            MobileSearchScreen(
+                search = ready.search,
+                libraries = ready.home.libraries,
+                isOpeningPlayback = ready.isOpeningPlayback,
+                transientError = ready.transientError,
+                dispatch = dispatch,
+            )
+        }
+
         AppDestination.Home,
         is AppDestination.Library,
-        AppDestination.Search -> {
+        AppDestination.Settings -> {
             BackHandler(enabled = dest !is AppDestination.Home) {
                 dispatch(AppEvent.SelectNav(NavDestination.Home))
             }
@@ -123,15 +143,28 @@ private fun MobileTabbedScaffold(
         ?: ready.home.libraries.firstOrNull()?.let { NavDestination.Library(it.id, it.name) }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .butterfinAmbientBackground(colors),
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                ),
                 title = {
                     when (activeNav) {
                         NavDestination.Home -> Column {
-                            Text("Butterfin", style = MaterialTheme.typography.titleLarge)
                             Text(
-                                text = "${ready.session.serverName} · ${ready.session.username}",
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.home_session_header,
+                                    ready.session.serverName,
+                                    ready.session.username,
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.mutedText,
                                 maxLines = 1,
@@ -146,34 +179,61 @@ private fun MobileTabbedScaffold(
                             overflow = TextOverflow.Ellipsis,
                         )
 
-                        NavDestination.Search -> Text(
-                            text = "Search",
+                        NavDestination.Settings -> Text(
+                            text = stringResource(R.string.settings_title),
                             style = MaterialTheme.typography.titleLarge,
                         )
                     }
                 },
                 actions = {
-                    if (activeNav is NavDestination.Home) {
-                        TextButton(
-                            onClick = { dispatch(AppEvent.RefreshHome) },
-                            enabled = !ready.home.isRefreshing,
-                        ) {
-                            Text("Refresh")
+                    when (activeNav) {
+                        NavDestination.Home -> {
+                            IconButton(onClick = { dispatch(AppEvent.OpenSearch(SearchScope.All)) }) {
+                                Icon(
+                                    imageVector = ButterfinIcons.Search,
+                                    contentDescription = stringResource(R.string.search_title),
+                                )
+                            }
+                            TextButton(
+                                onClick = { dispatch(AppEvent.RefreshHome) },
+                                enabled = !ready.home.isRefreshing,
+                            ) {
+                                Text(stringResource(R.string.action_refresh))
+                            }
                         }
-                    }
-                    TextButton(onClick = { dispatch(AppEvent.SignOut) }) {
-                        Text("Sign out")
+
+                        is NavDestination.Library -> {
+                            IconButton(
+                                onClick = {
+                                    dispatch(
+                                        AppEvent.OpenSearch(
+                                            SearchScope.Library(activeNav.libraryId, activeNav.name),
+                                        ),
+                                    )
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = ButterfinIcons.Search,
+                                    contentDescription = stringResource(R.string.search_title),
+                                )
+                            }
+                        }
+
+                        NavDestination.Settings -> Unit
                     }
                 },
             )
         },
         bottomBar = {
+            val homeLabel = stringResource(R.string.nav_home)
+            val librariesLabel = stringResource(R.string.nav_libraries)
+            val settingsLabel = stringResource(R.string.settings_title)
             NavigationBar(containerColor = colors.railSurface) {
                 NavigationBarItem(
                     selected = activeNav is NavDestination.Home,
                     onClick = { dispatch(AppEvent.SelectNav(NavDestination.Home)) },
-                    icon = { Icon(ButterfinIcons.Home, contentDescription = "Home") },
-                    label = { Text("Home") },
+                    icon = { Icon(ButterfinIcons.Home, contentDescription = homeLabel) },
+                    label = { Text(homeLabel) },
                 )
                 NavigationBarItem(
                     selected = activeNav is NavDestination.Library,
@@ -183,14 +243,14 @@ private fun MobileTabbedScaffold(
                             dispatch(AppEvent.SelectNav(targetLibrary))
                         }
                     },
-                    icon = { Icon(ButterfinIcons.Library, contentDescription = "Libraries") },
-                    label = { Text("Libraries") },
+                    icon = { Icon(ButterfinIcons.Library, contentDescription = librariesLabel) },
+                    label = { Text(librariesLabel) },
                 )
                 NavigationBarItem(
-                    selected = activeNav is NavDestination.Search,
-                    onClick = { dispatch(AppEvent.SelectNav(NavDestination.Search)) },
-                    icon = { Icon(ButterfinIcons.Search, contentDescription = "Search") },
-                    label = { Text("Search") },
+                    selected = activeNav is NavDestination.Settings,
+                    onClick = { dispatch(AppEvent.SelectNav(NavDestination.Settings)) },
+                    icon = { Icon(ButterfinIcons.Settings, contentDescription = settingsLabel) },
+                    label = { Text(settingsLabel) },
                 )
             }
         },
@@ -231,8 +291,9 @@ private fun MobileTabbedScaffold(
                     modifier = Modifier.weight(1f),
                 )
 
-                NavDestination.Search -> MobileSearchScreen(
-                    search = ready.search,
+                NavDestination.Settings -> MobileSettingsScreen(
+                    session = ready.session,
+                    settings = ready.settings,
                     dispatch = dispatch,
                     modifier = Modifier.weight(1f),
                 )

@@ -16,10 +16,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.railTitle
 import uniffi.butterfin_core.MediaRail
 
 @Composable
@@ -49,7 +52,7 @@ internal fun MobileHomeScreen(
             if (home.rails.isEmpty() && !home.isRefreshing) {
                 item(key = "home-empty") {
                     Text(
-                        text = "No video libraries found for this user.",
+                        text = stringResource(R.string.home_no_libraries),
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.mutedText,
                         modifier = Modifier.padding(horizontal = 16.dp),
@@ -81,7 +84,7 @@ private fun MobileHomeRail(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = rail.title,
+            text = railTitle(rail.kind),
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(horizontal = 16.dp),
         )

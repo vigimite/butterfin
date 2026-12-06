@@ -156,6 +156,8 @@ pub(super) struct RawMediaSource {
     #[serde(default)]
     pub(super) container: Option<String>,
     #[serde(default)]
+    pub(super) bitrate: Option<u32>,
+    #[serde(default)]
     pub(super) run_time_ticks: Option<u64>,
     #[serde(default)]
     pub(super) supports_direct_play: bool,
@@ -164,11 +166,17 @@ pub(super) struct RawMediaSource {
     #[serde(default)]
     pub(super) transcoding_url: Option<String>,
     #[serde(default)]
+    pub(super) default_audio_stream_index: Option<i32>,
+    #[serde(default)]
+    pub(super) default_subtitle_stream_index: Option<i32>,
+    #[serde(default)]
     pub(super) media_streams: Vec<RawMediaStream>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub(super) enum RawStreamType {
+    Video,
+    Audio,
     Subtitle,
     #[default]
     #[serde(other)]
@@ -178,6 +186,9 @@ pub(super) enum RawStreamType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub(super) enum RawDeliveryMethod {
     External,
+    Embed,
+    Encode,
+    Hls,
     #[serde(other)]
     Other,
 }
@@ -196,7 +207,29 @@ pub(super) struct RawMediaStream {
     #[serde(default)]
     pub(super) display_title: Option<String>,
     #[serde(default)]
+    pub(super) title: Option<String>,
+    #[serde(default)]
+    pub(super) channels: Option<u32>,
+    #[serde(default)]
+    pub(super) channel_layout: Option<String>,
+    #[serde(default)]
+    pub(super) width: Option<u32>,
+    #[serde(default)]
+    pub(super) height: Option<u32>,
+    #[serde(default)]
+    pub(super) average_frame_rate: Option<f32>,
+    #[serde(default)]
+    pub(super) real_frame_rate: Option<f32>,
+    #[serde(default)]
+    pub(super) video_range: Option<String>,
+    #[serde(default)]
+    pub(super) video_range_type: Option<String>,
+    #[serde(default)]
+    pub(super) bit_rate: Option<u32>,
+    #[serde(default)]
     pub(super) is_default: bool,
+    #[serde(default)]
+    pub(super) is_forced: bool,
     #[serde(default)]
     pub(super) is_external: bool,
     #[serde(default)]
