@@ -18,5 +18,5 @@ pub use model::{
     LibraryPageRequest, LibrarySortBy, LibrarySummary, MediaBadges, MediaCard, MediaKind,
     MediaRail, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod, PlaybackEvent,
     PlaybackOptions, PlaybackPlan, RailKind, SearchScope, SeasonSummary, SeriesOverview,
-    ServerInfo, SessionSummary, SortOrder, SubtitleTrack, WatchStatusFilter,
+    ServerInfo, SessionSummary, SortOrder, SubtitleTrack, TrickplayTrack, WatchStatusFilter,
 };

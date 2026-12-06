@@ -1,10 +1,15 @@
 package dev.butterfin.app.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Looper
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.annotation.OptIn
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.test.core.app.ApplicationProvider
@@ -13,9 +18,18 @@ import dev.butterfin.app.ui.player.DEFAULT_SEEK_BACK_SECONDS
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_FORWARD_SECONDS
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.ScrubAccelerator
+import dev.butterfin.app.ui.player.TrickplayTileCache
+import dev.butterfin.app.ui.player.resolveTrickplayFrame
 import java.time.Duration
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,6 +42,7 @@ import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.TrickplayTrack
 
 @OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -117,6 +132,7 @@ class PlayerScrubTest {
             assertFalse(controller.hudState.isPlaying)
             assertEquals(70_000L, controller.hudState.scrubPreviewMs)
             assertEquals(10_000L, controller.hudState.scrubDeltaMs)
+            assertEquals(1, controller.hudState.scrubDirection)
             assertTrue(
                 events.filterIsInstance<AppEvent.ReportPlayback>()
                     .none { it.event == PlaybackEvent.PAUSED },
@@ -127,6 +143,7 @@ class PlayerScrubTest {
 
             assertTrue(controller.player.playWhenReady)
             assertNull(controller.hudState.scrubPreviewMs)
+            assertEquals(0, controller.hudState.scrubDirection)
             assertTrue(controller.player.currentPosition in 70_000L..75_000L)
             val reports = events.filterIsInstance<AppEvent.ReportPlayback>()
             assertEquals(listOf(PlaybackEvent.PROGRESS), reports.map { it.event })
@@ -158,6 +175,7 @@ class PlayerScrubTest {
             assertTrue(controller.player.playWhenReady)
             assertNull(controller.hudState.scrubPreviewMs)
             assertEquals(0L, controller.hudState.scrubDeltaMs)
+            assertEquals(0, controller.hudState.scrubDirection)
             assertTrue(controller.player.currentPosition < 130_000L)
             assertTrue(events.filterIsInstance<AppEvent.ReportPlayback>().isEmpty())
         } finally {
@@ -178,10 +196,17 @@ class PlayerScrubTest {
             assertFalse(controller.player.playWhenReady)
             assertTrue(controller.isTouchScrubbing)
             assertEquals(150_000L, controller.hudState.scrubPreviewMs)
+            assertEquals(1, controller.hudState.scrubDirection)
 
             controller.updateTouchScrub(240_000L)
             assertFalse(controller.player.playWhenReady)
             assertEquals(240_000L, controller.hudState.scrubPreviewMs)
+            assertEquals(1, controller.hudState.scrubDirection)
+
+            controller.updateTouchScrub(200_000L)
+            assertEquals(-1, controller.hudState.scrubDirection)
+            controller.updateTouchScrub(240_000L)
+            assertEquals(1, controller.hudState.scrubDirection)
             assertTrue(
                 events.filterIsInstance<AppEvent.ReportPlayback>()
                     .none { it.event == PlaybackEvent.PAUSED },
@@ -406,6 +431,181 @@ class PlayerScrubTest {
         }
     }
 
+    @Test
+    fun trickplayFrameMathComputesSheetRowColClampingAndPrefetch() {
+        val track = TrickplayTrack(
+            width = 320u,
+            height = 180u,
+            tileWidth = 4u,
+            tileHeight = 3u,
+            thumbnailCount = 26u,
+            intervalMs = 10_000u,
+            tileUrls = listOf(
+                "https://jf.local/Videos/mov-1/Trickplay/320/0.jpg?mediaSourceId=src-1",
+                "https://jf.local/Videos/mov-1/Trickplay/320/1.jpg?mediaSourceId=src-1",
+                "https://jf.local/Videos/mov-1/Trickplay/320/2.jpg?mediaSourceId=src-1",
+            ),
+        )
+
+        val clampedStart = resolveTrickplayFrame(track, positionMs = -5_000L, scrubDirection = -1)
+        assertNotNull(clampedStart)
+        assertEquals(0, clampedStart!!.tileIndex)
+        assertEquals(track.tileUrls[0], clampedStart.tileUrl)
+        assertEquals(IntOffset(0, 0), clampedStart.srcOffset)
+        assertEquals(IntSize(320, 180), clampedStart.srcSize)
+        assertNull(clampedStart.nextTileUrl)
+
+        val midSheet = resolveTrickplayFrame(track, positionMs = 55_000L, scrubDirection = 1)
+        assertNotNull(midSheet)
+        assertEquals(0, midSheet!!.tileIndex)
+        assertEquals(IntOffset(320, 180), midSheet.srcOffset)
+        assertNull(midSheet.nextTileUrl)
+
+        val secondHalfForward = resolveTrickplayFrame(track, positionMs = 60_000L, scrubDirection = 1)
+        assertNotNull(secondHalfForward)
+        assertEquals(0, secondHalfForward!!.tileIndex)
+        assertEquals(IntOffset(640, 180), secondHalfForward.srcOffset)
+        assertEquals(track.tileUrls[1], secondHalfForward.nextTileUrl)
+
+        val crossedBoundaryBack = resolveTrickplayFrame(track, positionMs = 120_000L, scrubDirection = -1)
+        assertNotNull(crossedBoundaryBack)
+        assertEquals(1, crossedBoundaryBack!!.tileIndex)
+        assertEquals(track.tileUrls[1], crossedBoundaryBack.tileUrl)
+        assertEquals(IntOffset(0, 0), crossedBoundaryBack.srcOffset)
+        assertEquals(track.tileUrls[0], crossedBoundaryBack.nextTileUrl)
+
+        val secondHalfBack = resolveTrickplayFrame(track, positionMs = 180_000L, scrubDirection = -1)
+        assertNotNull(secondHalfBack)
+        assertEquals(1, secondHalfBack!!.tileIndex)
+        assertNull(secondHalfBack.nextTileUrl)
+
+        val neutralDirection = resolveTrickplayFrame(track, positionMs = 230_000L, scrubDirection = 0)
+        assertNotNull(neutralDirection)
+        assertEquals(1, neutralDirection!!.tileIndex)
+        assertEquals(IntOffset(960, 360), neutralDirection.srcOffset)
+        assertNull(neutralDirection.nextTileUrl)
+
+        val clampedEnd = resolveTrickplayFrame(track, positionMs = 9_999_999L, scrubDirection = 1)
+        assertNotNull(clampedEnd)
+        assertEquals(2, clampedEnd!!.tileIndex)
+        assertEquals(track.tileUrls[2], clampedEnd.tileUrl)
+        assertEquals(IntOffset(320, 0), clampedEnd.srcOffset)
+        assertNull(clampedEnd.nextTileUrl)
+    }
+
+    @Test
+    fun trickplayFrameMathRejectsInvalidOrEmptyTracks() {
+        val valid = TrickplayTrack(
+            width = 320u,
+            height = 180u,
+            tileWidth = 2u,
+            tileHeight = 2u,
+            thumbnailCount = 4u,
+            intervalMs = 10_000u,
+            tileUrls = listOf("https://jf.local/0.jpg"),
+        )
+        assertNull(resolveTrickplayFrame(valid.copy(tileUrls = emptyList()), 0L))
+        assertNull(resolveTrickplayFrame(valid.copy(width = 0u), 0L))
+        assertNull(resolveTrickplayFrame(valid.copy(height = 0u), 0L))
+        assertNull(resolveTrickplayFrame(valid.copy(tileWidth = 0u), 0L))
+        assertNull(resolveTrickplayFrame(valid.copy(tileHeight = 0u), 0L))
+        assertNull(resolveTrickplayFrame(valid.copy(thumbnailCount = 0u), 0L))
+        assertNull(resolveTrickplayFrame(valid.copy(intervalMs = 0u), 0L))
+        assertNull(resolveTrickplayFrame(valid.copy(thumbnailCount = 10u), 80_000L))
+        assertNull(
+            resolveTrickplayFrame(
+                valid.copy(
+                    width = Int.MAX_VALUE.toUInt(),
+                    tileWidth = 2u,
+                    tileHeight = 1u,
+                    thumbnailCount = 2u,
+                ),
+                positionMs = 10_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun trickplayTileCacheEnforcesLruBoundProtectsActiveCancelsStaleRecordsFailuresAndDisposes() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val pending = HashMap<String, CompletableDeferred<ImageBitmap?>>()
+        val requestOrder = mutableListOf<String>()
+        val loadCounts = HashMap<String, Int>()
+        val cancelled = mutableSetOf<String>()
+
+        fun dummyBitmap(): ImageBitmap =
+            Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).asImageBitmap()
+
+        val cache = TrickplayTileCache(
+            scope = scope,
+            loadTile = { url ->
+                requestOrder.add(url)
+                loadCounts[url] = (loadCounts[url] ?: 0) + 1
+                val deferred = CompletableDeferred<ImageBitmap?>()
+                pending[url] = deferred
+                try {
+                    deferred.await()
+                } catch (e: CancellationException) {
+                    cancelled.add(url)
+                    throw e
+                }
+            },
+        )
+
+        try {
+            cache.ensureLoaded("t0", "t1")
+            assertEquals(listOf("t0", "t1"), requestOrder)
+
+            val b0 = dummyBitmap()
+            val b1 = dummyBitmap()
+            pending.getValue("t0").complete(b0)
+            pending.getValue("t1").complete(b1)
+            assertEquals(b0, cache.bitmapFor("t0"))
+            assertEquals(b1, cache.bitmapFor("t1"))
+
+            cache.ensureLoaded("t2", null)
+            val b2 = dummyBitmap()
+            pending.getValue("t2").complete(b2)
+            assertNotNull(cache.bitmapFor("t0"))
+            assertNotNull(cache.bitmapFor("t1"))
+            assertNotNull(cache.bitmapFor("t2"))
+
+            cache.ensureLoaded("t0", "t3")
+            val b3 = dummyBitmap()
+            pending.getValue("t3").complete(b3)
+            assertEquals(b0, cache.bitmapFor("t0"))
+            assertNull(cache.bitmapFor("t1"))
+            assertEquals(b2, cache.bitmapFor("t2"))
+            assertEquals(b3, cache.bitmapFor("t3"))
+
+            cache.ensureLoaded("t4", "t5")
+            cache.ensureLoaded("t6", null)
+            assertTrue("t4" in cancelled)
+            assertTrue("t5" in cancelled)
+            assertFalse(cache.hasFailed("t4"))
+            assertFalse(cache.hasFailed("t5"))
+
+            pending.getValue("t6").complete(null)
+            assertTrue(cache.hasFailed("t6"))
+            assertNull(cache.bitmapFor("t6"))
+            cache.ensureLoaded("t6", null)
+            assertEquals(1, loadCounts["t6"])
+
+            cache.ensureLoaded("t7", null)
+            cache.clear()
+            assertTrue("t7" in cancelled)
+            assertNull(cache.bitmapFor("t0"))
+            assertNull(cache.bitmapFor("t2"))
+            assertNull(cache.bitmapFor("t3"))
+            assertFalse(cache.hasFailed("t6"))
+
+            cache.ensureLoaded("t8", null)
+            assertNull(loadCounts["t8"])
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private fun createController(
         resumePositionMs: Long,
         durationMs: Long,
@@ -480,4 +680,5 @@ private fun scrubTestPlan(
         audioChannels = 2u,
         audioLanguage = "eng",
     ),
+    trickplay = null,
 )

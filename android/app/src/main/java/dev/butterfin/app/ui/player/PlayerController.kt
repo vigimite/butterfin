@@ -138,6 +138,7 @@ internal data class PlayerHudState(
     val durationMs: Long,
     val scrubPreviewMs: Long? = null,
     val scrubDeltaMs: Long = 0L,
+    val scrubDirection: Int = 0,
     val playbackError: String? = null,
     val showHud: Boolean = true,
     val showStatsForNerds: Boolean = false,
@@ -244,6 +245,7 @@ internal class PlayerController(
             durationMs = plan.durationMs?.toLong() ?: 0L,
             scrubPreviewMs = null,
             scrubDeltaMs = 0L,
+            scrubDirection = 0,
             playbackError = null,
             activePicker = null,
             selectedAudioIndex = plan.selectedAudioIndex,
@@ -338,6 +340,7 @@ internal class PlayerController(
             durationMs = duration,
             scrubPreviewMs = nextPreview,
             scrubDeltaMs = nextPreview - scrubAnchorMs,
+            scrubDirection = stepDirection,
             showHud = true,
         )
         scrubGeneration += 1
@@ -359,11 +362,14 @@ internal class PlayerController(
         resetScrubStreak()
         isTouchScrubbing = true
         val clamped = clampPosition(targetMs, duration)
+        val referencePos = hudState.scrubPreviewMs ?: currentPos
+        val direction = clamped.compareTo(referencePos)
         hudState = hudState.copy(
             positionMs = currentPos,
             durationMs = duration,
             scrubPreviewMs = clamped,
             scrubDeltaMs = clamped - scrubAnchorMs,
+            scrubDirection = direction,
             showHud = true,
         )
         hudGeneration += 1
@@ -376,10 +382,17 @@ internal class PlayerController(
         if (!isTouchScrubbing) return
         val duration = effectiveDurationMs()
         val clamped = clampPosition(targetMs, duration)
+        val prev = hudState.scrubPreviewMs ?: hudState.positionMs
+        val direction = when {
+            clamped > prev -> 1
+            clamped < prev -> -1
+            else -> hudState.scrubDirection
+        }
         hudState = hudState.copy(
             durationMs = duration,
             scrubPreviewMs = clamped,
             scrubDeltaMs = clamped - scrubAnchorMs,
+            scrubDirection = direction,
             showHud = true,
         )
         hudGeneration += 1
@@ -402,6 +415,7 @@ internal class PlayerController(
             positionMs = clamped,
             scrubPreviewMs = null,
             scrubDeltaMs = 0L,
+            scrubDirection = 0,
         )
         suppressNextUnpausedReport = shouldResume
         player.seekTo(clamped)
@@ -1031,10 +1045,11 @@ internal class PlayerController(
     private fun clearScrubState() {
         isTouchScrubbing = false
         resetScrubStreak()
-        if (hudState.scrubPreviewMs != null || hudState.scrubDeltaMs != 0L) {
+        if (hudState.scrubPreviewMs != null || hudState.scrubDeltaMs != 0L || hudState.scrubDirection != 0) {
             hudState = hudState.copy(
                 scrubPreviewMs = null,
                 scrubDeltaMs = 0L,
+                scrubDirection = 0,
             )
         }
     }

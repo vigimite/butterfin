@@ -305,6 +305,7 @@ mod tests {
                     max_bitrate_bps: request.max_bitrate_bps,
                     bitrate_options: crate::domain::presentation::default_bitrate_options(),
                     media_info: MediaStreamInfo::default(),
+                    trickplay: None,
                 }))
         }
 

@@ -1,5 +1,6 @@
 package dev.butterfin.app.ui
 
+import android.graphics.Bitmap
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.focusable
@@ -7,12 +8,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -32,6 +36,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import dev.butterfin.app.R
 import dev.butterfin.app.TvBackPressHandler
 import dev.butterfin.app.state.AppDestination
@@ -47,6 +52,8 @@ import dev.butterfin.app.state.SearchState
 import dev.butterfin.app.state.SeriesState
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.PlayerScreenContent
+import dev.butterfin.app.ui.player.TrickplayScrubPreview
+import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.rememberPlayerController
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.tv.TvDetailScreen
@@ -55,6 +62,11 @@ import dev.butterfin.app.ui.tv.TvRoot
 import dev.butterfin.app.ui.tv.TvSearchScreen
 import dev.butterfin.app.ui.tv.TvSeriesScreen
 import dev.butterfin.app.ui.tv.TvSettingsScreen
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -92,6 +104,7 @@ import uniffi.butterfin_core.SeasonSummary
 import uniffi.butterfin_core.SeriesOverview
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.TrickplayTrack
 import uniffi.butterfin_core.WatchStatusFilter
 
 @RunWith(RobolectricTestRunner::class)
@@ -1737,6 +1750,80 @@ class TvFocusInvariantsTest {
         )
     }
 
+    @Test
+    fun trickplayScrubPreviewBoundsPortraitHeightAndDegradesToPillOnTileFailure() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val pending = HashMap<String, CompletableDeferred<ImageBitmap?>>()
+        val cache = TrickplayTileCache(
+            scope = scope,
+            loadTile = { url ->
+                CompletableDeferred<ImageBitmap?>().also { pending[url] = it }.await()
+            },
+        )
+        var previewMs by mutableLongStateOf(0L)
+        val portraitTrack = TrickplayTrack(
+            width = 180u,
+            height = 320u,
+            tileWidth = 2u,
+            tileHeight = 2u,
+            thumbnailCount = 8u,
+            intervalMs = 10_000u,
+            tileUrls = listOf(
+                "https://jf.local/Videos/mov-1/Trickplay/180/0.jpg",
+                "https://jf.local/Videos/mov-1/Trickplay/180/1.jpg",
+            ),
+        )
+
+        try {
+            composeRule.setContent {
+                ButterfinTheme {
+                    TrickplayScrubPreview(
+                        previewMs = previewMs,
+                        deltaMs = 10_000L,
+                        playedFraction = 0.5f,
+                        track = portraitTrack,
+                        tileCache = cache,
+                        scrubDirection = 1,
+                        isTv = true,
+                        modifier = Modifier.semantics { contentDescription = "trickplay-preview" },
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.runOnIdle {
+                pending.getValue(portraitTrack.tileUrls[0]).complete(
+                    Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).asImageBitmap(),
+                )
+            }
+            composeRule.waitForIdle()
+
+            val loadedHeight = composeRule
+                .onNodeWithContentDescription("trickplay-preview")
+                .getUnclippedBoundsInRoot()
+                .height
+            assertTrue(loadedHeight >= 136.dp)
+            assertTrue(loadedHeight <= 190.dp)
+
+            composeRule.runOnIdle { previewMs = 40_000L }
+            composeRule.waitForIdle()
+            composeRule.runOnIdle {
+                pending.getValue(portraitTrack.tileUrls[1]).complete(null)
+            }
+            composeRule.waitForIdle()
+
+            val fallbackHeight = composeRule
+                .onNodeWithContentDescription("trickplay-preview")
+                .getUnclippedBoundsInRoot()
+                .height
+            assertTrue(fallbackHeight <= 48.dp)
+            composeRule.onNodeWithText("0:40 (+0:10)").assertIsDisplayed()
+        } finally {
+            cache.clear()
+            scope.cancel()
+        }
+    }
+
     private fun sendKey(keyCode: Int) {
         composeRule.runOnUiThread {
             val activity = composeRule.activity
@@ -1797,6 +1884,7 @@ private fun samplePlaybackPlan(): PlaybackPlan = PlaybackPlan(
         audioChannels = 2u,
         audioLanguage = "eng",
     ),
+    trickplay = null,
 )
 
 private fun samplePlayerReadyState(plan: PlaybackPlan): ReadyState = ReadyState(

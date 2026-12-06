@@ -133,6 +133,105 @@ pub(super) struct RawBaseItem {
     pub(super) parent_thumb_image_tag: Option<String>,
     #[serde(default)]
     pub(super) user_data: Option<RawUserData>,
+    #[serde(default, deserialize_with = "deserialize_trickplay")]
+    pub(super) trickplay: Option<RawTrickplayMap>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct RawTrickplayInfo {
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) tile_width: u32,
+    pub(super) tile_height: u32,
+    pub(super) thumbnail_count: u32,
+    pub(super) interval: u32,
+    pub(super) bandwidth: u32,
+}
+
+#[derive(Debug)]
+pub(super) enum RawTrickplayMap {
+    Nested(HashMap<String, HashMap<String, RawTrickplayInfo>>),
+    Flat(HashMap<String, RawTrickplayInfo>),
+}
+
+const TRICKPLAY_INFO_KEYS: [&str; 7] = [
+    "Width",
+    "Height",
+    "TileWidth",
+    "TileHeight",
+    "ThumbnailCount",
+    "Interval",
+    "Bandwidth",
+];
+
+fn is_trickplay_info_object(obj: &serde_json::Map<String, serde_json::Value>) -> bool {
+    TRICKPLAY_INFO_KEYS.iter().any(|key| obj.contains_key(*key))
+}
+
+fn parse_json_u32(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> u32 {
+    obj.get(key)
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(0)
+}
+
+fn parse_trickplay_info(
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> Option<RawTrickplayInfo> {
+    if !is_trickplay_info_object(obj) {
+        return None;
+    }
+    Some(RawTrickplayInfo {
+        width: parse_json_u32(obj, "Width"),
+        height: parse_json_u32(obj, "Height"),
+        tile_width: parse_json_u32(obj, "TileWidth"),
+        tile_height: parse_json_u32(obj, "TileHeight"),
+        thumbnail_count: parse_json_u32(obj, "ThumbnailCount"),
+        interval: parse_json_u32(obj, "Interval"),
+        bandwidth: parse_json_u32(obj, "Bandwidth"),
+    })
+}
+
+fn deserialize_trickplay<'de, D>(deserializer: D) -> Result<Option<RawTrickplayMap>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let Some(serde_json::Value::Object(root)) =
+        Option::<serde_json::Value>::deserialize(deserializer)?
+    else {
+        return Ok(None);
+    };
+    if root.is_empty() {
+        return Ok(None);
+    }
+
+    let is_flat = root
+        .values()
+        .any(|val| val.as_object().is_some_and(is_trickplay_info_object));
+
+    if is_flat {
+        let mut flat = HashMap::new();
+        for (key, val) in root {
+            if let Some(info) = val.as_object().and_then(parse_trickplay_info) {
+                flat.insert(key, info);
+            }
+        }
+        return Ok((!flat.is_empty()).then_some(RawTrickplayMap::Flat(flat)));
+    }
+
+    let mut nested = HashMap::with_capacity(root.len());
+    for (source_key, val) in root {
+        let mut widths = HashMap::new();
+        if let serde_json::Value::Object(width_map) = val {
+            for (width_key, info_val) in width_map {
+                if let Some(info) = info_val.as_object().and_then(parse_trickplay_info) {
+                    widths.insert(width_key, info);
+                }
+            }
+        }
+        nested.insert(source_key, widths);
+    }
+    Ok(Some(RawTrickplayMap::Nested(nested)))
 }
 
 #[derive(Debug, Deserialize)]

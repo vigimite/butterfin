@@ -695,6 +695,17 @@ pub struct MediaStreamInfo {
     pub audio_language: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TrickplayTrack {
+    pub width: u32,
+    pub height: u32,
+    pub tile_width: u32,
+    pub tile_height: u32,
+    pub thumbnail_count: u32,
+    pub interval_ms: u32,
+    pub tile_urls: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PlaybackPlan {
     pub item_id: String,
@@ -717,6 +728,7 @@ pub struct PlaybackPlan {
     pub max_bitrate_bps: Option<u32>,
     pub bitrate_options: Vec<BitrateOption>,
     pub media_info: MediaStreamInfo,
+    pub trickplay: Option<TrickplayTrack>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

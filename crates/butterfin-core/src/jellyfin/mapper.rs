@@ -1,23 +1,27 @@
-use std::collections::HashSet;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 
 use crate::domain::presentation;
 use crate::domain::{
     AdjacentEpisode, AudioTrack, ButterfinError, CardAspect, CardBadge, EpisodeItem, ImageWidths,
     ItemDetail, ItemMetadata, ItemSubtitle, LibraryFilterOptions, LibraryKind, LibrarySummary,
     MediaBadges, MediaCard, MediaKind, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod,
-    PlaybackPlan, SeasonSummary, SeriesOverview, ServerInfo, SubtitleTrack,
+    PlaybackPlan, SeasonSummary, SeriesOverview, ServerInfo, SubtitleTrack, TrickplayTrack,
 };
 
 use super::client::append_query;
 use super::dto::{
     RawBaseItem, RawCollectionType, RawDeliveryMethod, RawItemType, RawMediaSource, RawMediaStream,
     RawPerson, RawPlaybackInfoResponse, RawPublicServerInfo, RawQueryFilters, RawStreamType,
+    RawTrickplayInfo, RawTrickplayMap,
 };
 
 const MAX_DETAIL_GENRES: usize = 5;
 const MAX_DETAIL_CREW: usize = 5;
 const MAX_DETAIL_ACTORS: usize = 12;
 const PERSON_IMAGE_WIDTH_PX: u32 = 240;
+const TRICKPLAY_TARGET_WIDTH: u32 = 320;
+const MAX_TRICKPLAY_TILES: u32 = 2048;
 
 #[derive(Clone, Copy)]
 enum ImageSlot {
@@ -640,6 +644,7 @@ pub(super) fn map_playback_plan(
         .run_time_ticks
         .or(item.run_time_ticks)
         .map(presentation::ticks_to_ms);
+    let trickplay = map_trickplay(ctx.base_url, &item.id, &source.id, item.trickplay.as_ref());
 
     Ok(PlaybackPlan {
         item_id: item.id.clone(),
@@ -662,6 +667,77 @@ pub(super) fn map_playback_plan(
         max_bitrate_bps: ctx.max_bitrate_bps,
         bitrate_options,
         media_info,
+        trickplay,
+    })
+}
+
+fn map_trickplay(
+    base_url: &str,
+    item_id: &str,
+    media_source_id: &str,
+    raw: Option<&RawTrickplayMap>,
+) -> Option<TrickplayTrack> {
+    let by_width: &HashMap<String, RawTrickplayInfo> = match raw? {
+        RawTrickplayMap::Nested(by_source) => by_source.get(media_source_id).or_else(|| {
+            if by_source.len() == 1 {
+                by_source.values().next()
+            } else {
+                None
+            }
+        })?,
+        RawTrickplayMap::Flat(by_width) => by_width,
+    };
+
+    let valid: Vec<(&RawTrickplayInfo, u32)> = by_width
+        .values()
+        .filter_map(|info| {
+            if info.width == 0
+                || info.height == 0
+                || info.tile_width == 0
+                || info.tile_height == 0
+                || info.thumbnail_count == 0
+                || info.interval == 0
+            {
+                return None;
+            }
+            info.width.checked_mul(info.tile_width)?;
+            info.height.checked_mul(info.tile_height)?;
+            let tiles_per_sheet = info.tile_width.checked_mul(info.tile_height)?;
+            Some((info, tiles_per_sheet))
+        })
+        .collect();
+
+    let &(selected, tiles_per_sheet) = valid
+        .iter()
+        .filter(|(info, _)| info.width >= TRICKPLAY_TARGET_WIDTH)
+        .min_by_key(|(info, _)| (info.width, Reverse(info.bandwidth)))
+        .or_else(|| valid.iter().max_by_key(|(info, _)| (info.width, info.bandwidth)))?;
+
+    let tile_count = selected
+        .thumbnail_count
+        .div_ceil(tiles_per_sheet)
+        .min(MAX_TRICKPLAY_TILES);
+    let thumbnail_count = selected
+        .thumbnail_count
+        .min(tile_count.saturating_mul(tiles_per_sheet));
+    let tile_base = format!("{base_url}/Videos/{item_id}/Trickplay/{}", selected.width);
+    let query: &[(&str, &str)] = if media_source_id.is_empty() {
+        &[]
+    } else {
+        &[("mediaSourceId", media_source_id)]
+    };
+    let tile_urls = (0..tile_count)
+        .map(|index| append_query(&format!("{tile_base}/{index}.jpg"), query))
+        .collect();
+
+    Some(TrickplayTrack {
+        width: selected.width,
+        height: selected.height,
+        tile_width: selected.tile_width,
+        tile_height: selected.tile_height,
+        thumbnail_count,
+        interval_ms: selected.interval,
+        tile_urls,
     })
 }
 
@@ -2111,5 +2187,421 @@ mod tests {
             map_library_filter_options(decode(&sparse).unwrap()),
             LibraryFilterOptions::default()
         );
+    }
+
+    #[test]
+    fn maps_nested_trickplay_selecting_matching_source_and_target_width() {
+        let item_json = json!({
+            "Id": "mov-42",
+            "Name": "Blade Runner 2049",
+            "Type": "Movie",
+            "Trickplay": {
+                "src-other": {
+                    "320": {
+                        "Width": 320,
+                        "Height": 180,
+                        "TileWidth": 10,
+                        "TileHeight": 10,
+                        "ThumbnailCount": 50,
+                        "Interval": 10000,
+                        "Bandwidth": 90000
+                    }
+                },
+                "src-42": {
+                    "160": {
+                        "Width": 160,
+                        "Height": 90,
+                        "TileWidth": 10,
+                        "TileHeight": 10,
+                        "ThumbnailCount": 205,
+                        "Interval": 10000,
+                        "Bandwidth": 40000
+                    },
+                    "320": {
+                        "Width": 320,
+                        "Height": 180,
+                        "TileWidth": 10,
+                        "TileHeight": 10,
+                        "ThumbnailCount": 205,
+                        "Interval": 10000,
+                        "Bandwidth": 120000
+                    },
+                    "640": {
+                        "Width": 640,
+                        "Height": 360,
+                        "TileWidth": 10,
+                        "TileHeight": 10,
+                        "ThumbnailCount": 205,
+                        "Interval": 10000,
+                        "Bandwidth": 320000
+                    }
+                }
+            }
+        })
+        .to_string();
+        let item: RawBaseItem = decode(&item_json).unwrap();
+        let playback_info: RawPlaybackInfoResponse = decode(
+            &json!({
+                "PlaySessionId": "sess-tp",
+                "MediaSources": [{
+                    "Id": "src-42",
+                    "SupportsDirectPlay": true
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let plan = map_playback_plan(default_playback_context(), &item, playback_info).unwrap();
+        assert_eq!(
+            plan.trickplay,
+            Some(TrickplayTrack {
+                width: 320,
+                height: 180,
+                tile_width: 10,
+                tile_height: 10,
+                thumbnail_count: 205,
+                interval_ms: 10_000,
+                tile_urls: vec![
+                    "https://jf.local/Videos/mov-42/Trickplay/320/0.jpg?mediaSourceId=src-42".into(),
+                    "https://jf.local/Videos/mov-42/Trickplay/320/1.jpg?mediaSourceId=src-42".into(),
+                    "https://jf.local/Videos/mov-42/Trickplay/320/2.jpg?mediaSourceId=src-42".into(),
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn maps_flat_and_fallback_trickplay_widths_and_unique_source() {
+        let flat_item: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-flat",
+                "Name": "Dune",
+                "Type": "Movie",
+                "Trickplay": {
+                    "160": {
+                        "Width": 160,
+                        "Height": 90,
+                        "TileWidth": 5,
+                        "TileHeight": 5,
+                        "ThumbnailCount": 50,
+                        "Interval": 5000,
+                        "Bandwidth": 50000
+                    },
+                    "240": {
+                        "Width": 240,
+                        "Height": 135,
+                        "TileWidth": 5,
+                        "TileHeight": 5,
+                        "ThumbnailCount": 50,
+                        "Interval": 5000,
+                        "Bandwidth": 80000
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let flat_track = map_trickplay(
+            "https://jf.local",
+            &flat_item.id,
+            "src+1",
+            flat_item.trickplay.as_ref(),
+        )
+        .unwrap();
+        assert_eq!(flat_track.width, 240);
+        assert_eq!(flat_track.height, 135);
+        assert_eq!(
+            flat_track.tile_urls,
+            vec![
+                "https://jf.local/Videos/mov-flat/Trickplay/240/0.jpg?mediaSourceId=src%2B1".to_string(),
+                "https://jf.local/Videos/mov-flat/Trickplay/240/1.jpg?mediaSourceId=src%2B1".to_string(),
+            ]
+        );
+
+        let unique_nested: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-uniq",
+                "Name": "Arrival",
+                "Type": "Movie",
+                "Trickplay": {
+                    "only-key": {
+                        "480": {
+                            "Width": 480,
+                            "Height": 270,
+                            "TileWidth": 4,
+                            "TileHeight": 4,
+                            "ThumbnailCount": 17,
+                            "Interval": 10000
+                        },
+                        "640": {
+                            "Width": 640,
+                            "Height": 360,
+                            "TileWidth": 4,
+                            "TileHeight": 4,
+                            "ThumbnailCount": 17,
+                            "Interval": 10000
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let unique_track = map_trickplay(
+            "https://jf.local",
+            &unique_nested.id,
+            "active-src",
+            unique_nested.trickplay.as_ref(),
+        )
+        .unwrap();
+        assert_eq!(unique_track.width, 480);
+        assert_eq!(unique_track.tile_urls.len(), 2);
+        assert_eq!(
+            unique_track.tile_urls[0],
+            "https://jf.local/Videos/mov-uniq/Trickplay/480/0.jpg?mediaSourceId=active-src"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_trickplay_entries_and_caps_huge_tile_counts() {
+        let invalid_item: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-bad",
+                "Name": "Broken",
+                "Type": "Movie",
+                "Trickplay": {
+                    "src-1": {
+                        "0": {
+                            "Width": 0,
+                            "Height": 180,
+                            "TileWidth": 10,
+                            "TileHeight": 10,
+                            "ThumbnailCount": 10,
+                            "Interval": 10000
+                        },
+                        "320": {
+                            "Width": 320,
+                            "Height": 0,
+                            "TileWidth": 10,
+                            "TileHeight": 10,
+                            "ThumbnailCount": 10,
+                            "Interval": 10000
+                        },
+                        "480": {
+                            "Width": 480,
+                            "Height": 270,
+                            "TileWidth": 0,
+                            "TileHeight": 10,
+                            "ThumbnailCount": 10,
+                            "Interval": 10000
+                        },
+                        "640": {
+                            "Width": 640,
+                            "Height": 360,
+                            "TileWidth": 10,
+                            "TileHeight": 10,
+                            "ThumbnailCount": 0,
+                            "Interval": 10000
+                        },
+                        "720": {
+                            "Width": 720,
+                            "Height": 405,
+                            "TileWidth": 10,
+                            "TileHeight": 10,
+                            "ThumbnailCount": 10,
+                            "Interval": 0
+                        },
+                        "overflow": {
+                            "Width": 320,
+                            "Height": 180,
+                            "TileWidth": 100000,
+                            "TileHeight": 100000,
+                            "ThumbnailCount": 10,
+                            "Interval": 10000
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_trickplay("https://jf.local", &invalid_item.id, "src-1", invalid_item.trickplay.as_ref()),
+            None
+        );
+
+        let ambiguous_item: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-ambig",
+                "Name": "Multi",
+                "Type": "Movie",
+                "Trickplay": {
+                    "src-a": {
+                        "320": {
+                            "Width": 320,
+                            "Height": 180,
+                            "TileWidth": 10,
+                            "TileHeight": 10,
+                            "ThumbnailCount": 10,
+                            "Interval": 10000
+                        }
+                    },
+                    "src-b": {
+                        "320": {
+                            "Width": 320,
+                            "Height": 180,
+                            "TileWidth": 10,
+                            "TileHeight": 10,
+                            "ThumbnailCount": 10,
+                            "Interval": 10000
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_trickplay(
+                "https://jf.local",
+                &ambiguous_item.id,
+                "src-missing",
+                ambiguous_item.trickplay.as_ref()
+            ),
+            None
+        );
+
+        let huge_item: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-huge",
+                "Name": "Long",
+                "Type": "Movie",
+                "Trickplay": {
+                    "src-1": {
+                        "320": {
+                            "Width": 320,
+                            "Height": 180,
+                            "TileWidth": 2,
+                            "TileHeight": 2,
+                            "ThumbnailCount": 4_000_000_000_u32,
+                            "Interval": 1000
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let capped = map_trickplay(
+            "https://jf.local",
+            &huge_item.id,
+            "src-1",
+            huge_item.trickplay.as_ref(),
+        )
+        .unwrap();
+        assert_eq!(capped.tile_urls.len(), MAX_TRICKPLAY_TILES as usize);
+        assert_eq!(capped.thumbnail_count, MAX_TRICKPLAY_TILES * 4);
+    }
+
+    #[test]
+    fn tolerates_null_empty_and_malformed_trickplay_json_without_aborting_decode() {
+        let cases = [
+            json!({
+                "Id": "mov-null",
+                "Name": "Null Trickplay",
+                "Type": "Movie",
+                "Trickplay": null
+            }),
+            json!({
+                "Id": "mov-empty",
+                "Name": "Empty Trickplay",
+                "Type": "Movie",
+                "Trickplay": {}
+            }),
+            json!({
+                "Id": "mov-empty-src",
+                "Name": "Empty Source",
+                "Type": "Movie",
+                "Trickplay": { "src-1": {} }
+            }),
+            json!({
+                "Id": "mov-null-inner",
+                "Name": "Null Inner",
+                "Type": "Movie",
+                "Trickplay": {
+                    "src-1": {
+                        "320": null,
+                        "640": "unexpected"
+                    }
+                }
+            }),
+            json!({
+                "Id": "mov-malformed-root",
+                "Name": "Array Root",
+                "Type": "Movie",
+                "Trickplay": [1, 2, 3]
+            }),
+            json!({
+                "Id": "mov-null-src",
+                "Name": "Null Source Alongside Valid",
+                "Type": "Movie",
+                "Trickplay": {
+                    "src-1": null,
+                    "src-2": {
+                        "320": {
+                            "Width": 320,
+                            "Height": 180,
+                            "TileWidth": 10,
+                            "TileHeight": 10,
+                            "ThumbnailCount": 10,
+                            "Interval": 10000
+                        }
+                    }
+                }
+            }),
+        ];
+
+        for raw in cases {
+            let item: RawBaseItem = decode(&raw.to_string()).unwrap();
+            assert_eq!(
+                map_trickplay("https://jf.local", &item.id, "src-1", item.trickplay.as_ref()),
+                None
+            );
+        }
+
+        let negative_bandwidth: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-neg-bw",
+                "Name": "Negative Bandwidth",
+                "Type": "Movie",
+                "Trickplay": {
+                    "src-1": {
+                        "320": {
+                            "Width": 320,
+                            "Height": 180,
+                            "TileWidth": 5,
+                            "TileHeight": 5,
+                            "ThumbnailCount": 25,
+                            "Interval": 10000,
+                            "Bandwidth": -1
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let track = map_trickplay(
+            "https://jf.local",
+            &negative_bandwidth.id,
+            "src-1",
+            negative_bandwidth.trickplay.as_ref(),
+        )
+        .unwrap();
+        assert_eq!(track.width, 320);
+        assert_eq!(track.tile_urls.len(), 1);
     }
 }

@@ -22,6 +22,7 @@ use dto::{
 const HOME_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryImageAspectRatio";
 const LIBRARY_FIELDS: &str = "Overview,CommunityRating,OfficialRating";
 const EPISODE_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryImageAspectRatio";
+const PLAYBACK_FIELDS: &str = "Trickplay";
 
 const RAIL_CONTINUE_WATCHING: &str = "continue-watching";
 const RAIL_NEXT_UP: &str = "next-up";
@@ -44,9 +45,10 @@ impl JellyfinServer {
         base: &str,
         uid: &str,
         item_id: &str,
+        fields: Option<&str>,
         auth: &str,
     ) -> Result<RawBaseItem, ButterfinError> {
-        let url = format!("{base}/Users/{uid}/Items/{item_id}");
+        let url = build_item_url(base, uid, item_id, fields);
         let body = self.client.get_text(&url, Some(auth)).await?;
         decode(&body)
     }
@@ -58,12 +60,7 @@ impl JellyfinServer {
         series_id: &str,
         auth: &str,
     ) -> Result<RawBaseItem, ButterfinError> {
-        let next_up_url = format!("{base}/Shows/NextUp");
-        let next_up_query = [
-            ("SeriesId", series_id),
-            ("UserId", uid),
-            ("Limit", "1"),
-        ];
+        let (next_up_url, next_up_query) = build_series_next_up_request(base, uid, series_id);
         match self
             .client
             .get_text_with_query(&next_up_url, &next_up_query, Some(auth))
@@ -79,8 +76,7 @@ impl JellyfinServer {
             Err(err) => return Err(err),
         }
 
-        let episodes_url = format!("{base}/Shows/{series_id}/Episodes");
-        let episodes_query = [("UserId", uid), ("Limit", "1")];
+        let (episodes_url, episodes_query) = build_series_first_episode_request(base, uid, series_id);
         let body = self
             .client
             .get_text_with_query(&episodes_url, &episodes_query, Some(auth))
@@ -366,7 +362,7 @@ impl MediaServer for JellyfinServer {
         let seasons_query = [("UserId", uid), ("Fields", "ItemCounts")];
 
         let (series, seasons_body) = tokio::try_join!(
-            self.get_item(base, uid, sid, &auth),
+            self.get_item(base, uid, sid, None, &auth),
             self.client
                 .get_text_with_query(&seasons_url, &seasons_query, Some(&auth)),
         )?;
@@ -426,7 +422,7 @@ impl MediaServer for JellyfinServer {
         let auth = build_auth_header(identity, Some(&session.access_token));
         let base = session.server_url.as_str();
         let item = self
-            .get_item(base, &session.user_id, item_id.as_str(), &auth)
+            .get_item(base, &session.user_id, item_id.as_str(), None, &auth)
             .await?;
         Ok(mapper::map_item_detail(base, item, widths))
     }
@@ -515,7 +511,13 @@ impl MediaServer for JellyfinServer {
         let uid = session.user_id.as_str();
 
         let mut item = self
-            .get_item(base, uid, request.item_id.as_str(), &auth)
+            .get_item(
+                base,
+                uid,
+                request.item_id.as_str(),
+                Some(PLAYBACK_FIELDS),
+                &auth,
+            )
             .await?;
 
         if item.item_type == RawItemType::Series {
@@ -1055,6 +1057,41 @@ fn build_search_request(
     (url, params)
 }
 
+fn build_item_url(base: &str, uid: &str, item_id: &str, fields: Option<&str>) -> String {
+    let url = format!("{base}/Users/{uid}/Items/{item_id}");
+    match fields {
+        Some(fields) => append_query(&url, &[("Fields", fields)]),
+        None => url,
+    }
+}
+
+fn build_series_next_up_request<'a>(
+    base: &str,
+    uid: &'a str,
+    series_id: &'a str,
+) -> (String, [(&'static str, &'a str); 4]) {
+    (
+        format!("{base}/Shows/NextUp"),
+        [
+            ("SeriesId", series_id),
+            ("UserId", uid),
+            ("Limit", "1"),
+            ("Fields", PLAYBACK_FIELDS),
+        ],
+    )
+}
+
+fn build_series_first_episode_request<'a>(
+    base: &str,
+    uid: &'a str,
+    series_id: &str,
+) -> (String, [(&'static str, &'a str); 3]) {
+    (
+        format!("{base}/Shows/{series_id}/Episodes"),
+        [("UserId", uid), ("Limit", "1"), ("Fields", PLAYBACK_FIELDS)],
+    )
+}
+
 fn build_adjacent_episodes_request<'a>(
     base: &str,
     uid: &'a str,
@@ -1516,5 +1553,27 @@ mod tests {
         assert!(
             build_library_page_params(&favorites_only).contains(&("Filters", "IsFavorite".into()))
         );
+    }
+
+    #[test]
+    fn playback_item_and_series_episode_requests_include_trickplay_field() {
+        assert_eq!(
+            build_item_url("https://jf.local", "usr-1", "mov-1", None),
+            "https://jf.local/Users/usr-1/Items/mov-1"
+        );
+        assert_eq!(
+            build_item_url("https://jf.local", "usr-1", "mov-1", Some(PLAYBACK_FIELDS)),
+            "https://jf.local/Users/usr-1/Items/mov-1?Fields=Trickplay"
+        );
+
+        let (next_up_url, next_up_query) =
+            build_series_next_up_request("https://jf.local", "usr-1", "ser-1");
+        assert_eq!(next_up_url, "https://jf.local/Shows/NextUp");
+        assert!(next_up_query.contains(&("Fields", "Trickplay")));
+
+        let (episodes_url, episodes_query) =
+            build_series_first_episode_request("https://jf.local", "usr-1", "ser-1");
+        assert_eq!(episodes_url, "https://jf.local/Shows/ser-1/Episodes");
+        assert!(episodes_query.contains(&("Fields", "Trickplay")));
     }
 }

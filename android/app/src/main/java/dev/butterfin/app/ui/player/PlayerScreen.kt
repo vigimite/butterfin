@@ -41,7 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -88,8 +87,8 @@ import dev.butterfin.app.ui.shared.captureAnchorBounds
 import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.requestFocusSafely
-import kotlin.math.abs
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.TrickplayTrack
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -139,6 +138,11 @@ internal fun PlayerScreenContent(
 ) {
     val hudState = controller.hudState
     val colors = ButterfinTheme.colors
+    val trickplayCache = rememberTrickplayTileCache(
+        sessionKey = plan.playSessionId,
+        track = plan.trickplay,
+        authHeader = plan.authHeader,
+    )
 
     val hiddenHudFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
@@ -304,6 +308,7 @@ internal fun PlayerScreenContent(
             PlayerBottomHud(
                 plan = plan,
                 hudState = hudState,
+                trickplayCache = trickplayCache,
                 reloadError = reloadError,
                 isTv = isTv,
                 seekBackSeconds = seekBackSeconds,
@@ -456,6 +461,7 @@ private fun PlayerTopBar(
 private fun PlayerBottomHud(
     plan: PlaybackPlan,
     hudState: PlayerHudState,
+    trickplayCache: TrickplayTileCache?,
     reloadError: String?,
     isTv: Boolean,
     seekBackSeconds: Int,
@@ -529,6 +535,8 @@ private fun PlayerBottomHud(
 
         PlayerTimeline(
             hudState = hudState,
+            trickplay = plan.trickplay,
+            trickplayCache = trickplayCache,
             isTv = isTv,
             backFocus = backFocus,
             timelineFocus = timelineFocus,
@@ -689,6 +697,8 @@ private fun PlayerBottomHud(
 @Composable
 private fun PlayerTimeline(
     hudState: PlayerHudState,
+    trickplay: TrickplayTrack?,
+    trickplayCache: TrickplayTileCache?,
     isTv: Boolean,
     backFocus: FocusRequester,
     timelineFocus: FocusRequester,
@@ -721,31 +731,15 @@ private fun PlayerTimeline(
     ) {
         val previewMs = hudState.scrubPreviewMs
         if (previewMs != null) {
-            val sign = if (hudState.scrubDeltaMs >= 0L) "+" else "-"
-            val deltaText = formatTimestampMs(abs(hudState.scrubDeltaMs))
-            val pillShape = RoundedCornerShape(999.dp)
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .align(BiasAlignment((playedFraction * 2f - 1f).coerceIn(-1f, 1f), 0f))
-                        .clip(pillShape)
-                        .background(colors.railSurface.copy(alpha = 0.94f))
-                        .border(1.dp, colors.accent, pillShape)
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.player_scrub_preview,
-                            formatTimestampMs(previewMs),
-                            sign,
-                            deltaText,
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.accent,
-                        maxLines = 1,
-                    )
-                }
-            }
+            TrickplayScrubPreview(
+                previewMs = previewMs,
+                deltaMs = hudState.scrubDeltaMs,
+                playedFraction = playedFraction,
+                track = trickplay,
+                tileCache = trickplayCache,
+                scrubDirection = hudState.scrubDirection,
+                isTv = isTv,
+            )
         } else {
             Spacer(Modifier.height(4.dp))
         }

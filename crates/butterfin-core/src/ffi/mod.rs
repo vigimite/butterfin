@@ -12,7 +12,8 @@ pub use crate::domain::{
     LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibrarySortBy, LibrarySummary,
     MediaBadges, MediaCard, MediaKind, MediaRail, MediaStreamInfo, PersonCredit, PersonKind,
     PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope, SeasonSummary,
-    SeriesOverview, ServerInfo, SessionSummary, SortOrder, SubtitleTrack, WatchStatusFilter,
+    SeriesOverview, ServerInfo, SessionSummary, SortOrder, SubtitleTrack, TrickplayTrack,
+    WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
