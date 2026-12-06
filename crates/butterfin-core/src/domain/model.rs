@@ -1024,6 +1024,7 @@ pub struct PlaybackOptions {
     pub subtitle_selection: Option<SubtitleSelection>,
     pub audio_codecs: AudioCodecPreference,
     pub force_burn_in_subtitles: bool,
+    pub force_transcode: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1035,6 +1036,7 @@ pub(crate) struct PlaybackRequest {
     pub(crate) audio_stream_index: Option<u32>,
     pub(crate) subtitle_selection: Option<SubtitleSelection>,
     pub(crate) force_burn_in_subtitles: bool,
+    pub(crate) force_transcode: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

@@ -59,6 +59,7 @@ where
             audio_stream_index: options.audio_stream_index,
             subtitle_selection: options.subtitle_selection,
             force_burn_in_subtitles: options.force_burn_in_subtitles,
+            force_transcode: options.force_transcode,
         };
         let mut plan = self
             .media_server

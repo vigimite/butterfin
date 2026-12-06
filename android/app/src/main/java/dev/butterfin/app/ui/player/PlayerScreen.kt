@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.material3.MaterialTheme
@@ -99,6 +101,9 @@ import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.TrickplayTrack
+
+private val PLAYBACK_ERROR_CARD_SHAPE = RoundedCornerShape(12.dp)
+private val PLAYBACK_ERROR_BUTTON_SHAPE = RoundedCornerShape(999.dp)
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -173,7 +178,13 @@ internal fun PlayerScreenContent(
     val skipPillFocus = remember { FocusRequester() }
     val upNextPlayFocus = remember { FocusRequester() }
     val upNextCancelFocus = remember { FocusRequester() }
+    val retryFocus = remember { FocusRequester() }
 
+    val displayedPlaybackError = if (hudState.playbackError != null && !isReloading) {
+        reloadError ?: hudState.playbackError
+    } else {
+        null
+    }
     val upNextState = hudState.upNextState
     val showUpNext = upNextState != null &&
         hudState.activePicker == null &&
@@ -226,10 +237,13 @@ internal fun PlayerScreenContent(
     }
 
     var wasHudVisible by remember { mutableStateOf(false) }
+    var wasPlaybackErrorVisible by remember { mutableStateOf(false) }
     var previousPicker by remember { mutableStateOf<PlayerPicker?>(null) }
     var activePickerAnchor by remember { mutableStateOf<AnchorBounds?>(null) }
     var upNextHadFocus by remember { mutableStateOf(false) }
     var skipPillHadFocus by remember { mutableStateOf(false) }
+    var retryHadFocus by remember { mutableStateOf(false) }
+    val currentShowPlaybackError by rememberUpdatedState(displayedPlaybackError != null)
     val onOpenPicker = remember(controller) {
         { picker: PlayerPicker, anchor: AnchorBounds? ->
             activePickerAnchor = anchor
@@ -246,6 +260,7 @@ internal fun PlayerScreenContent(
     LaunchedEffect(
         hudState.showHud,
         hudState.activePicker,
+        displayedPlaybackError != null,
         showUpNext,
         upNextState?.episode?.id,
         showSkipPill,
@@ -256,13 +271,17 @@ internal fun PlayerScreenContent(
         if (!isTv || suspendPlayback) return@LaunchedEffect
 
         val prevHud = wasHudVisible
+        val prevError = wasPlaybackErrorVisible
         val prevPicker = previousPicker
+        val hasPlaybackError = displayedPlaybackError != null
         wasHudVisible = hudState.showHud
+        wasPlaybackErrorVisible = hasPlaybackError
         previousPicker = hudState.activePicker
 
         if (hudState.activePicker != null) return@LaunchedEffect
 
         if (!hudState.showHud) {
+            retryHadFocus = false
             if (showUpNext) {
                 skipPillHadFocus = false
                 if (!upNextHadFocus && !upNextPlayFocus.requestFocusSafely()) {
@@ -296,12 +315,23 @@ internal fun PlayerScreenContent(
                 PlayerPicker.Audio -> audioFocus.requestFocusSafely()
                 PlayerPicker.Subtitles -> subtitlesFocus.requestFocusSafely()
             }
-        } else if (!prevHud) {
-            if (!timelineFocus.requestFocusSafely()) {
+        } else if (hasPlaybackError && !prevError) {
+            if (!retryFocus.requestFocusSafely()) {
                 withFrameNanos {}
-                timelineFocus.requestFocusSafely()
+                retryFocus.requestFocusSafely()
             }
-        } else if ((!showUpNext && upNextHadFocus) || (!showSkipPill && skipPillHadFocus)) {
+        } else if (!prevHud) {
+            val target = if (hasPlaybackError) retryFocus else timelineFocus
+            if (!target.requestFocusSafely()) {
+                withFrameNanos {}
+                target.requestFocusSafely()
+            }
+        } else if (
+            (!hasPlaybackError && retryHadFocus) ||
+            (!showUpNext && upNextHadFocus) ||
+            (!showSkipPill && skipPillHadFocus)
+        ) {
+            retryHadFocus = false
             upNextHadFocus = false
             skipPillHadFocus = false
             if (!timelineFocus.requestFocusSafely()) {
@@ -348,35 +378,39 @@ internal fun PlayerScreenContent(
             HiddenHudFocusSink(suspendPlayback = suspendPlayback)
         }
 
-        if ((hudState.isBuffering || isReloading) && hudState.playbackError == null) {
+        if ((hudState.isBuffering || isReloading) && displayedPlaybackError == null) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center),
                 color = colors.accent,
             )
         }
 
-        val playbackError = hudState.playbackError
-        if (playbackError != null) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black.copy(alpha = 0.84f))
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.player_playback_failed),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.error,
-                )
-                Text(
-                    text = playbackError,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
-                )
-            }
+        if (displayedPlaybackError != null) {
+            PlaybackErrorCard(
+                message = displayedPlaybackError,
+                isTv = isTv,
+                onRetry = controller::retryPlayback,
+                modifier = Modifier.align(Alignment.Center),
+                retryModifier = if (isTv) {
+                    Modifier
+                        .focusRequester(retryFocus)
+                        .onFocusChanged { state ->
+                            if (state.isFocused) {
+                                retryHadFocus = true
+                            } else if (currentShowPlaybackError) {
+                                retryHadFocus = false
+                            }
+                        }
+                        .focusProperties {
+                            up = backFocus
+                            down = timelineFocus
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                        }
+                } else {
+                    Modifier
+                },
+            )
         }
 
         if (hudState.showHud) {
@@ -388,10 +422,12 @@ internal fun PlayerScreenContent(
                 infoFocus = infoFocus,
                 timelineFocus = timelineFocus,
                 floatingActionFocus = when {
+                    displayedPlaybackError != null -> retryFocus
                     showUpNext -> upNextPlayFocus
                     showSkipPill -> skipPillFocus
                     else -> null
                 },
+                errorRetryFocus = if (displayedPlaybackError != null) retryFocus else null,
                 onBack = controller::finish,
                 onToggleStats = controller::toggleStatsForNerds,
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -406,6 +442,7 @@ internal fun PlayerScreenContent(
                 seekBackSeconds = seekBackSeconds,
                 seekForwardSeconds = seekForwardSeconds,
                 backFocus = backFocus,
+                errorRetryFocus = if (displayedPlaybackError != null) retryFocus else null,
                 timelineFocus = timelineFocus,
                 playPauseFocus = playPauseFocus,
                 lastTransportFocus = lastTransportFocus,
@@ -607,6 +644,80 @@ private fun HiddenHudFocusSink(suspendPlayback: Boolean) {
 }
 
 @Composable
+private fun PlaybackErrorCard(
+    message: String,
+    isTv: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    retryModifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    Column(
+        modifier = modifier
+            .widthIn(max = if (isTv) 540.dp else 360.dp)
+            .clip(PLAYBACK_ERROR_CARD_SHAPE)
+            .background(Color.Black.copy(alpha = 0.86f))
+            .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f), PLAYBACK_ERROR_CARD_SHAPE)
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.player_playback_failed),
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.error,
+        )
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (isTv) {
+            Surface(
+                onClick = onRetry,
+                shape = ClickableSurfaceDefaults.shape(shape = PLAYBACK_ERROR_BUTTON_SHAPE),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = colors.accent.copy(alpha = 0.22f),
+                    contentColor = Color.White,
+                    focusedContainerColor = colors.accent,
+                    focusedContentColor = colors.onAccent,
+                ),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+                border = ClickableSurfaceDefaults.border(
+                    border = Border(
+                        BorderStroke(1.dp, colors.accent.copy(alpha = 0.65f)),
+                        shape = PLAYBACK_ERROR_BUTTON_SHAPE,
+                    ),
+                    focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = PLAYBACK_ERROR_BUTTON_SHAPE),
+                ),
+                glow = ClickableSurfaceDefaults.glow(),
+                modifier = retryModifier,
+            ) {
+                TvText(
+                    text = stringResource(R.string.action_retry),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                )
+            }
+        } else {
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accent,
+                    contentColor = colors.onAccent,
+                ),
+                modifier = retryModifier,
+            ) {
+                Text(stringResource(R.string.action_retry))
+            }
+        }
+    }
+}
+
+@Composable
 private fun PlayerTopBar(
     plan: PlaybackPlan,
     showStatsForNerds: Boolean,
@@ -615,6 +726,7 @@ private fun PlayerTopBar(
     infoFocus: FocusRequester,
     timelineFocus: FocusRequester,
     floatingActionFocus: FocusRequester?,
+    errorRetryFocus: FocusRequester?,
     onBack: () -> Unit,
     onToggleStats: () -> Unit,
     modifier: Modifier = Modifier,
@@ -645,7 +757,7 @@ private fun PlayerTopBar(
             modifier = Modifier
                 .focusRequester(backFocus)
                 .focusProperties {
-                    down = timelineFocus
+                    down = errorRetryFocus ?: timelineFocus
                     right = infoFocus
                 },
         )
@@ -699,6 +811,7 @@ private fun PlayerBottomHud(
     seekBackSeconds: Int,
     seekForwardSeconds: Int,
     backFocus: FocusRequester,
+    errorRetryFocus: FocusRequester?,
     timelineFocus: FocusRequester,
     playPauseFocus: FocusRequester,
     lastTransportFocus: FocusRequester,
@@ -778,7 +891,7 @@ private fun PlayerBottomHud(
             trickplay = plan.trickplay,
             trickplayCache = trickplayCache,
             isTv = isTv,
-            backFocus = backFocus,
+            upFocus = errorRetryFocus ?: backFocus,
             timelineFocus = timelineFocus,
             playPauseFocus = playPauseFocus,
             onStepScrub = onStepScrub,
@@ -962,7 +1075,7 @@ private fun PlayerTimeline(
     trickplay: TrickplayTrack?,
     trickplayCache: TrickplayTileCache?,
     isTv: Boolean,
-    backFocus: FocusRequester,
+    upFocus: FocusRequester,
     timelineFocus: FocusRequester,
     playPauseFocus: FocusRequester,
     onStepScrub: (Int) -> Unit,
@@ -1037,7 +1150,7 @@ private fun PlayerTimeline(
                     .onFocusChanged { isFocused = it.isFocused }
                     .focusProperties {
                         down = playPauseFocus
-                        up = backFocus
+                        up = upFocus
                     }
                     .onPreviewKeyEvent { keyEvent ->
                         if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

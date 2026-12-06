@@ -15,7 +15,9 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
+import dev.butterfin.app.CrashLog
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +47,7 @@ import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.DisplayProfile
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.HdrCapabilities
+import uniffi.butterfin_core.InternalException
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LanguageOption
@@ -95,6 +98,7 @@ private enum class LoadSlot {
 class ButterfinViewModel(application: Application) : AndroidViewModel(application) {
     private var client: ButterfinClient? = null
     private var presetOptions: Pair<List<BitrateOption>, List<UInt>>? = null
+    private var cachedCrashLog: String? = null
     private var bootstrapped = false
     private var isTvProfile = false
     private val jobs = mutableMapOf<LoadSlot, Job>()
@@ -126,6 +130,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             AppEvent.LoadLanguageSettings -> loadLanguageSettings(force = true)
             is AppEvent.UpdateLanguagePreferences -> updateLanguagePreferences(event.preferences)
             is AppEvent.TriggerLibraryScan -> triggerLibraryScan(event.libraryId)
+            AppEvent.ClearCrashLog -> clearCrashLog()
             is AppEvent.SetAutoPlayNextEpisode -> setAutoPlayNextEpisode(event.enabled)
             is AppEvent.SelectNav -> selectNav(event.nav)
             AppEvent.NavigateBack -> navigateBack()
@@ -181,9 +186,11 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         isTvProfile = isTv
 
         viewModelScope.launch {
+            cachedCrashLog = withContext(Dispatchers.IO) { CrashLog.read(getApplication()) }
             val created = try {
                 ensureClient()
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 _state.value = AppUiState.SignIn(
                     error = e.displayMessage(),
                     settings = _state.value.settings,
@@ -193,7 +200,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
 
             val loadedSettings = try {
                 withContext(Dispatchers.IO) { created.settings() }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 Log.w(TAG, "Failed to load persisted settings: ${e.displayMessage()}")
                 DEFAULT_APP_SETTINGS
             }
@@ -201,7 +209,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
 
             val session = try {
                 withContext(Dispatchers.IO) { created.activeSession() }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 _state.value = AppUiState.SignIn(
                     error = e.displayMessage(),
                     settings = loadedSettings,
@@ -214,7 +223,13 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
 
-            val (bitrateOptions, seekIntervalOptions) = loadPresetOptions()
+            val (bitrateOptions, seekIntervalOptions) = try {
+                loadPresetOptions()
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                Log.w(TAG, "Failed to load preset options: ${e.displayMessage()}")
+                emptyList<BitrateOption>() to emptyList()
+            }
             val savedLibraryPrefs = loadLibraryViewPreferences(created)
             sessionGeneration += 1
             confirmedLanguagePrefs = null
@@ -223,7 +238,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             var cacheError: String? = null
             val cached = try {
                 withContext(Dispatchers.IO) { created.cachedHome() }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 cacheError = e.displayMessage()
                 null
             }
@@ -241,6 +257,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         error = cacheError,
                     ),
                     libraryPrefsById = savedLibraryPrefs,
+                    lastCrashLog = cachedCrashLog,
                 ),
             )
             refreshHome(clearError = cacheError == null)
@@ -375,16 +392,16 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 val prefsDeferred = async(Dispatchers.IO) {
                     try {
                         Result.success(core.userLanguagePreferences())
-                    } catch (e: ButterfinException) {
-                        Result.failure(e)
+                    } catch (t: Throwable) {
+                        Result.failure(t.asCoreErrorOrRethrow())
                     }
                 }
                 val languagesDeferred = if (shouldFetchLanguages) {
                     async(Dispatchers.IO) {
                         try {
                             Result.success(core.availableLanguages())
-                        } catch (e: ButterfinException) {
-                            Result.failure(e)
+                        } catch (t: Throwable) {
+                            Result.failure(t.asCoreErrorOrRethrow())
                         }
                     }
                 } else {
@@ -394,8 +411,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             }
             if (sessionGeneration != expectedGeneration) return@launchSlot
 
-            val prefsError = prefsResult.exceptionOrNull() as? ButterfinException
-            val languagesError = languagesResult?.exceptionOrNull() as? ButterfinException
+            val prefsError = prefsResult.exceptionOrNull()
+            val languagesError = languagesResult?.exceptionOrNull()
 
             val loadedPrefs = prefsResult.getOrNull()
             val loadedLanguages: List<LanguageOption>? = languagesResult?.getOrNull()
@@ -482,7 +499,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                                 )
                             }
                         }
-                    } catch (e: ButterfinException) {
+                    } catch (t: Throwable) {
+                        val e = t.asCoreErrorOrRethrow()
                         if (sessionGeneration != expectedGeneration) return@withLock
                         val rolledBack = if (pendingLanguageUpdates == 1) {
                             try {
@@ -490,7 +508,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                                 if (sessionGeneration != expectedGeneration) return@withLock
                                 confirmedLanguagePrefs = reloaded
                                 reloaded
-                            } catch (reloadError: ButterfinException) {
+                            } catch (t: Throwable) {
+                                val reloadError = t.asCoreErrorOrRethrow()
                                 if (sessionGeneration != expectedGeneration) return@withLock
                                 Log.w(
                                     TAG,
@@ -550,7 +569,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         launchSlot(LoadSlot.LIBRARY_SCAN_CHECK) {
             val canScan = try {
                 withContext(Dispatchers.IO) { core.canScanLibraries() }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 Log.w(TAG, "Failed to check library scan permissions: ${e.displayMessage()}")
                 return@launchSlot
             }
@@ -569,7 +589,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
 
             val initialStatus = try {
                 withContext(Dispatchers.IO) { core.libraryScanStatus() }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 Log.w(TAG, "Failed to load library scan status: ${e.displayMessage()}")
                 null
             }
@@ -626,7 +647,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         launchSlot(LoadSlot.LIBRARY_SCAN) {
             try {
                 withContext(Dispatchers.IO) { core.triggerLibraryScan(libraryId) }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 if (sessionGeneration != expectedGeneration) return@launchSlot
                 updateReady { state ->
                     state.copy(
@@ -678,7 +700,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             }
             val status = try {
                 withContext(Dispatchers.IO) { core.libraryScanStatus() }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 if (sessionGeneration != expectedGeneration) return
                 if (e is ButterfinException.Http &&
                     (e.status == 404.toUShort() || e.status == 405.toUShort()) &&
@@ -791,6 +814,15 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun clearCrashLog() {
+        cachedCrashLog = null
+        updateReady { if (it.lastCrashLog == null) it else it.copy(lastCrashLog = null) }
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            CrashLog.clear(app)
+        }
+    }
+
     private fun setAutoPlayNextEpisode(enabled: Boolean) = updateSetting(
         isUnchanged = { it.autoPlayNextEpisode == enabled },
         optimistic = { it.copy(autoPlayNextEpisode = enabled) },
@@ -813,7 +845,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     if (pendingSettingUpdates == 1) {
                         updateSettings { persisted }
                     }
-                } catch (e: ButterfinException) {
+                } catch (t: Throwable) {
+                    val e = t.asCoreErrorOrRethrow()
                     reloadSettingsAfterError(core, e)
                 } finally {
                     pendingSettingUpdates -= 1
@@ -822,14 +855,15 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private suspend fun reloadSettingsAfterError(core: ButterfinClient, error: ButterfinException) {
+    private suspend fun reloadSettingsAfterError(core: ButterfinClient, error: Throwable) {
         if (pendingSettingUpdates == 1) {
             try {
                 val persisted = withContext(Dispatchers.IO) { core.settings() }
                 if (pendingSettingUpdates == 1) {
                     updateSettings { persisted }
                 }
-            } catch (reloadError: ButterfinException) {
+            } catch (t: Throwable) {
+                val reloadError = t.asCoreErrorOrRethrow()
                 Log.w(TAG, "Failed to reload settings after error: ${reloadError.displayMessage()}")
             }
         }
@@ -854,7 +888,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 } else {
                     try {
                         withContext(Dispatchers.IO) { core.settings() }
-                    } catch (e: ButterfinException) {
+                    } catch (t: Throwable) {
+                        val e = t.asCoreErrorOrRethrow()
                         Log.w(TAG, "Failed to load persisted settings during sign-in: ${e.displayMessage()}")
                         initialSettings
                     }
@@ -876,10 +911,12 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         seekIntervalOptions = seekIntervalOptions,
                         home = HomeState(isRefreshing = true),
                         libraryPrefsById = savedLibraryPrefs,
+                        lastCrashLog = cachedCrashLog,
                     ),
                 )
                 refreshHome()
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 _state.value = AppUiState.SignIn(
                     serverUrl = serverUrl,
                     username = username,
@@ -918,7 +955,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     username = previous?.username ?: "",
                     settings = preservedSettings,
                 )
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 updateReady { it.copy(transientError = e.displayMessage()) }
             }
         }
@@ -1045,7 +1083,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         ),
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 updateReady {
                     it.copy(
                         home = it.home.copy(
@@ -1119,7 +1158,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         favorites = if (hasPendingMutations) loaded.copy(isStale = true) else loaded,
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 if (silent) {
                     Log.w(TAG, "Silent favorites refresh failed: ${e.displayMessage()}")
                 } else {
@@ -1213,7 +1253,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         core: ButterfinClient,
     ): Map<String, LibraryViewPreferences> = try {
         withContext(Dispatchers.IO) { core.libraryViewPreferences() }
-    } catch (e: ButterfinException) {
+    } catch (t: Throwable) {
+        val e = t.asCoreErrorOrRethrow()
         Log.w(TAG, "Failed to load persisted library view preferences: ${e.displayMessage()}")
         emptyMap()
     }
@@ -1244,7 +1285,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         if (libraryPrefsJobs[libraryId] === job && persisted != prefs) {
                             updateReady { it.withLibraryPreferences(libraryId, persisted) }
                         }
-                    } catch (e: ButterfinException) {
+                    } catch (t: Throwable) {
+                        val e = t.asCoreErrorOrRethrow()
                         Log.w(
                             TAG,
                             "Failed to persist library view preferences for $libraryId: ${e.displayMessage()}",
@@ -1348,7 +1390,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         ),
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 Log.w(TAG, "Failed to load filter options for $libraryId: ${e.displayMessage()}")
                 updateReady { ready ->
                     val current = ready.library
@@ -1418,7 +1461,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         ),
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 if (silent) {
                     Log.w(TAG, "Silent library refresh failed for $libraryId: ${e.displayMessage()}")
                 } else {
@@ -1478,7 +1522,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         ),
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 updateReady { ready ->
                     val active = ready.library
                     if (active == null || !active.matchesQuery(lib.libraryId, lib.sortBy, lib.sortOrder, lib.filters)) {
@@ -1531,7 +1576,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         ),
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 updateReady { ready ->
                     val current = ready.seriesById[seriesId] ?: return@updateReady ready
                     ready.copy(
@@ -1594,7 +1640,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         ),
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 updateReady { ready ->
                     val current = ready.seriesById[seriesId] ?: return@updateReady ready
                     if (current.overview?.selectedSeasonId != seasonId) {
@@ -1648,7 +1695,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         ),
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 updateReady { ready ->
                     val current = ready.detailById[itemId] ?: return@updateReady ready
                     ready.copy(
@@ -1718,7 +1766,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 pendingPlayedUpdates.remove(itemId)
                 refreshHome()
                 refreshActiveBackStack(excludeDetailId = itemId)
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 updateReady { ready ->
                     val previousStale = ready.favorites.isStale
                     val revertedBase = ready.withItemPlayed(itemId, !played)
@@ -1796,7 +1845,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 pendingFavoriteUpdates.remove(itemId)
                 refreshHome()
                 refreshActiveBackStack(excludeDetailId = itemId)
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 updateReady { ready ->
                     val previousStale = ready.favorites.isStale
                     val revertedBase = ready.withItemFavorite(itemId, !favorite)
@@ -1926,7 +1976,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     ),
                 )
             }
-        } catch (e: ButterfinException) {
+        } catch (t: Throwable) {
+            val e = t.asCoreErrorOrRethrow()
             if (!currentCoroutineContext().isActive) return
             updateReady { ready ->
                 if (!matches(ready.search)) return@updateReady ready
@@ -1961,6 +2012,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                             subtitleSelection = null,
                             audioCodecs = audioCodecs,
                             forceBurnInSubtitles = false,
+                            forceTranscode = false,
                         ),
                     )
                 }
@@ -1971,7 +2023,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         transientError = null,
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 updateReady { ready ->
                     ready.copy(
                         isOpeningPlayback = false,
@@ -2004,7 +2057,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         event = event,
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 Log.w(TAG, "Playback report ($event) failed for ${plan.itemId}: ${e.displayMessage()}")
             }
         }
@@ -2036,7 +2090,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     if (pendingSettingUpdates == 0) {
                         updateSettings { persisted }
                     }
-                } catch (e: ButterfinException) {
+                } catch (t: Throwable) {
+                    val e = t.asCoreErrorOrRethrow()
                     Log.w(TAG, "Failed to persist max bitrate during reload: ${e.displayMessage()}")
                 }
             }
@@ -2059,6 +2114,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                             subtitleSelection = event.subtitleSelection,
                             audioCodecs = audioCodecs,
                             forceBurnInSubtitles = event.forceBurnInSubtitles,
+                            forceTranscode = event.forceTranscode,
                         ),
                     )
                 }
@@ -2072,7 +2128,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         transientError = null,
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 updateReady { ready ->
                     val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
                     ready.copy(
@@ -2117,6 +2174,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                             subtitleSelection = null,
                             audioCodecs = audioCodecs,
                             forceBurnInSubtitles = false,
+                            forceTranscode = false,
                         ),
                     )
                 }
@@ -2137,7 +2195,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 refreshHome()
                 refreshActiveBackStack()
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 updateReady { ready ->
                     val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
                     ready.copy(
@@ -2169,7 +2228,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     event = PlaybackEvent.STOPPED,
                 )
             }
-        } catch (e: ButterfinException) {
+        } catch (t: Throwable) {
+            val e = t.asCoreErrorOrRethrow()
             Log.w(TAG, "Playback stop report failed during transition for ${plan.itemId}: ${e.displayMessage()}")
         }
     }
@@ -2212,7 +2272,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         event = PlaybackEvent.STOPPED,
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 Log.w(TAG, "Playback stop report failed for ${plan.itemId}: ${e.displayMessage()}")
                 updateReady { it.copy(transientError = e.displayMessage()) }
             }
@@ -2269,7 +2330,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         ),
                     )
                 }
-            } catch (e: ButterfinException) {
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
                 Log.w(TAG, "Silent detail refresh failed for $itemId: ${e.displayMessage()}")
             }
         }
@@ -2300,7 +2362,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                             ),
                         )
                     }
-                } catch (e: ButterfinException) {
+                } catch (t: Throwable) {
+                    val e = t.asCoreErrorOrRethrow()
                     Log.w(TAG, "Silent season refresh failed for $seriesId/$selectedSeasonId: ${e.displayMessage()}")
                 }
             }
@@ -2319,7 +2382,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                             ),
                         )
                     }
-                } catch (e: ButterfinException) {
+                } catch (t: Throwable) {
+                    val e = t.asCoreErrorOrRethrow()
                     Log.w(TAG, "Silent series refresh failed for $seriesId: ${e.displayMessage()}")
                 }
             }
@@ -2336,13 +2400,32 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         client = null
         if (closing != null) {
             CoroutineScope(Dispatchers.IO).launch {
-                closing.close()
+                try {
+                    closing.close()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Failed to close Rust client", e)
+                }
             }
         }
     }
 }
 
-private fun ButterfinException.displayMessage(): String =
+internal fun Throwable.asCoreErrorOrRethrow(): Throwable = when (this) {
+    is CancellationException -> throw this
+    is ButterfinException -> this
+    is InternalException,
+    is IllegalStateException,
+    is LinkageError -> {
+        Log.e(TAG, "Unexpected core boundary failure", this)
+        this
+    }
+
+    else -> throw this
+}
+
+internal fun Throwable.displayMessage(): String =
     message?.takeIf { it.isNotBlank() } ?: toString()
 
 private fun ReadyState.pruneOffStackStates(): ReadyState {
@@ -2479,15 +2562,27 @@ private fun ReadyState.mapItemState(
     )
 }
 
-private fun detectHdrCapabilities(app: Application): HdrCapabilities {
+private val SDR_ONLY_HDR_CAPABILITIES = HdrCapabilities(
+    hdr10 = false,
+    hdr10Plus = false,
+    hlg = false,
+    dolbyVision = false,
+)
+
+internal fun detectHdrCapabilities(
+    app: Application,
+    query: (Application) -> HdrCapabilities = ::queryDisplayHdrCapabilities,
+): HdrCapabilities = try {
+    query(app)
+} catch (e: RuntimeException) {
+    Log.w(TAG, "Failed to detect HDR capabilities; falling back to SDR", e)
+    SDR_ONLY_HDR_CAPABILITIES
+}
+
+private fun queryDisplayHdrCapabilities(app: Application): HdrCapabilities {
     val displayManager = app.getSystemService(DisplayManager::class.java)
     val display = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
-        ?: return HdrCapabilities(
-            hdr10 = false,
-            hdr10Plus = false,
-            hlg = false,
-            dolbyVision = false,
-        )
+        ?: return SDR_ONLY_HDR_CAPABILITIES
 
     val supportedTypes: IntArray = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         display.mode.supportedHdrTypes
@@ -2506,7 +2601,18 @@ private fun detectHdrCapabilities(app: Application): HdrCapabilities {
 }
 
 @OptIn(UnstableApi::class)
-private fun detectSupportedAudioCodecs(app: Application): AudioCodecPreference {
+internal fun detectSupportedAudioCodecs(
+    app: Application,
+    query: (Application) -> AudioCodecPreference = ::queryDeviceAudioCodecs,
+): AudioCodecPreference = try {
+    query(app)
+} catch (e: RuntimeException) {
+    Log.w(TAG, "Failed to detect supported audio codecs; using safe fallback", e)
+    AudioCodecPreference.SafeFallback
+}
+
+@OptIn(UnstableApi::class)
+private fun queryDeviceAudioCodecs(app: Application): AudioCodecPreference {
     val decoderMimeTypes = buildSet {
         for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
             if (info.isEncoder) continue

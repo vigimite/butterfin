@@ -45,6 +45,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import dev.butterfin.app.R
@@ -4130,6 +4131,153 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithContentDescription("Arrival").assertDoesNotExist()
         composeRule.onNodeWithText(moviesLabel).assertDoesNotExist()
         composeRule.onNodeWithContentDescription("One Way Out").assertIsDisplayed()
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun playerErrorOverlayFocusesRetryDispatchesReloadAndNavigatesBetweenBackAndTimeline() {
+        val events = mutableListOf<AppEvent>()
+        val retryLabel = composeRule.activity.getString(R.string.action_retry)
+        val backLabel = composeRule.activity.getString(R.string.action_back)
+        val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
+        var isReloading by mutableStateOf(false)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val plan = samplePlaybackPlan()
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = isReloading,
+                    dispatch = { events.add(it) },
+                )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = isReloading,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        prepareReadyPlayingMedia(controllerRef, durationMs = 3_600_000L, positionMs = 30_000L)
+        events.clear()
+
+        composeRule.runOnIdle {
+            controllerRef.handlePlayerError(
+                PlaybackException(
+                    "Stream interrupted",
+                    null,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                ),
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Stream interrupted").assertIsDisplayed()
+        composeRule.onNodeWithText(retryLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(retryLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(retryLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(1, events.count { it is AppEvent.ReloadPlayback })
+
+        composeRule.runOnIdle { isReloading = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(retryLabel).assertDoesNotExist()
+    }
+
+    @Test
+    fun tvSettingsShowsDiagnosticsSectionWhenCrashLogPresentAndClearsOnClick() {
+        val events = mutableListOf<AppEvent>()
+        val diagnosticsTitle = composeRule.activity.getString(R.string.settings_diagnostics_section)
+        val clearLabel = composeRule.activity.getString(R.string.settings_clear_crash_log)
+        var crashLog by mutableStateOf<String?>(
+            "Time: 2026-12-06T19:45:00Z\nIllegalStateException: synthetic crash",
+        )
+        val session = SessionSummary(
+            serverUrl = "https://jf.local",
+            serverName = "Jellyfin",
+            userId = "usr-1",
+            username = "alice",
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .focusRequester(railFocus)
+                            .focusable()
+                            .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = AppSettings(
+                            accent = AccentPalette.LAVENDER,
+                            maxBitrateBps = null,
+                            seekBackSeconds = 10u,
+                            seekForwardSeconds = 30u,
+                            subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                            segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                            autoPlayNextEpisode = true,
+                        ),
+                        bitrateOptions = listOf(BitrateOption(null)),
+                        seekIntervalOptions = listOf(10u),
+                        dispatch = { event ->
+                            events.add(event)
+                            if (event == AppEvent.ClearCrashLog) {
+                                crashLog = null
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                        lastCrashLog = crashLog,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        repeat(24) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithText(diagnosticsTitle).assertIsDisplayed()
+        composeRule.onNodeWithText(clearLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        composeRule.onNodeWithText(clearLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertTrue(events.contains(AppEvent.ClearCrashLog))
+        composeRule.onNodeWithText(diagnosticsTitle).assertDoesNotExist()
     }
 
     private fun sendKey(keyCode: Int) {

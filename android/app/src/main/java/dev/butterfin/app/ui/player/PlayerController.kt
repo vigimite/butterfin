@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.WindowManager
 import androidx.annotation.OptIn
@@ -73,6 +74,7 @@ import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleTrack
 
+private const val TAG = "PlayerController"
 private const val AUTH_HEADER_NAME = "Authorization"
 internal const val DEFAULT_SEEK_BACK_SECONDS = 10
 internal const val DEFAULT_SEEK_FORWARD_SECONDS = 30
@@ -286,6 +288,8 @@ internal class PlayerController(
     private var appliedInitialTracksForSession: String? = null
     private var safeAudioFallbackAttemptedForItem: String? = null
     private var subtitleFallbackAttemptedForKey: String? = null
+    private var transcodeFallbackAttemptedForItem: String? = null
+    private var initialPlanLoaded: Boolean = false
     private var autoAdvanceDispatchedForSession: String? = null
     private var scrubAnchorMs: Long = 0L
     private var scrubStreakDirection: Int = 0
@@ -296,20 +300,22 @@ internal class PlayerController(
 
     init {
         subtitleCues.videoAspectRatio = initialPlan.mediaInfo.aspectRatioOrNull()
-        loadPlanIntoPlayer(initialPlan)
     }
 
     fun applyPlan(plan: PlaybackPlan) {
         if (
             plan.playSessionId == activePlan.playSessionId &&
             plan.streamUrl == activePlan.streamUrl &&
-            plan.itemId == activePlan.itemId
+            plan.itemId == activePlan.itemId &&
+            hudState.playbackError == null &&
+            player.playerError == null
         ) {
             return
         }
         if (plan.itemId != activePlan.itemId) {
             safeAudioFallbackAttemptedForItem = null
             subtitleFallbackAttemptedForKey = null
+            transcodeFallbackAttemptedForItem = null
         }
         activePlan = plan
         reportedStart = false
@@ -349,6 +355,10 @@ internal class PlayerController(
     }
 
     fun togglePlayPause() {
+        if (hudState.playbackError != null || player.playerError != null) {
+            retryPlayback()
+            return
+        }
         if (hudState.scrubPreviewMs != null) {
             resumeAfterScrub = !resumeAfterScrub
             commitPendingScrub()
@@ -361,6 +371,26 @@ internal class PlayerController(
             player.play()
         }
         bumpHud()
+    }
+
+    fun retryPlayback() {
+        if (closed) return
+        val preferTranscode = transcodeFallbackAttemptedForItem == activePlan.itemId ||
+            activePlan.playMethod == PlayMethod.TRANSCODE
+        val preferSafeAudio = safeAudioFallbackAttemptedForItem == activePlan.itemId || preferTranscode
+        val selectedSub = hudState.selectedSubtitle as? SubtitleSelection.Track
+        val preferBurnIn = selectedSub != null &&
+            subtitleFallbackAttemptedForKey == "${activePlan.itemId}:${selectedSub.index}"
+        reloadCurrent(
+            maxBitrateBps = activePlan.maxBitrateBps,
+            audioStreamIndex = hudState.selectedAudioIndex,
+            subtitleSelection = hudState.selectedSubtitle,
+            persistBitrate = false,
+            forceSafeAudio = preferSafeAudio,
+            forceBurnInSubtitles = preferBurnIn,
+            forceTranscode = preferTranscode,
+            positionOverrideMs = retryPositionMs(),
+        )
     }
 
     fun updateSeekIntervals(seekBackSeconds: Int, seekForwardSeconds: Int) {
@@ -1177,17 +1207,7 @@ internal class PlayerController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                resumeAfterScrub = false
-                suppressNextUnpausedReport = false
-                clearScrubState()
-                hudState = hudState.copy(
-                    isBuffering = false,
-                    playbackError = error.localizedMessage ?: error.errorCodeName,
-                    showHud = true,
-                    activeSegment = null,
-                    autoSkippedNotice = null,
-                    upNextState = null,
-                )
+                handlePlayerError(error)
             }
         }
 
@@ -1213,10 +1233,29 @@ internal class PlayerController(
                     telemetry = hudState.telemetry.copy(audioDecoderName = decoderName),
                 )
             }
+
+            override fun onVideoCodecError(
+                eventTime: AnalyticsListener.EventTime,
+                videoCodecError: Exception,
+            ) {
+                Log.w(TAG, "Video codec error for ${activePlan.itemId}", videoCodecError)
+            }
+
+            override fun onAudioSinkError(
+                eventTime: AnalyticsListener.EventTime,
+                audioSinkError: Exception,
+            ) {
+                Log.w(TAG, "Audio sink error for ${activePlan.itemId}", audioSinkError)
+            }
         }
 
         player.addListener(playerListener)
         player.addAnalyticsListener(analyticsListener)
+        if (!initialPlanLoaded) {
+            loadPlanIntoPlayer(activePlan)
+        } else {
+            player.playerError?.let { handlePlayerError(it) }
+        }
         return {
             val finalPos = currentPositionMs()
             player.removeAnalyticsListener(analyticsListener)
@@ -1257,7 +1296,51 @@ internal class PlayerController(
         }
     }
 
+    internal fun handlePlayerError(error: PlaybackException) {
+        if (closed) return
+        resumeAfterScrub = false
+        suppressNextUnpausedReport = false
+        clearScrubState()
+        val fallbackToTranscode = activePlan.playMethod == PlayMethod.DIRECT_PLAY &&
+            transcodeFallbackAttemptedForItem != activePlan.itemId &&
+            shouldFallbackToTranscode(error)
+        if (fallbackToTranscode) {
+            Log.w(
+                TAG,
+                "Direct play failed (${error.errorCodeName}) for ${activePlan.itemId}; falling back to transcode",
+                error,
+            )
+            transcodeFallbackAttemptedForItem = activePlan.itemId
+        } else {
+            Log.e(
+                TAG,
+                "Playback failed (${error.errorCodeName}) for ${activePlan.itemId} via ${activePlan.playMethod}",
+                error,
+            )
+        }
+        hudState = hudState.copy(
+            isBuffering = fallbackToTranscode,
+            playbackError = error.localizedMessage ?: error.errorCodeName,
+            showHud = true,
+            activeSegment = null,
+            autoSkippedNotice = null,
+            upNextState = null,
+        )
+        if (fallbackToTranscode) {
+            reloadCurrent(
+                maxBitrateBps = activePlan.maxBitrateBps,
+                audioStreamIndex = hudState.selectedAudioIndex,
+                subtitleSelection = hudState.selectedSubtitle,
+                persistBitrate = false,
+                forceSafeAudio = true,
+                forceTranscode = true,
+                positionOverrideMs = retryPositionMs(),
+            )
+        }
+    }
+
     private fun loadPlanIntoPlayer(plan: PlaybackPlan) {
+        initialPlanLoaded = true
         httpFactory.setDefaultRequestProperties(mapOf(AUTH_HEADER_NAME to plan.authHeader))
         val selectedSubTrack = when (val selection = plan.selectedSubtitle) {
             SubtitleSelection.Off -> null
@@ -1456,6 +1539,8 @@ internal class PlayerController(
         persistBitrate: Boolean,
         forceSafeAudio: Boolean = false,
         forceBurnInSubtitles: Boolean = false,
+        forceTranscode: Boolean = false,
+        positionOverrideMs: Long? = null,
     ) {
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
@@ -1463,13 +1548,14 @@ internal class PlayerController(
         dispatch(
             AppEvent.ReloadPlayback(
                 currentPlan = activePlan,
-                positionMs = currentPositionMs(),
+                positionMs = positionOverrideMs ?: currentPositionMs(),
                 maxBitrateBps = maxBitrateBps,
                 audioStreamIndex = audioStreamIndex,
                 subtitleSelection = subtitleSelection,
                 persistBitrate = persistBitrate,
                 forceSafeAudio = forceSafeAudio,
                 forceBurnInSubtitles = forceBurnInSubtitles,
+                forceTranscode = forceTranscode,
                 previousAudioStreamIndex = hudState.selectedAudioIndex,
                 previousSubtitleSelection = hudState.selectedSubtitle,
             ),
@@ -1711,6 +1797,15 @@ internal class PlayerController(
 
     private fun currentPositionMs(): Long = player.currentPosition.coerceAtLeast(0L)
 
+    private fun retryPositionMs(): Long {
+        val current = currentPositionMs()
+        return if (!reportedStart && current == 0L && hudState.positionMs > 0L) {
+            hudState.positionMs
+        } else {
+            current
+        }
+    }
+
     private fun reportCurrentTrackSelection() {
         if (closed) return
         val playing = !isExternallyPaused && (player.playWhenReady || player.isPlaying)
@@ -1728,6 +1823,22 @@ internal class PlayerController(
             ),
         )
     }
+}
+
+internal fun shouldFallbackToTranscode(error: PlaybackException): Boolean = when (error.errorCode) {
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED -> true
+
+    else -> false
 }
 
 internal fun findActiveSegment(

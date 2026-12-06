@@ -814,6 +814,7 @@ pub(super) struct PlaybackContext<'a> {
     pub(super) max_bitrate_bps: Option<u32>,
     pub(super) audio_stream_index: Option<u32>,
     pub(super) subtitle_selection: Option<SubtitleSelection>,
+    pub(super) force_transcode: bool,
     pub(super) previous_episode: Option<AdjacentEpisode>,
     pub(super) next_episode: Option<AdjacentEpisode>,
     pub(super) segments: Vec<MediaSegment>,
@@ -898,7 +899,7 @@ pub(super) fn map_playback_plan(
             reason: "no playable media source returned by server".into(),
         })?;
 
-    let (stream_url, play_method, is_hls) = if source.supports_direct_play {
+    let (stream_url, play_method, is_hls) = if source.supports_direct_play && !ctx.force_transcode {
         (
             append_query(
                 &format!("{}/Videos/{}/stream", ctx.base_url, item.id),
@@ -915,7 +916,7 @@ pub(super) fn map_playback_plan(
         let full = resolve_server_relative_url(ctx.base_url, transcoding_url);
         let is_hls = full.contains(".m3u8");
         (full, PlayMethod::Transcode, is_hls)
-    } else if source.supports_direct_stream {
+    } else if source.supports_direct_stream && !ctx.force_transcode {
         let ext = source.container.as_deref().unwrap_or("mkv");
         (
             append_query(
@@ -2437,6 +2438,7 @@ mod tests {
             max_bitrate_bps: None,
             audio_stream_index: None,
             subtitle_selection: None,
+            force_transcode: false,
             previous_episode: None,
             next_episode: None,
             segments: Vec::new(),
@@ -2865,6 +2867,32 @@ mod tests {
         assert_eq!(
             plan.stream_url,
             "https://jf.local/videos/ep-9/master.m3u8?MediaSourceId=src-9&PlaySessionId=sess-100"
+        );
+
+        let forced_json = json!({
+            "PlaySessionId": "sess-101",
+            "MediaSources": [{
+                "Id": "src-9",
+                "SupportsDirectPlay": true,
+                "SupportsDirectStream": true,
+                "TranscodingUrl": "/videos/ep-9/master.m3u8?MediaSourceId=src-9&PlaySessionId=sess-101"
+            }]
+        })
+        .to_string();
+        let forced_plan = map_playback_plan(
+            PlaybackContext {
+                force_transcode: true,
+                ..default_playback_context()
+            },
+            &item,
+            decode(&forced_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(forced_plan.play_method, PlayMethod::Transcode);
+        assert!(forced_plan.is_hls);
+        assert_eq!(
+            forced_plan.stream_url,
+            "https://jf.local/videos/ep-9/master.m3u8?MediaSourceId=src-9&PlaySessionId=sess-101"
         );
     }
 

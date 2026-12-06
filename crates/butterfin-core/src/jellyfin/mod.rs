@@ -639,6 +639,7 @@ impl MediaServer for JellyfinServer {
                 max_bitrate_bps: request.max_bitrate_bps,
                 audio_stream_index: request.audio_stream_index,
                 subtitle_selection: request.subtitle_selection,
+                force_transcode: request.force_transcode,
                 previous_episode,
                 next_episode,
                 segments,
@@ -864,6 +865,8 @@ struct PlaybackInfoRequest<'a> {
     audio_stream_index: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     subtitle_stream_index: Option<i32>,
+    enable_direct_play: bool,
+    enable_direct_stream: bool,
     auto_open_live_stream: bool,
     device_profile: DeviceProfilePayload,
 }
@@ -873,7 +876,7 @@ struct PlaybackInfoRequest<'a> {
 struct DeviceProfilePayload {
     name: &'static str,
     max_streaming_bitrate: u32,
-    direct_play_profiles: [DirectPlayProfile; 2],
+    direct_play_profiles: Vec<DirectPlayProfile>,
     codec_profiles: [CodecProfile; 4],
     transcoding_profiles: &'static [TranscodingProfile],
     subtitle_profiles: &'static [SubtitleProfile],
@@ -1153,8 +1156,8 @@ fn format_direct_play_audio_codecs(
     }
 }
 
-fn build_direct_play_profiles(audio_codecs: &AudioCodecPreference) -> [DirectPlayProfile; 2] {
-    [
+fn build_direct_play_profiles(audio_codecs: &AudioCodecPreference) -> Vec<DirectPlayProfile> {
+    vec![
         DirectPlayProfile {
             profile_type: ProfileType::Video,
             container: "mp4,m4v,mov",
@@ -1196,6 +1199,12 @@ fn build_android_playback_request<'a>(
         SUBTITLE_PROFILES
     };
 
+    let direct_play_profiles = if request.force_transcode {
+        Vec::new()
+    } else {
+        build_direct_play_profiles(&request.audio_codecs)
+    };
+
     let subtitle_stream_index = request.subtitle_selection.and_then(subtitle_stream_index);
 
     PlaybackInfoRequest {
@@ -1203,11 +1212,13 @@ fn build_android_playback_request<'a>(
         max_streaming_bitrate,
         audio_stream_index: request.audio_stream_index,
         subtitle_stream_index,
+        enable_direct_play: !request.force_transcode,
+        enable_direct_stream: !request.force_transcode,
         auto_open_live_stream: true,
         device_profile: DeviceProfilePayload {
             name: "Butterfin Android Media3",
             max_streaming_bitrate,
-            direct_play_profiles: build_direct_play_profiles(&request.audio_codecs),
+            direct_play_profiles,
             codec_profiles,
             transcoding_profiles: TRANSCODING_PROFILES,
             subtitle_profiles,
@@ -1804,6 +1815,7 @@ mod tests {
             audio_stream_index: None,
             subtitle_selection: None,
             force_burn_in_subtitles: false,
+            force_transcode: false,
         };
         let value = serde_json::to_value(build_android_playback_request("usr-1", &auto_request))
             .unwrap();
@@ -1811,6 +1823,8 @@ mod tests {
         assert_eq!(value["MaxStreamingBitrate"], 120_000_000);
         assert!(value.get("AudioStreamIndex").is_none());
         assert!(value.get("SubtitleStreamIndex").is_none());
+        assert_eq!(value["EnableDirectPlay"], true);
+        assert_eq!(value["EnableDirectStream"], true);
         assert_eq!(value["AutoOpenLiveStream"], true);
         assert_eq!(value["DeviceProfile"]["Name"], "Butterfin Android Media3");
         assert_eq!(value["DeviceProfile"]["MaxStreamingBitrate"], 120_000_000);
@@ -1880,6 +1894,7 @@ mod tests {
             audio_stream_index: None,
             subtitle_selection: None,
             force_burn_in_subtitles: false,
+            force_transcode: false,
         };
         let empty_device_value = serde_json::to_value(build_android_playback_request(
             "usr-1",
@@ -1911,6 +1926,7 @@ mod tests {
             audio_stream_index: Some(2),
             subtitle_selection: Some(SubtitleSelection::Off),
             force_burn_in_subtitles: false,
+            force_transcode: false,
         };
         let override_value =
             serde_json::to_value(build_android_playback_request("usr-1", &override_request))
@@ -1939,6 +1955,7 @@ mod tests {
             audio_stream_index: None,
             subtitle_selection: Some(SubtitleSelection::Track { index: 3 }),
             force_burn_in_subtitles: true,
+            force_transcode: false,
         };
         let burn_in_value =
             serde_json::to_value(build_android_playback_request("usr-1", &burn_in_request))
@@ -1952,6 +1969,28 @@ mod tests {
         assert!(burn_in_profiles.contains(&json!({ "Format": "dvdsub", "Method": "Encode" })));
         assert!(burn_in_profiles.contains(&json!({ "Format": "ass", "Method": "Encode" })));
         assert!(burn_in_profiles.contains(&json!({ "Format": "srt", "Method": "Encode" })));
+
+        let force_transcode_request = PlaybackRequest {
+            item_id: ItemId::parse("mov-1").unwrap(),
+            hdr: HdrCapabilities::SDR_ONLY,
+            audio_codecs: AudioCodecPreference::SafeFallback,
+            max_bitrate_bps: None,
+            audio_stream_index: None,
+            subtitle_selection: None,
+            force_burn_in_subtitles: false,
+            force_transcode: true,
+        };
+        let force_transcode_value = serde_json::to_value(build_android_playback_request(
+            "usr-1",
+            &force_transcode_request,
+        ))
+        .unwrap();
+        assert_eq!(force_transcode_value["EnableDirectPlay"], false);
+        assert_eq!(force_transcode_value["EnableDirectStream"], false);
+        assert_eq!(
+            force_transcode_value["DeviceProfile"]["DirectPlayProfiles"],
+            json!([])
+        );
     }
 
     #[test]

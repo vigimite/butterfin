@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
@@ -110,6 +111,7 @@ internal fun TvSettingsScreen(
     languageSettings: LanguageSettingsState = LanguageSettingsState(),
     libraryScan: LibraryScanState = LibraryScanState(),
     libraries: List<LibrarySummary> = emptyList(),
+    lastCrashLog: String? = null,
     exitDialogOpen: Boolean = false,
 ) {
     val colors = ButterfinTheme.colors
@@ -557,6 +559,42 @@ internal fun TvSettingsScreen(
                                 onClick = { dispatch(AppEvent.SignOut) },
                                 modifier = Modifier.focusProperties { left = railFocus },
                             )
+                        }
+                    }
+                }
+
+                if (lastCrashLog != null) {
+                    item(key = "settings-crash-log") {
+                        TvSettingsSection(title = stringResource(R.string.settings_diagnostics_section)) {
+                            Column(
+                                modifier = Modifier
+                                    .padding(start = 32.dp, end = 44.dp)
+                                    .widthIn(max = 640.dp)
+                                    .fillMaxWidth()
+                                    .clip(ACCOUNT_CARD_SHAPE)
+                                    .background(colors.railSurface)
+                                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), ACCOUNT_CARD_SHAPE)
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_last_crash_label),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.mutedText,
+                                )
+                                Text(
+                                    text = lastCrashLog,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    maxLines = 18,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                TvActionButton(
+                                    label = stringResource(R.string.settings_clear_crash_log),
+                                    onClick = { dispatch(AppEvent.ClearCrashLog) },
+                                    modifier = Modifier.focusProperties { left = railFocus },
+                                )
+                            }
                         }
                     }
                 }

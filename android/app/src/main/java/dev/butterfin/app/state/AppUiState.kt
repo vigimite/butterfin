@@ -410,6 +410,7 @@ data class ReadyState(
     val contextMenu: ItemContextMenu? = null,
     val isOpeningPlayback: Boolean = false,
     val transientError: String? = null,
+    val lastCrashLog: String? = null,
 ) {
     val currentDestination: AppDestination
         get() = backStack.lastOrNull() ?: AppDestination.Home
@@ -584,6 +585,7 @@ sealed interface AppEvent {
     data object LoadLanguageSettings : AppEvent
     data class UpdateLanguagePreferences(val preferences: LanguagePreferences) : AppEvent
     data class TriggerLibraryScan(val libraryId: String?) : AppEvent
+    data object ClearCrashLog : AppEvent
     data class SetAutoPlayNextEpisode(val enabled: Boolean) : AppEvent
     data class SelectNav(val nav: NavDestination) : AppEvent
     data object NavigateBack : AppEvent
@@ -635,6 +637,7 @@ sealed interface AppEvent {
         val persistBitrate: Boolean,
         val forceSafeAudio: Boolean = false,
         val forceBurnInSubtitles: Boolean = false,
+        val forceTranscode: Boolean = false,
         val previousAudioStreamIndex: UInt? = currentPlan.selectedAudioIndex,
         val previousSubtitleSelection: SubtitleSelection = currentPlan.selectedSubtitle,
     ) : AppEvent

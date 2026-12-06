@@ -8,6 +8,7 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_exit">Exit</string>
     <string name="action_refresh">Refresh</string>
+    <string name="action_retry">Retry</string>
     <string name="action_clear">Clear</string>
     <string name="action_play">Play</string>
     <string name="action_pause">Pause</string>
@@ -294,6 +295,9 @@
     <string name="settings_library_scan_progress">Scanning libraries… %1$d%%</string>
     <string name="settings_library_scan_complete">Scan complete</string>
     <string name="settings_sign_out">Sign out</string>
+    <string name="settings_diagnostics_section">Diagnostics</string>
+    <string name="settings_last_crash_label">Last crash report</string>
+    <string name="settings_clear_crash_log">Clear crash report</string>
     <string name="accent_butter">Butter</string>
     <string name="accent_sky">Sky</string>
     <string name="accent_coral">Coral</string>

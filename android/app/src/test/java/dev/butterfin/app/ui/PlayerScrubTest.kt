@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.test.core.app.ApplicationProvider
@@ -28,6 +29,7 @@ import dev.butterfin.app.ui.player.findActiveSegment
 import dev.butterfin.app.ui.player.isEndOfEpisodeOutro
 import dev.butterfin.app.ui.player.resolveActiveChapterIndex
 import dev.butterfin.app.ui.player.resolveTrickplayFrame
+import dev.butterfin.app.ui.player.shouldFallbackToTranscode
 import dev.butterfin.app.ui.player.shouldShowUpNextDuringPlayback
 import dev.butterfin.app.ui.player.upNextFallbackWindowMs
 import dev.butterfin.app.ui.player.upNextInitialCountdownSeconds
@@ -1687,6 +1689,87 @@ class PlayerScrubTest {
             assertTrue(noNextEvents.none { it is AppEvent.SwitchEpisode })
         } finally {
             detachNoNext()
+        }
+    }
+
+    @Test
+    fun directPlayDecoderErrorFallsBackToTranscodeOnceAndNetworkErrorSupportsRetry() {
+        val events = mutableListOf<AppEvent>()
+        val controller = createController(
+            resumePositionMs = 180_000L,
+            durationMs = 3_600_000L,
+            events = events,
+        )
+        val detach = controller.attach()
+        try {
+            val decoderError = PlaybackException(
+                "Decoder failed",
+                null,
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            )
+            assertTrue(shouldFallbackToTranscode(decoderError))
+
+            controller.handlePlayerError(decoderError)
+            val fallbackReload = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
+            assertTrue(fallbackReload.forceTranscode)
+            assertTrue(fallbackReload.forceSafeAudio)
+            assertEquals(180_000L, fallbackReload.positionMs)
+            assertTrue(controller.hudState.isBuffering)
+            assertEquals("Decoder failed", controller.hudState.playbackError)
+
+            events.clear()
+            val transcodePlan = scrubTestPlan(
+                resumePositionMs = 180_000L,
+                durationMs = 3_600_000L,
+            ).copy(
+                playSessionId = "session-transcode",
+                playMethod = PlayMethod.TRANSCODE,
+                isHls = true,
+                streamUrl = "http://127.0.0.1:1/master.m3u8",
+            )
+            controller.applyPlan(transcodePlan)
+            assertNull(controller.hudState.playbackError)
+
+            controller.handlePlayerError(decoderError)
+            assertTrue(events.filterIsInstance<AppEvent.ReloadPlayback>().isEmpty())
+            assertFalse(controller.hudState.isBuffering)
+            assertEquals("Decoder failed", controller.hudState.playbackError)
+
+            controller.togglePlayPause()
+            val retryReload = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
+            assertTrue(retryReload.forceTranscode)
+            assertTrue(retryReload.forceSafeAudio)
+            assertEquals(180_000L, retryReload.positionMs)
+        } finally {
+            detach()
+        }
+
+        val networkEvents = mutableListOf<AppEvent>()
+        val networkController = createController(
+            resumePositionMs = 90_000L,
+            durationMs = 3_600_000L,
+            events = networkEvents,
+        )
+        val detachNetwork = networkController.attach()
+        try {
+            val ioError = PlaybackException(
+                "Connection refused",
+                null,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            )
+            assertFalse(shouldFallbackToTranscode(ioError))
+
+            networkController.handlePlayerError(ioError)
+            assertTrue(networkEvents.filterIsInstance<AppEvent.ReloadPlayback>().isEmpty())
+            assertEquals("Connection refused", networkController.hudState.playbackError)
+
+            networkController.retryPlayback()
+            val retry = networkEvents.filterIsInstance<AppEvent.ReloadPlayback>().single()
+            assertFalse(retry.forceTranscode)
+            assertFalse(retry.forceSafeAudio)
+            assertEquals(90_000L, retry.positionMs)
+        } finally {
+            detachNetwork()
         }
     }
 

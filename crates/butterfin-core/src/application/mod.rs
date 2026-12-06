@@ -993,6 +993,7 @@ mod tests {
                         codecs: vec![AudioCodec::Aac, AudioCodec::Ac3],
                     },
                     force_burn_in_subtitles: false,
+                    force_transcode: false,
                 },
             )
             .await
@@ -1014,6 +1015,7 @@ mod tests {
                         codecs: vec![AudioCodec::Aac],
                     },
                     force_burn_in_subtitles: true,
+                    force_transcode: true,
                 },
             )
             .await
@@ -1051,6 +1053,7 @@ mod tests {
                 }
             );
             assert!(!requests[2].force_burn_in_subtitles);
+            assert!(!requests[2].force_transcode);
             assert_eq!(requests[3].max_bitrate_bps, Some(4_000_000));
             assert_eq!(requests[3].audio_stream_index, Some(2));
             assert_eq!(
@@ -1064,6 +1067,7 @@ mod tests {
                 }
             );
             assert!(requests[3].force_burn_in_subtitles);
+            assert!(requests[3].force_transcode);
         }
 
         playback

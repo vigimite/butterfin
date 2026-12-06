@@ -132,10 +132,13 @@ class MainActivity : ComponentActivity() {
                             if (!isExiting) {
                                 isExiting = true
                                 lifecycleScope.launch {
-                                    if (stopped != null) {
-                                        vm.reportPlaybackStoppedForExit(stopped)
+                                    try {
+                                        if (stopped != null) {
+                                            vm.reportPlaybackStoppedForExit(stopped)
+                                        }
+                                    } finally {
+                                        finish()
                                     }
-                                    finish()
                                 }
                             }
                         },

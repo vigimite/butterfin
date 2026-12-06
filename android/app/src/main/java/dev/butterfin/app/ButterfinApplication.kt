@@ -15,6 +15,11 @@ private const val STANDARD_MEMORY_CACHE_PERCENT = 0.22
 private const val DISK_CACHE_MAX_BYTES = 128L * 1024L * 1024L
 
 class ButterfinApplication : Application(), SingletonImageLoader.Factory {
+    override fun onCreate() {
+        super.onCreate()
+        CrashLog.install(this)
+    }
+
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         val activityManager = getSystemService(ActivityManager::class.java)
         val isLowRam = activityManager?.isLowRamDevice == true

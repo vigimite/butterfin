@@ -426,6 +426,7 @@ private fun TvBrowseShell(
                         languageSettings = ready.languageSettings,
                         libraryScan = ready.libraryScan,
                         libraries = ready.home.libraries,
+                        lastCrashLog = ready.lastCrashLog,
                         exitDialogOpen = exitDialogOpen,
                     )
                 }

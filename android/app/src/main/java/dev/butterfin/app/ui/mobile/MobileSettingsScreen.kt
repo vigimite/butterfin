@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
@@ -107,6 +109,7 @@ internal fun MobileSettingsScreen(
     languageSettings: LanguageSettingsState = LanguageSettingsState(),
     libraryScan: LibraryScanState = LibraryScanState(),
     libraries: List<LibrarySummary> = emptyList(),
+    lastCrashLog: String? = null,
 ) {
     val colors = ButterfinTheme.colors
     var activeLanguagePicker by remember { mutableStateOf<MobileLanguagePickerKind?>(null) }
@@ -419,6 +422,43 @@ internal fun MobileSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(stringResource(R.string.settings_sign_out))
+                    }
+                }
+            }
+        }
+
+        if (lastCrashLog != null) {
+            item(key = "settings-crash-log") {
+                MobileSettingsSection(title = stringResource(R.string.settings_diagnostics_section)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MOBILE_ACCOUNT_CARD_SHAPE)
+                            .background(colors.railSurface)
+                            .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), MOBILE_ACCOUNT_CARD_SHAPE)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_last_crash_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.mutedText,
+                        )
+                        SelectionContainer {
+                            Text(
+                                text = lastCrashLog,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = Color.White.copy(alpha = 0.9f),
+                                maxLines = 18,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { dispatch(AppEvent.ClearCrashLog) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.settings_clear_crash_log))
+                        }
                     }
                 }
             }
