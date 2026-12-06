@@ -16,15 +16,15 @@ mod tests {
     use super::*;
     use crate::domain::{
         AccentPalette, ActiveSession, AppSettings, AudioCodec, AudioCodecPreference,
-        ButterfinError, CardAspect, CardClickAction, DeviceIdentity, DisplayProfile, EpisodeItem,
-        FavoritesFeed, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, ItemMetadata,
-        ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters,
-        LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery, LibraryScanStatus,
-        LibrarySortBy, LibrarySummary, LibraryViewPreferences, LocalStore, MediaBadges, MediaCard,
-        MediaKind, MediaRail,
-        MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan,
-        PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope, SegmentSkipMode,
-        SegmentSkipPreferences, SeriesOverview, ServerInfo, ServerUrl, SortOrder,
+        ButterfinError, CardAspect, CardClickAction, DeviceIdentity, DiscoveredServer,
+        DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, ImageWidths,
+        ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
+        LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
+        LibraryQuery, LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences,
+        LocalStore, MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo,
+        PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest,
+        PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SearchQuery, SearchScope,
+        SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo, ServerUrl, SortOrder,
         SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitleMode, SubtitlePosition,
         SubtitleSelection, SubtitleSize, SubtitleStyle, WatchStatusFilter,
     };
@@ -115,6 +115,11 @@ mod tests {
 
     #[derive(Default)]
     struct FakeServer {
+        discovered: Mutex<Vec<DiscoveredServer>>,
+        ping_error: Mutex<Option<ButterfinError>>,
+        quick_connect_enabled: Mutex<Option<Result<bool, ButterfinError>>>,
+        public_users: Mutex<Option<Result<Vec<PublicUser>, ButterfinError>>>,
+        quick_connect_status: Mutex<Option<QuickConnectStatus>>,
         home_feed: Mutex<Option<HomeFeed>>,
         home_widths: Mutex<Vec<ImageWidths>>,
         favorites_requests: Mutex<Vec<(bool, ImageWidths)>>,
@@ -142,13 +147,87 @@ mod tests {
     }
 
     impl MediaServer for FakeServer {
+        async fn discover_servers(&self) -> Vec<DiscoveredServer> {
+            self.discovered.lock().unwrap().clone()
+        }
+
         async fn ping(&self, server_url: &ServerUrl) -> Result<ServerInfo, ButterfinError> {
+            if let Some(err) = self.ping_error.lock().unwrap().clone() {
+                return Err(err);
+            }
             Ok(ServerInfo {
                 id: "srv-1".into(),
                 server_name: format!("Server at {}", server_url.as_str()),
                 version: "10.11.0".into(),
                 product_name: "Jellyfin Server".into(),
                 startup_wizard_completed: true,
+            })
+        }
+
+        async fn quick_connect_enabled(
+            &self,
+            _server_url: &ServerUrl,
+        ) -> Result<bool, ButterfinError> {
+            self.quick_connect_enabled
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or(Ok(true))
+        }
+
+        async fn public_users(
+            &self,
+            _server_url: &ServerUrl,
+        ) -> Result<Vec<PublicUser>, ButterfinError> {
+            self.public_users
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| {
+                    Ok(vec![PublicUser {
+                        id: "usr-1".into(),
+                        name: "Alice".into(),
+                        avatar_url: None,
+                    }])
+                })
+        }
+
+        async fn initiate_quick_connect(
+            &self,
+            _server_url: &ServerUrl,
+            _identity: &DeviceIdentity,
+        ) -> Result<QuickConnectSession, ButterfinError> {
+            Ok(QuickConnectSession {
+                secret: "sec-123".into(),
+                code: "654321".into(),
+            })
+        }
+
+        async fn poll_quick_connect(
+            &self,
+            _server_url: &ServerUrl,
+            _secret: &str,
+        ) -> Result<QuickConnectStatus, ButterfinError> {
+            Ok(self
+                .quick_connect_status
+                .lock()
+                .unwrap()
+                .unwrap_or(QuickConnectStatus::Pending))
+        }
+
+        async fn authenticate_quick_connect(
+            &self,
+            server_url: &ServerUrl,
+            _identity: &DeviceIdentity,
+            secret: &str,
+        ) -> Result<ActiveSession, ButterfinError> {
+            Ok(ActiveSession {
+                server_url: server_url.clone(),
+                server_name: "Home Jellyfin".into(),
+                server_id: "srv-1".into(),
+                user_id: "usr-qc".into(),
+                username: format!("qc-{secret}"),
+                access_token: "tok-qc".into(),
             })
         }
 
@@ -560,6 +639,83 @@ mod tests {
 
         auth.sign_out().unwrap();
         assert!(auth.session().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn auth_service_connects_with_non_fatal_capabilities_and_quick_connect() {
+        let server = Arc::new(FakeServer::default());
+        *server.discovered.lock().unwrap() = vec![DiscoveredServer {
+            id: "srv-lan".into(),
+            name: "LAN Jellyfin".into(),
+            url: "http://192.168.1.50:8096".into(),
+        }];
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+
+        assert_eq!(auth.discover_servers().await.len(), 1);
+        assert!(auth.connect_server("not-a-url").await.is_err());
+
+        let connected = auth.connect_server(" https://jf.local/ ").await.unwrap();
+        assert_eq!(connected.server_url, "https://jf.local");
+        assert_eq!(connected.info.server_name, "Server at https://jf.local");
+        assert!(connected.quick_connect_enabled);
+        assert_eq!(connected.public_users.len(), 1);
+
+        *server.quick_connect_enabled.lock().unwrap() = Some(Err(ButterfinError::Http {
+            status: 404,
+            reason: "Not Found".into(),
+        }));
+        *server.public_users.lock().unwrap() = Some(Err(ButterfinError::Network {
+            reason: "reset".into(),
+        }));
+        let degraded = auth.connect_server("https://jf.local").await.unwrap();
+        assert!(!degraded.quick_connect_enabled);
+        assert!(degraded.public_users.is_empty());
+
+        *server.quick_connect_enabled.lock().unwrap() = Some(Ok(true));
+        *server.public_users.lock().unwrap() = None;
+        *server.ping_error.lock().unwrap() = Some(ButterfinError::Network {
+            reason: "connection refused".into(),
+        });
+        assert!(matches!(
+            auth.connect_server("https://jf.local").await,
+            Err(ButterfinError::Network { .. })
+        ));
+        *server.ping_error.lock().unwrap() = None;
+
+        let qc = auth.initiate_quick_connect("https://jf.local/").await.unwrap();
+        assert_eq!(qc.code, "654321");
+        assert!(matches!(
+            auth.poll_quick_connect("https://jf.local", "   ").await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert_eq!(
+            auth.poll_quick_connect("https://jf.local", &qc.secret)
+                .await
+                .unwrap(),
+            QuickConnectStatus::Pending
+        );
+
+        *server.quick_connect_status.lock().unwrap() = Some(QuickConnectStatus::Authorized);
+        assert_eq!(
+            auth.poll_quick_connect("https://jf.local", &qc.secret)
+                .await
+                .unwrap(),
+            QuickConnectStatus::Authorized
+        );
+
+        assert!(matches!(
+            auth.complete_quick_connect("https://jf.local", "   ").await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        let summary = auth
+            .complete_quick_connect("https://jf.local/", " sec-123 ")
+            .await
+            .unwrap();
+        assert_eq!(summary.server_url, "https://jf.local");
+        assert_eq!(summary.user_id, "usr-qc");
+        assert_eq!(summary.username, "qc-sec-123");
+        assert_eq!(auth.session().unwrap(), Some(summary));
     }
 
     #[tokio::test]

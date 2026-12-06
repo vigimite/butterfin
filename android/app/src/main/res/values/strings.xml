@@ -38,7 +38,24 @@
     <string name="exit_confirm_body">Are you sure you want to leave the app?</string>
 
     <!-- Sign-in -->
+    <string name="sign_in_connect_subtitle">Connect to your Jellyfin server</string>
     <string name="sign_in_server_url_label">Server URL</string>
+    <string name="sign_in_connect">Connect</string>
+    <string name="sign_in_connecting">Connecting…</string>
+    <string name="sign_in_local_servers">Local servers</string>
+    <string name="sign_in_scanning_servers">Scanning local network…</string>
+    <string name="sign_in_rescan">Rescan</string>
+    <string name="sign_in_no_local_servers">No local servers found. Enter your server address to connect.</string>
+    <string name="sign_in_to_server">Sign in to %1$s</string>
+    <string name="sign_in_change_server">Change server</string>
+    <string name="sign_in_choose_user">Choose a user</string>
+    <string name="sign_in_quick_connect">Quick Connect</string>
+    <string name="sign_in_use_password">Sign in with password</string>
+    <string name="sign_in_quick_connect_starting">Requesting Quick Connect code…</string>
+    <string name="sign_in_quick_connect_instructions">Enter this code in Jellyfin → Settings → Quick Connect</string>
+    <string name="sign_in_quick_connect_waiting">Waiting for approval…</string>
+    <string name="sign_in_quick_connect_expired">This code has expired. Request a new code to continue.</string>
+    <string name="sign_in_quick_connect_new_code">New code</string>
     <string name="sign_in_username_label">Username</string>
     <string name="sign_in_password_label">Password</string>
     <string name="sign_in_submit">Sign in</string>

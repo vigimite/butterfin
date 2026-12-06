@@ -9,17 +9,17 @@ use crate::sqlite::SqliteStore;
 pub use crate::domain::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioChannelLayout, AudioCodec,
     AudioCodecPreference, AudioTrack, BitrateOption, ButterfinError, CardAspect, CardBadge,
-    CardClickAction, DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed,
-    ItemDetail, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
+    CardClickAction, DiscoveredServer, DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities,
+    HomeFeed, ItemDetail, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
     LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
     LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences, MediaBadges,
     MediaCard, MediaKind,
     MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, PersonCredit, PlayMethod,
-    PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope,
-    SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo,
-    SessionSummary, SortOrder, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery,
-    SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
-    SubtitleTrack,
+    PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, PublicUser,
+    QuickConnectSession, QuickConnectStatus, RailKind, SearchScope, SeasonSummary, SegmentSkipMode,
+    SegmentSkipPreferences, SeriesOverview, ServerConnectionInfo, ServerInfo, SessionSummary,
+    SortOrder, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge,
+    SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
     TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
 };
 
@@ -75,8 +75,42 @@ impl ButterfinClient {
         self.auth.session()
     }
 
+    pub async fn discover_servers(&self) -> Vec<DiscoveredServer> {
+        self.auth.discover_servers().await
+    }
+
     pub async fn ping_server(&self, server_url: String) -> Result<ServerInfo, ButterfinError> {
         self.auth.ping(&server_url).await
+    }
+
+    pub async fn connect_server(
+        &self,
+        server_url: String,
+    ) -> Result<ServerConnectionInfo, ButterfinError> {
+        self.auth.connect_server(&server_url).await
+    }
+
+    pub async fn initiate_quick_connect(
+        &self,
+        server_url: String,
+    ) -> Result<QuickConnectSession, ButterfinError> {
+        self.auth.initiate_quick_connect(&server_url).await
+    }
+
+    pub async fn poll_quick_connect(
+        &self,
+        server_url: String,
+        secret: String,
+    ) -> Result<QuickConnectStatus, ButterfinError> {
+        self.auth.poll_quick_connect(&server_url, &secret).await
+    }
+
+    pub async fn complete_quick_connect(
+        &self,
+        server_url: String,
+        secret: String,
+    ) -> Result<SessionSummary, ButterfinError> {
+        self.auth.complete_quick_connect(&server_url, &secret).await
     }
 
     pub async fn sign_in(

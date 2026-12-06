@@ -61,8 +61,11 @@ import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackOptions
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.PublicUser
+import uniffi.butterfin_core.QuickConnectStatus
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SegmentSkipPreferences
+import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleStyle
@@ -73,6 +76,8 @@ private const val TAG = "ButterfinViewModel"
 private const val LIBRARY_PAGE_SIZE: UInt = 120u
 private const val SEARCH_LIMIT: UInt = 40u
 private const val SEARCH_DEBOUNCE_MS: Long = 300L
+private const val QUICK_CONNECT_POLL_INTERVAL_MS: Long = 2_500L
+private const val QUICK_CONNECT_MAX_CONSECUTIVE_ERRORS: Int = 12
 private const val EXIT_STOP_REPORT_TIMEOUT_MS: Long = 1_500L
 private const val LIBRARY_SCAN_POLL_INTERVAL_MS: Long = 2_000L
 private const val LIBRARY_SCAN_SETTLE_DELAY_MS: Long = 1_500L
@@ -80,6 +85,10 @@ private const val LIBRARY_SCAN_MAX_POLL_ATTEMPTS: Int = 150
 private const val LIBRARY_SCAN_MAX_CONSECUTIVE_ERRORS: Int = 3
 
 private enum class LoadSlot {
+    DISCOVER_SERVERS,
+    CONNECT_SERVER,
+    QUICK_CONNECT,
+    SIGN_IN,
     HOME,
     FAVORITES,
     LIBRARY,
@@ -119,6 +128,15 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun dispatch(event: AppEvent) {
         when (event) {
+            AppEvent.DiscoverServers -> discoverServers()
+            is AppEvent.ConnectServer -> connectServer(event.serverUrl)
+            AppEvent.SignInBack -> handleSignInBack()
+            AppEvent.SignInChangeServer -> changeServer()
+            is AppEvent.SignInSelectUser -> selectPublicUser(event.user)
+            AppEvent.SignInUsePassword -> usePasswordSignIn()
+            AppEvent.SignInBackToPicker -> backToPicker()
+            AppEvent.StartQuickConnect -> startQuickConnect()
+            AppEvent.CancelQuickConnect -> cancelQuickConnect()
             is AppEvent.SignIn -> signIn(event.serverUrl, event.username, event.password)
             AppEvent.SignOut -> signOut()
             is AppEvent.SetAccent -> setAccent(event.accent)
@@ -215,11 +233,13 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     error = e.displayMessage(),
                     settings = loadedSettings,
                 )
+                discoverServers()
                 return@launch
             }
 
             if (session == null) {
                 _state.value = AppUiState.SignIn(settings = loadedSettings)
+                discoverServers()
                 return@launch
             }
 
@@ -313,9 +333,18 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         jobs.remove(slot)?.cancel()
     }
 
-    private fun cancelAllSlots() {
-        jobs.values.forEach { it.cancel() }
-        jobs.clear()
+    private fun cancelAllSlots(except: LoadSlot? = null) {
+        val slots = jobs.keys.toList()
+        for (slot in slots) {
+            if (slot != except) {
+                jobs.remove(slot)?.cancel()
+            }
+        }
+    }
+
+    private inline fun updateSignIn(transform: (AppUiState.SignIn) -> AppUiState.SignIn) {
+        val current = _state.value as? AppUiState.SignIn ?: return
+        _state.value = transform(current)
     }
 
     private inline fun updateReady(transform: (ReadyState) -> ReadyState) {
@@ -870,62 +899,419 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         updateReady { it.copy(transientError = error.displayMessage()) }
     }
 
-    private fun signIn(serverUrl: String, username: String, password: String) {
-        if ((_state.value as? AppUiState.SignIn)?.isSubmitting == true) return
-        val initialSettings = _state.value.settings
-        viewModelScope.launch {
-            _state.value = AppUiState.SignIn(
-                serverUrl = serverUrl,
-                username = username,
-                isSubmitting = true,
-                settings = initialSettings,
-            )
-            try {
-                val hadClient = client != null
+    private fun discoverServers() {
+        if (_state.value !is AppUiState.SignIn) return
+        val expectedGeneration = sessionGeneration
+        updateSignIn { it.copy(isDiscovering = true) }
+        launchSlot(LoadSlot.DISCOVER_SERVERS) {
+            val found = try {
                 val core = ensureClient()
-                val activeSettings = if (hadClient) {
-                    _state.value.settings
-                } else {
-                    try {
-                        withContext(Dispatchers.IO) { core.settings() }
-                    } catch (t: Throwable) {
-                        val e = t.asCoreErrorOrRethrow()
-                        Log.w(TAG, "Failed to load persisted settings during sign-in: ${e.displayMessage()}")
-                        initialSettings
-                    }
-                }
-                val (bitrateOptions, seekIntervalOptions) = loadPresetOptions()
-                val session = withContext(Dispatchers.IO) {
-                    core.signIn(serverUrl, username, password)
-                }
-                val savedLibraryPrefs = loadLibraryViewPreferences(core)
-                sessionGeneration += 1
-                confirmedLanguagePrefs = null
-                cancelLanguagePrefsWrites()
-                cancelLibraryPrefsWrites()
-                _state.value = AppUiState.Ready(
-                    ReadyState(
-                        session = session,
-                        settings = activeSettings,
-                        bitrateOptions = bitrateOptions,
-                        seekIntervalOptions = seekIntervalOptions,
-                        home = HomeState(isRefreshing = true),
-                        libraryPrefsById = savedLibraryPrefs,
-                        lastCrashLog = cachedCrashLog,
-                    ),
-                )
-                refreshHome()
+                withContext(Dispatchers.IO) { core.discoverServers() }
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
-                _state.value = AppUiState.SignIn(
-                    serverUrl = serverUrl,
-                    username = username,
-                    isSubmitting = false,
-                    error = e.displayMessage(),
-                    settings = _state.value.settings,
+                Log.w(TAG, "Failed to discover servers: ${e.displayMessage()}")
+                if (currentCoroutineContext().isActive && sessionGeneration == expectedGeneration) {
+                    updateSignIn { it.copy(isDiscovering = false) }
+                }
+                return@launchSlot
+            }
+            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+            updateSignIn {
+                it.copy(
+                    discoveredServers = found,
+                    isDiscovering = false,
                 )
             }
         }
+    }
+
+    private fun connectServer(serverUrl: String) {
+        val current = _state.value as? AppUiState.SignIn ?: return
+        if (current.isConnecting || current.isSubmitting) return
+        cancelSlot(LoadSlot.QUICK_CONNECT)
+        val previousServerUrl = current.serverUrl
+        val previousUsername = current.username
+        val expectedGeneration = sessionGeneration
+        updateSignIn {
+            it.copy(
+                serverUrl = serverUrl,
+                isConnecting = true,
+                error = null,
+            )
+        }
+        launchSlot(LoadSlot.CONNECT_SERVER) {
+            try {
+                val core = ensureClient()
+                val info = withContext(Dispatchers.IO) { core.connectServer(serverUrl) }
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                cancelSlot(LoadSlot.DISCOVER_SERVERS)
+                val preservedUsername = if (
+                    previousServerUrl.trim().trimEnd('/').equals(info.serverUrl, ignoreCase = true)
+                ) {
+                    previousUsername
+                } else {
+                    ""
+                }
+                val initialMode = if (info.publicUsers.isNotEmpty() || info.quickConnectEnabled) {
+                    SignInAuthMode.Picker
+                } else {
+                    SignInAuthMode.Password(username = preservedUsername)
+                }
+                updateSignIn {
+                    it.copy(
+                        serverUrl = info.serverUrl,
+                        username = preservedUsername,
+                        isDiscovering = false,
+                        isConnecting = false,
+                        connection = info,
+                        authMode = initialMode,
+                        error = null,
+                    )
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                updateSignIn {
+                    it.copy(
+                        serverUrl = serverUrl,
+                        isConnecting = false,
+                        error = e.displayMessage(),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleSignInBack() {
+        val current = _state.value as? AppUiState.SignIn ?: return
+        if (current.connection == null || current.isSubmitting) return
+        when (current.authMode) {
+            SignInAuthMode.Picker -> changeServer()
+            is SignInAuthMode.QuickConnect -> cancelQuickConnect()
+            is SignInAuthMode.Password -> backToPicker()
+        }
+    }
+
+    private fun changeServer() {
+        cancelSlot(LoadSlot.CONNECT_SERVER)
+        cancelSlot(LoadSlot.QUICK_CONNECT)
+        cancelSlot(LoadSlot.SIGN_IN)
+        val current = _state.value as? AppUiState.SignIn ?: return
+        val shouldDiscover = current.discoveredServers.isEmpty() && !current.isDiscovering
+        updateSignIn {
+            it.copy(
+                connection = null,
+                authMode = SignInAuthMode.Picker,
+                isConnecting = false,
+                isSubmitting = false,
+                error = null,
+            )
+        }
+        if (shouldDiscover) {
+            discoverServers()
+        }
+    }
+
+    private fun selectPublicUser(user: PublicUser) {
+        cancelSlot(LoadSlot.QUICK_CONNECT)
+        updateSignIn {
+            it.copy(
+                authMode = SignInAuthMode.Password(
+                    username = user.name,
+                    selectedUser = user,
+                ),
+                error = null,
+            )
+        }
+    }
+
+    private fun usePasswordSignIn() {
+        cancelSlot(LoadSlot.QUICK_CONNECT)
+        updateSignIn {
+            it.copy(
+                authMode = SignInAuthMode.Password(
+                    username = it.username,
+                    selectedUser = null,
+                ),
+                error = null,
+            )
+        }
+    }
+
+    private fun backToPicker() {
+        cancelSlot(LoadSlot.QUICK_CONNECT)
+        cancelSlot(LoadSlot.SIGN_IN)
+        val current = _state.value as? AppUiState.SignIn ?: return
+        if (current.hasAccountChoices) {
+            updateSignIn {
+                it.copy(
+                    authMode = SignInAuthMode.Picker,
+                    isSubmitting = false,
+                    error = null,
+                )
+            }
+        } else {
+            changeServer()
+        }
+    }
+
+    private fun startQuickConnect() {
+        val current = _state.value as? AppUiState.SignIn ?: return
+        val connection = current.connection ?: return
+        if (!connection.quickConnectEnabled || current.isSubmitting) return
+        val serverUrl = connection.serverUrl
+        val expectedGeneration = sessionGeneration
+        val initialSettings = _state.value.settings
+        updateSignIn {
+            it.copy(
+                authMode = SignInAuthMode.QuickConnect(isStarting = true),
+                isSubmitting = false,
+                error = null,
+            )
+        }
+        launchSlot(LoadSlot.QUICK_CONNECT) {
+            var consecutivePollErrors = 0
+            try {
+                val hadClient = client != null
+                val core = ensureClient()
+                val qcSession = withContext(Dispatchers.IO) {
+                    core.initiateQuickConnect(serverUrl)
+                }
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                updateSignIn { state ->
+                    if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
+                        state
+                    } else {
+                        state.copy(
+                            authMode = SignInAuthMode.QuickConnect(session = qcSession),
+                            error = null,
+                        )
+                    }
+                }
+
+                while (currentCoroutineContext().isActive && sessionGeneration == expectedGeneration) {
+                    delay(QUICK_CONNECT_POLL_INTERVAL_MS)
+                    val status = try {
+                        withContext(Dispatchers.IO) {
+                            core.pollQuickConnect(serverUrl, qcSession.secret)
+                        }
+                    } catch (t: Throwable) {
+                        val e = t.asCoreErrorOrRethrow()
+                        if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                        val retryable = (e as? ButterfinException)?.isTransientQuickConnectError() == true &&
+                            ++consecutivePollErrors < QUICK_CONNECT_MAX_CONSECUTIVE_ERRORS
+                        updateSignIn { state ->
+                            if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
+                                state
+                            } else if (retryable) {
+                                state.copy(error = e.displayMessage())
+                            } else {
+                                state.copy(
+                                    authMode = SignInAuthMode.QuickConnect(),
+                                    isSubmitting = false,
+                                    error = e.displayMessage(),
+                                )
+                            }
+                        }
+                        if (!retryable) return@launchSlot
+                        continue
+                    }
+                    if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                    when (status) {
+                        QuickConnectStatus.PENDING -> {
+                            consecutivePollErrors = 0
+                            updateSignIn { state ->
+                                if (
+                                    state.error != null &&
+                                    state.connection?.serverUrl == serverUrl &&
+                                    state.authMode is SignInAuthMode.QuickConnect
+                                ) {
+                                    state.copy(error = null)
+                                } else {
+                                    state
+                                }
+                            }
+                        }
+
+                        QuickConnectStatus.EXPIRED -> {
+                            consecutivePollErrors = 0
+                            updateSignIn { state ->
+                                if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
+                                    state
+                                } else {
+                                    state.copy(
+                                        authMode = SignInAuthMode.QuickConnect(
+                                            session = qcSession,
+                                            isExpired = true,
+                                        ),
+                                        error = null,
+                                    )
+                                }
+                            }
+                            return@launchSlot
+                        }
+
+                        QuickConnectStatus.AUTHORIZED -> {
+                            consecutivePollErrors = 0
+                            val stillQuickConnect = (_state.value as? AppUiState.SignIn)?.let {
+                                it.connection?.serverUrl == serverUrl && it.authMode is SignInAuthMode.QuickConnect
+                            } == true
+                            if (!stillQuickConnect) return@launchSlot
+                            updateSignIn { state ->
+                                if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
+                                    state
+                                } else {
+                                    state.copy(
+                                        authMode = SignInAuthMode.QuickConnect(
+                                            session = qcSession,
+                                            isCompleting = true,
+                                        ),
+                                        isSubmitting = true,
+                                        error = null,
+                                    )
+                                }
+                            }
+                            val session = withContext(Dispatchers.IO) {
+                                core.completeQuickConnect(serverUrl, qcSession.secret)
+                            }
+                            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                            finishSignIn(
+                                core = core,
+                                hadClient = hadClient,
+                                initialSettings = initialSettings,
+                                session = session,
+                                expectedGeneration = expectedGeneration,
+                                currentSlot = LoadSlot.QUICK_CONNECT,
+                            )
+                            return@launchSlot
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                updateSignIn { state ->
+                    if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
+                        state
+                    } else {
+                        state.copy(
+                            authMode = SignInAuthMode.QuickConnect(),
+                            isSubmitting = false,
+                            error = e.displayMessage(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelQuickConnect() {
+        cancelSlot(LoadSlot.QUICK_CONNECT)
+        updateSignIn {
+            it.copy(
+                authMode = SignInAuthMode.Picker,
+                isSubmitting = false,
+                error = null,
+            )
+        }
+    }
+
+    private fun signIn(serverUrl: String, username: String, password: String) {
+        val current = _state.value as? AppUiState.SignIn
+        if (current?.isSubmitting == true) return
+        cancelSlot(LoadSlot.DISCOVER_SERVERS)
+        cancelSlot(LoadSlot.CONNECT_SERVER)
+        cancelSlot(LoadSlot.QUICK_CONNECT)
+        val expectedGeneration = sessionGeneration
+        val initialSettings = _state.value.settings
+        val base = current ?: AppUiState.SignIn(settings = initialSettings)
+        val updatedAuthMode = (base.authMode as? SignInAuthMode.Password)
+            ?.copy(username = username)
+            ?: base.authMode
+        _state.value = base.copy(
+            serverUrl = serverUrl,
+            username = username,
+            authMode = updatedAuthMode,
+            isDiscovering = false,
+            isConnecting = false,
+            isSubmitting = true,
+            error = null,
+        )
+        launchSlot(LoadSlot.SIGN_IN) {
+            try {
+                val hadClient = client != null
+                val core = ensureClient()
+                val session = withContext(Dispatchers.IO) {
+                    core.signIn(serverUrl, username, password)
+                }
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                finishSignIn(
+                    core = core,
+                    hadClient = hadClient,
+                    initialSettings = initialSettings,
+                    session = session,
+                    expectedGeneration = expectedGeneration,
+                    currentSlot = LoadSlot.SIGN_IN,
+                )
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                updateSignIn {
+                    val passwordMode = (it.authMode as? SignInAuthMode.Password)
+                        ?.copy(username = username)
+                        ?: it.authMode
+                    it.copy(
+                        serverUrl = serverUrl,
+                        username = username,
+                        authMode = passwordMode,
+                        isSubmitting = false,
+                        error = e.displayMessage(),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun finishSignIn(
+        core: ButterfinClient,
+        hadClient: Boolean,
+        initialSettings: AppSettings,
+        session: SessionSummary,
+        expectedGeneration: Long,
+        currentSlot: LoadSlot,
+    ) {
+        val activeSettings = if (hadClient) {
+            _state.value.settings
+        } else {
+            try {
+                withContext(Dispatchers.IO) { core.settings() }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                Log.w(TAG, "Failed to load persisted settings during sign-in: ${e.displayMessage()}")
+                initialSettings
+            }
+        }
+        val (bitrateOptions, seekIntervalOptions) = loadPresetOptions()
+        val savedLibraryPrefs = loadLibraryViewPreferences(core)
+        if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return
+        sessionGeneration += 1
+        confirmedLanguagePrefs = null
+        cancelAllSlots(except = currentSlot)
+        jobs.remove(currentSlot)
+        cancelLanguagePrefsWrites()
+        cancelLibraryPrefsWrites()
+        _state.value = AppUiState.Ready(
+            ReadyState(
+                session = session,
+                settings = activeSettings,
+                bitrateOptions = bitrateOptions,
+                seekIntervalOptions = seekIntervalOptions,
+                home = HomeState(isRefreshing = true),
+                libraryPrefsById = savedLibraryPrefs,
+                lastCrashLog = cachedCrashLog,
+            ),
+        )
+        refreshHome()
     }
 
     private fun signOut() {
@@ -955,6 +1341,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     username = previous?.username ?: "",
                     settings = preservedSettings,
                 )
+                discoverServers()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 updateReady { it.copy(transientError = e.displayMessage()) }
@@ -2427,6 +2814,18 @@ internal fun Throwable.asCoreErrorOrRethrow(): Throwable = when (this) {
 
 internal fun Throwable.displayMessage(): String =
     message?.takeIf { it.isNotBlank() } ?: toString()
+
+private fun ButterfinException.isTransientQuickConnectError(): Boolean = when (this) {
+    is ButterfinException.Network,
+    is ButterfinException.Http -> true
+
+    is ButterfinException.Auth,
+    is ButterfinException.InvalidUrl,
+    is ButterfinException.InvalidInput,
+    is ButterfinException.Decode,
+    is ButterfinException.NotSignedIn,
+    is ButterfinException.Storage -> false
+}
 
 private fun ReadyState.pruneOffStackStates(): ReadyState {
     val activeSeriesIds = backStack.mapNotNull { (it as? AppDestination.Series)?.seriesId }.toSet()

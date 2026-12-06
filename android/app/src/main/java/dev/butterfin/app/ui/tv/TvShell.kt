@@ -190,6 +190,7 @@ fun TvRoot(
                 is AppUiState.SignIn -> TvSignInScreen(
                     state = state,
                     dispatch = dispatch,
+                    exitDialogOpen = showExitDialog,
                 )
 
                 is AppUiState.Ready -> TvReadyContent(

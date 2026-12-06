@@ -69,6 +69,7 @@ import dev.butterfin.app.state.PlaybackStopSnapshot
 import dev.butterfin.app.state.ReadyState
 import dev.butterfin.app.state.SearchState
 import dev.butterfin.app.state.SeriesState
+import dev.butterfin.app.state.SignInAuthMode
 import dev.butterfin.app.state.withItemFavorite
 import dev.butterfin.app.state.withItemPlayed
 import dev.butterfin.app.ui.player.PlayerController
@@ -78,7 +79,9 @@ import dev.butterfin.app.ui.player.TrickplayScrubPreview
 import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.rememberPlayerController
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.formatQuickConnectCode
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
+import dev.butterfin.app.ui.shared.userMonogram
 import dev.butterfin.app.ui.tv.LANGUAGE_PICKER_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.TvDetailScreen
 import dev.butterfin.app.ui.tv.TvExitConfirmDialog
@@ -115,6 +118,7 @@ import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.CardClickAction
+import uniffi.butterfin_core.DiscoveredServer
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
 import uniffi.butterfin_core.ItemDetail
@@ -138,10 +142,14 @@ import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.PublicUser
+import uniffi.butterfin_core.QuickConnectSession
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SeasonSummary
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SeriesOverview
+import uniffi.butterfin_core.ServerConnectionInfo
+import uniffi.butterfin_core.ServerInfo
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.SubtitleColor
@@ -4892,6 +4900,428 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText(rescanAllLabel).assertIsDisplayed()
         composeRule.onNodeWithText(rescanMoviesLabel).assertDoesNotExist()
+    }
+
+    @Test
+    fun tvSignInStep1DiscoveredServerConnectsToStep2AndBackReturnsToStep1() {
+        val events = mutableListOf<AppEvent>()
+        val discovered = DiscoveredServer(
+            id = "srv-1",
+            name = "Living Room Jellyfin",
+            url = "http://192.168.1.50:8096",
+        )
+        val connection = ServerConnectionInfo(
+            info = ServerInfo(
+                id = "srv-1",
+                serverName = "Living Room Jellyfin",
+                version = "10.10.7",
+                productName = "Jellyfin Server",
+                startupWizardCompleted = true,
+            ),
+            serverUrl = "http://192.168.1.50:8096",
+            quickConnectEnabled = true,
+            publicUsers = listOf(
+                PublicUser(id = "usr-1", name = "Alice", avatarUrl = null),
+                PublicUser(id = "usr-2", name = "Bob Smith", avatarUrl = null),
+            ),
+        )
+        var signInState by mutableStateOf(
+            AppUiState.SignIn(
+                discoveredServers = listOf(discovered),
+            ),
+        )
+        val step2Header = composeRule.activity.getString(R.string.sign_in_to_server, "Living Room Jellyfin")
+        val quickConnectLabel = composeRule.activity.getString(R.string.sign_in_quick_connect)
+        val localServersLabel = composeRule.activity.getString(R.string.sign_in_local_servers)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = signInState,
+                    dispatch = { event ->
+                        events.add(event)
+                        when (event) {
+                            is AppEvent.ConnectServer -> {
+                                signInState = signInState.copy(
+                                    serverUrl = event.serverUrl,
+                                    connection = connection,
+                                    authMode = SignInAuthMode.Picker,
+                                )
+                            }
+
+                            is AppEvent.SignInSelectUser -> {
+                                signInState = signInState.copy(
+                                    authMode = SignInAuthMode.Password(
+                                        username = event.user.name,
+                                        selectedUser = event.user,
+                                    ),
+                                )
+                            }
+
+                            AppEvent.SignInBack -> {
+                                signInState = when (signInState.authMode) {
+                                    SignInAuthMode.Picker -> signInState.copy(
+                                        connection = null,
+                                        authMode = SignInAuthMode.Picker,
+                                    )
+
+                                    is SignInAuthMode.QuickConnect -> signInState.copy(
+                                        authMode = SignInAuthMode.Picker,
+                                    )
+
+                                    is SignInAuthMode.Password -> if (signInState.hasAccountChoices) {
+                                        signInState.copy(authMode = SignInAuthMode.Picker)
+                                    } else {
+                                        signInState.copy(
+                                            connection = null,
+                                            authMode = SignInAuthMode.Picker,
+                                        )
+                                    }
+                                }
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(localServersLabel).assertIsDisplayed()
+        composeRule.onNodeWithText("Living Room Jellyfin").assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(listOf<AppEvent>(AppEvent.ConnectServer("http://192.168.1.50:8096")), events)
+        composeRule.onNodeWithText(step2Header).assertIsDisplayed()
+        composeRule.onNodeWithText(quickConnectLabel).assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText("Alice").assertIsDisplayed()
+        composeRule.onNodeWithText("Bob Smith").assertIsDisplayed()
+        composeRule.onNodeWithText("BS").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Alice").requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertTrue(events.last() is AppEvent.SignInSelectUser)
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.sign_in_password_label))
+            .assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        assertEquals(AppEvent.SignInBack, events.last())
+        composeRule.onNodeWithText(quickConnectLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        assertEquals(AppEvent.SignInBack, events.last())
+        composeRule.onNodeWithText(localServersLabel).assertIsDisplayed()
+    }
+
+    @Test
+    fun tvSignInQuickConnectDisplaysFormattedCodeAndCancelsOnBack() {
+        assertEquals("123 456", formatQuickConnectCode("123456"))
+        assertEquals("BS", userMonogram("Bob Smith"))
+        assertEquals("?", userMonogram("   "))
+
+        val events = mutableListOf<AppEvent>()
+        val connection = ServerConnectionInfo(
+            info = ServerInfo(
+                id = "srv-1",
+                serverName = "Home Jellyfin",
+                version = "10.10.7",
+                productName = "Jellyfin Server",
+                startupWizardCompleted = true,
+            ),
+            serverUrl = "https://jf.local",
+            quickConnectEnabled = true,
+            publicUsers = emptyList(),
+        )
+        var signInState by mutableStateOf(
+            AppUiState.SignIn(
+                serverUrl = "https://jf.local",
+                connection = connection,
+                authMode = SignInAuthMode.Picker,
+            ),
+        )
+        val quickConnectLabel = composeRule.activity.getString(R.string.sign_in_quick_connect)
+        val instructions = composeRule.activity.getString(R.string.sign_in_quick_connect_instructions)
+        val waiting = composeRule.activity.getString(R.string.sign_in_quick_connect_waiting)
+        val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = signInState,
+                    dispatch = { event ->
+                        events.add(event)
+                        when (event) {
+                            AppEvent.StartQuickConnect -> {
+                                signInState = signInState.copy(
+                                    authMode = SignInAuthMode.QuickConnect(
+                                        session = QuickConnectSession(
+                                            secret = "sec-1",
+                                            code = "123456",
+                                        ),
+                                    ),
+                                )
+                            }
+
+                            AppEvent.SignInBack,
+                            AppEvent.CancelQuickConnect -> {
+                                signInState = signInState.copy(
+                                    authMode = SignInAuthMode.Picker,
+                                    error = null,
+                                )
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(quickConnectLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(listOf<AppEvent>(AppEvent.StartQuickConnect), events)
+        composeRule.onNodeWithText("123 456").assertIsDisplayed()
+        composeRule.onNodeWithText(instructions).assertIsDisplayed()
+        composeRule.onNodeWithText(waiting).assertIsDisplayed()
+        composeRule.onNodeWithText(cancelLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf<AppEvent>(AppEvent.StartQuickConnect, AppEvent.SignInBack),
+            events,
+        )
+        composeRule.onNodeWithText("123 456").assertDoesNotExist()
+        composeRule.onNodeWithText(quickConnectLabel).assertIsDisplayed().assertIsFocused()
+    }
+
+    @Test
+    fun tvSignInStep2BackDismissesExitDialogWithoutDispatchingSignInBack() {
+        val events = mutableListOf<AppEvent>()
+        val connection = ServerConnectionInfo(
+            info = ServerInfo(
+                id = "srv-1",
+                serverName = "Home Jellyfin",
+                version = "10.10.7",
+                productName = "Jellyfin Server",
+                startupWizardCompleted = true,
+            ),
+            serverUrl = "https://jf.local",
+            quickConnectEnabled = true,
+            publicUsers = emptyList(),
+        )
+        var signInState by mutableStateOf(
+            AppUiState.SignIn(
+                serverUrl = "https://jf.local",
+                connection = connection,
+                authMode = SignInAuthMode.Picker,
+            ),
+        )
+        var showExitDialog by mutableStateOf(false)
+        val quickConnectLabel = composeRule.activity.getString(R.string.sign_in_quick_connect)
+        val exitTitle = composeRule.activity.getString(R.string.exit_confirm_title)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = signInState,
+                    dispatch = { events.add(it) },
+                    showExitDialog = showExitDialog,
+                    onDismissExitDialog = { showExitDialog = false },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(quickConnectLabel).assertIsDisplayed().assertIsFocused()
+
+        composeRule.runOnIdle { showExitDialog = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(exitTitle).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        assertFalse(showExitDialog)
+        composeRule.onNodeWithText(exitTitle).assertDoesNotExist()
+        assertTrue(events.isEmpty())
+        composeRule.onNodeWithText(quickConnectLabel).assertIsDisplayed().assertIsFocused()
+
+        composeRule.runOnIdle {
+            signInState = signInState.copy(isSubmitting = true)
+        }
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun tvSignInRestoresFocusAfterFailedConnectAndFailedPasswordSubmit() {
+        val events = mutableListOf<AppEvent>()
+        val alice = PublicUser(id = "usr-1", name = "Alice", avatarUrl = null)
+        val connection = ServerConnectionInfo(
+            info = ServerInfo(
+                id = "srv-1",
+                serverName = "Home Jellyfin",
+                version = "10.10.7",
+                productName = "Jellyfin Server",
+                startupWizardCompleted = true,
+            ),
+            serverUrl = "https://jf.local",
+            quickConnectEnabled = false,
+            publicUsers = listOf(alice),
+        )
+        var signInState by mutableStateOf(
+            AppUiState.SignIn(
+                serverUrl = "https://jf.local",
+                discoveredServers = emptyList(),
+            ),
+        )
+        val connectLabel = composeRule.activity.getString(R.string.sign_in_connect)
+        val passwordLabel = composeRule.activity.getString(R.string.sign_in_password_label)
+        val submitLabel = composeRule.activity.getString(R.string.sign_in_submit)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = signInState,
+                    dispatch = { event ->
+                        events.add(event)
+                        when (event) {
+                            is AppEvent.ConnectServer -> {
+                                signInState = signInState.copy(
+                                    serverUrl = event.serverUrl,
+                                    isConnecting = true,
+                                    error = null,
+                                )
+                            }
+
+                            is AppEvent.SignIn -> {
+                                signInState = signInState.copy(
+                                    username = event.username,
+                                    isSubmitting = true,
+                                    error = null,
+                                )
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(connectLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertTrue(events.last() is AppEvent.ConnectServer)
+
+        composeRule.runOnIdle {
+            signInState = signInState.copy(
+                isConnecting = false,
+                error = "Connection refused",
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Connection refused").assertIsDisplayed()
+        composeRule.onNodeWithText(connectLabel).assertIsDisplayed().assertIsFocused()
+
+        composeRule.runOnIdle {
+            signInState = signInState.copy(
+                connection = connection,
+                authMode = SignInAuthMode.Password(
+                    username = alice.name,
+                    selectedUser = alice,
+                ),
+                error = null,
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(submitLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertTrue(events.last() is AppEvent.SignIn)
+
+        composeRule.runOnIdle {
+            signInState = signInState.copy(
+                isSubmitting = false,
+                error = "Invalid password",
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Invalid password").assertIsDisplayed()
+        composeRule.onNodeWithText(passwordLabel).assertIsDisplayed().assertIsFocused()
+    }
+
+    @Test
+    fun tvSignInQuickConnectExpiredDisplaysMessageAndFocusesNewCode() {
+        val events = mutableListOf<AppEvent>()
+        val connection = ServerConnectionInfo(
+            info = ServerInfo(
+                id = "srv-1",
+                serverName = "Home Jellyfin",
+                version = "10.10.7",
+                productName = "Jellyfin Server",
+                startupWizardCompleted = true,
+            ),
+            serverUrl = "https://jf.local",
+            quickConnectEnabled = true,
+            publicUsers = emptyList(),
+        )
+        val expiredLabel = composeRule.activity.getString(R.string.sign_in_quick_connect_expired)
+        val newCodeLabel = composeRule.activity.getString(R.string.sign_in_quick_connect_new_code)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.SignIn(
+                        serverUrl = "https://jf.local",
+                        connection = connection,
+                        authMode = SignInAuthMode.QuickConnect(
+                            session = QuickConnectSession(
+                                secret = "sec-1",
+                                code = "123456",
+                            ),
+                            isExpired = true,
+                        ),
+                    ),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("123 456").assertIsDisplayed()
+        composeRule.onNodeWithText(expiredLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(newCodeLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(listOf<AppEvent>(AppEvent.StartQuickConnect), events)
     }
 }
 

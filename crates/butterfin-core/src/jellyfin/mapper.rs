@@ -7,24 +7,26 @@ use crate::domain::{
     CardBadge, EpisodeItem, FavoritesFeed, ImageWidths, ItemDetail, ItemMetadata, ItemSubtitle,
     LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryScanStatus,
     LibrarySummary, MediaBadges, MediaCard, MediaKind, MediaSegment, MediaSegmentKind,
-    MediaStreamInfo, PersonCredit, PlayMethod, PlaybackChapter, PlaybackPlan, SeasonSummary,
-    SeriesOverview, ServerInfo, SubtitleCodec, SubtitleDelivery, SubtitleMode, SubtitleSelection,
-    SubtitleTrack, TrickplayTrack, VideoResolutionTier,
+    MediaStreamInfo, PersonCredit, PlayMethod, PlaybackChapter, PlaybackPlan, PublicUser,
+    QuickConnectSession, SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec,
+    SubtitleDelivery, SubtitleMode, SubtitleSelection, SubtitleTrack, TrickplayTrack,
+    VideoResolutionTier,
 };
 
 use super::client::append_query;
 use super::dto::{
     RawBaseItem, RawChapterInfo, RawCollectionType, RawCulture, RawDeliveryMethod, RawItemType,
     RawMediaSegment, RawMediaSegmentType, RawMediaSource, RawMediaStream, RawPerson,
-    RawPlaybackInfoResponse, RawPublicServerInfo, RawQueryFilters, RawScheduledTask,
-    RawScheduledTaskState, RawStreamType, RawTrickplayInfo, RawTrickplayMap, RawUserProfile,
-    decode,
+    RawPlaybackInfoResponse, RawPublicServerInfo, RawPublicUser, RawQueryFilters,
+    RawQuickConnectResult, RawScheduledTask, RawScheduledTaskState, RawStreamType,
+    RawTrickplayInfo, RawTrickplayMap, RawUserProfile, decode,
 };
 
 const MAX_DETAIL_GENRES: usize = 5;
 const MAX_DETAIL_CREW: usize = 5;
 const MAX_DETAIL_ACTORS: usize = 12;
 const PERSON_IMAGE_WIDTH_PX: u32 = 240;
+const USER_AVATAR_WIDTH_PX: u32 = 240;
 const CHAPTER_IMAGE_WIDTH_PX: u32 = 320;
 const TRICKPLAY_TARGET_WIDTH: u32 = 320;
 const MAX_TRICKPLAY_TILES: u32 = 2048;
@@ -123,6 +125,42 @@ pub(super) fn map_library_scan_status(tasks: Vec<RawScheduledTask>) -> LibrarySc
     }
 }
 
+pub(super) fn map_public_users(base_url: &str, raw_users: Vec<RawPublicUser>) -> Vec<PublicUser> {
+    let mut seen_ids = HashSet::new();
+    raw_users
+        .into_iter()
+        .filter_map(|raw| {
+            let id = non_empty_trimmed(Some(raw.id.as_str()))?;
+            let name = non_empty_trimmed(Some(raw.name.as_str()))?;
+            if !seen_ids.insert(id.clone()) {
+                return None;
+            }
+            let avatar_url = non_empty_trimmed(raw.primary_image_tag.as_deref())
+                .map(|tag| user_avatar_url(base_url, &id, &tag));
+            Some(PublicUser {
+                id,
+                name,
+                avatar_url,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn map_quick_connect_session(
+    raw: RawQuickConnectResult,
+) -> Result<QuickConnectSession, ButterfinError> {
+    let secret = non_empty_trimmed(Some(raw.secret.as_str())).ok_or_else(|| {
+        ButterfinError::Decode {
+            reason: "quick connect response missing secret".into(),
+        }
+    })?;
+    let code = non_empty_trimmed(Some(raw.code.as_str())).ok_or_else(|| {
+        ButterfinError::Decode {
+            reason: "quick connect response missing code".into(),
+        }
+    })?;
+    Ok(QuickConnectSession { secret, code })
+}
 pub(super) fn parse_user_language_preferences(
     body: &str,
 ) -> Result<LanguagePreferences, ButterfinError> {
@@ -1488,6 +1526,19 @@ fn map_item_titles(item: &RawBaseItem) -> (String, Option<ItemSubtitle>) {
                 .map(|year| ItemSubtitle::Year { year }),
         ),
     }
+}
+
+fn user_avatar_url(base_url: &str, user_id: &str, tag: &str) -> String {
+    let width = USER_AVATAR_WIDTH_PX.to_string();
+    append_query(
+        &format!("{base_url}/Users/{user_id}/Images/Primary"),
+        &[
+            ("maxWidth", width.as_str()),
+            ("quality", "90"),
+            ("format", "webp"),
+            ("tag", tag),
+        ],
+    )
 }
 
 fn image_url(base_url: &str, item_id: &str, path: &str, width: u32, tag: &str) -> String {
@@ -4598,5 +4649,113 @@ mod tests {
                 progress_percent: None,
             }
         );
+    }
+
+    #[test]
+    fn maps_public_users_and_avatar_urls_without_has_password() {
+        let json = json!([
+            {
+                "Id": "usr-1",
+                "Name": "Alice",
+                "PrimaryImageTag": "tag-abc"
+            },
+            {
+                "Id": "usr-2",
+                "Name": " Bob ",
+                "PrimaryImageTag": "   "
+            },
+            {
+                "Id": "usr-3",
+                "Name": "Charlie"
+            },
+            {
+                "Id": "usr-1",
+                "Name": "Duplicate Alice",
+                "PrimaryImageTag": "tag-dup"
+            },
+            {
+                "Id": "  ",
+                "Name": "Missing Id"
+            },
+            {
+                "Id": "usr-4",
+                "Name": "   "
+            }
+        ])
+        .to_string();
+
+        let raw: Vec<RawPublicUser> = decode(&json).unwrap();
+        let users = map_public_users("https://jf.local", raw);
+        assert_eq!(
+            users,
+            vec![
+                PublicUser {
+                    id: "usr-1".into(),
+                    name: "Alice".into(),
+                    avatar_url: Some(
+                        "https://jf.local/Users/usr-1/Images/Primary?maxWidth=240&quality=90&format=webp&tag=tag-abc"
+                            .into()
+                    ),
+                },
+                PublicUser {
+                    id: "usr-2".into(),
+                    name: "Bob".into(),
+                    avatar_url: None,
+                },
+                PublicUser {
+                    id: "usr-3".into(),
+                    name: "Charlie".into(),
+                    avatar_url: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn maps_quick_connect_initiate_session_and_rejects_empty_fields() {
+        let valid: RawQuickConnectResult = decode(
+            &json!({
+                "Secret": " sec-xyz ",
+                "Code": " 123456 ",
+                "Authenticated": false
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_quick_connect_session(valid).unwrap(),
+            QuickConnectSession {
+                secret: "sec-xyz".into(),
+                code: "123456".into(),
+            }
+        );
+
+        let missing_code: RawQuickConnectResult = decode(
+            &json!({
+                "Secret": "sec-xyz",
+                "Code": "   ",
+                "Authenticated": false
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(matches!(
+            map_quick_connect_session(missing_code),
+            Err(ButterfinError::Decode { .. })
+        ));
+
+        let missing_secret: RawQuickConnectResult = decode(
+            &json!({
+                "Secret": "",
+                "Code": "123456",
+                "Authenticated": false
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(matches!(
+            map_quick_connect_session(missing_secret),
+            Err(ButterfinError::Decode { .. })
+        ));
     }
 }

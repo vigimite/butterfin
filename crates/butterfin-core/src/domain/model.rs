@@ -23,7 +23,8 @@ impl ServerUrl {
                 reason: "expected http:// or https:// scheme".into(),
             })?;
 
-        if !matches!(scheme, "http" | "https")
+        let scheme = scheme.to_ascii_lowercase();
+        if !matches!(scheme.as_str(), "http" | "https")
             || rest.is_empty()
             || rest.starts_with('/')
             || rest.chars().any(char::is_whitespace)
@@ -40,7 +41,7 @@ impl ServerUrl {
             });
         }
 
-        Ok(Self(trimmed.to_string()))
+        Ok(Self(format!("{scheme}://{rest}")))
     }
 
     pub(crate) fn as_str(&self) -> &str {
@@ -517,6 +518,41 @@ pub struct ServerInfo {
     pub version: String,
     pub product_name: String,
     pub startup_wizard_completed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DiscoveredServer {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PublicUser {
+    pub id: String,
+    pub name: String,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ServerConnectionInfo {
+    pub info: ServerInfo,
+    pub server_url: String,
+    pub quick_connect_enabled: bool,
+    pub public_users: Vec<PublicUser>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QuickConnectSession {
+    pub secret: String,
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum QuickConnectStatus {
+    Pending,
+    Authorized,
+    Expired,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -1181,6 +1217,12 @@ mod tests {
 
         let ipv6 = ServerUrl::parse("http://[::1]:8096").unwrap();
         assert_eq!(ipv6.as_str(), "http://[::1]:8096");
+
+        let mixed_https = ServerUrl::parse("Https://media.example.com/jellyfin/").unwrap();
+        assert_eq!(mixed_https.as_str(), "https://media.example.com/jellyfin");
+
+        let upper_http = ServerUrl::parse("HTTP://192.168.1.50:8096/").unwrap();
+        assert_eq!(upper_http.as_str(), "http://192.168.1.50:8096");
 
         assert!(ServerUrl::parse("").is_err());
         assert!(ServerUrl::parse("   ").is_err());

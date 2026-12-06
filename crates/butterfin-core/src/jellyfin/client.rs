@@ -84,17 +84,25 @@ impl HttpClient {
             .map(|_| ())
     }
 
-    pub(super) async fn post_empty(
+    pub(super) async fn post_text(
         &self,
         url: &str,
         auth_header: &str,
-    ) -> Result<(), ButterfinError> {
+    ) -> Result<String, ButterfinError> {
         let req = self
             .http
             .post(url)
             .header(ACCEPT, "application/json")
             .header(AUTHORIZATION, parse_auth_header(auth_header)?);
-        send_and_read(req).await.map(|_| ())
+        send_and_read(req).await
+    }
+
+    pub(super) async fn post_empty(
+        &self,
+        url: &str,
+        auth_header: &str,
+    ) -> Result<(), ButterfinError> {
+        self.post_text(url, auth_header).await.map(|_| ())
     }
 
     pub(super) async fn delete_empty(

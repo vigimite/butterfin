@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.DiscoveredServer
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
 import uniffi.butterfin_core.ItemDetail
@@ -21,10 +22,13 @@ import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.PublicUser
+import uniffi.butterfin_core.QuickConnectSession
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SeriesOverview
+import uniffi.butterfin_core.ServerConnectionInfo
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.SubtitleBackground
@@ -548,6 +552,25 @@ data class ReadyState(
 }
 
 @Immutable
+sealed interface SignInAuthMode {
+    data object Picker : SignInAuthMode
+
+    @Immutable
+    data class Password(
+        val username: String = "",
+        val selectedUser: PublicUser? = null,
+    ) : SignInAuthMode
+
+    @Immutable
+    data class QuickConnect(
+        val session: QuickConnectSession? = null,
+        val isStarting: Boolean = false,
+        val isCompleting: Boolean = false,
+        val isExpired: Boolean = false,
+    ) : SignInAuthMode
+}
+
+@Immutable
 sealed interface AppUiState {
     val settings: AppSettings
 
@@ -560,10 +583,19 @@ sealed interface AppUiState {
     data class SignIn(
         val serverUrl: String = DEFAULT_SERVER_URL,
         val username: String = "",
+        val discoveredServers: List<DiscoveredServer> = emptyList(),
+        val isDiscovering: Boolean = false,
+        val isConnecting: Boolean = false,
+        val connection: ServerConnectionInfo? = null,
+        val authMode: SignInAuthMode = SignInAuthMode.Picker,
         val isSubmitting: Boolean = false,
         val error: String? = null,
         override val settings: AppSettings = DEFAULT_APP_SETTINGS,
-    ) : AppUiState
+    ) : AppUiState {
+        val hasAccountChoices: Boolean
+            get() = connection != null &&
+                (connection.publicUsers.isNotEmpty() || connection.quickConnectEnabled)
+    }
 
     @Immutable
     data class Ready(val ready: ReadyState) : AppUiState {
@@ -574,6 +606,15 @@ sealed interface AppUiState {
 
 @Immutable
 sealed interface AppEvent {
+    data object DiscoverServers : AppEvent
+    data class ConnectServer(val serverUrl: String) : AppEvent
+    data object SignInBack : AppEvent
+    data object SignInChangeServer : AppEvent
+    data class SignInSelectUser(val user: PublicUser) : AppEvent
+    data object SignInUsePassword : AppEvent
+    data object SignInBackToPicker : AppEvent
+    data object StartQuickConnect : AppEvent
+    data object CancelQuickConnect : AppEvent
     data class SignIn(val serverUrl: String, val username: String, val password: String) : AppEvent
     data object SignOut : AppEvent
     data class SetAccent(val accent: AccentPalette) : AppEvent

@@ -1,17 +1,49 @@
 use std::future::Future;
 
 use crate::domain::{
-    ActiveSession, ButterfinError, DeviceIdentity, EpisodeItem, FavoritesFeed, HomeFeed,
-    ImageWidths, ItemDetail, ItemId, LanguageOption, LanguagePreferences, LibraryFilterOptions,
-    LibraryPage, LibraryQuery, LibraryScanStatus, MediaCard, PlaybackPlan, PlaybackReport,
-    PlaybackRequest, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
+    ActiveSession, ButterfinError, DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed,
+    HomeFeed, ImageWidths, ItemDetail, ItemId, LanguageOption, LanguagePreferences,
+    LibraryFilterOptions, LibraryPage, LibraryQuery, LibraryScanStatus, MediaCard, PlaybackPlan,
+    PlaybackReport, PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus,
+    SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
 };
 
 pub(crate) trait MediaServer: Send + Sync {
+    fn discover_servers(&self) -> impl Future<Output = Vec<DiscoveredServer>> + Send;
+
     fn ping(
         &self,
         server_url: &ServerUrl,
     ) -> impl Future<Output = Result<ServerInfo, ButterfinError>> + Send;
+
+    fn quick_connect_enabled(
+        &self,
+        server_url: &ServerUrl,
+    ) -> impl Future<Output = Result<bool, ButterfinError>> + Send;
+
+    fn public_users(
+        &self,
+        server_url: &ServerUrl,
+    ) -> impl Future<Output = Result<Vec<PublicUser>, ButterfinError>> + Send;
+
+    fn initiate_quick_connect(
+        &self,
+        server_url: &ServerUrl,
+        identity: &DeviceIdentity,
+    ) -> impl Future<Output = Result<QuickConnectSession, ButterfinError>> + Send;
+
+    fn poll_quick_connect(
+        &self,
+        server_url: &ServerUrl,
+        secret: &str,
+    ) -> impl Future<Output = Result<QuickConnectStatus, ButterfinError>> + Send;
+
+    fn authenticate_quick_connect(
+        &self,
+        server_url: &ServerUrl,
+        identity: &DeviceIdentity,
+        secret: &str,
+    ) -> impl Future<Output = Result<ActiveSession, ButterfinError>> + Send;
 
     fn authenticate(
         &self,

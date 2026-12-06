@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -64,7 +65,6 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
-import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.ItemContextMenu
 import dev.butterfin.app.state.LibraryScanState
@@ -1144,19 +1144,43 @@ fun MediaThumbnailBox(
     }
 }
 
+fun formatQuickConnectCode(code: String): String {
+    val compact = code.filterNot(Char::isWhitespace)
+    return if (compact.length == 6) {
+        "${compact.substring(0, 3)} ${compact.substring(3)}"
+    } else {
+        compact
+    }
+}
+
+fun userMonogram(name: String): String {
+    val builder = StringBuilder(2)
+    var inWord = false
+    for (ch in name) {
+        if (ch.isWhitespace()) {
+            inWord = false
+        } else if (!inWord) {
+            builder.append(ch.uppercaseChar())
+            if (builder.length == 2) break
+            inWord = true
+        }
+    }
+    return if (builder.isEmpty()) "?" else builder.toString()
+}
+
 @Composable
-fun SignInFormFields(
-    state: AppUiState.SignIn,
-    onSubmit: (serverUrl: String, username: String, password: String) -> Unit,
-    submitButton: @Composable (enabled: Boolean, onClick: () -> Unit) -> Unit,
+fun ServerUrlFormFields(
+    initialUrl: String,
+    isConnecting: Boolean,
+    error: String?,
+    onConnect: (String) -> Unit,
+    connectButton: @Composable (enabled: Boolean, onClick: () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var serverUrl by rememberSaveable(state.serverUrl) { mutableStateOf(state.serverUrl) }
-    var username by rememberSaveable(state.username) { mutableStateOf(state.username) }
-    var password by rememberSaveable { mutableStateOf("") }
+    var serverUrl by rememberSaveable(initialUrl) { mutableStateOf(initialUrl) }
     val submit = {
-        if (!state.isSubmitting) {
-            onSubmit(serverUrl, username, password)
+        if (!isConnecting) {
+            onConnect(serverUrl)
         }
     }
 
@@ -1169,38 +1193,89 @@ fun SignInFormFields(
             onValueChange = { serverUrl = it },
             label = { Text(stringResource(R.string.sign_in_server_url_label)) },
             singleLine = true,
-            enabled = !state.isSubmitting,
+            enabled = !isConnecting,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Uri,
-                imeAction = ImeAction.Next,
+                imeAction = ImeAction.Done,
             ),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
             modifier = Modifier.fillMaxWidth(),
         )
+        connectButton(!isConnecting, submit)
+        if (error != null) {
+            Text(
+                text = error,
+                color = M3MaterialTheme.colorScheme.error,
+                style = M3MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+@Composable
+fun PasswordSignInFields(
+    initialUsername: String,
+    usernameKey: String,
+    isSubmitting: Boolean,
+    error: String?,
+    onSubmit: (username: String, password: String) -> Unit,
+    submitButton: @Composable (enabled: Boolean, onClick: () -> Unit) -> Unit,
+    modifier: Modifier = Modifier,
+    usernameFocusRequester: FocusRequester? = null,
+    passwordFocusRequester: FocusRequester? = null,
+) {
+    var username by rememberSaveable(usernameKey, initialUsername) { mutableStateOf(initialUsername) }
+    var password by rememberSaveable(usernameKey) { mutableStateOf("") }
+    val submit = {
+        if (!isSubmitting) {
+            onSubmit(username, password)
+        }
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
         OutlinedTextField(
             value = username,
             onValueChange = { username = it },
             label = { Text(stringResource(R.string.sign_in_username_label)) },
             singleLine = true,
-            enabled = !state.isSubmitting,
+            enabled = !isSubmitting,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (usernameFocusRequester != null) {
+                        Modifier.focusRequester(usernameFocusRequester)
+                    } else {
+                        Modifier
+                    },
+                ),
         )
         OutlinedTextField(
             value = password,
             onValueChange = { password = it },
             label = { Text(stringResource(R.string.sign_in_password_label)) },
             singleLine = true,
-            enabled = !state.isSubmitting,
+            enabled = !isSubmitting,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Password,
                 imeAction = ImeAction.Done,
             ),
             keyboardActions = KeyboardActions(onDone = { submit() }),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (passwordFocusRequester != null) {
+                        Modifier.focusRequester(passwordFocusRequester)
+                    } else {
+                        Modifier
+                    },
+                ),
         )
-        submitButton(!state.isSubmitting, submit)
-        val error = state.error
+        submitButton(!isSubmitting, submit)
         if (error != null) {
             Text(
                 text = error,

@@ -1,4 +1,5 @@
 mod client;
+mod discovery;
 mod dto;
 mod mapper;
 
@@ -10,18 +11,20 @@ use serde::Serialize;
 use crate::domain::presentation;
 use crate::domain::{
     ActiveSession, AdjacentEpisode, AudioCodec, AudioCodecPreference, ButterfinError, CardAspect,
-    DeviceIdentity, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail,
-    ItemId, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryPage, LibraryQuery,
-    LibraryScanStatus, LibrarySortBy, MediaCard, MediaRail, MediaSegment, MediaServer, PlayMethod,
-    PlaybackEvent, PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery,
+    DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed,
+    ImageWidths, ItemDetail, ItemId, LanguageOption, LanguagePreferences, LibraryFilterOptions,
+    LibraryPage, LibraryQuery, LibraryScanStatus, LibrarySortBy, MediaCard, MediaRail,
+    MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
+    PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SearchQuery,
     SearchScope, SearchTarget, SeriesOverview, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
     WatchStatusFilter,
 };
 
 use client::{HttpClient, append_query, build_auth_header};
 use dto::{
-    AuthByNameRequest, RawAuthResponse, RawBaseItem, RawCollectionType, RawCulture, RawItemType,
-    RawItemsResponse, RawMediaSegmentsResponse, RawPersonsResponse, RawScheduledTask, decode,
+    AuthByNameRequest, QuickConnectAuthRequest, RawAuthResponse, RawBaseItem, RawCollectionType,
+    RawCulture, RawItemType, RawItemsResponse, RawMediaSegmentsResponse, RawPersonsResponse,
+    RawPublicUser, RawQuickConnectResult, RawScheduledTask, decode,
 };
 
 const HOME_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryImageAspectRatio";
@@ -185,10 +188,75 @@ impl JellyfinServer {
 }
 
 impl MediaServer for JellyfinServer {
+    async fn discover_servers(&self) -> Vec<DiscoveredServer> {
+        discovery::discover_servers().await
+    }
+
     async fn ping(&self, server_url: &ServerUrl) -> Result<ServerInfo, ButterfinError> {
         let url = format!("{}/System/Info/Public", server_url.as_str());
         let body = self.client.get_text(&url, None).await?;
         Ok(mapper::map_server_info(decode(&body)?))
+    }
+
+    async fn quick_connect_enabled(&self, server_url: &ServerUrl) -> Result<bool, ButterfinError> {
+        let url = format!("{}/QuickConnect/Enabled", server_url.as_str());
+        let body = self.client.get_text(&url, None).await?;
+        decode(&body)
+    }
+
+    async fn public_users(
+        &self,
+        server_url: &ServerUrl,
+    ) -> Result<Vec<PublicUser>, ButterfinError> {
+        let base = server_url.as_str();
+        let url = format!("{base}/Users/Public");
+        let body = self.client.get_text(&url, None).await?;
+        let raw_users: Vec<RawPublicUser> = decode(&body)?;
+        Ok(mapper::map_public_users(base, raw_users))
+    }
+
+    async fn initiate_quick_connect(
+        &self,
+        server_url: &ServerUrl,
+        identity: &DeviceIdentity,
+    ) -> Result<QuickConnectSession, ButterfinError> {
+        let url = format!("{}/QuickConnect/Initiate", server_url.as_str());
+        let auth_header = build_auth_header(identity, None);
+        let body = self.client.post_text(&url, &auth_header).await?;
+        mapper::map_quick_connect_session(decode(&body)?)
+    }
+
+    async fn poll_quick_connect(
+        &self,
+        server_url: &ServerUrl,
+        secret: &str,
+    ) -> Result<QuickConnectStatus, ButterfinError> {
+        let url = build_quick_connect_poll_url(server_url.as_str(), secret);
+        let response = self.client.get_text(&url, None).await;
+        parse_quick_connect_poll_response(response)
+    }
+
+    async fn authenticate_quick_connect(
+        &self,
+        server_url: &ServerUrl,
+        identity: &DeviceIdentity,
+        secret: &str,
+    ) -> Result<ActiveSession, ButterfinError> {
+        let base = server_url.as_str();
+        let auth_header = build_auth_header(identity, None);
+        let auth_url = format!("{base}/Users/AuthenticateWithQuickConnect");
+        let auth_req = QuickConnectAuthRequest { secret };
+
+        let (auth_res, public_info) = tokio::try_join!(
+            self.client.post_json_text(&auth_url, &auth_header, &auth_req),
+            self.ping(server_url),
+        )?;
+
+        Ok(build_active_session(
+            server_url,
+            decode(&auth_res)?,
+            public_info,
+        ))
     }
 
     async fn authenticate(
@@ -211,16 +279,11 @@ impl MediaServer for JellyfinServer {
             self.ping(server_url),
         )?;
 
-        let parsed: RawAuthResponse = decode(&auth_res)?;
-
-        Ok(ActiveSession {
-            server_url: server_url.clone(),
-            server_name: public_info.server_name,
-            server_id: parsed.server_id.unwrap_or(public_info.id),
-            user_id: parsed.user.id,
-            username: parsed.user.name,
-            access_token: parsed.access_token,
-        })
+        Ok(build_active_session(
+            server_url,
+            decode(&auth_res)?,
+            public_info,
+        ))
     }
 
     async fn home(
@@ -734,6 +797,44 @@ impl MediaServer for JellyfinServer {
         let body = self.client.get_text(&url, Some(&auth)).await?;
         let tasks: Vec<RawScheduledTask> = decode(&body)?;
         Ok(mapper::map_library_scan_status(tasks))
+    }
+}
+
+fn build_active_session(
+    server_url: &ServerUrl,
+    parsed: RawAuthResponse,
+    public_info: ServerInfo,
+) -> ActiveSession {
+    ActiveSession {
+        server_url: server_url.clone(),
+        server_name: public_info.server_name,
+        server_id: parsed.server_id.unwrap_or(public_info.id),
+        user_id: parsed.user.id,
+        username: parsed.user.name,
+        access_token: parsed.access_token,
+    }
+}
+
+fn build_quick_connect_poll_url(base: &str, secret: &str) -> String {
+    append_query(&format!("{base}/QuickConnect/Connect"), &[("secret", secret)])
+}
+
+fn parse_quick_connect_poll_response(
+    response: Result<String, ButterfinError>,
+) -> Result<QuickConnectStatus, ButterfinError> {
+    match response {
+        Ok(body) => {
+            let parsed: RawQuickConnectResult = decode(&body)?;
+            if parsed.authenticated {
+                Ok(QuickConnectStatus::Authorized)
+            } else {
+                Ok(QuickConnectStatus::Pending)
+            }
+        }
+        Err(ButterfinError::Http {
+            status: 400 | 404, ..
+        }) => Ok(QuickConnectStatus::Expired),
+        Err(err) => Err(err),
     }
 }
 
@@ -2971,5 +3072,93 @@ mod tests {
             build_scheduled_tasks_url("https://jf.local"),
             "https://jf.local/ScheduledTasks"
         );
+    }
+
+    #[test]
+    fn quick_connect_request_dtos_and_poll_status_mapping() {
+        let poll_url = build_quick_connect_poll_url("https://jf.local", "sec+1/2");
+        assert_eq!(
+            poll_url,
+            "https://jf.local/QuickConnect/Connect?secret=sec%2B1%2F2"
+        );
+
+        let auth_payload = serde_json::to_value(QuickConnectAuthRequest { secret: "sec-1" }).unwrap();
+        assert_eq!(auth_payload, json!({ "Secret": "sec-1" }));
+
+        let auth_response: RawAuthResponse = decode(
+            &json!({
+                "AccessToken": "tok-qc",
+                "ServerId": "srv-qc",
+                "User": { "Id": "usr-qc", "Name": "Alice" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let session = build_active_session(
+            &ServerUrl::parse("https://jf.local").unwrap(),
+            auth_response,
+            ServerInfo {
+                id: "srv-fallback".into(),
+                server_name: "Home Jellyfin".into(),
+                version: "10.10.0".into(),
+                product_name: "Jellyfin Server".into(),
+                startup_wizard_completed: true,
+            },
+        );
+        assert_eq!(session.server_name, "Home Jellyfin");
+        assert_eq!(session.server_id, "srv-qc");
+        assert_eq!(session.user_id, "usr-qc");
+        assert_eq!(session.username, "Alice");
+        assert_eq!(session.access_token, "tok-qc");
+
+        assert_eq!(
+            parse_quick_connect_poll_response(Ok(json!({
+                "Secret": "sec-1",
+                "Code": "123456",
+                "Authenticated": false
+            })
+            .to_string())),
+            Ok(QuickConnectStatus::Pending)
+        );
+        assert_eq!(
+            parse_quick_connect_poll_response(Ok(json!({
+                "Secret": "sec-1",
+                "Code": "123456",
+                "Authenticated": true
+            })
+            .to_string())),
+            Ok(QuickConnectStatus::Authorized)
+        );
+        assert_eq!(
+            parse_quick_connect_poll_response(Err(ButterfinError::Http {
+                status: 404,
+                reason: "Not Found".into(),
+            })),
+            Ok(QuickConnectStatus::Expired)
+        );
+        assert_eq!(
+            parse_quick_connect_poll_response(Err(ButterfinError::Http {
+                status: 400,
+                reason: "Bad Request".into(),
+            })),
+            Ok(QuickConnectStatus::Expired)
+        );
+        assert!(matches!(
+            parse_quick_connect_poll_response(Err(ButterfinError::Http {
+                status: 500,
+                reason: "Server Error".into(),
+            })),
+            Err(ButterfinError::Http { status: 500, .. })
+        ));
+        assert!(matches!(
+            parse_quick_connect_poll_response(Err(ButterfinError::Network {
+                reason: "timeout".into(),
+            })),
+            Err(ButterfinError::Network { .. })
+        ));
+        assert!(matches!(
+            parse_quick_connect_poll_response(Ok("not-json".into())),
+            Err(ButterfinError::Decode { .. })
+        ));
     }
 }
