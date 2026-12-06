@@ -31,8 +31,9 @@ rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-and
 
 just build          # build release APK (or: just build debug)
 just emu            # start TV emulator (or: just emu phone)
-just run            # install & launch on running emulator (or set ANDROID_SERIAL)
-just check          # run tests, clippy, style checks, and Android lint
+just target         # select active ADB target (or: just target <serial|ip:port|emu>)
+just run            # install & launch on selected target (or set ANDROID_SERIAL)
+just check          # run tests, clippy, and Android lint
 ```
 
 ## License

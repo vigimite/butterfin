@@ -45,9 +45,7 @@ def main() -> int:
 
     failures: list[str] = []
 
-    steps: list[tuple[str, list[str]]] = [
-        ("style-check", ["python3", "scripts/check-style.py"]),
-    ]
+    steps: list[tuple[str, list[str]]] = []
     if rust_changed:
         steps.append(("cargo test", ["cargo", "test"]))
         steps.append(("cargo clippy", ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]))

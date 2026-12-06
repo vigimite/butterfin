@@ -14,6 +14,7 @@
 *.apk
 *.aab
 *.iml
+/.adb-target
 
 # Nix / direnv
 /.direnv/

@@ -56,6 +56,12 @@ android {
         abortOnError = true
         disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "MissingTranslation")
     }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 kotlin {
@@ -90,4 +96,9 @@ dependencies {
     }
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 }
