@@ -32,12 +32,14 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DetailState
 import dev.butterfin.app.ui.shared.ButterfinTheme
-import dev.butterfin.app.ui.shared.MediaArtwork
+import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.playActionLabel
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.MediaKind
+
+private val DETAIL_POSTER_SHAPE = RoundedCornerShape(12.dp)
 
 @Composable
 internal fun TvDetailScreen(
@@ -83,14 +85,16 @@ internal fun TvDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (detail.posterUrl != null) {
-                    MediaArtwork(
-                        url = detail.posterUrl,
+                    MediaThumbnailBox(
+                        imageUrl = detail.posterUrl,
                         contentDescription = detail.title,
+                        isPlayed = detail.isPlayed,
+                        isFavorite = detail.isFavorite,
                         crossfadeMs = 200,
                         modifier = Modifier
                             .width(200.dp)
                             .height(300.dp)
-                            .clip(RoundedCornerShape(12.dp)),
+                            .clip(DETAIL_POSTER_SHAPE),
                     )
                 }
 

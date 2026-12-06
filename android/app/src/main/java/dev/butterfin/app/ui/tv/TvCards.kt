@@ -50,8 +50,8 @@ import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
-import dev.butterfin.app.ui.shared.cardBadgeText
 import dev.butterfin.app.ui.shared.itemSubtitleText
+import dev.butterfin.app.ui.shared.remainingBadgeText
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
 
@@ -127,7 +127,9 @@ internal fun TvMediaCard(
             MediaThumbnailBox(
                 imageUrl = card.imageUrl,
                 contentDescription = card.title,
-                badge = cardBadgeText(card.badge),
+                isPlayed = card.isPlayed,
+                isFavorite = card.isFavorite,
+                remainingBadge = remainingBadgeText(card.badge),
                 progressFraction = card.progressFraction,
                 modifier = Modifier.fillMaxSize(),
             )

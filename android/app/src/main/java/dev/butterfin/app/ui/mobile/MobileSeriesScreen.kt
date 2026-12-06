@@ -40,6 +40,8 @@ import dev.butterfin.app.ui.shared.episodeLabelText
 import dev.butterfin.app.ui.shared.metadataLineText
 import uniffi.butterfin_core.EpisodeItem
 
+private val EPISODE_THUMBNAIL_SHAPE = RoundedCornerShape(8.dp)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobileSeriesScreen(
@@ -235,12 +237,13 @@ private fun MobileEpisodeRow(
         MediaThumbnailBox(
             imageUrl = episode.imageUrl,
             contentDescription = episode.title,
-            badge = if (episode.isPlayed) stringResource(R.string.badge_watched) else null,
+            isPlayed = episode.isPlayed,
+            isFavorite = episode.isFavorite,
             progressFraction = episode.progressFraction,
             modifier = Modifier
                 .width(136.dp)
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(8.dp)),
+                .clip(EPISODE_THUMBNAIL_SHAPE),
         )
 
         Column(

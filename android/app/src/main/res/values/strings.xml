@@ -23,11 +23,8 @@
     <string name="action_add_favorite">Add to Favorites</string>
     <string name="action_remove_favorite">Remove from Favorites</string>
     <string name="badge_watched">Watched</string>
+    <string name="badge_favorite">Favorite</string>
     <string name="badge_remaining">%1$s left</string>
-    <plurals name="badge_unwatched">
-        <item quantity="one">%1$d unwatched</item>
-        <item quantity="other">%1$d unwatched</item>
-    </plurals>
 
     <!-- Navigation and shell -->
     <string name="nav_home">Home</string>

@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.material3.MaterialTheme as M3MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -44,11 +46,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +76,10 @@ import uniffi.butterfin_core.SearchScope
 
 private const val PAGINATION_PREFETCH_THRESHOLD = 10
 private val BUTTERFIN_MARK_BACKGROUND = Color(0xFFFFF8E1)
+private val THUMBNAIL_BADGE_BACKGROUND = Color.Black.copy(alpha = 0.72f)
+private val FAVORITE_BADGE_TINT = Color(0xFFF47265)
+private val REMAINING_BADGE_SHAPE = RoundedCornerShape(6.dp)
+private val FAVORITE_BADGE_CLEARANCE = Modifier.padding(start = 28.dp)
 private const val BUTTERFIN_MARK_CORNER_RATIO = 0.22f
 private const val BUTTERFIN_MARK_FOREGROUND_SCALE = 1.35f
 private const val BPS_PER_MBPS = 1_000_000L
@@ -232,15 +238,12 @@ fun searchScopePlaceholder(scope: SearchScope): String = when (scope) {
 }
 
 @Composable
-fun cardBadgeText(badge: CardBadge?): String? = when (badge) {
-    null -> null
+fun remainingBadgeText(badge: CardBadge?): String? = when (badge) {
+    null,
+    is CardBadge.UnwatchedCount -> null
+
     is CardBadge.RemainingMinutes ->
         stringResource(R.string.badge_remaining, durationMinutesText(badge.minutes))
-
-    is CardBadge.UnwatchedCount -> {
-        val count = badge.count.toInt()
-        pluralStringResource(R.plurals.badge_unwatched, count, count)
-    }
 }
 
 @Composable
@@ -600,16 +603,16 @@ fun WatchProgressBar(
 }
 
 @Composable
-fun CardCornerBadge(
+private fun CardCornerBadge(
     text: String?,
     modifier: Modifier = Modifier,
 ) {
     if (text.isNullOrBlank()) return
     Box(
         modifier = modifier
-            .padding(8.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color.Black.copy(alpha = 0.72f))
+            .padding(6.dp)
+            .clip(REMAINING_BADGE_SHAPE)
+            .background(THUMBNAIL_BADGE_BACKGROUND)
             .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -618,6 +621,32 @@ fun CardCornerBadge(
             color = Color.White,
             fontSize = 11.sp,
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ThumbnailSymbolBadge(
+    icon: ImageVector,
+    tint: Color,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .padding(6.dp)
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(THUMBNAIL_BADGE_BACKGROUND),
+        contentAlignment = Alignment.Center,
+    ) {
+        M3Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(14.dp),
         )
     }
 }
@@ -626,9 +655,11 @@ fun CardCornerBadge(
 fun MediaThumbnailBox(
     imageUrl: String?,
     contentDescription: String,
-    badge: String?,
-    progressFraction: Float?,
     modifier: Modifier = Modifier,
+    isPlayed: Boolean = false,
+    isFavorite: Boolean = false,
+    remainingBadge: String? = null,
+    progressFraction: Float? = null,
     crossfadeMs: Int = 0,
 ) {
     Box(modifier = modifier) {
@@ -638,14 +669,33 @@ fun MediaThumbnailBox(
             modifier = Modifier.fillMaxSize(),
             crossfadeMs = crossfadeMs,
         )
-        WatchProgressBar(
-            fraction = progressFraction,
-            modifier = Modifier.align(Alignment.BottomStart),
-        )
-        CardCornerBadge(
-            text = badge,
-            modifier = Modifier.align(Alignment.TopEnd),
-        )
+        if (!isPlayed) {
+            WatchProgressBar(
+                fraction = progressFraction,
+                modifier = Modifier.align(Alignment.BottomStart),
+            )
+            CardCornerBadge(
+                text = remainingBadge,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .then(if (isFavorite) FAVORITE_BADGE_CLEARANCE else Modifier),
+            )
+        } else {
+            ThumbnailSymbolBadge(
+                icon = ButterfinIcons.Check,
+                tint = ButterfinTheme.colors.accent,
+                contentDescription = stringResource(R.string.badge_watched),
+                modifier = Modifier.align(Alignment.TopEnd),
+            )
+        }
+        if (isFavorite) {
+            ThumbnailSymbolBadge(
+                icon = ButterfinIcons.Favorite,
+                tint = FAVORITE_BADGE_TINT,
+                contentDescription = stringResource(R.string.badge_favorite),
+                modifier = Modifier.align(Alignment.TopStart),
+            )
+        }
     }
 }
 

@@ -22,10 +22,12 @@ import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
-import dev.butterfin.app.ui.shared.cardBadgeText
 import dev.butterfin.app.ui.shared.itemSubtitleText
+import dev.butterfin.app.ui.shared.remainingBadgeText
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
+
+private val CARD_SHAPE = RoundedCornerShape(10.dp)
 
 @Composable
 internal fun MobileMediaCard(
@@ -35,7 +37,6 @@ internal fun MobileMediaCard(
     modifier: Modifier = Modifier,
     forcePoster: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(10.dp)
     val (cardWidth, artworkHeight) = when (card.aspect) {
         CardAspect.BACKDROP -> 220.dp to 124.dp
         CardAspect.POSTER -> 124.dp to 186.dp
@@ -57,15 +58,17 @@ internal fun MobileMediaCard(
 
     Column(
         modifier = cardModifier
-            .clip(shape)
+            .clip(CARD_SHAPE)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         MediaThumbnailBox(
             imageUrl = card.imageUrl,
             contentDescription = card.title,
-            badge = cardBadgeText(card.badge),
+            isPlayed = card.isPlayed,
+            isFavorite = card.isFavorite,
+            remainingBadge = remainingBadgeText(card.badge),
             progressFraction = card.progressFraction,
-            modifier = artworkModifier.clip(shape),
+            modifier = artworkModifier.clip(CARD_SHAPE),
         )
         Spacer(Modifier.height(6.dp))
         Text(

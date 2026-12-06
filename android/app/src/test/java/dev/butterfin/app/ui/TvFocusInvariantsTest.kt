@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocusable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -31,6 +33,7 @@ import dev.butterfin.app.ui.player.PlayerScreenContent
 import dev.butterfin.app.ui.player.rememberPlayerController
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.tv.TvDetailScreen
+import dev.butterfin.app.ui.tv.TvMediaCard
 import dev.butterfin.app.ui.tv.TvRoot
 import dev.butterfin.app.ui.tv.TvSearchScreen
 import dev.butterfin.app.ui.tv.TvSeriesScreen
@@ -46,6 +49,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.CardAspect
+import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.ItemDetail
@@ -828,6 +832,168 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
         assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
+    }
+
+    @Test
+    fun tvMediaCardRendersSymbolStatusBadgesAndOmitsUnwatchedCounts() {
+        val watchedLabel = composeRule.activity.getString(R.string.badge_watched)
+        val favoriteLabel = composeRule.activity.getString(R.string.badge_favorite)
+        val remainingLabel = composeRule.activity.getString(
+            R.string.badge_remaining,
+            composeRule.activity.getString(R.string.duration_minutes, 24),
+        )
+        var card by mutableStateOf(
+            MediaCard(
+                id = "series-1",
+                title = "Andor",
+                subtitle = null,
+                metadata = ItemMetadata(year = 2022u, runtimeMinutes = null, communityRating = null, officialRating = null),
+                overview = null,
+                badge = CardBadge.UnwatchedCount(9u),
+                kind = MediaKind.SERIES,
+                aspect = CardAspect.POSTER,
+                clickAction = CardClickAction.OPEN_SERIES,
+                seriesId = null,
+                imageUrl = null,
+                backdropUrl = null,
+                progressFraction = null,
+                isPlayed = false,
+                isFavorite = false,
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvMediaCard(
+                    card = card,
+                    onClick = {},
+                    onLongClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("9", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertDoesNotExist()
+
+        composeRule.runOnIdle {
+            card = card.copy(
+                badge = CardBadge.RemainingMinutes(24u),
+                progressFraction = 0.4f,
+                isPlayed = false,
+                isFavorite = false,
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(remainingLabel, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertDoesNotExist()
+
+        composeRule.runOnIdle {
+            card = card.copy(
+                badge = CardBadge.RemainingMinutes(24u),
+                progressFraction = 0.4f,
+                isPlayed = true,
+                isFavorite = true,
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText(watchedLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(remainingLabel, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText(remainingLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(watchedLabel, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNode(
+            hasContentDescription(card.title) and
+                hasContentDescription(watchedLabel) and
+                hasContentDescription(favoriteLabel),
+        ).assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            card = card.copy(
+                badge = null,
+                progressFraction = null,
+                isPlayed = false,
+                isFavorite = false,
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(watchedLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(favoriteLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(card.title).assertIsDisplayed()
+    }
+
+    @Test
+    fun tvSeriesScreenRendersEpisodeStatusSymbolsWithoutWatchedText() {
+        val watchedLabel = composeRule.activity.getString(R.string.badge_watched)
+        val favoriteLabel = composeRule.activity.getString(R.string.badge_favorite)
+        val baseState = sampleSeriesState()
+        val overview = baseState.overview!!
+        val state = baseState.copy(
+            overview = overview.copy(
+                episodes = overview.episodes.mapIndexed { index, episode ->
+                    if (index == 0) episode.copy(isPlayed = true, isFavorite = true) else episode
+                },
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvSeriesScreen(
+                    state = state,
+                    dispatch = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText(watchedLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(watchedLabel, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Pilot") and
+                hasContentDescription(watchedLabel) and
+                hasContentDescription(favoriteLabel),
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun tvDetailScreenRendersPosterStatusSymbolsWithoutWatchedText() {
+        val watchedLabel = composeRule.activity.getString(R.string.badge_watched)
+        val favoriteLabel = composeRule.activity.getString(R.string.badge_favorite)
+        val baseState = sampleDetailState()
+        val state = baseState.copy(
+            detail = baseState.detail!!.copy(
+                isPlayed = true,
+                isFavorite = true,
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvDetailScreen(
+                    state = state,
+                    dispatch = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText(watchedLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(watchedLabel, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(watchedLabel).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(favoriteLabel).assertIsDisplayed()
     }
 
     private fun sendKey(keyCode: Int) {

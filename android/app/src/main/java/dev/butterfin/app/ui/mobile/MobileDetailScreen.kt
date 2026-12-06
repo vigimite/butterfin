@@ -33,11 +33,13 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DetailState
 import dev.butterfin.app.ui.shared.ButterfinTheme
-import dev.butterfin.app.ui.shared.MediaArtwork
+import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.playActionLabel
 import uniffi.butterfin_core.MediaKind
+
+private val DETAIL_POSTER_SHAPE = RoundedCornerShape(8.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,13 +104,14 @@ internal fun MobileDetailScreen(
                             .padding(bottom = 32.dp),
                     ) {
                         if (detail.backdropUrl != null) {
-                            MediaArtwork(
-                                url = detail.backdropUrl,
+                            MediaThumbnailBox(
+                                imageUrl = detail.backdropUrl,
                                 contentDescription = detail.title,
+                                isPlayed = detail.isPlayed,
+                                isFavorite = detail.isFavorite,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(16f / 9f),
-                                crossfadeMs = 0,
                             )
                         }
 
@@ -123,14 +126,15 @@ internal fun MobileDetailScreen(
                                 verticalAlignment = Alignment.Top,
                             ) {
                                 if (detail.backdropUrl == null && detail.posterUrl != null) {
-                                    MediaArtwork(
-                                        url = detail.posterUrl,
+                                    MediaThumbnailBox(
+                                        imageUrl = detail.posterUrl,
                                         contentDescription = detail.title,
+                                        isPlayed = detail.isPlayed,
+                                        isFavorite = detail.isFavorite,
                                         modifier = Modifier
                                             .width(104.dp)
                                             .aspectRatio(2f / 3f)
-                                            .clip(RoundedCornerShape(8.dp)),
-                                        crossfadeMs = 0,
+                                            .clip(DETAIL_POSTER_SHAPE),
                                     )
                                 }
 

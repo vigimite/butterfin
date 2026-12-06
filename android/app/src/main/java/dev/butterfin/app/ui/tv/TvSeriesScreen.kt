@@ -48,6 +48,8 @@ import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.EpisodeItem
 
+private val EPISODE_THUMBNAIL_SHAPE = RoundedCornerShape(8.dp)
+
 @Composable
 internal fun TvSeriesScreen(
     state: SeriesState,
@@ -286,12 +288,13 @@ private fun TvEpisodeRow(
             MediaThumbnailBox(
                 imageUrl = episode.imageUrl,
                 contentDescription = episode.title,
-                badge = if (episode.isPlayed) stringResource(R.string.badge_watched) else null,
+                isPlayed = episode.isPlayed,
+                isFavorite = episode.isFavorite,
                 progressFraction = episode.progressFraction,
                 modifier = Modifier
                     .width(216.dp)
                     .height(122.dp)
-                    .clip(RoundedCornerShape(8.dp)),
+                    .clip(EPISODE_THUMBNAIL_SHAPE),
             )
 
             Column(
