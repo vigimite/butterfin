@@ -54,6 +54,7 @@ where
             max_bitrate_bps,
             audio_stream_index: options.audio_stream_index,
             subtitle_stream_index: options.subtitle_stream_index,
+            force_burn_in_subtitles: options.force_burn_in_subtitles,
         };
         let mut plan = self
             .media_server

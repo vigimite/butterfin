@@ -806,6 +806,18 @@ const SUBTITLE_PROFILES: &[SubtitleProfile] = &[
         method: SubtitleDeliveryMethod::External,
     },
     SubtitleProfile {
+        format: "ass",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "ssa",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "ttml",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
         format: "subrip",
         method: SubtitleDeliveryMethod::Embed,
     },
@@ -818,8 +830,51 @@ const SUBTITLE_PROFILES: &[SubtitleProfile] = &[
         method: SubtitleDeliveryMethod::Embed,
     },
     SubtitleProfile {
+        format: "ass",
+        method: SubtitleDeliveryMethod::Embed,
+    },
+    SubtitleProfile {
+        format: "ssa",
+        method: SubtitleDeliveryMethod::Embed,
+    },
+    SubtitleProfile {
         format: "ttml",
         method: SubtitleDeliveryMethod::Embed,
+    },
+    SubtitleProfile {
+        format: "pgssub",
+        method: SubtitleDeliveryMethod::Embed,
+    },
+    SubtitleProfile {
+        format: "dvdsub",
+        method: SubtitleDeliveryMethod::Embed,
+    },
+];
+
+const BURN_IN_SUBTITLE_PROFILES: &[SubtitleProfile] = &[
+    SubtitleProfile {
+        format: "vtt",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "srt",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "subrip",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "ass",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "ssa",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "ttml",
+        method: SubtitleDeliveryMethod::Encode,
     },
     SubtitleProfile {
         format: "pgssub",
@@ -929,6 +984,12 @@ fn build_android_playback_request<'a>(
         conditions: [range_condition.clone()],
     });
 
+    let subtitle_profiles = if request.force_burn_in_subtitles {
+        BURN_IN_SUBTITLE_PROFILES
+    } else {
+        SUBTITLE_PROFILES
+    };
+
     PlaybackInfoRequest {
         user_id,
         max_streaming_bitrate,
@@ -941,7 +1002,7 @@ fn build_android_playback_request<'a>(
             direct_play_profiles: build_direct_play_profiles(&request.audio_codecs),
             codec_profiles,
             transcoding_profiles: TRANSCODING_PROFILES,
-            subtitle_profiles: SUBTITLE_PROFILES,
+            subtitle_profiles,
         },
     }
 }
@@ -1157,6 +1218,7 @@ mod tests {
             max_bitrate_bps: None,
             audio_stream_index: None,
             subtitle_stream_index: None,
+            force_burn_in_subtitles: false,
         };
         let value = serde_json::to_value(build_android_playback_request("usr-1", &auto_request))
             .unwrap();
@@ -1207,8 +1269,15 @@ mod tests {
             subtitle_profiles[0],
             json!({ "Format": "vtt", "Method": "External" })
         );
-        assert!(subtitle_profiles.contains(&json!({ "Format": "pgssub", "Method": "Encode" })));
-        assert!(subtitle_profiles.contains(&json!({ "Format": "dvdsub", "Method": "Encode" })));
+        assert!(subtitle_profiles.contains(&json!({ "Format": "ass", "Method": "External" })));
+        assert!(subtitle_profiles.contains(&json!({ "Format": "ass", "Method": "Embed" })));
+        assert!(subtitle_profiles.contains(&json!({ "Format": "ssa", "Method": "External" })));
+        assert!(subtitle_profiles.contains(&json!({ "Format": "ssa", "Method": "Embed" })));
+        assert!(subtitle_profiles.contains(&json!({ "Format": "ttml", "Method": "External" })));
+        assert!(subtitle_profiles.contains(&json!({ "Format": "pgssub", "Method": "Embed" })));
+        assert!(subtitle_profiles.contains(&json!({ "Format": "dvdsub", "Method": "Embed" })));
+        assert!(!subtitle_profiles.contains(&json!({ "Format": "pgssub", "Method": "Encode" })));
+        assert!(!subtitle_profiles.contains(&json!({ "Format": "dvdsub", "Method": "Encode" })));
 
         let override_request = PlaybackRequest {
             item_id: ItemId::parse("mov-1").unwrap(),
@@ -1223,6 +1292,7 @@ mod tests {
             max_bitrate_bps: Some(10_000_000),
             audio_stream_index: Some(2),
             subtitle_stream_index: Some(-1),
+            force_burn_in_subtitles: false,
         };
         let override_value =
             serde_json::to_value(build_android_playback_request("usr-1", &override_request))
@@ -1242,6 +1312,28 @@ mod tests {
         );
         assert_eq!(override_value["AudioStreamIndex"], 2);
         assert_eq!(override_value["SubtitleStreamIndex"], -1);
+
+        let burn_in_request = PlaybackRequest {
+            item_id: ItemId::parse("mov-1").unwrap(),
+            hdr: HdrCapabilities::SDR_ONLY,
+            audio_codecs: Vec::new(),
+            max_bitrate_bps: None,
+            audio_stream_index: None,
+            subtitle_stream_index: Some(3),
+            force_burn_in_subtitles: true,
+        };
+        let burn_in_value =
+            serde_json::to_value(build_android_playback_request("usr-1", &burn_in_request))
+                .unwrap();
+        let burn_in_profiles = burn_in_value["DeviceProfile"]["SubtitleProfiles"]
+            .as_array()
+            .unwrap();
+        assert!(!burn_in_profiles.is_empty());
+        assert!(burn_in_profiles.iter().all(|p| p["Method"] == "Encode"));
+        assert!(burn_in_profiles.contains(&json!({ "Format": "pgssub", "Method": "Encode" })));
+        assert!(burn_in_profiles.contains(&json!({ "Format": "dvdsub", "Method": "Encode" })));
+        assert!(burn_in_profiles.contains(&json!({ "Format": "ass", "Method": "Encode" })));
+        assert!(burn_in_profiles.contains(&json!({ "Format": "srt", "Method": "Encode" })));
     }
 
     #[test]

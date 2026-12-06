@@ -18,6 +18,7 @@ pub use model::{
     LibraryPageRequest, LibrarySortBy, LibrarySummary, LibraryViewPreferences, MediaBadges,
     MediaCard, MediaKind, MediaRail, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod,
     PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope,
-    SeasonSummary, SeriesOverview, ServerInfo, SessionSummary, SortOrder, SubtitleTrack,
+    SeasonSummary, SeriesOverview, ServerInfo, SessionSummary, SortOrder, SubtitleBackground,
+    SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle, SubtitleTrack,
     TrickplayTrack, WatchStatusFilter,
 };

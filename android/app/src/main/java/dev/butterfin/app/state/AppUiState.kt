@@ -22,14 +22,28 @@ import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SeriesOverview
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.SubtitleBackground
+import uniffi.butterfin_core.SubtitleColor
+import uniffi.butterfin_core.SubtitleEdge
+import uniffi.butterfin_core.SubtitlePosition
+import uniffi.butterfin_core.SubtitleSize
+import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.WatchStatusFilter
 
 internal const val DEFAULT_SERVER_URL = "https://"
+internal val DEFAULT_SUBTITLE_STYLE = SubtitleStyle(
+    size = SubtitleSize.MEDIUM,
+    color = SubtitleColor.WHITE,
+    background = SubtitleBackground.SEMI_TRANSPARENT,
+    edge = SubtitleEdge.DROP_SHADOW,
+    position = SubtitlePosition.DEFAULT,
+)
 internal val DEFAULT_APP_SETTINGS = AppSettings(
     accent = AccentPalette.LAVENDER,
     maxBitrateBps = null,
     seekBackSeconds = 10u,
     seekForwardSeconds = 30u,
+    subtitleStyle = DEFAULT_SUBTITLE_STYLE,
 )
 internal val DEFAULT_LIBRARY_FILTERS = LibraryFilters(
     watchStatus = WatchStatusFilter.ALL,
@@ -292,6 +306,7 @@ sealed interface AppEvent {
     data class SetMaxBitrate(val maxBitrateBps: UInt?) : AppEvent
     data class SetSeekBackSeconds(val seconds: UInt) : AppEvent
     data class SetSeekForwardSeconds(val seconds: UInt) : AppEvent
+    data class SetSubtitleStyle(val style: SubtitleStyle) : AppEvent
     data class SelectNav(val nav: NavDestination) : AppEvent
     data object NavigateBack : AppEvent
     data object RefreshHome : AppEvent
@@ -331,6 +346,7 @@ sealed interface AppEvent {
         val subtitleStreamIndex: Int?,
         val persistBitrate: Boolean,
         val forceSafeAudio: Boolean = false,
+        val forceBurnInSubtitles: Boolean = false,
     ) : AppEvent
     data class SwitchEpisode(
         val currentPlan: PlaybackPlan,

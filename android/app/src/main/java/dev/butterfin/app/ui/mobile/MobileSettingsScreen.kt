@@ -36,6 +36,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.ui.player.SubtitleStylePreviewBox
+import dev.butterfin.app.ui.player.subtitleBackgroundLabel
+import dev.butterfin.app.ui.player.subtitleColorLabel
+import dev.butterfin.app.ui.player.subtitleEdgeLabel
+import dev.butterfin.app.ui.player.subtitlePositionLabel
+import dev.butterfin.app.ui.player.subtitleSizeLabel
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.accentLabel
@@ -45,6 +51,11 @@ import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.SessionSummary
+import uniffi.butterfin_core.SubtitleBackground
+import uniffi.butterfin_core.SubtitleColor
+import uniffi.butterfin_core.SubtitleEdge
+import uniffi.butterfin_core.SubtitlePosition
+import uniffi.butterfin_core.SubtitleSize
 
 @Composable
 internal fun MobileSettingsScreen(
@@ -108,6 +119,62 @@ internal fun MobileSettingsScreen(
                     selectedItem = settings.seekForwardSeconds,
                     label = { stringResource(R.string.settings_seconds, it.toInt()) },
                     onSelect = { dispatch(AppEvent.SetSeekForwardSeconds(it)) },
+                )
+            }
+        }
+
+        item(key = "settings-subtitles") {
+            val subtitleStyle = settings.subtitleStyle
+            MobileSettingsSection(title = stringResource(R.string.settings_subtitles_section)) {
+                SubtitleStylePreviewBox(
+                    style = subtitleStyle,
+                    isTv = false,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                MobileSubtitleSettingRow(
+                    label = stringResource(R.string.settings_subtitle_size_label),
+                    items = SubtitleSize.entries,
+                    selectedItem = subtitleStyle.size,
+                    itemLabel = { subtitleSizeLabel(it) },
+                    onSelect = {
+                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(size = it)))
+                    },
+                )
+                MobileSubtitleSettingRow(
+                    label = stringResource(R.string.settings_subtitle_color_label),
+                    items = SubtitleColor.entries,
+                    selectedItem = subtitleStyle.color,
+                    itemLabel = { subtitleColorLabel(it) },
+                    onSelect = {
+                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(color = it)))
+                    },
+                )
+                MobileSubtitleSettingRow(
+                    label = stringResource(R.string.settings_subtitle_background_label),
+                    items = SubtitleBackground.entries,
+                    selectedItem = subtitleStyle.background,
+                    itemLabel = { subtitleBackgroundLabel(it) },
+                    onSelect = {
+                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(background = it)))
+                    },
+                )
+                MobileSubtitleSettingRow(
+                    label = stringResource(R.string.settings_subtitle_edge_label),
+                    items = SubtitleEdge.entries,
+                    selectedItem = subtitleStyle.edge,
+                    itemLabel = { subtitleEdgeLabel(it) },
+                    onSelect = {
+                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(edge = it)))
+                    },
+                )
+                MobileSubtitleSettingRow(
+                    label = stringResource(R.string.settings_subtitle_position_label),
+                    items = SubtitlePosition.entries,
+                    selectedItem = subtitleStyle.position,
+                    itemLabel = { subtitlePositionLabel(it) },
+                    onSelect = {
+                        dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(position = it)))
+                    },
                 )
             }
         }
@@ -204,6 +271,30 @@ private fun <T> MobileSettingsChipRow(
                 label = { Text(label(item)) },
             )
         }
+    }
+}
+
+@Composable
+private fun <T> MobileSubtitleSettingRow(
+    label: String,
+    items: List<T>,
+    selectedItem: T,
+    itemLabel: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.mutedText,
+        )
+        MobileSettingsChipRow(
+            items = items,
+            selectedItem = selectedItem,
+            label = itemLabel,
+            onSelect = onSelect,
+        )
     }
 }
 

@@ -491,7 +491,7 @@ private fun buildPickerEntries(
                     if (track.isForced && !primary.contains(forcedLabel, ignoreCase = true)) {
                         add(forcedLabel)
                     }
-                    if (!track.isText) {
+                    if (!supportsDirectPlaySubtitleTrack(track)) {
                         add(burnInLabel)
                     }
                 }

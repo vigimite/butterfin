@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -35,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Icon
@@ -44,6 +47,12 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.ui.player.SubtitleStylePreviewBox
+import dev.butterfin.app.ui.player.subtitleBackgroundLabel
+import dev.butterfin.app.ui.player.subtitleColorLabel
+import dev.butterfin.app.ui.player.subtitleEdgeLabel
+import dev.butterfin.app.ui.player.subtitlePositionLabel
+import dev.butterfin.app.ui.player.subtitleSizeLabel
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.accentLabel
@@ -55,6 +64,11 @@ import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.SessionSummary
+import uniffi.butterfin_core.SubtitleBackground
+import uniffi.butterfin_core.SubtitleColor
+import uniffi.butterfin_core.SubtitleEdge
+import uniffi.butterfin_core.SubtitlePosition
+import uniffi.butterfin_core.SubtitleSize
 
 @Composable
 internal fun TvSettingsScreen(
@@ -167,6 +181,85 @@ internal fun TvSettingsScreen(
                 }
             }
 
+            item(key = "settings-subtitles") {
+                val subtitleStyle = settings.subtitleStyle
+                TvSettingsSection(title = stringResource(R.string.settings_subtitles_section)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 44.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TvSubtitleSettingRow(
+                                label = stringResource(R.string.settings_subtitle_size_label),
+                                items = SubtitleSize.entries,
+                                selectedItem = subtitleStyle.size,
+                                key = { it.name },
+                                itemLabel = { subtitleSizeLabel(it) },
+                                onSelect = {
+                                    dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(size = it)))
+                                },
+                                railFocus = railFocus,
+                            )
+                            TvSubtitleSettingRow(
+                                label = stringResource(R.string.settings_subtitle_color_label),
+                                items = SubtitleColor.entries,
+                                selectedItem = subtitleStyle.color,
+                                key = { it.name },
+                                itemLabel = { subtitleColorLabel(it) },
+                                onSelect = {
+                                    dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(color = it)))
+                                },
+                                railFocus = railFocus,
+                            )
+                            TvSubtitleSettingRow(
+                                label = stringResource(R.string.settings_subtitle_background_label),
+                                items = SubtitleBackground.entries,
+                                selectedItem = subtitleStyle.background,
+                                key = { it.name },
+                                itemLabel = { subtitleBackgroundLabel(it) },
+                                onSelect = {
+                                    dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(background = it)))
+                                },
+                                railFocus = railFocus,
+                            )
+                            TvSubtitleSettingRow(
+                                label = stringResource(R.string.settings_subtitle_edge_label),
+                                items = SubtitleEdge.entries,
+                                selectedItem = subtitleStyle.edge,
+                                key = { it.name },
+                                itemLabel = { subtitleEdgeLabel(it) },
+                                onSelect = {
+                                    dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(edge = it)))
+                                },
+                                railFocus = railFocus,
+                            )
+                            TvSubtitleSettingRow(
+                                label = stringResource(R.string.settings_subtitle_position_label),
+                                items = SubtitlePosition.entries,
+                                selectedItem = subtitleStyle.position,
+                                key = { it.name },
+                                itemLabel = { subtitlePositionLabel(it) },
+                                onSelect = {
+                                    dispatch(AppEvent.SetSubtitleStyle(subtitleStyle.copy(position = it)))
+                                },
+                                railFocus = railFocus,
+                            )
+                        }
+                        SubtitleStylePreviewBox(
+                            style = subtitleStyle,
+                            isTv = true,
+                            modifier = Modifier.width(380.dp),
+                        )
+                    }
+                }
+            }
+
             item(key = "settings-account") {
                 TvSettingsSection(title = stringResource(R.string.settings_account_section)) {
                     val shape = RoundedCornerShape(12.dp)
@@ -267,6 +360,8 @@ private fun <T> TvSettingsChipRow(
     label: @Composable (T) -> String,
     onSelect: (T) -> Unit,
     railFocus: FocusRequester,
+    endPadding: Dp = 44.dp,
+    verticalPadding: Dp = 6.dp,
 ) {
     val leftToRail = remember(railFocus) {
         Modifier.focusProperties { left = railFocus }
@@ -277,9 +372,9 @@ private fun <T> TvSettingsChipRow(
             .focusRestorer(),
         contentPadding = PaddingValues(
             start = 32.dp,
-            end = 44.dp,
-            top = 6.dp,
-            bottom = 6.dp,
+            end = endPadding,
+            top = verticalPadding,
+            bottom = verticalPadding,
         ),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -295,6 +390,37 @@ private fun <T> TvSettingsChipRow(
                 modifier = if (index == 0) leftToRail else Modifier,
             )
         }
+    }
+}
+
+@Composable
+private fun <T> TvSubtitleSettingRow(
+    label: String,
+    items: List<T>,
+    selectedItem: T,
+    key: (T) -> Any,
+    itemLabel: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+    railFocus: FocusRequester,
+) {
+    val colors = ButterfinTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.mutedText,
+            modifier = Modifier.padding(start = 32.dp, end = 12.dp),
+        )
+        TvSettingsChipRow(
+            items = items,
+            selectedItem = selectedItem,
+            key = key,
+            label = itemLabel,
+            onSelect = onSelect,
+            railFocus = railFocus,
+            endPadding = 12.dp,
+            verticalPadding = 4.dp,
+        )
     }
 }
 

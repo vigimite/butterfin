@@ -14,7 +14,8 @@ pub use crate::domain::{
     LibraryViewPreferences, MediaBadges, MediaCard, MediaKind, MediaRail, MediaStreamInfo,
     PersonCredit, PersonKind, PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions,
     PlaybackPlan, RailKind, SearchScope, SeasonSummary, SeriesOverview, ServerInfo, SessionSummary,
-    SortOrder, SubtitleTrack, TrickplayTrack, WatchStatusFilter,
+    SortOrder, SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize,
+    SubtitleStyle, SubtitleTrack, TrickplayTrack, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -103,6 +104,13 @@ impl ButterfinClient {
 
     pub fn set_seek_forward_seconds(&self, seconds: u32) -> Result<AppSettings, ButterfinError> {
         self.settings.set_seek_forward_seconds(seconds)
+    }
+
+    pub fn set_subtitle_style(
+        &self,
+        subtitle_style: SubtitleStyle,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_subtitle_style(subtitle_style)
     }
 
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
@@ -272,6 +280,20 @@ mod tests {
                 .seek_forward_seconds,
             45
         );
+        let custom_subtitle_style = SubtitleStyle {
+            size: SubtitleSize::Large,
+            color: SubtitleColor::Cyan,
+            background: SubtitleBackground::Opaque,
+            edge: SubtitleEdge::Outline,
+            position: SubtitlePosition::Raised,
+        };
+        assert_eq!(
+            client
+                .set_subtitle_style(custom_subtitle_style)
+                .unwrap()
+                .subtitle_style,
+            custom_subtitle_style
+        );
         assert_eq!(bitrate_presets().first().unwrap().max_bitrate_bps, None);
         assert_eq!(seek_interval_presets(), vec![5, 10, 15, 20, 30, 45, 60]);
         client.sign_out().unwrap();
@@ -282,6 +304,7 @@ mod tests {
                 max_bitrate_bps: Some(4_000_000),
                 seek_back_seconds: 15,
                 seek_forward_seconds: 45,
+                subtitle_style: custom_subtitle_style,
             }
         );
     }

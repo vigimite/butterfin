@@ -53,6 +53,7 @@ import uniffi.butterfin_core.PlaybackOptions
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.bitratePresets
 import uniffi.butterfin_core.seekIntervalPresets
 
@@ -99,6 +100,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             is AppEvent.SetMaxBitrate -> setMaxBitrate(event.maxBitrateBps)
             is AppEvent.SetSeekBackSeconds -> setSeekBackSeconds(event.seconds)
             is AppEvent.SetSeekForwardSeconds -> setSeekForwardSeconds(event.seconds)
+            is AppEvent.SetSubtitleStyle -> setSubtitleStyle(event.style)
             is AppEvent.SelectNav -> selectNav(event.nav)
             AppEvent.NavigateBack -> navigateBack()
             AppEvent.RefreshHome -> refreshHome()
@@ -288,6 +290,12 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         isUnchanged = { it.seekForwardSeconds == seconds },
         optimistic = { it.copy(seekForwardSeconds = seconds) },
         persist = { it.setSeekForwardSeconds(seconds) },
+    )
+
+    private fun setSubtitleStyle(style: SubtitleStyle) = updateSetting(
+        isUnchanged = { it.subtitleStyle == style },
+        optimistic = { it.copy(subtitleStyle = style) },
+        persist = { it.setSubtitleStyle(style) },
     )
 
     private fun updateSetting(
@@ -1278,6 +1286,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         audioStreamIndex = null,
                         subtitleStreamIndex = null,
                         audioCodecs = audioCodecs,
+                        forceBurnInSubtitles = false,
                     ),
                 )
                 updateReady { ready ->
@@ -1357,6 +1366,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         audioStreamIndex = event.audioStreamIndex,
                         subtitleStreamIndex = event.subtitleStreamIndex,
                         audioCodecs = audioCodecs,
+                        forceBurnInSubtitles = event.forceBurnInSubtitles,
                     ),
                 )
                 updateReady { ready ->
@@ -1406,6 +1416,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         audioStreamIndex = null,
                         subtitleStreamIndex = null,
                         audioCodecs = audioCodecs,
+                        forceBurnInSubtitles = false,
                     ),
                 )
                 updateReady { ready ->

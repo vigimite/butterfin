@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::domain::presentation::{
     MAX_SEEK_INTERVAL_SECONDS, MIN_SEEK_INTERVAL_SECONDS, is_valid_seek_interval,
 };
-use crate::domain::{AccentPalette, AppSettings, ButterfinError, LocalStore};
+use crate::domain::{AccentPalette, AppSettings, ButterfinError, LocalStore, SubtitleStyle};
 
 pub(crate) struct SettingsService<S> {
     store: Arc<S>,
@@ -48,6 +48,13 @@ where
     ) -> Result<AppSettings, ButterfinError> {
         validate_seek_interval(seconds)?;
         self.update(|settings| settings.seek_forward_seconds = seconds)
+    }
+
+    pub(crate) fn set_subtitle_style(
+        &self,
+        subtitle_style: SubtitleStyle,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.update(|settings| settings.subtitle_style = subtitle_style)
     }
 
     fn update(&self, mutate: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, ButterfinError> {

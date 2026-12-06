@@ -22,7 +22,8 @@ mod tests {
         LibrarySummary, LibraryViewPreferences, LocalStore, MediaBadges, MediaCard, MediaKind,
         MediaRail, MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
         PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope,
-        SeriesOverview, ServerInfo, ServerUrl, SortOrder, WatchStatusFilter,
+        SeriesOverview, ServerInfo, ServerUrl, SortOrder, SubtitleBackground, SubtitleColor,
+        SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle, WatchStatusFilter,
     };
 
     #[derive(Default)]
@@ -707,6 +708,7 @@ mod tests {
                     audio_stream_index: Some(1),
                     subtitle_stream_index: Some(-1),
                     audio_codecs: vec![AudioCodec::Aac, AudioCodec::Ac3],
+                    force_burn_in_subtitles: false,
                 },
             )
             .await
@@ -724,6 +726,7 @@ mod tests {
                     audio_stream_index: Some(2),
                     subtitle_stream_index: Some(5),
                     audio_codecs: vec![AudioCodec::Aac],
+                    force_burn_in_subtitles: true,
                 },
             )
             .await
@@ -754,10 +757,12 @@ mod tests {
                 requests[2].audio_codecs,
                 vec![AudioCodec::Aac, AudioCodec::Ac3]
             );
+            assert!(!requests[2].force_burn_in_subtitles);
             assert_eq!(requests[3].max_bitrate_bps, Some(4_000_000));
             assert_eq!(requests[3].audio_stream_index, Some(2));
             assert_eq!(requests[3].subtitle_stream_index, Some(5));
             assert_eq!(requests[3].audio_codecs, vec![AudioCodec::Aac]);
+            assert!(requests[3].force_burn_in_subtitles);
         }
 
         playback
@@ -789,6 +794,7 @@ mod tests {
                 max_bitrate_bps: None,
                 seek_back_seconds: 10,
                 seek_forward_seconds: 30,
+                subtitle_style: SubtitleStyle::default(),
             }
         );
 
@@ -800,6 +806,7 @@ mod tests {
                 max_bitrate_bps: None,
                 seek_back_seconds: 10,
                 seek_forward_seconds: 30,
+                subtitle_style: SubtitleStyle::default(),
             }
         );
 
@@ -811,6 +818,7 @@ mod tests {
                 max_bitrate_bps: Some(10_000_000),
                 seek_back_seconds: 10,
                 seek_forward_seconds: 30,
+                subtitle_style: SubtitleStyle::default(),
             }
         );
 
@@ -828,6 +836,7 @@ mod tests {
                 max_bitrate_bps: None,
                 seek_back_seconds: 10,
                 seek_forward_seconds: 30,
+                subtitle_style: SubtitleStyle::default(),
             }
         );
 
@@ -853,5 +862,16 @@ mod tests {
             ));
         }
         assert_eq!(service.get().unwrap(), min_back);
+
+        let custom_style = SubtitleStyle {
+            size: SubtitleSize::Large,
+            color: SubtitleColor::Yellow,
+            background: SubtitleBackground::Opaque,
+            edge: SubtitleEdge::Outline,
+            position: SubtitlePosition::Raised,
+        };
+        let styled = service.set_subtitle_style(custom_style).unwrap();
+        assert_eq!(styled.subtitle_style, custom_style);
+        assert_eq!(service.get().unwrap().subtitle_style, custom_style);
     }
 }

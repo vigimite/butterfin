@@ -193,6 +193,7 @@ private fun TvReadyContent(
                 dispatch = dispatch,
                 seekBackSeconds = ready.settings.seekBackSeconds.toInt(),
                 seekForwardSeconds = ready.settings.seekForwardSeconds.toInt(),
+                subtitleStyle = ready.settings.subtitleStyle,
                 suspendPlayback = exitDialogOpen,
                 onRegisterExitStopper = onRegisterExitStopper,
             )

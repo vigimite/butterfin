@@ -124,12 +124,163 @@ impl AccentPalette {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SubtitleSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+    ExtraLarge,
+}
+
+impl SubtitleSize {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+            Self::ExtraLarge => "extra_large",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "small" => Some(Self::Small),
+            "medium" => Some(Self::Medium),
+            "large" => Some(Self::Large),
+            "extra_large" => Some(Self::ExtraLarge),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SubtitleColor {
+    #[default]
+    White,
+    Yellow,
+    Cyan,
+    LightGray,
+}
+
+impl SubtitleColor {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::White => "white",
+            Self::Yellow => "yellow",
+            Self::Cyan => "cyan",
+            Self::LightGray => "light_gray",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "white" => Some(Self::White),
+            "yellow" => Some(Self::Yellow),
+            "cyan" => Some(Self::Cyan),
+            "light_gray" => Some(Self::LightGray),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SubtitleBackground {
+    None,
+    #[default]
+    SemiTransparent,
+    Opaque,
+}
+
+impl SubtitleBackground {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::SemiTransparent => "semi_transparent",
+            Self::Opaque => "opaque",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "none" => Some(Self::None),
+            "semi_transparent" => Some(Self::SemiTransparent),
+            "opaque" => Some(Self::Opaque),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SubtitleEdge {
+    None,
+    #[default]
+    DropShadow,
+    Outline,
+}
+
+impl SubtitleEdge {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::DropShadow => "drop_shadow",
+            Self::Outline => "outline",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "none" => Some(Self::None),
+            "drop_shadow" => Some(Self::DropShadow),
+            "outline" => Some(Self::Outline),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SubtitlePosition {
+    Low,
+    #[default]
+    Default,
+    Raised,
+}
+
+impl SubtitlePosition {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Default => "default",
+            Self::Raised => "raised",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "low" => Some(Self::Low),
+            "default" => Some(Self::Default),
+            "raised" => Some(Self::Raised),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SubtitleStyle {
+    pub size: SubtitleSize,
+    pub color: SubtitleColor,
+    pub background: SubtitleBackground,
+    pub edge: SubtitleEdge,
+    pub position: SubtitlePosition,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct AppSettings {
     pub accent: AccentPalette,
     pub max_bitrate_bps: Option<u32>,
     pub seek_back_seconds: u32,
     pub seek_forward_seconds: u32,
+    pub subtitle_style: SubtitleStyle,
 }
 
 impl Default for AppSettings {
@@ -139,6 +290,7 @@ impl Default for AppSettings {
             max_bitrate_bps: None,
             seek_back_seconds: DEFAULT_SEEK_BACK_SECONDS,
             seek_forward_seconds: DEFAULT_SEEK_FORWARD_SECONDS,
+            subtitle_style: SubtitleStyle::default(),
         }
     }
 }
@@ -660,6 +812,7 @@ pub struct PlaybackOptions {
     pub audio_stream_index: Option<u32>,
     pub subtitle_stream_index: Option<i32>,
     pub audio_codecs: Vec<AudioCodec>,
+    pub force_burn_in_subtitles: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -670,6 +823,7 @@ pub(crate) struct PlaybackRequest {
     pub(crate) max_bitrate_bps: Option<u32>,
     pub(crate) audio_stream_index: Option<u32>,
     pub(crate) subtitle_stream_index: Option<i32>,
+    pub(crate) force_burn_in_subtitles: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1030,6 +1184,95 @@ mod tests {
                 max_bitrate_bps: None,
                 seek_back_seconds: DEFAULT_SEEK_BACK_SECONDS,
                 seek_forward_seconds: DEFAULT_SEEK_FORWARD_SECONDS,
+                subtitle_style: SubtitleStyle::default(),
+            }
+        );
+    }
+
+    #[test]
+    fn subtitle_style_keys_round_trip_and_reject_unknown() {
+        for size in [
+            SubtitleSize::Small,
+            SubtitleSize::Medium,
+            SubtitleSize::Large,
+            SubtitleSize::ExtraLarge,
+        ] {
+            assert_eq!(SubtitleSize::from_key(size.as_key()), Some(size));
+        }
+        assert_eq!(
+            SubtitleSize::from_key("  EXTRA_LARGE \n"),
+            Some(SubtitleSize::ExtraLarge)
+        );
+        assert_eq!(SubtitleSize::from_key("giant"), None);
+        assert_eq!(SubtitleSize::from_key(""), None);
+
+        for color in [
+            SubtitleColor::White,
+            SubtitleColor::Yellow,
+            SubtitleColor::Cyan,
+            SubtitleColor::LightGray,
+        ] {
+            assert_eq!(SubtitleColor::from_key(color.as_key()), Some(color));
+        }
+        assert_eq!(
+            SubtitleColor::from_key(" Light_Gray "),
+            Some(SubtitleColor::LightGray)
+        );
+        assert_eq!(SubtitleColor::from_key("magenta"), None);
+
+        for background in [
+            SubtitleBackground::None,
+            SubtitleBackground::SemiTransparent,
+            SubtitleBackground::Opaque,
+        ] {
+            assert_eq!(
+                SubtitleBackground::from_key(background.as_key()),
+                Some(background)
+            );
+        }
+        assert_eq!(
+            SubtitleBackground::from_key(" SEMI_TRANSPARENT "),
+            Some(SubtitleBackground::SemiTransparent)
+        );
+        assert_eq!(SubtitleBackground::from_key("blur"), None);
+
+        for edge in [
+            SubtitleEdge::None,
+            SubtitleEdge::DropShadow,
+            SubtitleEdge::Outline,
+        ] {
+            assert_eq!(SubtitleEdge::from_key(edge.as_key()), Some(edge));
+        }
+        assert_eq!(
+            SubtitleEdge::from_key(" DROP_SHADOW "),
+            Some(SubtitleEdge::DropShadow)
+        );
+        assert_eq!(SubtitleEdge::from_key("glow"), None);
+
+        for position in [
+            SubtitlePosition::Low,
+            SubtitlePosition::Default,
+            SubtitlePosition::Raised,
+        ] {
+            assert_eq!(
+                SubtitlePosition::from_key(position.as_key()),
+                Some(position)
+            );
+        }
+        assert_eq!(
+            SubtitlePosition::from_key(" RAISED "),
+            Some(SubtitlePosition::Raised)
+        );
+        assert_eq!(SubtitlePosition::from_key("top"), None);
+
+        assert_eq!(
+            SubtitleStyle::default(),
+            SubtitleStyle {
+                size: SubtitleSize::Medium,
+                color: SubtitleColor::White,
+                background: SubtitleBackground::SemiTransparent,
+                edge: SubtitleEdge::DropShadow,
+                position: SubtitlePosition::Default,
             }
         );
     }

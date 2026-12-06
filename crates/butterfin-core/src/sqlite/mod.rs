@@ -14,7 +14,8 @@ use crate::domain::presentation::{
 };
 use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences,
-    LocalStore, ServerUrl,
+    LocalStore, ServerUrl, SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition,
+    SubtitleSize, SubtitleStyle,
 };
 
 const DEVICE_ID_KEY: &str = "device_id";
@@ -22,6 +23,11 @@ const ACCENT_PALETTE_KEY: &str = "accent_palette";
 const MAX_BITRATE_BPS_KEY: &str = "max_bitrate_bps";
 const SEEK_BACK_SECONDS_KEY: &str = "seek_back_seconds";
 const SEEK_FORWARD_SECONDS_KEY: &str = "seek_forward_seconds";
+const SUBTITLE_SIZE_KEY: &str = "subtitle_size";
+const SUBTITLE_COLOR_KEY: &str = "subtitle_color";
+const SUBTITLE_BACKGROUND_KEY: &str = "subtitle_background";
+const SUBTITLE_EDGE_KEY: &str = "subtitle_edge";
+const SUBTITLE_POSITION_KEY: &str = "subtitle_position";
 
 pub(crate) struct SqliteStore {
     conn: Mutex<Connection>,
@@ -201,11 +207,29 @@ impl LocalStore for SqliteStore {
             seek_interval_meta(&conn, SEEK_BACK_SECONDS_KEY, DEFAULT_SEEK_BACK_SECONDS)?;
         let seek_forward_seconds =
             seek_interval_meta(&conn, SEEK_FORWARD_SECONDS_KEY, DEFAULT_SEEK_FORWARD_SECONDS)?;
+        let subtitle_style = SubtitleStyle {
+            size: meta_value(&conn, SUBTITLE_SIZE_KEY)?
+                .and_then(|raw| SubtitleSize::from_key(&raw))
+                .unwrap_or_default(),
+            color: meta_value(&conn, SUBTITLE_COLOR_KEY)?
+                .and_then(|raw| SubtitleColor::from_key(&raw))
+                .unwrap_or_default(),
+            background: meta_value(&conn, SUBTITLE_BACKGROUND_KEY)?
+                .and_then(|raw| SubtitleBackground::from_key(&raw))
+                .unwrap_or_default(),
+            edge: meta_value(&conn, SUBTITLE_EDGE_KEY)?
+                .and_then(|raw| SubtitleEdge::from_key(&raw))
+                .unwrap_or_default(),
+            position: meta_value(&conn, SUBTITLE_POSITION_KEY)?
+                .and_then(|raw| SubtitlePosition::from_key(&raw))
+                .unwrap_or_default(),
+        };
         Ok(AppSettings {
             accent,
             max_bitrate_bps,
             seek_back_seconds,
             seek_forward_seconds,
+            subtitle_style,
         })
     }
 
@@ -234,6 +258,23 @@ impl LocalStore for SqliteStore {
             &tx,
             SEEK_FORWARD_SECONDS_KEY,
             &settings.seek_forward_seconds.to_string(),
+        )?;
+        upsert_meta(&tx, SUBTITLE_SIZE_KEY, settings.subtitle_style.size.as_key())?;
+        upsert_meta(
+            &tx,
+            SUBTITLE_COLOR_KEY,
+            settings.subtitle_style.color.as_key(),
+        )?;
+        upsert_meta(
+            &tx,
+            SUBTITLE_BACKGROUND_KEY,
+            settings.subtitle_style.background.as_key(),
+        )?;
+        upsert_meta(&tx, SUBTITLE_EDGE_KEY, settings.subtitle_style.edge.as_key())?;
+        upsert_meta(
+            &tx,
+            SUBTITLE_POSITION_KEY,
+            settings.subtitle_style.position.as_key(),
         )?;
 
         tx.commit().map_err(storage_err)
@@ -575,6 +616,7 @@ mod tests {
                 max_bitrate_bps: Some(20_000_000),
                 seek_back_seconds: 15,
                 seek_forward_seconds: 45,
+                subtitle_style: SubtitleStyle::default(),
             }
         );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
@@ -669,6 +711,7 @@ mod tests {
             max_bitrate_bps: Some(15_000_000),
             seek_back_seconds: 10,
             seek_forward_seconds: 30,
+            subtitle_style: SubtitleStyle::default(),
         };
         let feed = sample_home_feed();
         store.save_session(&session).unwrap();
@@ -793,6 +836,13 @@ mod tests {
             max_bitrate_bps: Some(20_000_000),
             seek_back_seconds: 15,
             seek_forward_seconds: 45,
+            subtitle_style: SubtitleStyle {
+                size: SubtitleSize::ExtraLarge,
+                color: SubtitleColor::Yellow,
+                background: SubtitleBackground::Opaque,
+                edge: SubtitleEdge::Outline,
+                position: SubtitlePosition::Raised,
+            },
         };
         store1.save_settings(&custom).unwrap();
         store1.delete_session().unwrap();
@@ -806,6 +856,13 @@ mod tests {
             max_bitrate_bps: None,
             seek_back_seconds: 5,
             seek_forward_seconds: 60,
+            subtitle_style: SubtitleStyle {
+                size: SubtitleSize::Small,
+                color: SubtitleColor::Cyan,
+                background: SubtitleBackground::None,
+                edge: SubtitleEdge::None,
+                position: SubtitlePosition::Low,
+            },
         };
         store2.save_settings(&cleared_bitrate).unwrap();
         drop(store2);
@@ -838,6 +895,11 @@ mod tests {
         upsert_meta(&conn, MAX_BITRATE_BPS_KEY, "not-a-number").unwrap();
         upsert_meta(&conn, SEEK_BACK_SECONDS_KEY, "bad").unwrap();
         upsert_meta(&conn, SEEK_FORWARD_SECONDS_KEY, "-5").unwrap();
+        upsert_meta(&conn, SUBTITLE_SIZE_KEY, "huge").unwrap();
+        upsert_meta(&conn, SUBTITLE_COLOR_KEY, "rainbow").unwrap();
+        upsert_meta(&conn, SUBTITLE_BACKGROUND_KEY, "glass").unwrap();
+        upsert_meta(&conn, SUBTITLE_EDGE_KEY, "bevel").unwrap();
+        upsert_meta(&conn, SUBTITLE_POSITION_KEY, "center").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();

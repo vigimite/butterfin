@@ -101,6 +101,7 @@ private fun MobileReadyShell(
                 dispatch = dispatch,
                 seekBackSeconds = ready.settings.seekBackSeconds.toInt(),
                 seekForwardSeconds = ready.settings.seekForwardSeconds.toInt(),
+                subtitleStyle = ready.settings.subtitleStyle,
             )
 
             is AppDestination.Series -> {

@@ -35,6 +35,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -51,6 +54,7 @@ import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
@@ -170,6 +174,15 @@ private data class TrackCandidate(
     val ordinal: Int,
 )
 
+@Stable
+internal class SubtitleCueHolder {
+    var cues: List<Cue> by mutableStateOf(emptyList())
+        internal set
+
+    var videoAspectRatio: Float? by mutableStateOf(null)
+        internal set
+}
+
 @OptIn(UnstableApi::class)
 @Stable
 internal class PlayerController(
@@ -185,6 +198,8 @@ internal class PlayerController(
         .setAllowCrossProtocolRedirects(true)
 
     val player: ExoPlayer = buildExoPlayer(appContext, httpFactory)
+
+    val subtitleCues: SubtitleCueHolder = SubtitleCueHolder()
 
     var activePlan: PlaybackPlan = initialPlan
         private set
@@ -221,6 +236,7 @@ internal class PlayerController(
     private var suppressNextUnpausedReport: Boolean = false
     private var appliedInitialTracksForSession: String? = null
     private var safeAudioFallbackAttemptedForItem: String? = null
+    private var subtitleFallbackAttemptedForKey: String? = null
     private var autoAdvanceDispatchedForSession: String? = null
     private var scrubAnchorMs: Long = 0L
     private var scrubStreakDirection: Int = 0
@@ -230,6 +246,7 @@ internal class PlayerController(
     private var swallowKeyCodeUntilUp: Int? = null
 
     init {
+        subtitleCues.videoAspectRatio = initialPlan.mediaInfo.aspectRatioOrNull()
         loadPlanIntoPlayer(initialPlan)
     }
 
@@ -243,6 +260,7 @@ internal class PlayerController(
         }
         if (plan.itemId != activePlan.itemId) {
             safeAudioFallbackAttemptedForItem = null
+            subtitleFallbackAttemptedForKey = null
         }
         activePlan = plan
         reportedStart = false
@@ -254,6 +272,8 @@ internal class PlayerController(
         isTouchScrubbing = false
         swallowKeyCodeUntilUp = null
         resetScrubStreak()
+        subtitleCues.cues = emptyList()
+        subtitleCues.videoAspectRatio = plan.mediaInfo.aspectRatioOrNull()
         hudState = hudState.copy(
             isPlaying = false,
             isBuffering = true,
@@ -564,15 +584,18 @@ internal class PlayerController(
         val track = activePlan.subtitleTracks.firstOrNull { it.index.toInt() == subtitleIndex } ?: return
         when (activePlan.playMethod) {
             PlayMethod.DIRECT_PLAY -> {
-                if (track.isText && applyDirectPlaySubtitleTrack(player.currentTracks, track)) {
+                if (supportsDirectPlaySubtitleTrack(track) && applyDirectPlaySubtitleTrack(player.currentTracks, track)) {
+                    subtitleCues.cues = emptyList()
                     hudState = hudState.copy(selectedSubtitleIndex = subtitleIndex)
                     bumpHud()
                 } else {
+                    subtitleFallbackAttemptedForKey = "${activePlan.itemId}:$subtitleIndex"
                     reloadCurrent(
                         maxBitrateBps = activePlan.maxBitrateBps,
                         audioStreamIndex = hudState.selectedAudioIndex,
                         subtitleStreamIndex = subtitleIndex,
                         persistBitrate = false,
+                        forceBurnInSubtitles = true,
                     )
                 }
             }
@@ -832,6 +855,24 @@ internal class PlayerController(
                 applyInitialDirectPlayTracksIfNeeded(tracks)
             }
 
+            override fun onCues(cueGroup: CueGroup) {
+                if (C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes) {
+                    subtitleCues.cues = emptyList()
+                    return
+                }
+                subtitleCues.cues = cueGroup.cues
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
+                        videoSize.height.toFloat()
+                    if (ratio.isFinite() && ratio > 0f) {
+                        subtitleCues.videoAspectRatio = ratio
+                    }
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 resumeAfterScrub = false
                 suppressNextUnpausedReport = false
@@ -974,8 +1015,28 @@ internal class PlayerController(
             disableTextTracks()
         } else {
             val subTrack = activePlan.subtitleTracks.firstOrNull { it.index.toInt() == initialSub }
-            if (subTrack != null && subTrack.isText) {
-                applyDirectPlaySubtitleTrack(tracks, subTrack)
+            if (subTrack == null) {
+                disableTextTracks()
+                hudState = hudState.copy(selectedSubtitleIndex = SUBTITLE_OFF_INDEX)
+            } else {
+                val applied = supportsDirectPlaySubtitleTrack(subTrack) &&
+                    applyDirectPlaySubtitleTrack(tracks, subTrack)
+                if (!applied) {
+                    val fallbackKey = "${activePlan.itemId}:$initialSub"
+                    if (subtitleFallbackAttemptedForKey != fallbackKey) {
+                        subtitleFallbackAttemptedForKey = fallbackKey
+                        reloadCurrent(
+                            maxBitrateBps = activePlan.maxBitrateBps,
+                            audioStreamIndex = hudState.selectedAudioIndex,
+                            subtitleStreamIndex = initialSub,
+                            persistBitrate = false,
+                            forceBurnInSubtitles = true,
+                        )
+                    } else {
+                        disableTextTracks()
+                        hudState = hudState.copy(selectedSubtitleIndex = SUBTITLE_OFF_INDEX)
+                    }
+                }
             }
         }
     }
@@ -1003,6 +1064,7 @@ internal class PlayerController(
     }
 
     private fun disableTextTracks() {
+        subtitleCues.cues = emptyList()
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -1016,6 +1078,7 @@ internal class PlayerController(
         subtitleStreamIndex: Int?,
         persistBitrate: Boolean,
         forceSafeAudio: Boolean = false,
+        forceBurnInSubtitles: Boolean = false,
     ) {
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
@@ -1029,6 +1092,7 @@ internal class PlayerController(
                 subtitleStreamIndex = subtitleStreamIndex,
                 persistBitrate = persistBitrate,
                 forceSafeAudio = forceSafeAudio,
+                forceBurnInSubtitles = forceBurnInSubtitles,
             ),
         )
     }
@@ -1331,7 +1395,7 @@ private fun findMatchingSubtitleCandidate(
         .mapIndexed { idx, candidate -> candidate.copy(ordinal = idx) }
     if (embeddedCandidates.isEmpty()) return null
 
-    val embeddedPlanTracks = planTracks.filter { !it.isExternal && it.isText }
+    val embeddedPlanTracks = planTracks.filter { !it.isExternal && supportsDirectPlaySubtitleTrack(it) }
     val targetOrdinal = embeddedPlanTracks.indexOfFirst { it.index == target.index }
     val targetLang = normalizeLanguageCode(target.language)
     val targetTitle = target.title?.trim()?.lowercase(Locale.ROOT)
@@ -1427,17 +1491,44 @@ private fun audioCodecMatches(format: Format, targetCodec: String): Boolean? {
         (family == MimeTypes.AUDIO_DTS && mime.startsWith("audio/vnd.dts"))
 }
 
-private fun subtitleCodecMatches(format: Format, targetCodec: String): Boolean? {
-    val mime = format.sampleMimeType?.lowercase(Locale.ROOT) ?: return null
-    val expected = when (targetCodec) {
+internal fun supportsDirectPlaySubtitleTrack(track: SubtitleTrack): Boolean {
+    if (track.isExternal) {
+        return track.isText && track.url != null && track.mimeType != null
+    }
+    if (track.isText) return true
+    return when (track.codec?.trim()?.lowercase(Locale.ROOT)) {
+        "pgssub", "pgs", "hdmv_pgs_subtitle",
+        "dvdsub", "vobsub", "dvd_subtitle" -> true
+        else -> false
+    }
+}
+
+@OptIn(UnstableApi::class)
+internal fun subtitleCodecMatches(format: Format, targetCodec: String): Boolean? {
+    val sampleMime = format.sampleMimeType?.lowercase(Locale.ROOT)
+    val effectiveMime = if (sampleMime == MimeTypes.APPLICATION_MEDIA3_CUES) {
+        format.codecs?.trim()?.lowercase(Locale.ROOT)?.substringBefore(' ')?.takeIf { it.isNotEmpty() }
+    } else {
+        sampleMime
+    } ?: return null
+    val expected = when (targetCodec.trim().lowercase(Locale.ROOT)) {
         "srt", "subrip" -> MimeTypes.APPLICATION_SUBRIP
         "vtt", "webvtt" -> MimeTypes.TEXT_VTT
         "ass", "ssa" -> MimeTypes.TEXT_SSA
         "ttml" -> MimeTypes.APPLICATION_TTML
         "mov_text", "tx3g" -> MimeTypes.APPLICATION_TX3G
+        "pgssub", "pgs", "hdmv_pgs_subtitle" -> MimeTypes.APPLICATION_PGS
+        "dvdsub", "vobsub", "dvd_subtitle" -> MimeTypes.APPLICATION_VOBSUB
         else -> return null
     }
-    return mime == expected
+    return effectiveMime == expected ||
+        (expected == MimeTypes.TEXT_VTT && effectiveMime == MimeTypes.APPLICATION_MP4VTT)
+}
+
+private fun MediaStreamInfo.aspectRatioOrNull(): Float? {
+    val w = videoWidth?.toFloat() ?: return null
+    val h = videoHeight?.toFloat() ?: return null
+    return if (w > 0f && h > 0f) w / h else null
 }
 
 private val ISO3_TO_ISO2: Map<String, String> by lazy {

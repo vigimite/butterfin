@@ -82,6 +82,7 @@ import androidx.tv.material3.Text as TvText
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.state.DEFAULT_SUBTITLE_STYLE
 import dev.butterfin.app.ui.shared.AnchorBoundsRef
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
@@ -91,6 +92,7 @@ import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.TrickplayTrack
 
 @OptIn(UnstableApi::class)
@@ -103,6 +105,7 @@ fun PlayerScreen(
     dispatch: (AppEvent) -> Unit,
     seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
+    subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE,
     suspendPlayback: Boolean = false,
     onRegisterExitStopper: ((() -> Pair<PlaybackPlan, Long>?)?) -> Unit = {},
 ) {
@@ -121,6 +124,7 @@ fun PlayerScreen(
         isTv = isTv,
         seekBackSeconds = seekBackSeconds,
         seekForwardSeconds = seekForwardSeconds,
+        subtitleStyle = subtitleStyle,
         suspendPlayback = suspendPlayback,
         onRegisterExitStopper = onRegisterExitStopper,
     )
@@ -136,6 +140,7 @@ internal fun PlayerScreenContent(
     isTv: Boolean,
     seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
+    subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE,
     suspendPlayback: Boolean = false,
     onRegisterExitStopper: ((() -> Pair<PlaybackPlan, Long>?)?) -> Unit = {},
 ) {
@@ -251,6 +256,14 @@ internal fun PlayerScreenContent(
             modifier = Modifier.fillMaxSize(),
             surfaceType = SURFACE_TYPE_SURFACE_VIEW,
             contentScale = ContentScale.Fit,
+        )
+
+        PlayerSubtitleOverlay(
+            cueHolder = controller.subtitleCues,
+            style = subtitleStyle,
+            isTv = isTv,
+            hudVisible = hudState.showHud,
+            modifier = Modifier.fillMaxSize(),
         )
 
         if (isTv && !hudState.showHud && hudState.activePicker == null) {

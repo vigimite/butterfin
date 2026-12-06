@@ -34,6 +34,7 @@ import androidx.compose.ui.test.isFocusable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.requestFocus
@@ -47,6 +48,7 @@ import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.DEFAULT_LIBRARY_FILTERS
+import dev.butterfin.app.state.DEFAULT_SUBTITLE_STYLE
 import dev.butterfin.app.state.DetailState
 import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.state.ItemContextMenu
@@ -57,6 +59,7 @@ import dev.butterfin.app.state.SearchState
 import dev.butterfin.app.state.SeriesState
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.PlayerScreenContent
+import dev.butterfin.app.ui.player.SUBTITLE_PREVIEW_TEST_TAG
 import dev.butterfin.app.ui.player.TrickplayScrubPreview
 import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.rememberPlayerController
@@ -114,6 +117,10 @@ import uniffi.butterfin_core.SeasonSummary
 import uniffi.butterfin_core.SeriesOverview
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.SubtitleColor
+import uniffi.butterfin_core.SubtitleEdge
+import uniffi.butterfin_core.SubtitlePosition
+import uniffi.butterfin_core.SubtitleSize
 import uniffi.butterfin_core.TrickplayTrack
 import uniffi.butterfin_core.WatchStatusFilter
 
@@ -716,6 +723,7 @@ class TvFocusInvariantsTest {
                 maxBitrateBps = null,
                 seekBackSeconds = 10u,
                 seekForwardSeconds = 30u,
+                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
             ),
         )
         val label5s = composeRule.activity.getString(R.string.settings_seconds, 5)
@@ -816,6 +824,163 @@ class TvFocusInvariantsTest {
             listOf(
                 AppEvent.SetSeekBackSeconds(15u),
                 AppEvent.SetSeekForwardSeconds(45u),
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun tvSettingsScreenSubtitleAppearanceSelectsDispatchesPreviewAndReturnsToRail() {
+        val events = mutableListOf<AppEvent>()
+        var settings by mutableStateOf(
+            AppSettings(
+                accent = AccentPalette.LAVENDER,
+                maxBitrateBps = null,
+                seekBackSeconds = 10u,
+                seekForwardSeconds = 30u,
+                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+            ),
+        )
+        val label5s = composeRule.activity.getString(R.string.settings_seconds, 5)
+        val previewSample = composeRule.activity.getString(R.string.settings_subtitle_preview_sample)
+        val smallLabel = composeRule.activity.getString(R.string.settings_subtitle_size_small)
+        val mediumLabel = composeRule.activity.getString(R.string.settings_subtitle_size_medium)
+        val extraLargeLabel = composeRule.activity.getString(R.string.settings_subtitle_size_extra_large)
+        val whiteLabel = composeRule.activity.getString(R.string.settings_subtitle_color_white)
+        val yellowLabel = composeRule.activity.getString(R.string.settings_subtitle_color_yellow)
+        val outlineLabel = composeRule.activity.getString(R.string.settings_subtitle_edge_outline)
+        val lowLabel = composeRule.activity.getString(R.string.settings_subtitle_position_low)
+        val raisedLabel = composeRule.activity.getString(R.string.settings_subtitle_position_raised)
+        val session = SessionSummary(
+            serverUrl = "https://jf.local",
+            serverName = "Jellyfin",
+            userId = "usr-1",
+            username = "alice",
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .focusRequester(railFocus)
+                            .focusable()
+                            .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = settings,
+                        bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
+                        seekIntervalOptions = listOf(5u, 10u, 15u, 30u, 45u),
+                        dispatch = { event ->
+                            events.add(event)
+                            if (event is AppEvent.SetSubtitleStyle) {
+                                settings = settings.copy(subtitleStyle = event.style)
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithText(label5s)[1].requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(previewSample).assertIsDisplayed()
+        composeRule.onNodeWithText(smallLabel).assertIsFocused()
+        composeRule.onNodeWithText(mediumLabel).assertIsSelected()
+        composeRule.onNodeWithText(extraLargeLabel).assertIsNotSelected()
+
+        repeat(3) {
+            sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(extraLargeLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(extraLargeLabel).assertIsSelected()
+
+        repeat(3) {
+            sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(smallLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(smallLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(whiteLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(yellowLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(yellowLabel).assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(whiteLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(whiteLabel).assertIsFocused()
+
+        composeRule.onNodeWithText(outlineLabel).requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(outlineLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(outlineLabel).assertIsSelected()
+        composeRule.onNodeWithText(previewSample).assertIsDisplayed()
+        val edgePreviewBounds = composeRule.onNodeWithTag(SUBTITLE_PREVIEW_TEST_TAG).getUnclippedBoundsInRoot()
+        assertTrue(edgePreviewBounds.top >= 0.dp)
+        assertTrue(edgePreviewBounds.bottom <= 540.dp)
+
+        composeRule.onNodeWithText(raisedLabel).requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(raisedLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(raisedLabel).assertIsSelected()
+        composeRule.onNodeWithText(previewSample).assertIsDisplayed()
+        val positionPreviewBounds = composeRule.onNodeWithTag(SUBTITLE_PREVIEW_TEST_TAG).getUnclippedBoundsInRoot()
+        assertTrue(positionPreviewBounds.top >= 0.dp)
+        assertTrue(positionPreviewBounds.bottom <= 540.dp)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(lowLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+
+        val expectedSize = DEFAULT_SUBTITLE_STYLE.copy(size = SubtitleSize.EXTRA_LARGE)
+        val expectedColor = expectedSize.copy(color = SubtitleColor.YELLOW)
+        val expectedEdge = expectedColor.copy(edge = SubtitleEdge.OUTLINE)
+        val expectedPosition = expectedEdge.copy(position = SubtitlePosition.RAISED)
+        assertEquals(
+            listOf(
+                AppEvent.SetSubtitleStyle(expectedSize),
+                AppEvent.SetSubtitleStyle(expectedColor),
+                AppEvent.SetSubtitleStyle(expectedEdge),
+                AppEvent.SetSubtitleStyle(expectedPosition),
             ),
             events,
         )
