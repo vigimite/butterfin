@@ -25,6 +25,7 @@ import dev.butterfin.app.TvBackPressHandler
 import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
+import dev.butterfin.app.state.DEFAULT_LIBRARY_FILTERS
 import dev.butterfin.app.state.DetailState
 import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.state.ItemContextMenu
@@ -58,7 +59,10 @@ import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemMetadata
+import uniffi.butterfin_core.LibraryFilterOptions
+import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibraryKind
+import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaCard
@@ -71,6 +75,8 @@ import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SeasonSummary
 import uniffi.butterfin_core.SeriesOverview
 import uniffi.butterfin_core.SessionSummary
+import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.WatchStatusFilter
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
@@ -1224,6 +1230,307 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithContentDescription(watchedLabel).assertIsDisplayed()
         composeRule.onNodeWithContentDescription(favoriteLabel).assertIsDisplayed()
+    }
+
+    @Test
+    fun tvLibrarySortOverlayRestoresFocusOnBackAndAppliesDefaultSortOrder() {
+        val events = mutableListOf<AppEvent>()
+        val ready = sampleLibraryReadyState()
+        val titleLabel = composeRule.activity.getString(R.string.library_sort_title)
+        val sortTriggerLabel = composeRule.activity.getString(R.string.library_sort_button_asc, titleLabel)
+        val dateAddedLabel = composeRule.activity.getString(R.string.library_sort_date_added)
+        val ascendingLabel = composeRule.activity.getString(R.string.library_sort_ascending)
+        val descendingLabel = composeRule.activity.getString(R.string.library_sort_descending)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(ready),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Movie 1").requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(sortTriggerLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(ascendingLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(descendingLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(titleLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(titleLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(dateAddedLabel).assertDoesNotExist()
+        assertTrue(events.isEmpty())
+        composeRule.onNodeWithText(sortTriggerLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(titleLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(dateAddedLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(dateAddedLabel).assertDoesNotExist()
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.LibraryUpdateQuery(
+                    sortBy = LibrarySortBy.DATE_ADDED,
+                    sortOrder = SortOrder.DESCENDING,
+                    filters = DEFAULT_LIBRARY_FILTERS,
+                ),
+            ),
+            events,
+        )
+        composeRule.onNodeWithText(sortTriggerLabel).assertIsFocused()
+    }
+
+    @Test
+    fun tvLibraryFilterOverlayStagesSelectionsAppliesOnceAndRestoresFocusOnBack() {
+        val events = mutableListOf<AppEvent>()
+        var showExitDialog by mutableStateOf(false)
+        val baseReady = sampleLibraryReadyState()
+        val ready = baseReady.copy(
+            library = baseReady.library!!.copy(
+                filterOptions = LibraryFilterOptions(
+                    genres = (1..16).map { "Genre $it" },
+                    years = (2025 downTo 2010).map { it.toUInt() },
+                    officialRatings = listOf("PG-13"),
+                    tags = listOf("4k"),
+                ),
+            ),
+        )
+        val filterTriggerLabel = composeRule.activity.getString(R.string.library_filter_button)
+        val allLabel = composeRule.activity.getString(R.string.library_filter_status_all)
+        val unwatchedLabel = composeRule.activity.getString(R.string.library_filter_status_unwatched)
+        val watchedLabel = composeRule.activity.getString(R.string.library_filter_status_watched)
+        val favoritesOnlyLabel = composeRule.activity.getString(R.string.library_filter_favorites_only)
+        val genresLabel = composeRule.activity.getString(R.string.library_filter_section_genres)
+        val yearsLabel = composeRule.activity.getString(R.string.library_filter_section_years)
+        val applyLabel = composeRule.activity.getString(R.string.library_filter_apply)
+        val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(ready),
+                    dispatch = { events.add(it) },
+                    showExitDialog = showExitDialog,
+                    onDismissExitDialog = { showExitDialog = false },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Movie 1").requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(filterTriggerLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(allLabel).assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText(genresLabel).assertIsDisplayed()
+
+        composeRule.runOnIdle { showExitDialog = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertIsDisplayed().assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(applyLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(allLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(unwatchedLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertTrue(events.isEmpty())
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(applyLabel).assertDoesNotExist()
+        assertTrue(events.isEmpty())
+        composeRule.onNodeWithText(filterTriggerLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(allLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(watchedLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(favoritesOnlyLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(watchedLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(unwatchedLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(genresLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        repeat(12) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText("Genre 12").assertIsDisplayed().assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertTrue(events.isEmpty())
+
+        repeat(5) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(yearsLabel).assertIsDisplayed().assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(yearsLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2025").assertIsDisplayed().assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertTrue(events.isEmpty())
+
+        composeRule.onNodeWithText(applyLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(applyLabel).assertDoesNotExist()
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.LibraryUpdateQuery(
+                    sortBy = LibrarySortBy.TITLE,
+                    sortOrder = SortOrder.ASCENDING,
+                    filters = DEFAULT_LIBRARY_FILTERS.copy(
+                        watchStatus = WatchStatusFilter.UNWATCHED,
+                        genres = listOf("Genre 12"),
+                        years = listOf(2025u),
+                    ),
+                ),
+            ),
+            events,
+        )
+        composeRule.onNodeWithText(filterTriggerLabel).assertIsFocused()
+    }
+
+    @Test
+    fun libraryStateActiveFilterCountAndMatchesQueryInvariants() {
+        val defaultState = LibraryState(libraryId = "lib-1", name = "Movies")
+        assertEquals(0, defaultState.activeFilterCount)
+        assertTrue(
+            defaultState.matchesQuery(
+                libraryId = "lib-1",
+                sortBy = LibrarySortBy.TITLE,
+                sortOrder = SortOrder.ASCENDING,
+                filters = DEFAULT_LIBRARY_FILTERS,
+            ),
+        )
+        assertFalse(
+            defaultState.matchesQuery(
+                libraryId = "lib-2",
+                sortBy = LibrarySortBy.TITLE,
+                sortOrder = SortOrder.ASCENDING,
+                filters = DEFAULT_LIBRARY_FILTERS,
+            ),
+        )
+        assertFalse(
+            defaultState.matchesQuery(
+                libraryId = "lib-1",
+                sortBy = LibrarySortBy.DATE_ADDED,
+                sortOrder = SortOrder.ASCENDING,
+                filters = DEFAULT_LIBRARY_FILTERS,
+            ),
+        )
+        assertFalse(
+            defaultState.matchesQuery(
+                libraryId = "lib-1",
+                sortBy = LibrarySortBy.TITLE,
+                sortOrder = SortOrder.DESCENDING,
+                filters = DEFAULT_LIBRARY_FILTERS,
+            ),
+        )
+
+        val filtered = LibraryFilters(
+            watchStatus = WatchStatusFilter.UNWATCHED,
+            favoritesOnly = true,
+            genres = listOf("Sci-Fi", "Drama"),
+            years = listOf(2024u),
+            officialRatings = listOf("PG-13"),
+            tags = listOf("4k", "space"),
+            startsWith = "D",
+        )
+        val filteredState = defaultState.copy(
+            sortBy = LibrarySortBy.COMMUNITY_RATING,
+            sortOrder = SortOrder.DESCENDING,
+            filters = filtered,
+        )
+        assertEquals(9, filteredState.activeFilterCount)
+        assertTrue(
+            filteredState.matchesQuery(
+                libraryId = "lib-1",
+                sortBy = LibrarySortBy.COMMUNITY_RATING,
+                sortOrder = SortOrder.DESCENDING,
+                filters = filtered,
+            ),
+        )
+        assertFalse(
+            filteredState.matchesQuery(
+                libraryId = "lib-1",
+                sortBy = LibrarySortBy.COMMUNITY_RATING,
+                sortOrder = SortOrder.DESCENDING,
+                filters = filtered.copy(favoritesOnly = false),
+            ),
+        )
+        assertFalse(
+            filteredState.matchesQuery(
+                libraryId = "lib-1",
+                sortBy = LibrarySortBy.COMMUNITY_RATING,
+                sortOrder = SortOrder.DESCENDING,
+                filters = filtered.copy(genres = listOf("Sci-Fi")),
+            ),
+        )
     }
 
     private fun sendKey(keyCode: Int) {

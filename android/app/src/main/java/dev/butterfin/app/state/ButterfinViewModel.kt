@@ -39,13 +39,17 @@ import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.HdrCapabilities
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemSubtitle
-import uniffi.butterfin_core.LibrarySort
+import uniffi.butterfin_core.LibraryFilterOptions
+import uniffi.butterfin_core.LibraryFilters
+import uniffi.butterfin_core.LibraryPageRequest
+import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackOptions
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SearchScope
+import uniffi.butterfin_core.SortOrder
 
 private const val TAG = "ButterfinViewModel"
 private const val LIBRARY_PAGE_SIZE: UInt = 60u
@@ -57,6 +61,7 @@ private enum class LoadSlot {
     HOME,
     LIBRARY,
     LIBRARY_MORE,
+    LIBRARY_FILTERS,
     SERIES,
     SEASON,
     DETAIL,
@@ -72,6 +77,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     private val settingsMutex = Mutex()
     private val pendingPlayedUpdates = mutableSetOf<String>()
     private val pendingFavoriteUpdates = mutableSetOf<String>()
+    private val filterOptionsByLibraryId = mutableMapOf<String, LibraryFilterOptions>()
 
     private val _state = MutableStateFlow<AppUiState>(AppUiState.Booting())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
@@ -93,7 +99,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 event.anchorBounds,
             )
             AppEvent.DismissContextMenu -> dismissContextMenu()
-            is AppEvent.LibrarySortChange -> setLibrarySort(event.sort)
+            is AppEvent.LibraryUpdateQuery -> updateLibraryQuery(event.sortBy, event.sortOrder, event.filters)
+            AppEvent.LibraryResetFilters -> resetLibraryFilters()
+            AppEvent.LibraryLoadFilterOptions -> loadLibraryFilterOptions()
             is AppEvent.LibraryJumpLetter -> jumpLibraryLetter(event.letter)
             AppEvent.LibraryLoadMore -> loadMoreLibraryItems()
             is AppEvent.SelectSeason -> selectSeason(event.seriesId, event.seasonId)
@@ -324,6 +332,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 withContext(Dispatchers.IO) { core.signOut() }
                 cancelAllSlots()
+                filterOptionsByLibraryId.clear()
                 _state.value = AppUiState.SignIn(
                     serverUrl = previous?.serverUrl ?: DEFAULT_SERVER_URL,
                     username = previous?.username ?: "",
@@ -360,13 +369,16 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
 
             is NavDestination.Library -> {
                 val existing = currentReady()?.library?.takeIf { it.libraryId == nav.libraryId }
+                val cachedOptions = filterOptionsByLibraryId[nav.libraryId]
                 updateReady { ready ->
                     ready.copy(
                         backStack = listOf(AppDestination.Library(nav.libraryId, nav.name)),
-                        library = existing ?: LibraryState(
+                        library = existing?.copy(
+                            filterOptions = existing.filterOptions ?: cachedOptions,
+                        ) ?: LibraryState(
                             libraryId = nav.libraryId,
                             name = nav.name,
-                            sort = LibrarySort.TITLE_ASC,
+                            filterOptions = cachedOptions,
                             isLoading = true,
                         ),
                         contextMenu = null,
@@ -374,10 +386,23 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     ).pruneOffStackStates()
                 }
                 if (existing == null) {
-                    loadLibraryFirstPage(nav.libraryId, nav.name, LibrarySort.TITLE_ASC, null)
+                    loadLibraryFirstPage(
+                        libraryId = nav.libraryId,
+                        name = nav.name,
+                        sortBy = LibrarySortBy.TITLE,
+                        sortOrder = SortOrder.ASCENDING,
+                        filters = DEFAULT_LIBRARY_FILTERS,
+                    )
                 } else if (existing.items.isEmpty() && !existing.isLoading) {
-                    loadLibraryFirstPage(nav.libraryId, nav.name, existing.sort, existing.startsWith)
+                    loadLibraryFirstPage(
+                        libraryId = nav.libraryId,
+                        name = nav.name,
+                        sortBy = existing.sortBy,
+                        sortOrder = existing.sortOrder,
+                        filters = existing.filters,
+                    )
                 }
+                ensureLibraryFilterOptions(nav.libraryId)
             }
         }
     }
@@ -516,54 +541,141 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun setLibrarySort(sort: LibrarySort) {
+    private fun updateLibraryQuery(
+        sortBy: LibrarySortBy,
+        sortOrder: SortOrder,
+        filters: LibraryFilters,
+    ) {
         val lib = currentReady()?.library ?: return
-        if (lib.sort == sort && !lib.isLoading) return
-        val nextStartsWith = when (sort) {
-            LibrarySort.RECENTLY_ADDED -> null
-            LibrarySort.TITLE_ASC,
-            LibrarySort.UNWATCHED -> lib.startsWith
+        if (
+            lib.matchesQuery(lib.libraryId, sortBy, sortOrder, filters) &&
+            !lib.isLoading &&
+            lib.error == null &&
+            sortBy != LibrarySortBy.RANDOM
+        ) {
+            return
         }
-        loadLibraryFirstPage(lib.libraryId, lib.name, sort, nextStartsWith)
+        loadLibraryFirstPage(lib.libraryId, lib.name, sortBy, sortOrder, filters)
+    }
+
+    private fun resetLibraryFilters() {
+        val lib = currentReady()?.library ?: return
+        if (lib.filters == DEFAULT_LIBRARY_FILTERS && !lib.isLoading && lib.error == null) return
+        loadLibraryFirstPage(
+            libraryId = lib.libraryId,
+            name = lib.name,
+            sortBy = lib.sortBy,
+            sortOrder = lib.sortOrder,
+            filters = DEFAULT_LIBRARY_FILTERS,
+        )
+    }
+
+    private fun loadLibraryFilterOptions() {
+        val lib = currentReady()?.library ?: return
+        if (lib.filterOptions == null && !lib.isLoadingFilterOptions) {
+            ensureLibraryFilterOptions(lib.libraryId)
+        }
     }
 
     private fun jumpLibraryLetter(letter: String?) {
         val lib = currentReady()?.library ?: return
-        val normalized = if (lib.startsWith == letter) null else letter
-        loadLibraryFirstPage(lib.libraryId, lib.name, lib.sort, normalized)
+        val nextLetter = if (lib.filters.startsWith == letter) null else letter
+        val nextFilters = lib.filters.copy(startsWith = nextLetter)
+        val switchFromRandom = nextLetter != null && lib.sortBy == LibrarySortBy.RANDOM
+        val nextSortBy = if (switchFromRandom) LibrarySortBy.TITLE else lib.sortBy
+        val nextSortOrder = if (switchFromRandom) SortOrder.ASCENDING else lib.sortOrder
+        loadLibraryFirstPage(lib.libraryId, lib.name, nextSortBy, nextSortOrder, nextFilters)
+    }
+
+    private fun ensureLibraryFilterOptions(libraryId: String) {
+        val cached = filterOptionsByLibraryId[libraryId]
+        if (cached != null) {
+            cancelSlot(LoadSlot.LIBRARY_FILTERS)
+            updateReady { ready ->
+                val active = ready.library
+                if (active == null || active.libraryId != libraryId) return@updateReady ready
+                ready.copy(
+                    library = active.copy(
+                        filterOptions = cached,
+                        isLoadingFilterOptions = false,
+                    ),
+                )
+            }
+            return
+        }
+        val core = client ?: return
+        updateReady { ready ->
+            val active = ready.library
+            if (active == null || active.libraryId != libraryId) return@updateReady ready
+            ready.copy(library = active.copy(isLoadingFilterOptions = true))
+        }
+        launchSlot(LoadSlot.LIBRARY_FILTERS) {
+            try {
+                val options = withContext(Dispatchers.IO) { core.libraryFilters(libraryId) }
+                filterOptionsByLibraryId[libraryId] = options
+                updateReady { ready ->
+                    val active = ready.library
+                    if (active == null || active.libraryId != libraryId) return@updateReady ready
+                    ready.copy(
+                        library = active.copy(
+                            filterOptions = options,
+                            isLoadingFilterOptions = false,
+                        ),
+                    )
+                }
+            } catch (e: ButterfinException) {
+                Log.w(TAG, "Failed to load filter options for $libraryId: ${e.displayMessage()}")
+                updateReady { ready ->
+                    val active = ready.library
+                    if (active == null || active.libraryId != libraryId) return@updateReady ready
+                    ready.copy(library = active.copy(isLoadingFilterOptions = false))
+                }
+            }
+        }
     }
 
     private fun loadLibraryFirstPage(
         libraryId: String,
         name: String,
-        sort: LibrarySort,
-        startsWith: String?,
+        sortBy: LibrarySortBy,
+        sortOrder: SortOrder,
+        filters: LibraryFilters,
     ) {
         val core = client ?: return
         cancelSlot(LoadSlot.LIBRARY_MORE)
         updateReady { ready ->
+            val sameLibrary = ready.library?.takeIf { it.libraryId == libraryId }
+            val cachedOptions = filterOptionsByLibraryId[libraryId] ?: sameLibrary?.filterOptions
             ready.copy(
                 library = LibraryState(
                     libraryId = libraryId,
                     name = name,
-                    sort = sort,
-                    startsWith = startsWith,
+                    sortBy = sortBy,
+                    sortOrder = sortOrder,
+                    filters = filters,
+                    filterOptions = cachedOptions,
+                    isLoadingFilterOptions = sameLibrary?.isLoadingFilterOptions == true && cachedOptions == null,
                     isLoading = true,
                 ),
             )
         }
         launchSlot(LoadSlot.LIBRARY) {
             try {
-                val page = core.libraryPage(
-                    libraryId = libraryId,
-                    sort = sort,
-                    startsWith = startsWith,
-                    startIndex = 0u,
-                    limit = LIBRARY_PAGE_SIZE,
-                )
+                val page = withContext(Dispatchers.IO) {
+                    core.libraryPage(
+                        LibraryPageRequest(
+                            libraryId = libraryId,
+                            sortBy = sortBy,
+                            sortOrder = sortOrder,
+                            filters = filters,
+                            startIndex = 0u,
+                            limit = LIBRARY_PAGE_SIZE,
+                        ),
+                    )
+                }
                 updateReady { ready ->
                     val active = ready.library
-                    if (active == null || !active.matchesQuery(libraryId, sort, startsWith)) {
+                    if (active == null || !active.matchesQuery(libraryId, sortBy, sortOrder, filters)) {
                         return@updateReady ready
                     }
                     ready.copy(
@@ -580,7 +692,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: ButterfinException) {
                 updateReady { ready ->
                     val active = ready.library
-                    if (active == null || !active.matchesQuery(libraryId, sort, startsWith)) {
+                    if (active == null || !active.matchesQuery(libraryId, sortBy, sortOrder, filters)) {
                         return@updateReady ready
                     }
                     ready.copy(
@@ -606,16 +718,21 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
         launchSlot(LoadSlot.LIBRARY_MORE) {
             try {
-                val page = core.libraryPage(
-                    libraryId = lib.libraryId,
-                    sort = lib.sort,
-                    startsWith = lib.startsWith,
-                    startIndex = nextStart,
-                    limit = LIBRARY_PAGE_SIZE,
-                )
+                val page = withContext(Dispatchers.IO) {
+                    core.libraryPage(
+                        LibraryPageRequest(
+                            libraryId = lib.libraryId,
+                            sortBy = lib.sortBy,
+                            sortOrder = lib.sortOrder,
+                            filters = lib.filters,
+                            startIndex = nextStart,
+                            limit = LIBRARY_PAGE_SIZE,
+                        ),
+                    )
+                }
                 updateReady { ready ->
                     val active = ready.library
-                    if (active == null || !active.matchesQuery(lib.libraryId, lib.sort, lib.startsWith)) {
+                    if (active == null || !active.matchesQuery(lib.libraryId, lib.sortBy, lib.sortOrder, lib.filters)) {
                         return@updateReady ready
                     }
                     ready.copy(
@@ -631,7 +748,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: ButterfinException) {
                 updateReady { ready ->
                     val active = ready.library
-                    if (active == null || !active.matchesQuery(lib.libraryId, lib.sort, lib.startsWith)) {
+                    if (active == null || !active.matchesQuery(lib.libraryId, lib.sortBy, lib.sortOrder, lib.filters)) {
                         return@updateReady ready
                     }
                     ready.copy(
@@ -1360,12 +1477,6 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
 
 private fun ButterfinException.displayMessage(): String =
     message?.takeIf { it.isNotBlank() } ?: toString()
-
-private fun LibraryState.matchesQuery(
-    libraryId: String,
-    sort: LibrarySort,
-    startsWith: String?,
-): Boolean = this.libraryId == libraryId && this.sort == sort && this.startsWith == startsWith
 
 private fun ReadyState.pruneOffStackStates(): ReadyState {
     val activeSeriesIds = backStack.mapNotNull { (it as? AppDestination.Series)?.seriesId }.toSet()

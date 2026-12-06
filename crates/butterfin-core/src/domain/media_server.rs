@@ -2,8 +2,8 @@ use std::future::Future;
 
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, EpisodeItem, HomeFeed, ImageWidths, ItemDetail,
-    ItemId, LibraryPage, LibraryQuery, MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest,
-    SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
+    ItemId, LibraryFilterOptions, LibraryPage, LibraryQuery, MediaCard, PlaybackPlan,
+    PlaybackReport, PlaybackRequest, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
 };
 
 pub(crate) trait MediaServer: Send + Sync {
@@ -34,6 +34,13 @@ pub(crate) trait MediaServer: Send + Sync {
         query: &LibraryQuery,
         widths: ImageWidths,
     ) -> impl Future<Output = Result<LibraryPage, ButterfinError>> + Send;
+
+    fn library_filters(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        library_id: &ItemId,
+    ) -> impl Future<Output = Result<LibraryFilterOptions, ButterfinError>> + Send;
 
     fn series(
         &self,

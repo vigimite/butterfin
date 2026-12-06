@@ -17,11 +17,12 @@ mod tests {
     use crate::domain::{
         AccentPalette, ActiveSession, AppSettings, AudioCodec, ButterfinError, CardAspect,
         CardClickAction, DeviceIdentity, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed,
-        ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage,
-        LibraryQuery, LibrarySort, LibrarySummary, LocalStore, MediaBadges, MediaCard, MediaKind,
-        MediaRail, MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
-        PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope,
-        SeriesOverview, ServerInfo, ServerUrl,
+        ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LibraryFilterOptions,
+        LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery, LibrarySortBy,
+        LibrarySummary, LocalStore, MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer,
+        MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
+        PlaybackRequest, RailKind, SearchQuery, SearchScope, SeriesOverview, ServerInfo, ServerUrl,
+        SortOrder, WatchStatusFilter,
     };
 
     #[derive(Default)]
@@ -150,6 +151,20 @@ mod tests {
                 items: vec![sample_card(query.library_id.as_str())],
                 total_count: 10,
                 next_start_index: Some(query.start_index + 1),
+            })
+        }
+
+        async fn library_filters(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            _library_id: &ItemId,
+        ) -> Result<LibraryFilterOptions, ButterfinError> {
+            Ok(LibraryFilterOptions {
+                genres: vec!["Drama".into(), "Sci-Fi".into()],
+                years: vec![2024, 2021],
+                official_ratings: vec!["PG-13".into()],
+                tags: vec!["4k".into()],
             })
         }
 
@@ -426,10 +441,29 @@ mod tests {
         );
 
         let page = catalog
-            .library_page("lib-1".into(), LibrarySort::TitleAsc, Some("d".into()), 0, 24)
+            .library_page(LibraryPageRequest {
+                library_id: "lib-1".into(),
+                sort_by: LibrarySortBy::Title,
+                sort_order: SortOrder::Ascending,
+                filters: LibraryFilters {
+                    watch_status: WatchStatusFilter::All,
+                    starts_with: Some("d".into()),
+                    ..LibraryFilters::default()
+                },
+                start_index: 0,
+                limit: 24,
+            })
             .await
             .unwrap();
         assert_eq!(page.total_count, 10);
+
+        let filter_options = catalog.library_filters(" lib-1 ".into()).await.unwrap();
+        assert_eq!(filter_options.genres, vec!["Drama", "Sci-Fi"]);
+        assert_eq!(filter_options.years, vec![2024, 2021]);
+        assert!(matches!(
+            catalog.library_filters("   ".into()).await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
 
         catalog.set_played("mov-1".into(), true).await.unwrap();
         assert_eq!(

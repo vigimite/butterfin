@@ -7,10 +7,10 @@ use serde::Serialize;
 use crate::domain::presentation;
 use crate::domain::{
     ActiveSession, AdjacentEpisode, AudioCodec, ButterfinError, CardAspect, DeviceIdentity,
-    EpisodeItem, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, LibraryPage,
-    LibraryQuery, LibrarySort, MediaCard, MediaRail, MediaServer, PlayMethod, PlaybackEvent,
-    PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery, SearchScope,
-    SeriesOverview, ServerInfo, ServerUrl,
+    EpisodeItem, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, LibraryFilterOptions,
+    LibraryPage, LibraryQuery, LibrarySortBy, MediaCard, MediaRail, MediaServer, PlayMethod,
+    PlaybackEvent, PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind, SearchQuery,
+    SearchScope, SeriesOverview, ServerInfo, ServerUrl, SortOrder, WatchStatusFilter,
 };
 
 use client::{HttpClient, append_query, build_auth_header};
@@ -307,41 +307,7 @@ impl MediaServer for JellyfinServer {
         let auth = build_auth_header(identity, Some(&session.access_token));
         let base = session.server_url.as_str();
         let url = format!("{base}/Users/{}/Items", session.user_id);
-
-        let mut params: Vec<(&str, String)> = vec![
-            ("ParentId", query.library_id.as_str().to_string()),
-            ("Recursive", "true".into()),
-            ("IncludeItemTypes", "Movie,Series".into()),
-            ("Fields", LIBRARY_FIELDS.into()),
-            ("ImageTypeLimit", "1".into()),
-            ("EnableImageTypes", "Primary,Backdrop".into()),
-            ("StartIndex", query.start_index.to_string()),
-            ("Limit", query.limit.to_string()),
-        ];
-
-        match query.sort {
-            LibrarySort::TitleAsc => {
-                params.push(("SortBy", "SortName".into()));
-                params.push(("SortOrder", "Ascending".into()));
-            }
-            LibrarySort::RecentlyAdded => {
-                params.push(("SortBy", "DateCreated,SortName".into()));
-                params.push(("SortOrder", "Descending".into()));
-            }
-            LibrarySort::Unwatched => {
-                params.push(("Filters", "IsUnplayed".into()));
-                params.push(("SortBy", "SortName".into()));
-                params.push(("SortOrder", "Ascending".into()));
-            }
-        }
-
-        if let Some(starts_with) = query.starts_with.as_deref() {
-            if starts_with == "#" {
-                params.push(("NameLessThan", "A".into()));
-            } else {
-                params.push(("NameStartsWith", starts_with.to_string()));
-            }
-        }
+        let params = build_library_page_params(query);
 
         let body = self
             .client
@@ -362,6 +328,26 @@ impl MediaServer for JellyfinServer {
             total_count: envelope.total_record_count,
             next_start_index,
         })
+    }
+
+    async fn library_filters(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        library_id: &ItemId,
+    ) -> Result<LibraryFilterOptions, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let url = format!("{}/Items/Filters", session.server_url.as_str());
+        let query = [
+            ("UserId", session.user_id.as_str()),
+            ("ParentId", library_id.as_str()),
+            ("IncludeItemTypes", "Movie,Series"),
+        ];
+        let body = self
+            .client
+            .get_text_with_query(&url, &query, Some(&auth))
+            .await?;
+        Ok(mapper::map_library_filter_options(decode(&body)?))
     }
 
     async fn series(
@@ -958,6 +944,87 @@ fn build_android_playback_request<'a>(
     }
 }
 
+fn library_sort_by_param(sort_by: LibrarySortBy) -> &'static str {
+    match sort_by {
+        LibrarySortBy::Title => "SortName",
+        LibrarySortBy::DateAdded => "DateCreated,SortName",
+        LibrarySortBy::ReleaseDate => "PremiereDate,ProductionYear,SortName",
+        LibrarySortBy::CommunityRating => "CommunityRating,SortName",
+        LibrarySortBy::CriticRating => "CriticRating,SortName",
+        LibrarySortBy::Runtime => "Runtime,SortName",
+        LibrarySortBy::Random => "Random",
+    }
+}
+
+fn sort_order_param(sort_order: SortOrder) -> &'static str {
+    match sort_order {
+        SortOrder::Ascending => "Ascending",
+        SortOrder::Descending => "Descending",
+    }
+}
+
+fn build_library_page_params(query: &LibraryQuery) -> Vec<(&'static str, String)> {
+    let mut params: Vec<(&'static str, String)> = vec![
+        ("ParentId", query.library_id.as_str().to_string()),
+        ("Recursive", "true".into()),
+        ("IncludeItemTypes", "Movie,Series".into()),
+        ("Fields", LIBRARY_FIELDS.into()),
+        ("ImageTypeLimit", "1".into()),
+        ("EnableImageTypes", "Primary,Backdrop".into()),
+        ("StartIndex", query.start_index.to_string()),
+        ("Limit", query.limit.to_string()),
+        ("SortBy", library_sort_by_param(query.sort_by).into()),
+    ];
+
+    if query.sort_by != LibrarySortBy::Random {
+        params.push(("SortOrder", sort_order_param(query.sort_order).into()));
+    }
+
+    let mut status_filters: Vec<&'static str> = Vec::new();
+    match query.filters.watch_status {
+        WatchStatusFilter::All => {}
+        WatchStatusFilter::Unwatched => status_filters.push("IsUnplayed"),
+        WatchStatusFilter::Watched => status_filters.push("IsPlayed"),
+        WatchStatusFilter::Resumable => status_filters.push("IsResumable"),
+    }
+    if query.filters.favorites_only {
+        status_filters.push("IsFavorite");
+    }
+    if !status_filters.is_empty() {
+        params.push(("Filters", status_filters.join(",")));
+    }
+
+    if !query.filters.genres.is_empty() {
+        params.push(("Genres", query.filters.genres.join("|")));
+    }
+    if !query.filters.official_ratings.is_empty() {
+        params.push(("OfficialRatings", query.filters.official_ratings.join("|")));
+    }
+    if !query.filters.tags.is_empty() {
+        params.push(("Tags", query.filters.tags.join("|")));
+    }
+    if !query.filters.years.is_empty() {
+        let years = query
+            .filters
+            .years
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        params.push(("Years", years));
+    }
+
+    if let Some(starts_with) = query.filters.starts_with.as_deref() {
+        if starts_with == "#" {
+            params.push(("NameLessThan", "A".into()));
+        } else {
+            params.push(("NameStartsWith", starts_with.to_string()));
+        }
+    }
+
+    params
+}
+
 fn search_include_item_types(scope: SearchScope) -> &'static str {
     match scope {
         SearchScope::All => "Movie,Series,Episode",
@@ -1327,5 +1394,127 @@ mod tests {
             let full_url = append_query(&url, &params);
             assert!(!full_url.contains("ParentId="));
         }
+    }
+
+    #[test]
+    fn builds_library_page_params_for_sort_filters_and_random() {
+        use crate::domain::{LibraryFilters, LibraryPageRequest};
+
+        let sort_cases = [
+            (LibrarySortBy::Title, "SortName"),
+            (LibrarySortBy::DateAdded, "DateCreated,SortName"),
+            (
+                LibrarySortBy::ReleaseDate,
+                "PremiereDate,ProductionYear,SortName",
+            ),
+            (LibrarySortBy::CommunityRating, "CommunityRating,SortName"),
+            (LibrarySortBy::CriticRating, "CriticRating,SortName"),
+            (LibrarySortBy::Runtime, "Runtime,SortName"),
+        ];
+        for (sort_by, expected_sort) in sort_cases {
+            let query = LibraryQuery::new(LibraryPageRequest {
+                library_id: "lib-1".into(),
+                sort_by,
+                sort_order: SortOrder::Descending,
+                filters: LibraryFilters::default(),
+                start_index: 0,
+                limit: 60,
+            })
+            .unwrap();
+            let params = build_library_page_params(&query);
+            assert!(params.contains(&("SortBy", expected_sort.into())));
+            assert!(params.contains(&("SortOrder", "Descending".into())));
+            assert!(!params.iter().any(|(k, _)| {
+                matches!(
+                    *k,
+                    "Filters"
+                        | "Genres"
+                        | "OfficialRatings"
+                        | "Tags"
+                        | "Years"
+                        | "NameStartsWith"
+                        | "NameLessThan"
+                )
+            }));
+        }
+
+        let random_query = LibraryQuery::new(LibraryPageRequest {
+            library_id: "lib-1".into(),
+            sort_by: LibrarySortBy::Random,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters {
+                watch_status: WatchStatusFilter::Resumable,
+                favorites_only: true,
+                genres: vec!["Sci-Fi".into(), "Action, Adventure".into()],
+                years: vec![2024, 2021],
+                official_ratings: vec!["PG-13".into(), "R".into()],
+                tags: vec!["4k".into(), "space".into()],
+                starts_with: Some("d".into()),
+            },
+            start_index: 60,
+            limit: 60,
+        })
+        .unwrap();
+        let random_params = build_library_page_params(&random_query);
+        assert!(random_params.contains(&("SortBy", "Random".into())));
+        assert!(!random_params.iter().any(|(k, _)| *k == "SortOrder"));
+        assert!(random_params.contains(&("Filters", "IsResumable,IsFavorite".into())));
+        assert!(random_params.contains(&("Genres", "Sci-Fi|Action, Adventure".into())));
+        assert!(random_params.contains(&("Years", "2024,2021".into())));
+        assert!(random_params.contains(&("OfficialRatings", "PG-13|R".into())));
+        assert!(random_params.contains(&("Tags", "4k|space".into())));
+        assert!(random_params.contains(&("NameStartsWith", "D".into())));
+
+        let hash_watched = LibraryQuery::new(LibraryPageRequest {
+            library_id: "lib-1".into(),
+            sort_by: LibrarySortBy::Title,
+            sort_order: SortOrder::Ascending,
+            filters: LibraryFilters {
+                watch_status: WatchStatusFilter::Watched,
+                favorites_only: false,
+                starts_with: Some("#".into()),
+                ..LibraryFilters::default()
+            },
+            start_index: 0,
+            limit: 20,
+        })
+        .unwrap();
+        let hash_params = build_library_page_params(&hash_watched);
+        assert!(hash_params.contains(&("SortOrder", "Ascending".into())));
+        assert!(hash_params.contains(&("Filters", "IsPlayed".into())));
+        assert!(hash_params.contains(&("NameLessThan", "A".into())));
+        assert!(!hash_params.iter().any(|(k, _)| *k == "NameStartsWith"));
+
+        let unwatched_only = LibraryQuery::new(LibraryPageRequest {
+            library_id: "lib-1".into(),
+            sort_by: LibrarySortBy::Title,
+            sort_order: SortOrder::Ascending,
+            filters: LibraryFilters {
+                watch_status: WatchStatusFilter::Unwatched,
+                ..LibraryFilters::default()
+            },
+            start_index: 0,
+            limit: 20,
+        })
+        .unwrap();
+        assert!(
+            build_library_page_params(&unwatched_only).contains(&("Filters", "IsUnplayed".into()))
+        );
+
+        let favorites_only = LibraryQuery::new(LibraryPageRequest {
+            library_id: "lib-1".into(),
+            sort_by: LibrarySortBy::Title,
+            sort_order: SortOrder::Ascending,
+            filters: LibraryFilters {
+                favorites_only: true,
+                ..LibraryFilters::default()
+            },
+            start_index: 0,
+            limit: 20,
+        })
+        .unwrap();
+        assert!(
+            build_library_page_params(&favorites_only).contains(&("Filters", "IsFavorite".into()))
+        );
     }
 }

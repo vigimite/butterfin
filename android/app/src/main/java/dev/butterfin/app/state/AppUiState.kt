@@ -6,8 +6,10 @@ import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemSubtitle
+import uniffi.butterfin_core.LibraryFilterOptions
+import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibraryKind
-import uniffi.butterfin_core.LibrarySort
+import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
@@ -17,11 +19,22 @@ import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SeriesOverview
 import uniffi.butterfin_core.SessionSummary
+import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.WatchStatusFilter
 
 internal const val DEFAULT_SERVER_URL = "https://"
 internal val DEFAULT_APP_SETTINGS = AppSettings(
     accent = AccentPalette.LAVENDER,
     maxBitrateBps = null,
+)
+internal val DEFAULT_LIBRARY_FILTERS = LibraryFilters(
+    watchStatus = WatchStatusFilter.ALL,
+    favoritesOnly = false,
+    genres = emptyList(),
+    years = emptyList(),
+    officialRatings = emptyList(),
+    tags = emptyList(),
+    startsWith = null,
 )
 
 @Immutable
@@ -36,15 +49,37 @@ data class HomeState(
 data class LibraryState(
     val libraryId: String,
     val name: String,
-    val sort: LibrarySort = LibrarySort.TITLE_ASC,
-    val startsWith: String? = null,
+    val sortBy: LibrarySortBy = LibrarySortBy.TITLE,
+    val sortOrder: SortOrder = SortOrder.ASCENDING,
+    val filters: LibraryFilters = DEFAULT_LIBRARY_FILTERS,
+    val filterOptions: LibraryFilterOptions? = null,
+    val isLoadingFilterOptions: Boolean = false,
     val items: List<MediaCard> = emptyList(),
     val totalCount: UInt = 0u,
     val nextStartIndex: UInt? = null,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val error: String? = null,
-)
+) {
+    val activeFilterCount: Int
+        get() = (if (filters.watchStatus != WatchStatusFilter.ALL) 1 else 0) +
+            (if (filters.favoritesOnly) 1 else 0) +
+            filters.genres.size +
+            filters.years.size +
+            filters.officialRatings.size +
+            filters.tags.size +
+            (if (filters.startsWith != null) 1 else 0)
+
+    fun matchesQuery(
+        libraryId: String,
+        sortBy: LibrarySortBy,
+        sortOrder: SortOrder,
+        filters: LibraryFilters,
+    ): Boolean = this.libraryId == libraryId &&
+        this.sortBy == sortBy &&
+        this.sortOrder == sortOrder &&
+        this.filters == filters
+}
 
 @Immutable
 data class SeriesState(
@@ -202,7 +237,13 @@ sealed interface AppEvent {
         val anchorBounds: AnchorBounds? = null,
     ) : AppEvent
     data object DismissContextMenu : AppEvent
-    data class LibrarySortChange(val sort: LibrarySort) : AppEvent
+    data class LibraryUpdateQuery(
+        val sortBy: LibrarySortBy,
+        val sortOrder: SortOrder,
+        val filters: LibraryFilters,
+    ) : AppEvent
+    data object LibraryResetFilters : AppEvent
+    data object LibraryLoadFilterOptions : AppEvent
     data class LibraryJumpLetter(val letter: String?) : AppEvent
     data object LibraryLoadMore : AppEvent
     data class SelectSeason(val seriesId: String, val seasonId: String) : AppEvent

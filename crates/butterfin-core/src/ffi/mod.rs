@@ -8,10 +8,11 @@ use crate::sqlite::SqliteStore;
 pub use crate::domain::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioCodec, AudioTrack, BitrateOption,
     ButterfinError, CardAspect, CardBadge, CardClickAction, DisplayProfile, EpisodeItem,
-    HdrCapabilities, HomeFeed, ItemDetail, ItemMetadata, ItemSubtitle, LibraryKind, LibraryPage,
-    LibrarySort, LibrarySummary, MediaBadges, MediaCard, MediaKind, MediaRail, MediaStreamInfo,
-    PersonCredit, PersonKind, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind,
-    SearchScope, SeasonSummary, SeriesOverview, ServerInfo, SessionSummary, SubtitleTrack,
+    HdrCapabilities, HomeFeed, ItemDetail, ItemMetadata, ItemSubtitle, LibraryFilterOptions,
+    LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibrarySortBy, LibrarySummary,
+    MediaBadges, MediaCard, MediaKind, MediaRail, MediaStreamInfo, PersonCredit, PersonKind,
+    PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope, SeasonSummary,
+    SeriesOverview, ServerInfo, SessionSummary, SortOrder, SubtitleTrack, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -104,15 +105,16 @@ impl ButterfinClient {
 
     pub async fn library_page(
         &self,
-        library_id: String,
-        sort: LibrarySort,
-        starts_with: Option<String>,
-        start_index: u32,
-        limit: u32,
+        request: LibraryPageRequest,
     ) -> Result<LibraryPage, ButterfinError> {
-        self.catalog
-            .library_page(library_id, sort, starts_with, start_index, limit)
-            .await
+        self.catalog.library_page(request).await
+    }
+
+    pub async fn library_filters(
+        &self,
+        library_id: String,
+    ) -> Result<LibraryFilterOptions, ButterfinError> {
+        self.catalog.library_filters(library_id).await
     }
 
     pub async fn series_overview(&self, series_id: String) -> Result<SeriesOverview, ButterfinError> {

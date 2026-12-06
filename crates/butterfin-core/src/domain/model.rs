@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::domain::ButterfinError;
@@ -321,64 +323,141 @@ pub struct HomeFeed {
     pub rails: Vec<MediaRail>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum LibrarySort {
-    TitleAsc,
-    RecentlyAdded,
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LibrarySortBy {
+    #[default]
+    Title,
+    DateAdded,
+    ReleaseDate,
+    CommunityRating,
+    CriticRating,
+    Runtime,
+    Random,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SortOrder {
+    #[default]
+    Ascending,
+    Descending,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WatchStatusFilter {
+    #[default]
+    All,
     Unwatched,
+    Watched,
+    Resumable,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryFilters {
+    pub watch_status: WatchStatusFilter,
+    pub favorites_only: bool,
+    pub genres: Vec<String>,
+    pub years: Vec<u32>,
+    pub official_ratings: Vec<String>,
+    pub tags: Vec<String>,
+    pub starts_with: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryFilterOptions {
+    pub genres: Vec<String>,
+    pub years: Vec<u32>,
+    pub official_ratings: Vec<String>,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryPageRequest {
+    pub library_id: String,
+    pub sort_by: LibrarySortBy,
+    pub sort_order: SortOrder,
+    pub filters: LibraryFilters,
+    pub start_index: u32,
+    pub limit: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LibraryQuery {
     pub(crate) library_id: ItemId,
-    pub(crate) sort: LibrarySort,
-    pub(crate) starts_with: Option<String>,
+    pub(crate) sort_by: LibrarySortBy,
+    pub(crate) sort_order: SortOrder,
+    pub(crate) filters: LibraryFilters,
     pub(crate) start_index: u32,
     pub(crate) limit: u32,
 }
 
 impl LibraryQuery {
-    pub(crate) fn new(
-        library_id: ItemId,
-        sort: LibrarySort,
-        starts_with: Option<String>,
-        start_index: u32,
-        limit: u32,
-    ) -> Result<Self, ButterfinError> {
-        let starts_with = match starts_with {
-            None => None,
-            Some(raw) => {
-                let trimmed = raw.trim();
-                if trimmed.is_empty() {
-                    None
-                } else if trimmed == "#" {
-                    Some("#".into())
-                } else {
-                    let mut chars = trimmed.chars();
-                    match (chars.next(), chars.next()) {
-                        (Some(ch), None) if ch.is_ascii_alphabetic() => {
-                            Some(ch.to_ascii_uppercase().to_string())
-                        }
-                        _ => {
-                            return Err(ButterfinError::InvalidInput {
-                                reason: format!(
-                                    "starts_with filter must be '#' or a single ASCII letter, got '{trimmed}'"
-                                ),
-                            });
-                        }
-                    }
-                }
-            }
+    pub(crate) fn new(request: LibraryPageRequest) -> Result<Self, ButterfinError> {
+        let library_id = ItemId::parse(request.library_id)?;
+        let starts_with = normalize_starts_with(request.filters.starts_with)?;
+        let filters = LibraryFilters {
+            watch_status: request.filters.watch_status,
+            favorites_only: request.filters.favorites_only,
+            genres: normalize_string_list(request.filters.genres),
+            years: normalize_years(request.filters.years),
+            official_ratings: normalize_string_list(request.filters.official_ratings),
+            tags: normalize_string_list(request.filters.tags),
+            starts_with,
         };
 
         Ok(Self {
             library_id,
-            sort,
-            starts_with,
-            start_index,
-            limit: limit.clamp(1, 100),
+            sort_by: request.sort_by,
+            sort_order: request.sort_order,
+            filters,
+            start_index: request.start_index,
+            limit: request.limit.clamp(1, 100),
         })
     }
+}
+
+fn normalize_starts_with(raw: Option<String>) -> Result<Option<String>, ButterfinError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed == "#" {
+        return Ok(Some("#".into()));
+    }
+    let mut chars = trimmed.chars();
+    match (chars.next(), chars.next()) {
+        (Some(ch), None) if ch.is_ascii_alphabetic() => Ok(Some(ch.to_ascii_uppercase().to_string())),
+        _ => Err(ButterfinError::InvalidInput {
+            reason: format!(
+                "starts_with filter must be '#' or a single ASCII letter, got '{trimmed}'"
+            ),
+        }),
+    }
+}
+
+fn normalize_string_list(values: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    values
+        .into_iter()
+        .filter_map(|value| {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let normalized = trimmed.to_string();
+            seen.insert(normalized.clone()).then_some(normalized)
+        })
+        .collect()
+}
+
+fn normalize_years(values: Vec<u32>) -> Vec<u32> {
+    let mut seen = HashSet::new();
+    values
+        .into_iter()
+        .filter(|&year| year > 0 && seen.insert(year))
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -689,42 +768,96 @@ mod tests {
     }
 
     #[test]
-    fn library_query_normalizes_starts_with_and_clamps_limit() {
-        let id = ItemId::parse("lib-1").unwrap();
-        let q = LibraryQuery::new(
-            id.clone(),
-            LibrarySort::TitleAsc,
-            Some(" b ".into()),
-            0,
-            500,
-        )
+    fn library_query_normalizes_filters_and_clamps_limit() {
+        let q = LibraryQuery::new(LibraryPageRequest {
+            library_id: " lib-1 ".into(),
+            sort_by: LibrarySortBy::CommunityRating,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters {
+                watch_status: WatchStatusFilter::Unwatched,
+                favorites_only: true,
+                genres: vec![
+                    " Sci-Fi ".into(),
+                    "".into(),
+                    "   ".into(),
+                    "Drama".into(),
+                    "Sci-Fi".into(),
+                ],
+                years: vec![2024, 0, 2021, 2024],
+                official_ratings: vec![" PG-13 ".into(), "R".into(), "PG-13".into(), "".into()],
+                tags: vec![" space ".into(), "space".into(), "4k".into()],
+                starts_with: Some(" b ".into()),
+            },
+            start_index: 0,
+            limit: 500,
+        })
         .unwrap();
-        assert_eq!(q.starts_with.as_deref(), Some("B"));
+        assert_eq!(q.library_id.as_str(), "lib-1");
+        assert_eq!(q.sort_by, LibrarySortBy::CommunityRating);
+        assert_eq!(q.sort_order, SortOrder::Descending);
+        assert_eq!(q.filters.watch_status, WatchStatusFilter::Unwatched);
+        assert!(q.filters.favorites_only);
+        assert_eq!(q.filters.genres, vec!["Sci-Fi", "Drama"]);
+        assert_eq!(q.filters.years, vec![2024, 2021]);
+        assert_eq!(q.filters.official_ratings, vec!["PG-13", "R"]);
+        assert_eq!(q.filters.tags, vec!["space", "4k"]);
+        assert_eq!(q.filters.starts_with.as_deref(), Some("B"));
         assert_eq!(q.limit, 100);
 
-        let q_hash = LibraryQuery::new(
-            id.clone(),
-            LibrarySort::Unwatched,
-            Some("#".into()),
-            10,
-            0,
-        )
+        let q_hash = LibraryQuery::new(LibraryPageRequest {
+            library_id: "lib-1".into(),
+            sort_by: LibrarySortBy::Title,
+            sort_order: SortOrder::Ascending,
+            filters: LibraryFilters {
+                starts_with: Some("#".into()),
+                ..LibraryFilters::default()
+            },
+            start_index: 10,
+            limit: 0,
+        })
         .unwrap();
-        assert_eq!(q_hash.starts_with.as_deref(), Some("#"));
+        assert_eq!(q_hash.filters.starts_with.as_deref(), Some("#"));
         assert_eq!(q_hash.limit, 1);
 
-        let q_blank = LibraryQuery::new(
-            id.clone(),
-            LibrarySort::RecentlyAdded,
-            Some("   ".into()),
-            0,
-            25,
-        )
+        let q_blank = LibraryQuery::new(LibraryPageRequest {
+            library_id: "lib-1".into(),
+            sort_by: LibrarySortBy::DateAdded,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters {
+                starts_with: Some("   ".into()),
+                ..LibraryFilters::default()
+            },
+            start_index: 0,
+            limit: 25,
+        })
         .unwrap();
-        assert_eq!(q_blank.starts_with, None);
+        assert_eq!(q_blank.filters.starts_with, None);
 
         assert!(
-            LibraryQuery::new(id, LibrarySort::TitleAsc, Some("AB".into()), 0, 20).is_err()
+            LibraryQuery::new(LibraryPageRequest {
+                library_id: "lib-1".into(),
+                sort_by: LibrarySortBy::Title,
+                sort_order: SortOrder::Ascending,
+                filters: LibraryFilters {
+                    starts_with: Some("AB".into()),
+                    ..LibraryFilters::default()
+                },
+                start_index: 0,
+                limit: 20,
+            })
+            .is_err()
+        );
+
+        assert!(
+            LibraryQuery::new(LibraryPageRequest {
+                library_id: "   ".into(),
+                sort_by: LibrarySortBy::Title,
+                sort_order: SortOrder::Ascending,
+                filters: LibraryFilters::default(),
+                start_index: 0,
+                limit: 20,
+            })
+            .is_err()
         );
     }
 

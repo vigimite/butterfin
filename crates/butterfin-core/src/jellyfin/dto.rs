@@ -264,6 +264,19 @@ pub(super) struct RawMediaStream {
     pub(super) delivery_url: Option<String>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawQueryFilters {
+    #[serde(default)]
+    pub(super) genres: Option<Vec<String>>,
+    #[serde(default)]
+    pub(super) years: Option<Vec<i32>>,
+    #[serde(default)]
+    pub(super) official_ratings: Option<Vec<String>>,
+    #[serde(default)]
+    pub(super) tags: Option<Vec<String>>,
+}
+
 pub(super) fn decode<T: DeserializeOwned>(body: &str) -> Result<T, ButterfinError> {
     serde_json::from_str(body).map_err(|err| ButterfinError::Decode {
         reason: err.to_string(),

@@ -319,6 +319,7 @@ private fun TvBrowseShell(
                         railFocus = railFocus,
                         initialFocus = initialContentFocus,
                         selectedItemId = selectedItemId,
+                        exitDialogOpen = exitDialogOpen,
                     )
 
                     NavDestination.Settings -> TvSettingsScreen(

@@ -3,15 +3,15 @@ use std::collections::HashSet;
 use crate::domain::presentation;
 use crate::domain::{
     AdjacentEpisode, AudioTrack, ButterfinError, CardAspect, CardBadge, EpisodeItem, ImageWidths,
-    ItemDetail, ItemMetadata, ItemSubtitle, LibraryKind, LibrarySummary, MediaBadges, MediaCard,
-    MediaKind, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod, PlaybackPlan, SeasonSummary,
-    SeriesOverview, ServerInfo, SubtitleTrack,
+    ItemDetail, ItemMetadata, ItemSubtitle, LibraryFilterOptions, LibraryKind, LibrarySummary,
+    MediaBadges, MediaCard, MediaKind, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod,
+    PlaybackPlan, SeasonSummary, SeriesOverview, ServerInfo, SubtitleTrack,
 };
 
 use super::client::append_query;
 use super::dto::{
     RawBaseItem, RawCollectionType, RawDeliveryMethod, RawItemType, RawMediaSource, RawMediaStream,
-    RawPerson, RawPlaybackInfoResponse, RawPublicServerInfo, RawStreamType,
+    RawPerson, RawPlaybackInfoResponse, RawPublicServerInfo, RawQueryFilters, RawStreamType,
 };
 
 const MAX_DETAIL_GENRES: usize = 5;
@@ -89,6 +89,50 @@ pub(super) fn map_library_summary(raw: &RawBaseItem) -> LibrarySummary {
         name: raw.name.clone(),
         kind,
     }
+}
+
+pub(super) fn map_library_filter_options(raw: RawQueryFilters) -> LibraryFilterOptions {
+    let genres = clean_filter_strings(raw.genres.unwrap_or_default(), true);
+    let official_ratings = clean_filter_strings(raw.official_ratings.unwrap_or_default(), false);
+    let tags = clean_filter_strings(raw.tags.unwrap_or_default(), true);
+    let mut years: Vec<u32> = raw
+        .years
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|year| u32::try_from(year).ok().filter(|&v| v > 0))
+        .collect();
+    years.sort_by(|a, b| b.cmp(a));
+    years.dedup();
+
+    LibraryFilterOptions {
+        genres,
+        years,
+        official_ratings,
+        tags,
+    }
+}
+
+fn clean_filter_strings(items: Vec<String>, sort_case_insensitive: bool) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut cleaned: Vec<String> = items
+        .into_iter()
+        .filter_map(|item| {
+            let trimmed = item.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let owned = trimmed.to_string();
+            seen.insert(owned.clone()).then_some(owned)
+        })
+        .collect();
+    if sort_case_insensitive {
+        cleaned.sort_by(|a, b| {
+            a.to_ascii_lowercase()
+                .cmp(&b.to_ascii_lowercase())
+                .then_with(|| a.cmp(b))
+        });
+    }
+    cleaned
 }
 
 pub(super) fn map_card(
@@ -2040,5 +2084,32 @@ mod tests {
         .unwrap();
         assert_eq!(map_item_titles(&movie_zeroed), ("Untitled".into(), None));
         assert_eq!(map_item_metadata(&movie_zeroed), ItemMetadata::default());
+    }
+
+    #[test]
+    fn maps_query_filters_cleaning_deduping_and_sorting() {
+        let json = json!({
+            "Genres": [" Sci-Fi ", "action", "", "Drama", "Drama", "   "],
+            "Years": [2019, -5, 0, 2024, 2019, 2021],
+            "OfficialRatings": [" PG-13 ", "R", "PG-13", "", "TV-MA"],
+            "Tags": [" space ", "4k", "4k", "Anime"]
+        })
+        .to_string();
+
+        let options = map_library_filter_options(decode(&json).unwrap());
+        assert_eq!(options.genres, vec!["action", "Drama", "Sci-Fi"]);
+        assert_eq!(options.years, vec![2024, 2021, 2019]);
+        assert_eq!(options.official_ratings, vec!["PG-13", "R", "TV-MA"]);
+        assert_eq!(options.tags, vec!["4k", "Anime", "space"]);
+
+        let sparse = json!({
+            "Genres": null,
+            "Tags": null
+        })
+        .to_string();
+        assert_eq!(
+            map_library_filter_options(decode(&sparse).unwrap()),
+            LibraryFilterOptions::default()
+        );
     }
 }

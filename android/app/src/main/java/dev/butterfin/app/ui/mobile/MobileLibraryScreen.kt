@@ -17,10 +17,16 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -29,12 +35,21 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.LibraryState
 import dev.butterfin.app.state.NavDestination
+import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.LibraryAlphabet
 import dev.butterfin.app.ui.shared.LibraryPaginationEffect
-import dev.butterfin.app.ui.shared.sortLabel
-import uniffi.butterfin_core.LibrarySort
+import dev.butterfin.app.ui.shared.buildActiveFilterPills
+import dev.butterfin.app.ui.shared.librarySortTriggerLabel
+import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.LibrarySummary
+import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.WatchStatusFilter
+
+private enum class MobileLibrarySheet {
+    Sort,
+    Filter,
+}
 
 @Composable
 internal fun MobileLibraryScreen(
@@ -45,8 +60,9 @@ internal fun MobileLibraryScreen(
 ) {
     val colors = ButterfinTheme.colors
     val gridState = rememberLazyGridState()
+    var activeSheet by remember(library.libraryId) { mutableStateOf<MobileLibrarySheet?>(null) }
 
-    LaunchedEffect(library.libraryId, library.sort, library.startsWith) {
+    LaunchedEffect(library.libraryId, library.sortBy, library.sortOrder, library.filters) {
         gridState.scrollToItem(0)
     }
 
@@ -59,6 +75,13 @@ internal fun MobileLibraryScreen(
         onLoadMore = { dispatch(AppEvent.LibraryLoadMore) },
     )
 
+    val activePills = buildActiveFilterPills(
+        filters = library.filters,
+        onUpdateFilters = { nextFilters ->
+            dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
+        },
+    )
+
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -68,7 +91,11 @@ internal fun MobileLibraryScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(items = libraries, key = { it.id }) { lib ->
+                items(
+                    items = libraries,
+                    key = { it.id },
+                    contentType = { "library-tab" },
+                ) { lib ->
                     FilterChip(
                         selected = lib.id == library.libraryId,
                         onClick = { dispatch(AppEvent.SelectNav(NavDestination.Library(lib.id, lib.name))) },
@@ -82,12 +109,112 @@ internal fun MobileLibraryScreen(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(items = LibrarySort.entries, key = { it.name }) { option ->
+            item(key = "sort-trigger", contentType = "control-chip") {
+                val sortActive = library.sortBy != LibrarySortBy.TITLE ||
+                    library.sortOrder != SortOrder.ASCENDING
                 FilterChip(
-                    selected = library.sort == option,
-                    onClick = { dispatch(AppEvent.LibrarySortChange(option)) },
-                    label = { Text(sortLabel(option)) },
+                    selected = sortActive,
+                    onClick = { activeSheet = MobileLibrarySheet.Sort },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = ButterfinIcons.Sort,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    label = { Text(librarySortTriggerLabel(library.sortBy, library.sortOrder)) },
                 )
+            }
+            item(key = "filter-trigger", contentType = "control-chip") {
+                val filterCount = library.activeFilterCount
+                val filterLabel = if (filterCount > 0) {
+                    stringResource(R.string.library_filter_button_count, filterCount)
+                } else {
+                    stringResource(R.string.library_filter_button)
+                }
+                FilterChip(
+                    selected = filterCount > 0,
+                    onClick = {
+                        if (library.filterOptions == null && !library.isLoadingFilterOptions) {
+                            dispatch(AppEvent.LibraryLoadFilterOptions)
+                        }
+                        activeSheet = MobileLibrarySheet.Filter
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = ButterfinIcons.Filter,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    label = { Text(filterLabel) },
+                )
+            }
+            item(key = "quick-unwatched", contentType = "quick-chip") {
+                val isUnwatched = library.filters.watchStatus == WatchStatusFilter.UNWATCHED
+                FilterChip(
+                    selected = isUnwatched,
+                    onClick = {
+                        val nextStatus = if (isUnwatched) {
+                            WatchStatusFilter.ALL
+                        } else {
+                            WatchStatusFilter.UNWATCHED
+                        }
+                        dispatch(
+                            AppEvent.LibraryUpdateQuery(
+                                sortBy = library.sortBy,
+                                sortOrder = library.sortOrder,
+                                filters = library.filters.copy(watchStatus = nextStatus),
+                            ),
+                        )
+                    },
+                    label = { Text(stringResource(R.string.library_filter_status_unwatched)) },
+                )
+            }
+            item(key = "quick-favorites", contentType = "quick-chip") {
+                FilterChip(
+                    selected = library.filters.favoritesOnly,
+                    onClick = {
+                        dispatch(
+                            AppEvent.LibraryUpdateQuery(
+                                sortBy = library.sortBy,
+                                sortOrder = library.sortOrder,
+                                filters = library.filters.copy(
+                                    favoritesOnly = !library.filters.favoritesOnly,
+                                ),
+                            ),
+                        )
+                    },
+                    label = { Text(stringResource(R.string.library_filter_section_favorites)) },
+                )
+            }
+        }
+
+        if (activePills.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(
+                    items = activePills,
+                    key = { it.key },
+                    contentType = { "active-pill" },
+                ) { pill ->
+                    FilterChip(
+                        selected = true,
+                        onClick = pill.onRemove,
+                        label = {
+                            Text(stringResource(R.string.library_active_filter_pill, pill.label))
+                        },
+                    )
+                }
+                item(key = "clear-all-filters", contentType = "clear-pill") {
+                    FilterChip(
+                        selected = false,
+                        onClick = { dispatch(AppEvent.LibraryResetFilters) },
+                        label = { Text(stringResource(R.string.library_filter_clear_all)) },
+                    )
+                }
             }
         }
 
@@ -95,18 +222,13 @@ internal fun MobileLibraryScreen(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (library.startsWith != null) {
-                item(key = "clear-letter") {
-                    FilterChip(
-                        selected = false,
-                        onClick = { dispatch(AppEvent.LibraryJumpLetter(null)) },
-                        label = { Text(stringResource(R.string.action_clear)) },
-                    )
-                }
-            }
-            items(items = LibraryAlphabet, key = { it }) { letter ->
+            items(
+                items = LibraryAlphabet,
+                key = { it },
+                contentType = { "alphabet-letter" },
+            ) { letter ->
                 FilterChip(
-                    selected = library.startsWith == letter,
+                    selected = library.filters.startsWith == letter,
                     onClick = { dispatch(AppEvent.LibraryJumpLetter(letter)) },
                     label = { Text(letter) },
                 )
@@ -135,17 +257,34 @@ internal fun MobileLibraryScreen(
             }
 
             library.items.isEmpty() && library.error == null -> {
-                Box(
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                 ) {
+                    val startsWith = library.filters.startsWith
+                    val emptyMessage = when {
+                        library.activeFilterCount == 1 && startsWith != null ->
+                            stringResource(R.string.library_empty_starts_with, startsWith)
+
+                        library.activeFilterCount > 0 ->
+                            stringResource(R.string.library_empty_filtered)
+
+                        else ->
+                            stringResource(R.string.library_empty)
+                    }
                     Text(
-                        text = stringResource(R.string.library_empty),
+                        text = emptyMessage,
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.mutedText,
                     )
+                    if (library.activeFilterCount > 0) {
+                        OutlinedButton(onClick = { dispatch(AppEvent.LibraryResetFilters) }) {
+                            Text(stringResource(R.string.library_filter_reset))
+                        }
+                    }
                 }
             }
 
@@ -165,7 +304,11 @@ internal fun MobileLibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    items(items = library.items, key = { it.id }) { card ->
+                    items(
+                        items = library.items,
+                        key = { it.id },
+                        contentType = { it.aspect },
+                    ) { card ->
                         MobileMediaCard(
                             card = card,
                             onClick = { dispatch(AppEvent.CardClick(card)) },
@@ -176,6 +319,7 @@ internal fun MobileLibraryScreen(
                     if (library.isLoadingMore) {
                         item(
                             key = "library-loading-more",
+                            contentType = "loading-more",
                             span = { GridItemSpan(maxLineSpan) },
                         ) {
                             Box(
@@ -195,5 +339,34 @@ internal fun MobileLibraryScreen(
                 }
             }
         }
+    }
+
+    when (activeSheet) {
+        MobileLibrarySheet.Sort -> MobileLibrarySortSheet(
+            sortBy = library.sortBy,
+            sortOrder = library.sortOrder,
+            onSelect = { nextSortBy, nextSortOrder ->
+                dispatch(AppEvent.LibraryUpdateQuery(nextSortBy, nextSortOrder, library.filters))
+                activeSheet = null
+            },
+            onDismiss = { activeSheet = null },
+        )
+
+        MobileLibrarySheet.Filter -> MobileLibraryFilterSheet(
+            filters = library.filters,
+            filterOptions = library.filterOptions,
+            isLoadingFilterOptions = library.isLoadingFilterOptions,
+            onApply = { nextFilters ->
+                dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
+                activeSheet = null
+            },
+            onReset = {
+                dispatch(AppEvent.LibraryResetFilters)
+                activeSheet = null
+            },
+            onDismiss = { activeSheet = null },
+        )
+
+        null -> Unit
     }
 }

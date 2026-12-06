@@ -73,13 +73,16 @@ import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.ItemSubtitle
-import uniffi.butterfin_core.LibrarySort
+import uniffi.butterfin_core.LibraryFilters
+import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.PersonCredit
 import uniffi.butterfin_core.PersonKind
 import uniffi.butterfin_core.RailKind
 import uniffi.butterfin_core.SearchScope
+import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.WatchStatusFilter
 
 private const val PAGINATION_PREFETCH_THRESHOLD = 10
 private val BUTTERFIN_MARK_BACKGROUND = Color(0xFFFFF8E1)
@@ -698,14 +701,140 @@ fun ButterfinTheme(
 
 val LibraryAlphabet: List<String> = listOf("#") + ('A'..'Z').map { it.toString() }
 
+fun defaultSortOrder(sortBy: LibrarySortBy): SortOrder = when (sortBy) {
+    LibrarySortBy.TITLE,
+    LibrarySortBy.RANDOM -> SortOrder.ASCENDING
+
+    LibrarySortBy.DATE_ADDED,
+    LibrarySortBy.RELEASE_DATE,
+    LibrarySortBy.COMMUNITY_RATING,
+    LibrarySortBy.CRITIC_RATING,
+    LibrarySortBy.RUNTIME -> SortOrder.DESCENDING
+}
+
 @Composable
-fun sortLabel(sort: LibrarySort): String = stringResource(
-    when (sort) {
-        LibrarySort.TITLE_ASC -> R.string.sort_title_asc
-        LibrarySort.RECENTLY_ADDED -> R.string.sort_recently_added
-        LibrarySort.UNWATCHED -> R.string.sort_unwatched
+fun librarySortLabel(sortBy: LibrarySortBy): String = stringResource(
+    when (sortBy) {
+        LibrarySortBy.TITLE -> R.string.library_sort_title
+        LibrarySortBy.DATE_ADDED -> R.string.library_sort_date_added
+        LibrarySortBy.RELEASE_DATE -> R.string.library_sort_release_date
+        LibrarySortBy.COMMUNITY_RATING -> R.string.library_sort_community_rating
+        LibrarySortBy.CRITIC_RATING -> R.string.library_sort_critic_rating
+        LibrarySortBy.RUNTIME -> R.string.library_sort_runtime
+        LibrarySortBy.RANDOM -> R.string.library_sort_random
     },
 )
+
+@Composable
+fun sortOrderLabel(sortOrder: SortOrder): String = stringResource(
+    when (sortOrder) {
+        SortOrder.ASCENDING -> R.string.library_sort_ascending
+        SortOrder.DESCENDING -> R.string.library_sort_descending
+    },
+)
+
+@Composable
+fun librarySortTriggerLabel(sortBy: LibrarySortBy, sortOrder: SortOrder): String {
+    val label = librarySortLabel(sortBy)
+    if (sortBy == LibrarySortBy.RANDOM) return label
+    return when (sortOrder) {
+        SortOrder.ASCENDING -> stringResource(R.string.library_sort_button_asc, label)
+        SortOrder.DESCENDING -> stringResource(R.string.library_sort_button_desc, label)
+    }
+}
+
+@Composable
+fun watchStatusLabel(status: WatchStatusFilter): String = stringResource(
+    when (status) {
+        WatchStatusFilter.ALL -> R.string.library_filter_status_all
+        WatchStatusFilter.UNWATCHED -> R.string.library_filter_status_unwatched
+        WatchStatusFilter.WATCHED -> R.string.library_filter_status_watched
+        WatchStatusFilter.RESUMABLE -> R.string.library_filter_status_resumable
+    },
+)
+
+@Immutable
+data class ActiveFilterPill(
+    val key: String,
+    val label: String,
+    val onRemove: () -> Unit,
+)
+
+@Composable
+fun buildActiveFilterPills(
+    filters: LibraryFilters,
+    onUpdateFilters: (LibraryFilters) -> Unit,
+): List<ActiveFilterPill> = buildList {
+    if (filters.watchStatus != WatchStatusFilter.ALL) {
+        add(
+            ActiveFilterPill(
+                key = "status-${filters.watchStatus.name}",
+                label = watchStatusLabel(filters.watchStatus),
+                onRemove = { onUpdateFilters(filters.copy(watchStatus = WatchStatusFilter.ALL)) },
+            ),
+        )
+    }
+    if (filters.favoritesOnly) {
+        add(
+            ActiveFilterPill(
+                key = "favorites",
+                label = stringResource(R.string.library_filter_section_favorites),
+                onRemove = { onUpdateFilters(filters.copy(favoritesOnly = false)) },
+            ),
+        )
+    }
+    for (genre in filters.genres) {
+        add(
+            ActiveFilterPill(
+                key = "genre-$genre",
+                label = genre,
+                onRemove = { onUpdateFilters(filters.copy(genres = filters.genres - genre)) },
+            ),
+        )
+    }
+    for (year in filters.years) {
+        add(
+            ActiveFilterPill(
+                key = "year-$year",
+                label = year.toString(),
+                onRemove = { onUpdateFilters(filters.copy(years = filters.years - year)) },
+            ),
+        )
+    }
+    for (rating in filters.officialRatings) {
+        add(
+            ActiveFilterPill(
+                key = "rating-$rating",
+                label = rating,
+                onRemove = {
+                    onUpdateFilters(filters.copy(officialRatings = filters.officialRatings - rating))
+                },
+            ),
+        )
+    }
+    for (tag in filters.tags) {
+        add(
+            ActiveFilterPill(
+                key = "tag-$tag",
+                label = tag,
+                onRemove = { onUpdateFilters(filters.copy(tags = filters.tags - tag)) },
+            ),
+        )
+    }
+    val startsWith = filters.startsWith
+    if (startsWith != null) {
+        add(
+            ActiveFilterPill(
+                key = "letter-$startsWith",
+                label = startsWith,
+                onRemove = { onUpdateFilters(filters.copy(startsWith = null)) },
+            ),
+        )
+    }
+}
+
+fun <T> List<T>.toggleSelection(item: T): List<T> =
+    if (item in this) this - item else this + item
 
 fun FocusRequester.requestFocusSafely(): Boolean = try {
     requestFocus()

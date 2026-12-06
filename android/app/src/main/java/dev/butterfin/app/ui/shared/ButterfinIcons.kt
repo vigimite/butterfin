@@ -662,6 +662,64 @@ object ButterfinIcons {
         }
     }
 
+    val Sort: ImageVector by lazy {
+        vector("Sort") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(3f, 18f)
+                horizontalLineToRelative(6f)
+                verticalLineToRelative(-2f)
+                horizontalLineTo(3f)
+                verticalLineToRelative(2f)
+                close()
+                moveTo(3f, 6f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(18f)
+                verticalLineTo(6f)
+                horizontalLineTo(3f)
+                close()
+                moveTo(3f, 13f)
+                horizontalLineToRelative(12f)
+                verticalLineToRelative(-2f)
+                horizontalLineTo(3f)
+                verticalLineToRelative(2f)
+                close()
+            }
+        }
+    }
+
+    val Filter: ImageVector by lazy {
+        vector("Filter") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(4.25f, 5.61f)
+                curveTo(6.27f, 8.2f, 10f, 13f, 10f, 13f)
+                verticalLineToRelative(6f)
+                curveToRelative(0f, 0.55f, 0.45f, 1f, 1f, 1f)
+                horizontalLineToRelative(2f)
+                curveToRelative(0.55f, 0f, 1f, -0.45f, 1f, -1f)
+                verticalLineToRelative(-6f)
+                curveToRelative(0f, 0f, 3.72f, -4.8f, 5.74f, -7.39f)
+                curveTo(20.25f, 4.95f, 19.78f, 4f, 18.95f, 4f)
+                horizontalLineTo(5.04f)
+                curveTo(4.21f, 4f, 3.74f, 4.95f, 4.25f, 5.61f)
+                close()
+            }
+        }
+    }
+
+    val ChevronRight: ImageVector by lazy {
+        vector("ChevronRight") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(10f, 6f)
+                lineTo(8.59f, 7.41f)
+                lineTo(13.17f, 12f)
+                lineToRelative(-4.58f, 4.59f)
+                lineTo(10f, 18f)
+                lineToRelative(6f, -6f)
+                close()
+            }
+        }
+    }
+
     fun forLibrary(kind: LibraryKind): ImageVector = when (kind) {
         LibraryKind.MOVIES -> Movie
         LibraryKind.TV_SHOWS -> TvShows

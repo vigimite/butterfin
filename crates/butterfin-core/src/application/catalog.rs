@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DisplayProfile, EpisodeItem, HomeFeed,
-    ItemDetail, ItemId, LibraryPage, LibraryQuery, LibrarySort, LocalStore, MediaCard, MediaServer,
-    SearchQuery, SearchScope, SeriesOverview,
+    ItemDetail, ItemId, LibraryFilterOptions, LibraryPage, LibraryPageRequest, LibraryQuery,
+    LocalStore, MediaCard, MediaServer, SearchQuery, SearchScope, SeriesOverview,
 };
 
 pub(crate) struct CatalogService<M, S> {
@@ -53,22 +53,23 @@ where
 
     pub(crate) async fn library_page(
         &self,
-        library_id: String,
-        sort: LibrarySort,
-        starts_with: Option<String>,
-        start_index: u32,
-        limit: u32,
+        request: LibraryPageRequest,
     ) -> Result<LibraryPage, ButterfinError> {
         let session = self.store.require_session()?;
-        let query = LibraryQuery::new(
-            ItemId::parse(library_id)?,
-            sort,
-            starts_with,
-            start_index,
-            limit,
-        )?;
+        let query = LibraryQuery::new(request)?;
         self.media_server
             .library_page(&session, &self.identity, &query, self.profile.image_widths())
+            .await
+    }
+
+    pub(crate) async fn library_filters(
+        &self,
+        library_id: String,
+    ) -> Result<LibraryFilterOptions, ButterfinError> {
+        let session = self.store.require_session()?;
+        let library_id = ItemId::parse(library_id)?;
+        self.media_server
+            .library_filters(&session, &self.identity, &library_id)
             .await
     }
 
