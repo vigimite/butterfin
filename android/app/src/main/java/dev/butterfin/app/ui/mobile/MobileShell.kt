@@ -126,6 +126,26 @@ private fun MobileReadyShell(
                 )
             }
 
+            is AppDestination.Collection -> {
+                BackHandler { dispatch(AppEvent.NavigateBack) }
+                MobileCollectionScreen(
+                    collection = ready.collectionState(dest.collectionId, dest.titleHint),
+                    isOpeningPlayback = ready.isOpeningPlayback,
+                    transientError = ready.transientError,
+                    dispatch = dispatch,
+                )
+            }
+
+            is AppDestination.Genre -> {
+                BackHandler { dispatch(AppEvent.NavigateBack) }
+                MobileGenreScreen(
+                    genreState = ready.genreState(dest.genre),
+                    isOpeningPlayback = ready.isOpeningPlayback,
+                    transientError = ready.transientError,
+                    dispatch = dispatch,
+                )
+            }
+
             AppDestination.Search -> {
                 BackHandler { dispatch(AppEvent.NavigateBack) }
                 MobileSearchScreen(

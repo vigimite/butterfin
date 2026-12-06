@@ -17,6 +17,8 @@
     <string name="action_start_over">Start Over</string>
     <string name="action_details">Details</string>
     <string name="action_episodes">Episodes</string>
+    <string name="action_open_collection">Open Collection</string>
+    <string name="action_trailer">Trailer</string>
     <string name="action_go_to_series">Go to %1$s</string>
     <string name="action_go_to_series_generic">Go to Series</string>
     <string name="action_mark_watched">Mark Watched</string>
@@ -70,6 +72,7 @@
     <string name="home_refreshing">Refreshing…</string>
     <string name="home_hint_play">Select to play · Hold Select for options</string>
     <string name="home_hint_series">Select for episodes · Hold Select for options</string>
+    <string name="home_hint_collection">Select to browse · Hold Select for options</string>
 
     <!-- Favorites -->
     <string name="favorites_tab_all">All</string>
@@ -152,9 +155,18 @@
     <string name="detail_unavailable">Item details unavailable.</string>
     <string name="detail_load_error">Unable to load item details.</string>
     <string name="detail_cast">Cast</string>
+    <string name="detail_extras">Extras</string>
+    <string name="detail_more_like_this">More Like This</string>
     <string name="detail_directed_by">Directed by %1$s</string>
     <string name="detail_written_by">Written by %1$s</string>
     <string name="detail_list_separator">", "</string>
+    <string name="collection_fallback_title">Collection</string>
+    <string name="collection_loading">Loading collection…</string>
+    <string name="collection_empty">This collection has no items.</string>
+    <string name="collection_load_error">Unable to load collection.</string>
+    <string name="genre_loading">Loading %1$s…</string>
+    <string name="genre_empty">No titles found in %1$s.</string>
+    <string name="genre_load_error">Unable to load titles in %1$s.</string>
 
     <!-- Metadata and episodes -->
     <string name="duration_hours">%1$dh</string>

@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +50,8 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.state.CollectionState
+import dev.butterfin.app.state.GenreState
 import dev.butterfin.app.state.LibraryState
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
@@ -60,6 +63,7 @@ import dev.butterfin.app.ui.shared.librarySortTriggerLabel
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.searchScopeLabel
 import uniffi.butterfin_core.LibrarySortBy
+import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SortOrder
 
@@ -557,6 +561,234 @@ private fun TvAlphabetJumpBar(
                             fontSize = 12.sp,
                             maxLines = 1,
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TvCollectionScreen(
+    state: CollectionState,
+    dispatch: (AppEvent) -> Unit,
+    selectedItemId: String? = null,
+    exitDialogOpen: Boolean = false,
+) {
+    val title = state.titleHint?.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.collection_fallback_title)
+    TvBrowseGridScreen(
+        screenKey = "collection-${state.collectionId}",
+        title = title,
+        items = state.items,
+        isLoading = state.isLoading,
+        error = state.error,
+        loadingMessage = stringResource(R.string.collection_loading),
+        emptyMessage = stringResource(R.string.collection_empty),
+        fallbackErrorMessage = stringResource(R.string.collection_load_error),
+        selectedItemId = selectedItemId,
+        exitDialogOpen = exitDialogOpen,
+        dispatch = dispatch,
+    )
+}
+
+@Composable
+internal fun TvGenreScreen(
+    state: GenreState,
+    dispatch: (AppEvent) -> Unit,
+    selectedItemId: String? = null,
+    exitDialogOpen: Boolean = false,
+) {
+    TvBrowseGridScreen(
+        screenKey = "genre-${state.genre}",
+        title = state.genre,
+        items = state.items,
+        isLoading = state.isLoading,
+        error = state.error,
+        loadingMessage = stringResource(R.string.genre_loading, state.genre),
+        emptyMessage = stringResource(R.string.genre_empty, state.genre),
+        fallbackErrorMessage = stringResource(R.string.genre_load_error, state.genre),
+        selectedItemId = selectedItemId,
+        exitDialogOpen = exitDialogOpen,
+        dispatch = dispatch,
+    )
+}
+
+@Composable
+private fun TvBrowseGridScreen(
+    screenKey: String,
+    title: String,
+    items: List<MediaCard>,
+    isLoading: Boolean,
+    error: String?,
+    loadingMessage: String,
+    emptyMessage: String,
+    fallbackErrorMessage: String,
+    selectedItemId: String?,
+    exitDialogOpen: Boolean,
+    dispatch: (AppEvent) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val backFocus = remember(screenKey) { FocusRequester() }
+    val gridFocus = remember(screenKey) { FocusRequester() }
+    val firstItemFocus = remember(screenKey) { FocusRequester() }
+    val gridState = remember(screenKey) { LazyGridState() }
+    var hasFocusedInitial by remember(screenKey) { mutableStateOf(false) }
+    val topRowUpModifier = remember(backFocus) {
+        Modifier.focusProperties { up = backFocus }
+    }
+
+    LaunchedEffect(screenKey, items.isNotEmpty(), isLoading, error, exitDialogOpen) {
+        if (exitDialogOpen || hasFocusedInitial) return@LaunchedEffect
+        if (isLoading && items.isEmpty()) return@LaunchedEffect
+        val target = if (items.isNotEmpty()) firstItemFocus else backFocus
+        if (requestFocusWithRetry(target)) {
+            hasFocusedInitial = true
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .butterfinAmbientBackground(colors)
+            .padding(top = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 44.dp)
+                .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TvBackButton(
+                onClick = { dispatch(AppEvent.NavigateBack) },
+                modifier = Modifier
+                    .focusRequester(backFocus)
+                    .focusProperties {
+                        if (items.isNotEmpty()) {
+                            down = gridFocus
+                        }
+                    },
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (items.isNotEmpty()) {
+                Text(
+                    text = pluralStringResource(
+                        R.plurals.library_item_count,
+                        items.size,
+                        items.size,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.mutedText,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        if (error != null && items.isNotEmpty()) {
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 44.dp),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            when {
+                isLoading && items.isEmpty() -> {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        CircularProgressIndicator(color = colors.accent)
+                        Text(
+                            text = loadingMessage,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.mutedText,
+                        )
+                    }
+                }
+
+                error != null && items.isEmpty() -> {
+                    Text(
+                        text = error.ifBlank { fallbackErrorMessage },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 44.dp),
+                    )
+                }
+
+                items.isEmpty() -> {
+                    Text(
+                        text = emptyMessage,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.mutedText,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 44.dp),
+                    )
+                }
+
+                else -> {
+                    ProvideTvPivotScroll(parentFraction = 0.22f) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(LIBRARY_GRID_COLUMNS),
+                            state = gridState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .focusRequester(gridFocus)
+                                .focusRestorer(firstItemFocus)
+                                .focusGroup(),
+                            contentPadding = PaddingValues(
+                                start = 44.dp,
+                                end = 44.dp,
+                                top = 8.dp,
+                                bottom = 64.dp,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            itemsIndexed(
+                                items = items,
+                                key = { _, card -> card.id },
+                                contentType = { _, card -> card.aspect },
+                            ) { index, card ->
+                                TvMediaCard(
+                                    card = card,
+                                    highlighted = selectedItemId == card.id,
+                                    onClick = { dispatch(AppEvent.CardClick(card)) },
+                                    onLongClick = { anchor ->
+                                        dispatch(AppEvent.CardLongPress(card, anchor))
+                                    },
+                                    forcePoster = true,
+                                    modifier = if (index < LIBRARY_GRID_COLUMNS) {
+                                        topRowUpModifier
+                                    } else {
+                                        Modifier
+                                    },
+                                    focusRequester = if (index == 0) firstItemFocus else null,
+                                )
+                            }
+                        }
                     }
                 }
             }

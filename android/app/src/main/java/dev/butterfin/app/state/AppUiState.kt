@@ -228,6 +228,7 @@ data class HomeState(
 data class LibraryState(
     val libraryId: String,
     val name: String,
+    val kind: LibraryKind = LibraryKind.OTHER,
     val sortBy: LibrarySortBy = LibrarySortBy.TITLE,
     val sortOrder: SortOrder = SortOrder.ASCENDING,
     val filters: LibraryFilters = DEFAULT_LIBRARY_FILTERS,
@@ -296,6 +297,23 @@ data class DetailState(
     val isLoading: Boolean = false,
     val isUpdatingPlayed: Boolean = false,
     val isUpdatingFavorite: Boolean = false,
+    val error: String? = null,
+)
+
+@Immutable
+data class CollectionState(
+    val collectionId: String,
+    val titleHint: String? = null,
+    val items: List<MediaCard> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null,
+)
+
+@Immutable
+data class GenreState(
+    val genre: String,
+    val items: List<MediaCard> = emptyList(),
+    val isLoading: Boolean = false,
     val error: String? = null,
 )
 
@@ -414,6 +432,8 @@ data class ReadyState(
     val libraryPrefsById: Map<String, LibraryViewPreferences> = emptyMap(),
     val seriesById: Map<String, SeriesState> = emptyMap(),
     val detailById: Map<String, DetailState> = emptyMap(),
+    val collectionById: Map<String, CollectionState> = emptyMap(),
+    val genreByName: Map<String, GenreState> = emptyMap(),
     val search: SearchState = SearchState(),
     val contextMenu: ItemContextMenu? = null,
     val isOpeningPlayback: Boolean = false,
@@ -433,6 +453,8 @@ data class ReadyState(
                 AppDestination.Search,
                 is AppDestination.Series,
                 is AppDestination.Detail,
+                is AppDestination.Collection,
+                is AppDestination.Genre,
                 is AppDestination.Player -> null
             }
         } ?: NavDestination.Home
@@ -451,15 +473,33 @@ data class ReadyState(
             isLoading = true,
         )
 
+    fun collectionState(collectionId: String, titleHint: String? = null): CollectionState =
+        collectionById[collectionId] ?: CollectionState(
+            collectionId = collectionId,
+            titleHint = titleHint,
+            isLoading = true,
+        )
+
+    fun genreState(genre: String): GenreState =
+        genreByName[genre] ?: GenreState(
+            genre = genre,
+            isLoading = true,
+        )
+
+    fun libraryKind(libraryId: String): LibraryKind =
+        home.libraries.firstOrNull { it.id == libraryId }?.kind ?: LibraryKind.OTHER
+
     fun libraryState(libraryId: String, name: String): LibraryState {
-        library?.takeIf { it.libraryId == libraryId }?.let { return it }
+        val kind = libraryKind(libraryId)
+        library?.takeIf { it.libraryId == libraryId }?.let { return it.copy(name = name, kind = kind) }
         val saved = libraryPrefsById[libraryId] ?: DEFAULT_LIBRARY_VIEW_PREFERENCES
         cachedLibrariesById[libraryId]
             ?.takeIf { it.viewPreferences == saved && it.items.isNotEmpty() }
-            ?.let { return it.copy(name = name) }
+            ?.let { return it.copy(name = name, kind = kind) }
         return LibraryState(
             libraryId = libraryId,
             name = name,
+            kind = kind,
             sortBy = saved.sortBy,
             sortOrder = saved.sortOrder,
             filters = saved.filters,
@@ -551,7 +591,9 @@ data class ReadyState(
         when (home.libraries.firstOrNull { it.id == libraryId }?.kind) {
             LibraryKind.MOVIES -> SearchScope.MOVIES
             LibraryKind.TV_SHOWS -> SearchScope.SHOWS
-            LibraryKind.OTHER, null -> SearchScope.ALL
+            LibraryKind.COLLECTIONS,
+            LibraryKind.OTHER,
+            null -> SearchScope.ALL
         }
 }
 
@@ -660,6 +702,8 @@ sealed interface AppEvent {
     data class PlayItem(val itemId: String, val resume: Boolean) : AppEvent
     data class OpenSeries(val seriesId: String, val titleHint: String?) : AppEvent
     data class OpenDetail(val itemId: String, val titleHint: String?) : AppEvent
+    data class OpenCollection(val collectionId: String, val titleHint: String?) : AppEvent
+    data class OpenGenre(val genre: String) : AppEvent
     data class TogglePlayed(val itemId: String, val played: Boolean) : AppEvent
     data class ToggleFavorite(val itemId: String, val favorite: Boolean) : AppEvent
     data class OpenSearch(val scope: SearchScope) : AppEvent

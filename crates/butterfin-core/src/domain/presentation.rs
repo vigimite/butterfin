@@ -120,6 +120,7 @@ pub(crate) fn progress_fraction(
 pub(crate) fn click_action_for(kind: MediaKind) -> CardClickAction {
     match kind {
         MediaKind::Series | MediaKind::Season => CardClickAction::OpenSeries,
+        MediaKind::Collection => CardClickAction::OpenCollection,
         MediaKind::Movie | MediaKind::Episode | MediaKind::Other => CardClickAction::Play,
     }
 }
@@ -188,6 +189,10 @@ mod tests {
     fn maps_click_actions() {
         assert_eq!(click_action_for(MediaKind::Series), CardClickAction::OpenSeries);
         assert_eq!(click_action_for(MediaKind::Season), CardClickAction::OpenSeries);
+        assert_eq!(
+            click_action_for(MediaKind::Collection),
+            CardClickAction::OpenCollection
+        );
         assert_eq!(click_action_for(MediaKind::Movie), CardClickAction::Play);
         assert_eq!(click_action_for(MediaKind::Episode), CardClickAction::Play);
         assert_eq!(click_action_for(MediaKind::Other), CardClickAction::Play);

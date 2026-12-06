@@ -1,12 +1,12 @@
 package dev.butterfin.app.ui.tv
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
@@ -29,7 +30,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,34 +44,46 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import dev.butterfin.app.R
+import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DetailState
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
-import dev.butterfin.app.ui.shared.DetailBadgesAndGenresRow
+import dev.butterfin.app.ui.shared.DetailSpecBadgesRow
 import dev.butterfin.app.ui.shared.FAVORITE_BADGE_TINT
+import dev.butterfin.app.ui.shared.GENRE_PILL_SHAPE
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.PersonAvatar
 import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.playActionLabel
-import dev.butterfin.app.ui.shared.requestFocusSafely
 import kotlinx.coroutines.launch
+import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.ItemDetail
+import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.PersonCredit
 
 private val DETAIL_POSTER_SHAPE = RoundedCornerShape(12.dp)
 private val CAST_CARD_SHAPE = RoundedCornerShape(12.dp)
+private val GENRE_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = GENRE_PILL_SHAPE)
+
+@OptIn(ExperimentalFoundationApi::class)
+private val DETAIL_CACHE_WINDOW = LazyLayoutCacheWindow(
+    aheadFraction = 0.25f,
+    behindFraction = 0.50f,
+)
 
 private enum class FocusedDetailToggle {
+    TRAILER,
     WATCHED,
     FAVORITE,
 }
@@ -81,42 +93,43 @@ private class FocusedToggleState {
     var focused: FocusedDetailToggle? by mutableStateOf(null)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TvDetailScreen(
     state: DetailState,
     dispatch: (AppEvent) -> Unit,
+    selectedItemId: String? = null,
+    exitDialogOpen: Boolean = false,
 ) {
     val colors = ButterfinTheme.colors
     val detail = state.detail
     val primaryFocus = remember(state.itemId) { FocusRequester() }
     val backFocus = remember(state.itemId) { FocusRequester() }
-    val castFocus = remember(state.itemId) { FocusRequester() }
-    val firstCastFocus = remember(state.itemId) { FocusRequester() }
-    val confirmKeyGuard = rememberConfirmKeyGuard(state.itemId)
+    val genresFocus = remember(state.itemId) { FocusRequester() }
+    val firstGenreFocus = remember(state.itemId) { FocusRequester() }
+    var hasFocusedDetail by remember(state.itemId) { mutableStateOf(false) }
 
-    LaunchedEffect(detail?.id) {
-        if (detail != null) {
-            if (!primaryFocus.requestFocusSafely()) {
-                withFrameNanos {}
-                primaryFocus.requestFocusSafely()
-            }
+    LaunchedEffect(state.itemId, detail?.id, exitDialogOpen) {
+        if (exitDialogOpen || detail == null || hasFocusedDetail) return@LaunchedEffect
+        if (requestFocusWithRetry(primaryFocus)) {
+            hasFocusedDetail = true
         }
     }
 
-    LaunchedEffect(state.itemId, detail == null, state.isLoading) {
-        if (detail == null && !state.isLoading) {
-            backFocus.requestFocusSafely()
-        }
+    LaunchedEffect(state.itemId, detail == null, state.isLoading, exitDialogOpen) {
+        if (exitDialogOpen || detail != null || state.isLoading) return@LaunchedEffect
+        requestFocusWithRetry(backFocus)
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(if (detail == null) Modifier.background(colors.background) else Modifier)
-            .confirmKeyGuard(confirmKeyGuard),
+            .then(if (detail == null) Modifier.background(colors.background) else Modifier),
     ) {
         if (detail != null) {
-            val listState = remember(state.itemId) { LazyListState() }
+            val listState = remember(state.itemId) {
+                LazyListState(cacheWindow = DETAIL_CACHE_WINDOW)
+            }
             val coroutineScope = rememberCoroutineScope()
             val scrollToHeroTop = remember(listState, coroutineScope) {
                 {
@@ -124,6 +137,12 @@ internal fun TvDetailScreen(
                         coroutineScope.launch { listState.animateScrollToItem(0) }
                     }
                 }
+            }
+            val firstRailBelowHero = when {
+                detail.cast.isNotEmpty() -> "cast"
+                detail.extras.isNotEmpty() -> "extras"
+                detail.similar.isNotEmpty() -> "similar"
+                else -> null
             }
 
             TvBackdropScrim(
@@ -136,6 +155,7 @@ internal fun TvDetailScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 72.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 item(key = "detail-hero", contentType = "hero") {
                     Column(
@@ -148,7 +168,9 @@ internal fun TvDetailScreen(
                             modifier = Modifier
                                 .padding(start = 48.dp)
                                 .focusRequester(backFocus)
-                                .focusProperties { down = primaryFocus }
+                                .focusProperties {
+                                    down = if (detail.genres.isNotEmpty()) genresFocus else primaryFocus
+                                }
                                 .onFocusChanged { focusState ->
                                     if (focusState.isFocused) {
                                         scrollToHeroTop()
@@ -165,25 +187,73 @@ internal fun TvDetailScreen(
                             isUpdatingFavorite = state.isUpdatingFavorite,
                             primaryFocus = primaryFocus,
                             backFocus = backFocus,
-                            downFocus = if (detail.cast.isNotEmpty()) castFocus else null,
-                            onActionRowFocused = scrollToHeroTop,
+                            genresFocus = genresFocus,
+                            firstGenreFocus = firstGenreFocus,
+                            onHeroFocused = scrollToHeroTop,
                             dispatch = dispatch,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 58.dp),
                         )
+                    }
+                }
 
-                        if (detail.cast.isNotEmpty()) {
-                            Spacer(Modifier.height(28.dp))
-                            TvDetailCastSection(
-                                actors = detail.cast,
-                                castFocus = castFocus,
-                                firstCastFocus = firstCastFocus,
-                                upFocus = primaryFocus,
-                                dispatch = dispatch,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                if (detail.cast.isNotEmpty()) {
+                    item(key = "detail-cast", contentType = "cast") {
+                        TvDetailCastSection(
+                            itemId = detail.id,
+                            actors = detail.cast,
+                            upFocus = if (firstRailBelowHero == "cast") primaryFocus else null,
+                            dispatch = dispatch,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                if (detail.extras.isNotEmpty()) {
+                    item(key = "detail-extras", contentType = "extras") {
+                        TvDetailMediaRail(
+                            sectionKey = "${detail.id}-extras",
+                            heading = stringResource(R.string.detail_extras),
+                            items = detail.extras,
+                            forcePoster = false,
+                            selectedItemId = selectedItemId,
+                            upFocus = if (firstRailBelowHero == "extras") primaryFocus else null,
+                            onCardClick = { card -> dispatch(AppEvent.CardClick(card)) },
+                            onCardLongClick = { card, anchor ->
+                                dispatch(AppEvent.CardLongPress(card, anchor))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                if (detail.similar.isNotEmpty()) {
+                    item(key = "detail-similar", contentType = "similar") {
+                        TvDetailMediaRail(
+                            sectionKey = "${detail.id}-similar",
+                            heading = stringResource(R.string.detail_more_like_this),
+                            items = detail.similar,
+                            forcePoster = true,
+                            selectedItemId = selectedItemId,
+                            upFocus = if (firstRailBelowHero == "similar") primaryFocus else null,
+                            onCardClick = { card ->
+                                when (card.clickAction) {
+                                    CardClickAction.OPEN_COLLECTION -> {
+                                        dispatch(AppEvent.OpenCollection(card.id, card.title))
+                                    }
+
+                                    CardClickAction.PLAY,
+                                    CardClickAction.OPEN_SERIES -> {
+                                        dispatch(AppEvent.OpenDetail(card.id, card.title))
+                                    }
+                                }
+                            },
+                            onCardLongClick = { card, anchor ->
+                                dispatch(AppEvent.CardLongPress(card, anchor))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -247,12 +317,41 @@ private fun TvDetailHeroBlock(
     isUpdatingFavorite: Boolean,
     primaryFocus: FocusRequester,
     backFocus: FocusRequester,
-    downFocus: FocusRequester?,
-    onActionRowFocused: () -> Unit,
+    genresFocus: FocusRequester,
+    firstGenreFocus: FocusRequester,
+    onHeroFocused: () -> Unit,
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
+    val genreShape = ClickableSurfaceDefaults.shape(shape = GENRE_PILL_SHAPE)
+    val genreColors = ClickableSurfaceDefaults.colors(
+        containerColor = colors.railSurface.copy(alpha = 0.82f),
+        contentColor = Color.White.copy(alpha = 0.88f),
+        focusedContainerColor = colors.accent,
+        focusedContentColor = colors.onAccent,
+    )
+    val genreScale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
+    val genreDefaultBorder = remember(colors.subtleBorder) {
+        Border(BorderStroke(1.dp, colors.subtleBorder), shape = GENRE_PILL_SHAPE)
+    }
+    val genreBorder = ClickableSurfaceDefaults.border(
+        border = genreDefaultBorder,
+        focusedBorder = GENRE_FOCUSED_BORDER,
+    )
+    val genreGlow = ClickableSurfaceDefaults.glow()
+    val genreFocusModifier = remember(backFocus, primaryFocus, onHeroFocused) {
+        Modifier
+            .focusProperties {
+                up = backFocus
+                down = primaryFocus
+            }
+            .onFocusChanged { focusState ->
+                if (focusState.isFocused) {
+                    onHeroFocused()
+                }
+            }
+    }
 
     Row(
         modifier = modifier,
@@ -320,10 +419,50 @@ private fun TvDetailHeroBlock(
                 )
             }
 
-            DetailBadgesAndGenresRow(
-                badges = detail.mediaBadges,
-                genres = detail.genres,
-            )
+            DetailSpecBadgesRow(badges = detail.mediaBadges)
+
+            if (detail.genres.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(genresFocus)
+                        .focusRestorer(firstGenreFocus)
+                        .focusGroup(),
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    itemsIndexed(
+                        items = detail.genres,
+                        key = { _, genre -> genre },
+                        contentType = { _, _ -> "genre-chip" },
+                    ) { index, genre ->
+                        Surface(
+                            onClick = { dispatch(AppEvent.OpenGenre(genre)) },
+                            shape = genreShape,
+                            colors = genreColors,
+                            scale = genreScale,
+                            border = genreBorder,
+                            glow = genreGlow,
+                            modifier = if (index == 0) {
+                                Modifier
+                                    .focusRequester(firstGenreFocus)
+                                    .then(genreFocusModifier)
+                            } else {
+                                genreFocusModifier
+                            },
+                        ) {
+                            Text(
+                                text = genre,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
 
             if (error != null) {
                 Text(
@@ -333,16 +472,13 @@ private fun TvDetailHeroBlock(
                 )
             }
 
-            Spacer(Modifier.height(2.dp))
-
             TvDetailActionRow(
                 detail = detail,
                 isUpdatingPlayed = isUpdatingPlayed,
                 isUpdatingFavorite = isUpdatingFavorite,
                 primaryFocus = primaryFocus,
-                backFocus = backFocus,
-                downFocus = downFocus,
-                onActionRowFocused = onActionRowFocused,
+                upFocus = if (detail.genres.isNotEmpty()) genresFocus else backFocus,
+                onActionRowFocused = onHeroFocused,
                 dispatch = dispatch,
             )
 
@@ -373,20 +509,17 @@ private fun TvDetailActionRow(
     isUpdatingPlayed: Boolean,
     isUpdatingFavorite: Boolean,
     primaryFocus: FocusRequester,
-    backFocus: FocusRequester,
-    downFocus: FocusRequester?,
+    upFocus: FocusRequester,
     onActionRowFocused: () -> Unit,
     dispatch: (AppEvent) -> Unit,
 ) {
     val toggleState = remember(detail.id) { FocusedToggleState() }
-    val actionFocusModifier = remember(backFocus, downFocus) {
+    val actionFocusModifier = remember(upFocus) {
         Modifier.focusProperties {
-            up = backFocus
-            if (downFocus != null) {
-                down = downFocus
-            }
+            up = upFocus
         }
     }
+    val trailerDescription = stringResource(R.string.action_trailer)
     val watchedDescription = stringResource(
         if (detail.isPlayed) R.string.action_mark_unwatched else R.string.action_mark_watched,
     )
@@ -402,102 +535,161 @@ private fun TvDetailActionRow(
         },
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        FlowRow(
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRestorer(primaryFocus)
+                .focusGroup(),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            TvActionButton(
-                label = playActionLabel(detail.resumePositionMs),
-                icon = ButterfinIcons.Play,
-                onClick = { dispatch(AppEvent.PlayItem(detail.id, true)) },
-                primary = true,
-                modifier = Modifier
-                    .focusRequester(primaryFocus)
-                    .then(actionFocusModifier),
-            )
-
-            if (detail.canStartOver) {
-                TvActionButton(
-                    label = stringResource(R.string.action_start_over),
-                    icon = ButterfinIcons.Replay,
-                    onClick = { dispatch(AppEvent.PlayItem(detail.id, false)) },
-                    modifier = actionFocusModifier,
-                )
-            }
-
             when (detail.kind) {
-                MediaKind.SERIES,
-                MediaKind.SEASON -> {
-                    TvActionButton(
-                        label = stringResource(R.string.action_episodes),
-                        icon = ButterfinIcons.TvShows,
-                        onClick = {
-                            dispatch(AppEvent.OpenSeries(detail.seriesId ?: detail.id, detail.title))
-                        },
-                        modifier = actionFocusModifier,
-                    )
-                }
-
-                MediaKind.EPISODE -> {
-                    val seriesId = detail.seriesId
-                    if (seriesId != null) {
-                        val seriesName = detail.seriesName ?: stringResource(R.string.series_fallback_title)
+                MediaKind.COLLECTION -> {
+                    item(key = "primary", contentType = "action-button") {
                         TvActionButton(
-                            label = stringResource(R.string.action_go_to_series, seriesName),
-                            icon = ButterfinIcons.TvShows,
-                            onClick = { dispatch(AppEvent.OpenSeries(seriesId, detail.seriesName)) },
-                            modifier = actionFocusModifier,
+                            label = stringResource(R.string.action_open_collection),
+                            icon = ButterfinIcons.Collections,
+                            onClick = { dispatch(AppEvent.OpenCollection(detail.id, detail.title)) },
+                            primary = true,
+                            modifier = Modifier
+                                .focusRequester(primaryFocus)
+                                .then(actionFocusModifier),
                         )
                     }
                 }
 
                 MediaKind.MOVIE,
+                MediaKind.SERIES,
+                MediaKind.SEASON,
+                MediaKind.EPISODE,
+                MediaKind.OTHER -> {
+                    item(key = "primary", contentType = "action-button") {
+                        TvActionButton(
+                            label = playActionLabel(detail.resumePositionMs),
+                            icon = ButterfinIcons.Play,
+                            onClick = { dispatch(AppEvent.PlayItem(detail.id, true)) },
+                            primary = true,
+                            modifier = Modifier
+                                .focusRequester(primaryFocus)
+                                .then(actionFocusModifier),
+                        )
+                    }
+
+                    if (detail.canStartOver) {
+                        item(key = "start-over", contentType = "action-button") {
+                            TvActionButton(
+                                label = stringResource(R.string.action_start_over),
+                                icon = ButterfinIcons.Replay,
+                                onClick = { dispatch(AppEvent.PlayItem(detail.id, false)) },
+                                modifier = actionFocusModifier,
+                            )
+                        }
+                    }
+                }
+            }
+
+            when (detail.kind) {
+                MediaKind.SERIES,
+                MediaKind.SEASON -> {
+                    item(key = "series", contentType = "action-button") {
+                        TvActionButton(
+                            label = stringResource(R.string.action_episodes),
+                            icon = ButterfinIcons.TvShows,
+                            onClick = {
+                                dispatch(AppEvent.OpenSeries(detail.seriesId ?: detail.id, detail.title))
+                            },
+                            modifier = actionFocusModifier,
+                        )
+                    }
+                }
+
+                MediaKind.EPISODE -> {
+                    val seriesId = detail.seriesId
+                    if (seriesId != null) {
+                        item(key = "series", contentType = "action-button") {
+                            val seriesName = detail.seriesName ?: stringResource(R.string.series_fallback_title)
+                            TvActionButton(
+                                label = stringResource(R.string.action_go_to_series, seriesName),
+                                icon = ButterfinIcons.TvShows,
+                                onClick = { dispatch(AppEvent.OpenSeries(seriesId, detail.seriesName)) },
+                                modifier = actionFocusModifier,
+                            )
+                        }
+                    }
+                }
+
+                MediaKind.MOVIE,
+                MediaKind.COLLECTION,
                 MediaKind.OTHER -> Unit
             }
 
-            TvIconActionButton(
-                icon = ButterfinIcons.Check,
-                contentDescription = watchedDescription,
-                active = detail.isPlayed,
-                enabled = !isUpdatingPlayed,
-                onClick = {
-                    if (!isUpdatingPlayed) {
-                        dispatch(AppEvent.TogglePlayed(detail.id, !detail.isPlayed))
-                    }
-                },
-                modifier = actionFocusModifier.onFocusChanged { focusState ->
-                    if (focusState.isFocused) {
-                        toggleState.focused = FocusedDetailToggle.WATCHED
-                    } else if (toggleState.focused == FocusedDetailToggle.WATCHED) {
-                        toggleState.focused = null
-                    }
-                },
-            )
+            val trailerId = detail.localTrailerId
+            if (trailerId != null) {
+                item(key = "trailer", contentType = "icon-button") {
+                    TvIconActionButton(
+                        icon = ButterfinIcons.Trailer,
+                        contentDescription = trailerDescription,
+                        active = false,
+                        onClick = { dispatch(AppEvent.PlayItem(trailerId, false)) },
+                        modifier = actionFocusModifier.onFocusChanged { focusState ->
+                            if (focusState.isFocused) {
+                                toggleState.focused = FocusedDetailToggle.TRAILER
+                            } else if (toggleState.focused == FocusedDetailToggle.TRAILER) {
+                                toggleState.focused = null
+                            }
+                        },
+                    )
+                }
+            }
 
-            TvIconActionButton(
-                icon = if (detail.isFavorite) ButterfinIcons.Favorite else ButterfinIcons.FavoriteBorder,
-                contentDescription = favoriteDescription,
-                active = detail.isFavorite,
-                activeTint = FAVORITE_BADGE_TINT,
-                enabled = !isUpdatingFavorite,
-                onClick = {
-                    if (!isUpdatingFavorite) {
-                        dispatch(AppEvent.ToggleFavorite(detail.id, !detail.isFavorite))
-                    }
-                },
-                modifier = actionFocusModifier.onFocusChanged { focusState ->
-                    if (focusState.isFocused) {
-                        toggleState.focused = FocusedDetailToggle.FAVORITE
-                    } else if (toggleState.focused == FocusedDetailToggle.FAVORITE) {
-                        toggleState.focused = null
-                    }
-                },
-            )
+            item(key = "watched", contentType = "icon-button") {
+                TvIconActionButton(
+                    icon = ButterfinIcons.Check,
+                    contentDescription = watchedDescription,
+                    active = detail.isPlayed,
+                    enabled = !isUpdatingPlayed,
+                    onClick = {
+                        if (!isUpdatingPlayed) {
+                            dispatch(AppEvent.TogglePlayed(detail.id, !detail.isPlayed))
+                        }
+                    },
+                    modifier = actionFocusModifier.onFocusChanged { focusState ->
+                        if (focusState.isFocused) {
+                            toggleState.focused = FocusedDetailToggle.WATCHED
+                        } else if (toggleState.focused == FocusedDetailToggle.WATCHED) {
+                            toggleState.focused = null
+                        }
+                    },
+                )
+            }
+
+            item(key = "favorite", contentType = "icon-button") {
+                TvIconActionButton(
+                    icon = if (detail.isFavorite) ButterfinIcons.Favorite else ButterfinIcons.FavoriteBorder,
+                    contentDescription = favoriteDescription,
+                    active = detail.isFavorite,
+                    activeTint = FAVORITE_BADGE_TINT,
+                    enabled = !isUpdatingFavorite,
+                    onClick = {
+                        if (!isUpdatingFavorite) {
+                            dispatch(AppEvent.ToggleFavorite(detail.id, !detail.isFavorite))
+                        }
+                    },
+                    modifier = actionFocusModifier.onFocusChanged { focusState ->
+                        if (focusState.isFocused) {
+                            toggleState.focused = FocusedDetailToggle.FAVORITE
+                        } else if (toggleState.focused == FocusedDetailToggle.FAVORITE) {
+                            toggleState.focused = null
+                        }
+                    },
+                )
+            }
         }
 
         TvFocusedToggleCaption(
             state = toggleState,
+            trailerLabel = trailerDescription,
             watchedLabel = watchedDescription,
             favoriteLabel = favoriteDescription,
         )
@@ -507,11 +699,13 @@ private fun TvDetailActionRow(
 @Composable
 private fun TvFocusedToggleCaption(
     state: FocusedToggleState,
+    trailerLabel: String,
     watchedLabel: String,
     favoriteLabel: String,
 ) {
     val colors = ButterfinTheme.colors
     val label = when (state.focused) {
+        FocusedDetailToggle.TRAILER -> trailerLabel
         FocusedDetailToggle.WATCHED -> watchedLabel
         FocusedDetailToggle.FAVORITE -> favoriteLabel
         null -> null
@@ -534,14 +728,14 @@ private fun TvFocusedToggleCaption(
 
 @Composable
 private fun TvDetailCastSection(
+    itemId: String,
     actors: List<PersonCredit>,
-    castFocus: FocusRequester,
-    firstCastFocus: FocusRequester,
-    upFocus: FocusRequester,
+    upFocus: FocusRequester?,
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
+    val firstCastFocus = remember(itemId) { FocusRequester() }
     val cardShape = ClickableSurfaceDefaults.shape(shape = CAST_CARD_SHAPE)
     val cardColors = ClickableSurfaceDefaults.colors(
         containerColor = colors.railSurface.copy(alpha = 0.72f),
@@ -555,16 +749,21 @@ private fun TvDetailCastSection(
     }
     val cardBorder = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder)
     val cardGlow = ClickableSurfaceDefaults.glow()
-    val firstCardModifier = remember(firstCastFocus, upFocus) {
-        Modifier
-            .width(116.dp)
-            .focusRequester(firstCastFocus)
-            .focusProperties { up = upFocus }
-    }
     val cardModifier = remember(upFocus) {
         Modifier
             .width(116.dp)
-            .focusProperties { up = upFocus }
+            .then(
+                if (upFocus != null) {
+                    Modifier.focusProperties { up = upFocus }
+                } else {
+                    Modifier
+                },
+            )
+    }
+    val firstCardModifier = remember(firstCastFocus, cardModifier) {
+        Modifier
+            .focusRequester(firstCastFocus)
+            .then(cardModifier)
     }
 
     Column(
@@ -581,10 +780,9 @@ private fun TvDetailCastSection(
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .focusRequester(castFocus)
                 .focusRestorer(firstCastFocus)
                 .focusGroup(),
-            contentPadding = PaddingValues(horizontal = 58.dp),
+            contentPadding = PaddingValues(horizontal = 58.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             itemsIndexed(
@@ -642,6 +840,65 @@ private fun TvDetailCastSection(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvDetailMediaRail(
+    sectionKey: String,
+    heading: String,
+    items: List<MediaCard>,
+    forcePoster: Boolean,
+    selectedItemId: String?,
+    upFocus: FocusRequester?,
+    onCardClick: (MediaCard) -> Unit,
+    onCardLongClick: (MediaCard, AnchorBounds?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val firstCardFocus = remember(sectionKey) { FocusRequester() }
+    val upModifier = remember(upFocus) {
+        if (upFocus != null) {
+            Modifier.focusProperties { up = upFocus }
+        } else {
+            Modifier
+        }
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = heading,
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 58.dp),
+        )
+
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRestorer(firstCardFocus)
+                .focusGroup(),
+            contentPadding = PaddingValues(horizontal = 58.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            itemsIndexed(
+                items = items,
+                key = { _, card -> card.id },
+                contentType = { _, card -> card.aspect },
+            ) { index, card ->
+                TvMediaCard(
+                    card = card,
+                    highlighted = selectedItemId == card.id,
+                    onClick = { onCardClick(card) },
+                    onLongClick = { anchor -> onCardLongClick(card, anchor) },
+                    forcePoster = forcePoster,
+                    modifier = upModifier,
+                    focusRequester = if (index == 0) firstCardFocus else null,
+                )
             }
         }
     }

@@ -11,16 +11,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,10 +35,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.state.CollectionState
+import dev.butterfin.app.state.GenreState
 import dev.butterfin.app.state.LibraryState
 import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.ui.shared.ButterfinIcons
@@ -40,9 +52,11 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.LibraryAlphabet
 import dev.butterfin.app.ui.shared.LibraryPaginationEffect
 import dev.butterfin.app.ui.shared.buildActiveFilterPills
+import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.librarySortTriggerLabel
 import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.LibrarySummary
+import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.WatchStatusFilter
 
@@ -368,5 +382,203 @@ internal fun MobileLibraryScreen(
         )
 
         null -> Unit
+    }
+}
+
+@Composable
+internal fun MobileCollectionScreen(
+    collection: CollectionState,
+    isOpeningPlayback: Boolean,
+    transientError: String?,
+    dispatch: (AppEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val title = collection.titleHint?.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.collection_fallback_title)
+    MobileBrowseGridScreen(
+        screenKey = "collection-${collection.collectionId}",
+        title = title,
+        items = collection.items,
+        isLoading = collection.isLoading,
+        error = collection.error,
+        emptyMessage = stringResource(R.string.collection_empty),
+        fallbackErrorMessage = stringResource(R.string.collection_load_error),
+        isOpeningPlayback = isOpeningPlayback,
+        transientError = transientError,
+        dispatch = dispatch,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun MobileGenreScreen(
+    genreState: GenreState,
+    isOpeningPlayback: Boolean,
+    transientError: String?,
+    dispatch: (AppEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MobileBrowseGridScreen(
+        screenKey = "genre-${genreState.genre}",
+        title = genreState.genre,
+        items = genreState.items,
+        isLoading = genreState.isLoading,
+        error = genreState.error,
+        emptyMessage = stringResource(R.string.genre_empty, genreState.genre),
+        fallbackErrorMessage = stringResource(R.string.genre_load_error, genreState.genre),
+        isOpeningPlayback = isOpeningPlayback,
+        transientError = transientError,
+        dispatch = dispatch,
+        modifier = modifier,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MobileBrowseGridScreen(
+    screenKey: String,
+    title: String,
+    items: List<MediaCard>,
+    isLoading: Boolean,
+    error: String?,
+    emptyMessage: String,
+    fallbackErrorMessage: String,
+    isOpeningPlayback: Boolean,
+    transientError: String?,
+    dispatch: (AppEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val gridState = remember(screenKey) { LazyGridState() }
+
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .butterfinAmbientBackground(colors),
+        containerColor = Color.Transparent,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                ),
+                navigationIcon = {
+                    MobileBackButton(onClick = { dispatch(AppEvent.NavigateBack) })
+                },
+                title = {
+                    Column {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (items.isNotEmpty()) {
+                            Text(
+                                text = pluralStringResource(
+                                    R.plurals.library_item_count,
+                                    items.size,
+                                    items.size,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.mutedText,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            if (isOpeningPlayback) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.accent,
+                    trackColor = colors.railSurface,
+                )
+            }
+
+            val topError = transientError ?: error.takeIf { items.isNotEmpty() }
+            if (topError != null) {
+                Text(
+                    text = topError,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                when {
+                    isLoading && items.isEmpty() -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.align(Alignment.Center),
+                            color = colors.accent,
+                        )
+                    }
+
+                    error != null && items.isEmpty() -> {
+                        Text(
+                            text = error.ifBlank { fallbackErrorMessage },
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyLarge,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
+                        )
+                    }
+
+                    items.isEmpty() -> {
+                        Text(
+                            text = emptyMessage,
+                            color = colors.mutedText,
+                            style = MaterialTheme.typography.bodyLarge,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
+                        )
+                    }
+
+                    else -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            state = gridState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 8.dp,
+                                bottom = 24.dp,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            items(
+                                items = items,
+                                key = { it.id },
+                                contentType = { it.aspect },
+                            ) { card ->
+                                MobileMediaCard(
+                                    card = card,
+                                    onClick = { dispatch(AppEvent.CardClick(card)) },
+                                    onLongClick = { dispatch(AppEvent.CardLongPress(card)) },
+                                    forcePoster = true,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -573,10 +573,11 @@ pub enum QuickConnectStatus {
     Expired,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
 pub enum LibraryKind {
     Movies,
     TvShows,
+    Collections,
     Other,
 }
 
@@ -606,6 +607,7 @@ pub enum MediaKind {
     Series,
     Season,
     Episode,
+    Collection,
     Other,
 }
 
@@ -619,6 +621,7 @@ pub enum CardAspect {
 pub enum CardClickAction {
     Play,
     OpenSeries,
+    OpenCollection,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -775,6 +778,7 @@ pub struct LibraryFilterOptions {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct LibraryPageRequest {
     pub library_id: String,
+    pub library_kind: LibraryKind,
     pub sort_by: LibrarySortBy,
     pub sort_order: SortOrder,
     pub filters: LibraryFilters,
@@ -785,6 +789,7 @@ pub struct LibraryPageRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LibraryQuery {
     pub(crate) library_id: ItemId,
+    pub(crate) library_kind: LibraryKind,
     pub(crate) sort_by: LibrarySortBy,
     pub(crate) sort_order: SortOrder,
     pub(crate) filters: LibraryFilters,
@@ -799,11 +804,34 @@ impl LibraryQuery {
 
         Ok(Self {
             library_id,
+            library_kind: request.library_kind,
             sort_by: request.sort_by,
             sort_order: request.sort_order,
             filters,
             start_index: request.start_index,
             limit: request.limit.clamp(1, 200),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GenreQuery {
+    pub(crate) genre: String,
+    pub(crate) limit: u32,
+}
+
+impl GenreQuery {
+    pub(crate) fn new(genre: impl Into<String>, limit: u32) -> Result<Self, ButterfinError> {
+        let raw = genre.into();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(ButterfinError::InvalidInput {
+                reason: "genre cannot be empty".into(),
+            });
+        }
+        Ok(Self {
+            genre: trimmed.to_string(),
+            limit: limit.clamp(1, 200),
         })
     }
 }
@@ -1010,6 +1038,9 @@ pub struct ItemDetail {
     pub is_played: bool,
     pub is_favorite: bool,
     pub resume_position_ms: u64,
+    pub similar: Vec<MediaCard>,
+    pub extras: Vec<MediaCard>,
+    pub local_trailer_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -1285,6 +1316,7 @@ mod tests {
     fn library_query_normalizes_filters_and_clamps_limit() {
         let q = LibraryQuery::new(LibraryPageRequest {
             library_id: " lib-1 ".into(),
+            library_kind: LibraryKind::Movies,
             sort_by: LibrarySortBy::CommunityRating,
             sort_order: SortOrder::Descending,
             filters: LibraryFilters {
@@ -1307,6 +1339,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(q.library_id.as_str(), "lib-1");
+        assert_eq!(q.library_kind, LibraryKind::Movies);
         assert_eq!(q.sort_by, LibrarySortBy::CommunityRating);
         assert_eq!(q.sort_order, SortOrder::Descending);
         assert_eq!(q.filters.watch_status, WatchStatusFilter::Unwatched);
@@ -1320,6 +1353,7 @@ mod tests {
 
         let q_hash = LibraryQuery::new(LibraryPageRequest {
             library_id: "lib-1".into(),
+            library_kind: LibraryKind::Collections,
             sort_by: LibrarySortBy::Title,
             sort_order: SortOrder::Ascending,
             filters: LibraryFilters {
@@ -1330,11 +1364,13 @@ mod tests {
             limit: 0,
         })
         .unwrap();
+        assert_eq!(q_hash.library_kind, LibraryKind::Collections);
         assert_eq!(q_hash.filters.starts_with.as_deref(), Some("#"));
         assert_eq!(q_hash.limit, 1);
 
         let q_blank = LibraryQuery::new(LibraryPageRequest {
             library_id: "lib-1".into(),
+            library_kind: LibraryKind::TvShows,
             sort_by: LibrarySortBy::DateAdded,
             sort_order: SortOrder::Descending,
             filters: LibraryFilters {
@@ -1350,6 +1386,7 @@ mod tests {
         assert!(
             LibraryQuery::new(LibraryPageRequest {
                 library_id: "lib-1".into(),
+                library_kind: LibraryKind::Movies,
                 sort_by: LibrarySortBy::Title,
                 sort_order: SortOrder::Ascending,
                 filters: LibraryFilters {
@@ -1365,6 +1402,7 @@ mod tests {
         assert!(
             LibraryQuery::new(LibraryPageRequest {
                 library_id: "   ".into(),
+                library_kind: LibraryKind::Movies,
                 sort_by: LibrarySortBy::Title,
                 sort_order: SortOrder::Ascending,
                 filters: LibraryFilters::default(),
@@ -1373,6 +1411,15 @@ mod tests {
             })
             .is_err()
         );
+
+        let genre = GenreQuery::new("  Sci-Fi  ", 500).unwrap();
+        assert_eq!(genre.genre, "Sci-Fi");
+        assert_eq!(genre.limit, 200);
+        assert_eq!(GenreQuery::new("Drama", 0).unwrap().limit, 1);
+        assert!(matches!(
+            GenreQuery::new("   ", 20),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
     }
 
     #[test]

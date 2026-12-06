@@ -312,6 +312,7 @@ pub(super) fn map_library_summary(raw: &RawBaseItem) -> LibrarySummary {
     let kind = match raw.collection_type {
         Some(RawCollectionType::Movies) => LibraryKind::Movies,
         Some(RawCollectionType::TvShows) => LibraryKind::TvShows,
+        Some(RawCollectionType::BoxSets) => LibraryKind::Collections,
         Some(
             RawCollectionType::HomeVideos
             | RawCollectionType::MusicVideos
@@ -393,7 +394,9 @@ pub(super) fn map_card(
                 .and_then(|u| u.unplayed_item_count)
                 .filter(|&count| count > 0)
                 .map(|count| CardBadge::UnwatchedCount { count }),
-            MediaKind::Movie | MediaKind::Episode | MediaKind::Other => None,
+            MediaKind::Movie | MediaKind::Episode | MediaKind::Collection | MediaKind::Other => {
+                None
+            }
         });
 
     let (card_slots, image_width) = match aspect {
@@ -452,7 +455,7 @@ pub(super) fn map_favorites_feed(
                 feed.episodes
                     .push(map_card(base_url, item, CardAspect::Backdrop, widths));
             }
-            RawItemType::Season | RawItemType::Other => {}
+            RawItemType::Season | RawItemType::BoxSet | RawItemType::Other => {}
         }
     }
     feed
@@ -638,6 +641,9 @@ pub(super) fn map_series_overview(
 pub(super) fn map_item_detail(
     base_url: &str,
     item: RawBaseItem,
+    similar: Vec<MediaCard>,
+    extras: Vec<MediaCard>,
+    local_trailer_id: Option<String>,
     widths: ImageWidths,
 ) -> ItemDetail {
     let kind = map_media_kind(item.item_type);
@@ -693,6 +699,9 @@ pub(super) fn map_item_detail(
         is_played,
         is_favorite,
         resume_position_ms,
+        similar,
+        extras,
+        local_trailer_id,
     }
 }
 
@@ -1351,6 +1360,7 @@ fn map_media_kind(item_type: RawItemType) -> MediaKind {
         RawItemType::Series => MediaKind::Series,
         RawItemType::Season => MediaKind::Season,
         RawItemType::Episode => MediaKind::Episode,
+        RawItemType::BoxSet => MediaKind::Collection,
         RawItemType::Other => MediaKind::Other,
     }
 }
@@ -1561,7 +1571,7 @@ fn map_item_titles(item: &RawBaseItem) -> (String, Option<ItemSubtitle>) {
             };
             (show, subtitle)
         }
-        RawItemType::Movie | RawItemType::Series | RawItemType::Other => (
+        RawItemType::Movie | RawItemType::Series | RawItemType::BoxSet | RawItemType::Other => (
             item.name.clone(),
             item.production_year
                 .filter(|&y| y > 0)
@@ -1698,9 +1708,10 @@ mod tests {
             "Items": [
                 { "Id": "l1", "Name": "Movies", "CollectionType": "movies" },
                 { "Id": "l2", "Name": "TV", "CollectionType": "tvshows" },
-                { "Id": "l3", "Name": "Clips", "CollectionType": "homevideos" },
-                { "Id": "l4", "Name": "Audio", "CollectionType": "music" },
-                { "Id": "l5", "Name": "Mixed" }
+                { "Id": "l3", "Name": "Collections", "CollectionType": "boxsets" },
+                { "Id": "l4", "Name": "Clips", "CollectionType": "homevideos" },
+                { "Id": "l5", "Name": "Audio", "CollectionType": "music" },
+                { "Id": "l6", "Name": "Mixed" }
             ]
         })
         .to_string();
@@ -1712,11 +1723,14 @@ mod tests {
             vec![
                 LibraryKind::Movies,
                 LibraryKind::TvShows,
+                LibraryKind::Collections,
                 LibraryKind::Other,
                 LibraryKind::Other,
                 LibraryKind::Other,
             ]
         );
+        assert!(items[2].collection_type.unwrap().is_video());
+        assert!(!items[4].collection_type.unwrap().is_video());
     }
 
     #[test]
@@ -2223,7 +2237,14 @@ mod tests {
         .to_string();
         let item: RawBaseItem = decode(&item_json).unwrap();
 
-        let detail = map_item_detail("https://jf.local", item, DisplayProfile::Tv.image_widths());
+        let detail = map_item_detail(
+            "https://jf.local",
+            item,
+            Vec::new(),
+            Vec::new(),
+            None,
+            DisplayProfile::Tv.image_widths(),
+        );
         assert_eq!(detail.title, "Blade Runner 2049");
         assert_eq!(detail.subtitle, Some(ItemSubtitle::Year { year: 2017 }));
         assert_eq!(
@@ -2359,7 +2380,14 @@ mod tests {
         .to_string();
 
         let item: RawBaseItem = decode(&item_json).unwrap();
-        let detail = map_item_detail("https://jf.local", item, DisplayProfile::Tv.image_widths());
+        let detail = map_item_detail(
+            "https://jf.local",
+            item,
+            Vec::new(),
+            Vec::new(),
+            None,
+            DisplayProfile::Tv.image_widths(),
+        );
 
         assert_eq!(
             detail.tagline.as_deref(),
@@ -2434,8 +2462,14 @@ mod tests {
         )
         .unwrap();
 
-        let sdr_detail =
-            map_item_detail("https://jf.local", sdr_item, DisplayProfile::Tv.image_widths());
+        let sdr_detail = map_item_detail(
+            "https://jf.local",
+            sdr_item,
+            Vec::new(),
+            Vec::new(),
+            None,
+            DisplayProfile::Tv.image_widths(),
+        );
         assert_eq!(
             sdr_detail.media_badges,
             MediaBadges {
@@ -2513,7 +2547,14 @@ mod tests {
         )
         .unwrap();
 
-        let detail = map_item_detail("https://jf.local", item, DisplayProfile::Tv.image_widths());
+        let detail = map_item_detail(
+            "https://jf.local",
+            item,
+            Vec::new(),
+            Vec::new(),
+            None,
+            DisplayProfile::Tv.image_widths(),
+        );
         assert_eq!(
             detail.media_badges,
             MediaBadges {
@@ -4883,5 +4924,98 @@ mod tests {
             map_idle_backdrop("https://jf.local", missing_backdrop, widths),
             None
         );
+    }
+
+    #[test]
+    fn maps_box_set_item_as_collection_card() {
+        let raw: RawBaseItem = decode(
+            &json!({
+                "Id": "col-dune",
+                "Name": "Dune Collection",
+                "Type": "BoxSet",
+                "Overview": "Epic desert saga.",
+                "ImageTags": { "Primary": "p-col" },
+                "BackdropImageTags": ["bg-col"],
+                "UserData": { "Played": false, "IsFavorite": true }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let card = map_card(
+            "https://jf.local",
+            raw,
+            CardAspect::Poster,
+            DisplayProfile::Tv.image_widths(),
+        );
+        assert_eq!(card.id, "col-dune");
+        assert_eq!(card.title, "Dune Collection");
+        assert_eq!(card.kind, MediaKind::Collection);
+        assert_eq!(card.click_action, CardClickAction::OpenCollection);
+        assert_eq!(card.badge, None);
+        assert!(card.is_favorite);
+        assert_eq!(
+            card.image_url.as_deref(),
+            Some("https://jf.local/Items/col-dune/Images/Primary?maxWidth=260&quality=85&format=webp&tag=p-col")
+        );
+    }
+
+    #[test]
+    fn maps_item_detail_forwards_similar_extras_and_local_trailer_id() {
+        let widths = DisplayProfile::Tv.image_widths();
+        let main_item: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-1",
+                "Name": "Arrival",
+                "Type": "Movie",
+                "ProductionYear": 2016
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let similar_raw: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-2",
+                "Name": "Interstellar",
+                "Type": "Movie",
+                "ProductionYear": 2014
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let extra_raw: RawBaseItem = decode(
+            &json!({
+                "Id": "ext-1",
+                "Name": "Behind the Scenes",
+                "Type": "Video"
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let similar = vec![map_card(
+            "https://jf.local",
+            similar_raw,
+            CardAspect::Poster,
+            widths,
+        )];
+        let extras = vec![map_card(
+            "https://jf.local",
+            extra_raw,
+            CardAspect::Backdrop,
+            widths,
+        )];
+        let detail = map_item_detail(
+            "https://jf.local",
+            main_item,
+            similar.clone(),
+            extras.clone(),
+            Some("trl-1".into()),
+            widths,
+        );
+
+        assert_eq!(detail.similar, similar);
+        assert_eq!(detail.extras, extras);
+        assert_eq!(detail.local_trailer_id.as_deref(), Some("trl-1"));
     }
 }

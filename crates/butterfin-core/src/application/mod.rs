@@ -17,15 +17,15 @@ mod tests {
     use crate::domain::{
         AccentPalette, ActiveSession, AppSettings, AudioCodec, AudioCodecPreference,
         ButterfinError, CardAspect, CardClickAction, DeviceIdentity, DiscoveredServer,
-        DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, IdleBackdropItem,
-        ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LanguageOption,
-        LanguagePreferences, LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage,
-        LibraryPageRequest, LibraryQuery, LibraryScanStatus, LibrarySortBy, LibrarySummary,
-        LibraryViewPreferences, LocalStore, MediaBadges, MediaCard, MediaKind, MediaRail,
-        MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan,
-        PlaybackReport, PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus,
-        RailKind, SearchQuery, SearchScope, SegmentSkipMode, SegmentSkipPreferences,
-        SeriesOverview, ServerInfo, ServerUrl, SortOrder,
+        DisplayProfile, EpisodeItem, FavoritesFeed, GenreQuery, HdrCapabilities, HomeFeed,
+        IdleBackdropItem, ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle,
+        LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters, LibraryKind,
+        LibraryPage, LibraryPageRequest, LibraryQuery, LibraryScanStatus, LibrarySortBy,
+        LibrarySummary, LibraryViewPreferences, LocalStore, MediaBadges, MediaCard, MediaKind,
+        MediaRail, MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
+        PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser, QuickConnectSession,
+        QuickConnectStatus, RailKind, SearchQuery, SearchScope, SegmentSkipMode,
+        SegmentSkipPreferences, SeriesOverview, ServerInfo, ServerUrl, SortOrder,
         SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitleMode, SubtitlePosition,
         SubtitleSelection, SubtitleSize, SubtitleStyle, WatchStatusFilter,
     };
@@ -125,9 +125,11 @@ mod tests {
         home_widths: Mutex<Vec<ImageWidths>>,
         favorites_requests: Mutex<Vec<(bool, ImageWidths)>>,
         idle_backdrops_requests: Mutex<Vec<(u32, ImageWidths)>>,
-        library_filter_requests: Mutex<Vec<(String, String, String)>>,
+        library_filter_requests: Mutex<Vec<(String, String, String, LibraryKind)>>,
         library_filter_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
         library_filter_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+        collection_requests: Mutex<Vec<String>>,
+        genre_requests: Mutex<Vec<GenreQuery>>,
         search_queries: Mutex<Vec<SearchQuery>>,
         playback_plan: Mutex<Option<PlaybackPlan>>,
         playback_requests: Mutex<Vec<PlaybackRequest>>,
@@ -337,11 +339,13 @@ mod tests {
             session: &ActiveSession,
             _identity: &DeviceIdentity,
             library_id: &ItemId,
+            library_kind: LibraryKind,
         ) -> Result<LibraryFilterOptions, ButterfinError> {
             self.library_filter_requests.lock().unwrap().push((
                 session.server_id.clone(),
                 session.user_id.clone(),
                 library_id.as_str().to_string(),
+                library_kind,
             ));
             if let Some(started) = self.library_filter_started.lock().unwrap().take() {
                 started.send(()).unwrap();
@@ -354,8 +358,38 @@ mod tests {
                 genres: vec!["Drama".into(), "Sci-Fi".into()],
                 years: vec![2024, 2021],
                 official_ratings: vec!["PG-13".into()],
-                tags: vec![format!("{}:{}:{}", session.server_id, session.user_id, library_id.as_str())],
+                tags: vec![format!(
+                    "{}:{}:{}:{library_kind:?}",
+                    session.server_id,
+                    session.user_id,
+                    library_id.as_str()
+                )],
             })
+        }
+
+        async fn collection_items(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            collection_id: &ItemId,
+            _widths: ImageWidths,
+        ) -> Result<Vec<MediaCard>, ButterfinError> {
+            self.collection_requests
+                .lock()
+                .unwrap()
+                .push(collection_id.as_str().to_string());
+            Ok(vec![sample_card("col-item-1")])
+        }
+
+        async fn genre_items(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            query: &GenreQuery,
+            _widths: ImageWidths,
+        ) -> Result<Vec<MediaCard>, ButterfinError> {
+            self.genre_requests.lock().unwrap().push(query.clone());
+            Ok(vec![sample_card("genre-item-1")])
         }
 
         async fn series(
@@ -423,6 +457,9 @@ mod tests {
                 is_played: false,
                 is_favorite: false,
                 resume_position_ms: 0,
+                similar: Vec::new(),
+                extras: Vec::new(),
+                local_trailer_id: None,
             })
         }
 
@@ -829,6 +866,7 @@ mod tests {
         let page = catalog
             .library_page(LibraryPageRequest {
                 library_id: "lib-1".into(),
+                library_kind: LibraryKind::Movies,
                 sort_by: LibrarySortBy::Title,
                 sort_order: SortOrder::Ascending,
                 filters: LibraryFilters {
@@ -843,11 +881,36 @@ mod tests {
             .unwrap();
         assert_eq!(page.total_count, 10);
 
-        let filter_options = catalog.library_filters(" lib-1 ".into()).await.unwrap();
+        let filter_options = catalog
+            .library_filters(" lib-1 ".into(), LibraryKind::Movies)
+            .await
+            .unwrap();
         assert_eq!(filter_options.genres, vec!["Drama", "Sci-Fi"]);
         assert_eq!(filter_options.years, vec![2024, 2021]);
         assert!(matches!(
-            catalog.library_filters("   ".into()).await,
+            catalog.library_filters("   ".into(), LibraryKind::Movies).await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        let col_items = catalog.collection_items(" col-1 ".into()).await.unwrap();
+        assert_eq!(col_items.len(), 1);
+        assert_eq!(
+            *server.collection_requests.lock().unwrap(),
+            vec!["col-1".to_string()]
+        );
+        assert!(matches!(
+            catalog.collection_items("   ".into()).await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        let genre_hits = catalog.genre_items("  Sci-Fi  ".into(), 999).await.unwrap();
+        assert_eq!(genre_hits.len(), 1);
+        assert_eq!(
+            *server.genre_requests.lock().unwrap(),
+            vec![GenreQuery::new("Sci-Fi", 200).unwrap()]
+        );
+        assert!(matches!(
+            catalog.genre_items("   ".into(), 20).await,
             Err(ButterfinError::InvalidInput { .. })
         ));
 
@@ -892,7 +955,9 @@ mod tests {
         );
 
         assert_eq!(
-            catalog.library_filters("lib-1".into()).await,
+            catalog
+                .library_filters("lib-1".into(), LibraryKind::Movies)
+                .await,
             Err(ButterfinError::NotSignedIn)
         );
 
@@ -900,15 +965,51 @@ mod tests {
             .await
             .unwrap();
 
-        let first = catalog.library_filters(" lib-1 ".into()).await.unwrap();
-        let second = catalog.library_filters("lib-1".into()).await.unwrap();
+        let first = catalog
+            .library_filters(" lib-1 ".into(), LibraryKind::Movies)
+            .await
+            .unwrap();
+        let second = catalog
+            .library_filters("lib-1".into(), LibraryKind::Movies)
+            .await
+            .unwrap();
         assert_eq!(first, second);
-        assert_eq!(first.tags, vec!["srv-1:usr-1:lib-1"]);
-        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 1);
+        assert_eq!(first.tags, vec!["srv-1:usr-1:lib-1:Movies"]);
+        assert_eq!(
+            *server.library_filter_requests.lock().unwrap(),
+            vec![(
+                "srv-1".into(),
+                "usr-1".into(),
+                "lib-1".into(),
+                LibraryKind::Movies
+            )]
+        );
 
-        let other_lib = catalog.library_filters("lib-2".into()).await.unwrap();
-        assert_eq!(other_lib.tags, vec!["srv-1:usr-1:lib-2"]);
+        let collections_same_id = catalog
+            .library_filters("lib-1".into(), LibraryKind::Collections)
+            .await
+            .unwrap();
+        assert_eq!(
+            collections_same_id.tags,
+            vec!["srv-1:usr-1:lib-1:Collections"]
+        );
         assert_eq!(server.library_filter_requests.lock().unwrap().len(), 2);
+        assert_eq!(
+            server.library_filter_requests.lock().unwrap()[1],
+            (
+                "srv-1".into(),
+                "usr-1".into(),
+                "lib-1".into(),
+                LibraryKind::Collections
+            )
+        );
+
+        let other_lib = catalog
+            .library_filters("lib-2".into(), LibraryKind::TvShows)
+            .await
+            .unwrap();
+        assert_eq!(other_lib.tags, vec!["srv-1:usr-1:lib-2:TvShows"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 3);
 
         store
             .save_session(&ActiveSession {
@@ -920,9 +1021,12 @@ mod tests {
                 access_token: "tok-456".into(),
             })
             .unwrap();
-        let bob_filters = catalog.library_filters("lib-1".into()).await.unwrap();
-        assert_eq!(bob_filters.tags, vec!["srv-1:usr-2:lib-1"]);
-        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 3);
+        let bob_filters = catalog
+            .library_filters("lib-1".into(), LibraryKind::Movies)
+            .await
+            .unwrap();
+        assert_eq!(bob_filters.tags, vec!["srv-1:usr-2:lib-1:Movies"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 4);
 
         store
             .save_session(&ActiveSession {
@@ -934,25 +1038,34 @@ mod tests {
                 access_token: "tok-789".into(),
             })
             .unwrap();
-        let other_server_filters = catalog.library_filters("lib-1".into()).await.unwrap();
-        assert_eq!(other_server_filters.tags, vec!["srv-2:usr-1:lib-1"]);
-        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 4);
+        let other_server_filters = catalog
+            .library_filters("lib-1".into(), LibraryKind::Movies)
+            .await
+            .unwrap();
+        assert_eq!(other_server_filters.tags, vec!["srv-2:usr-1:lib-1:Movies"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 5);
 
         auth.sign_in("https://jf.local", "alice", "pw")
             .await
             .unwrap();
-        let cached_again = catalog.library_filters("lib-1".into()).await.unwrap();
-        assert_eq!(cached_again.tags, vec!["srv-1:usr-1:lib-1"]);
-        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 4);
+        let cached_again = catalog
+            .library_filters("lib-1".into(), LibraryKind::Movies)
+            .await
+            .unwrap();
+        assert_eq!(cached_again.tags, vec!["srv-1:usr-1:lib-1:Movies"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 5);
 
         auth.sign_out().unwrap();
         catalog.clear_caches().unwrap();
         auth.sign_in("https://jf.local", "alice", "pw")
             .await
             .unwrap();
-        let refetched = catalog.library_filters("lib-1".into()).await.unwrap();
-        assert_eq!(refetched.tags, vec!["srv-1:usr-1:lib-1"]);
-        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 5);
+        let refetched = catalog
+            .library_filters("lib-1".into(), LibraryKind::Movies)
+            .await
+            .unwrap();
+        assert_eq!(refetched.tags, vec!["srv-1:usr-1:lib-1:Movies"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 6);
 
         catalog.clear_caches().unwrap();
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
@@ -963,7 +1076,7 @@ mod tests {
         let in_flight_catalog = Arc::clone(&catalog);
         let in_flight = tokio::spawn(async move {
             in_flight_catalog
-                .library_filters("lib-1".into())
+                .library_filters("lib-1".into(), LibraryKind::Movies)
                 .await
                 .unwrap()
         });
@@ -971,11 +1084,14 @@ mod tests {
         catalog.clear_caches().unwrap();
         release_tx.send(()).unwrap();
         in_flight.await.unwrap();
-        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 6);
-
-        let after_in_flight = catalog.library_filters("lib-1".into()).await.unwrap();
-        assert_eq!(after_in_flight.tags, vec!["srv-1:usr-1:lib-1"]);
         assert_eq!(server.library_filter_requests.lock().unwrap().len(), 7);
+
+        let after_in_flight = catalog
+            .library_filters("lib-1".into(), LibraryKind::Movies)
+            .await
+            .unwrap();
+        assert_eq!(after_in_flight.tags, vec!["srv-1:usr-1:lib-1:Movies"]);
+        assert_eq!(server.library_filter_requests.lock().unwrap().len(), 8);
     }
 
     #[tokio::test]
@@ -1625,10 +1741,16 @@ mod tests {
         catalog.can_scan_libraries().await.unwrap();
         assert_eq!(server.can_scan_requests.lock().unwrap().len(), 6);
 
-        catalog.library_filters("lib-1".into()).await.unwrap();
+        catalog
+            .library_filters("lib-1".into(), LibraryKind::Movies)
+            .await
+            .unwrap();
         assert_eq!(server.library_filter_requests.lock().unwrap().len(), 1);
         catalog.trigger_library_scan(None).await.unwrap();
-        catalog.library_filters("lib-1".into()).await.unwrap();
+        catalog
+            .library_filters("lib-1".into(), LibraryKind::Movies)
+            .await
+            .unwrap();
         assert_eq!(server.library_filter_requests.lock().unwrap().len(), 2);
         catalog.can_scan_libraries().await.unwrap();
         assert_eq!(server.can_scan_requests.lock().unwrap().len(), 6);

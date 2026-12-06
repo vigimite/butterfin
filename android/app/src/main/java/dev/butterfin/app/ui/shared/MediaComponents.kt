@@ -99,7 +99,7 @@ private val THUMBNAIL_BADGE_BACKGROUND = Color.Black.copy(alpha = 0.72f)
 internal val FAVORITE_BADGE_TINT = Color(0xFFF47265)
 private val REMAINING_BADGE_SHAPE = RoundedCornerShape(6.dp)
 private val SPEC_BADGE_SHAPE = RoundedCornerShape(6.dp)
-private val GENRE_PILL_SHAPE = RoundedCornerShape(999.dp)
+internal val GENRE_PILL_SHAPE = RoundedCornerShape(999.dp)
 private val FAVORITE_BADGE_CLEARANCE = Modifier.padding(start = 28.dp)
 private const val BUTTERFIN_MARK_CORNER_RATIO = 0.22f
 private const val BUTTERFIN_MARK_FOREGROUND_SCALE = 1.35f
@@ -492,12 +492,53 @@ fun crewCreditLine(
 }
 
 @Composable
+private fun DetailSpecBadge(label: String) {
+    val colors = ButterfinTheme.colors
+    Box(
+        modifier = Modifier
+            .clip(SPEC_BADGE_SHAPE)
+            .background(colors.accent.copy(alpha = 0.14f))
+            .border(1.dp, colors.accent.copy(alpha = 0.55f), SPEC_BADGE_SHAPE)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = label,
+            color = colors.accent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
+fun DetailSpecBadgesRow(
+    badges: MediaBadges,
+    modifier: Modifier = Modifier,
+) {
+    val specBadges = mediaBadgeLabels(badges)
+    if (specBadges.isEmpty()) return
+
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (badge in specBadges) {
+            DetailSpecBadge(label = badge)
+        }
+    }
+}
+
+@Composable
 fun DetailBadgesAndGenresRow(
     badges: MediaBadges,
     genres: List<String>,
     modifier: Modifier = Modifier,
+    genreChip: @Composable (index: Int, genre: String) -> Unit,
 ) {
-    val colors = ButterfinTheme.colors
     val specBadges = mediaBadgeLabels(badges)
     if (specBadges.isEmpty() && genres.isEmpty()) return
 
@@ -505,41 +546,13 @@ fun DetailBadgesAndGenresRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         for (badge in specBadges) {
-            Box(
-                modifier = Modifier
-                    .clip(SPEC_BADGE_SHAPE)
-                    .background(colors.accent.copy(alpha = 0.14f))
-                    .border(1.dp, colors.accent.copy(alpha = 0.55f), SPEC_BADGE_SHAPE)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            ) {
-                Text(
-                    text = badge,
-                    color = colors.accent,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+            DetailSpecBadge(label = badge)
         }
-        for (genre in genres) {
-            Box(
-                modifier = Modifier
-                    .clip(GENRE_PILL_SHAPE)
-                    .background(colors.railSurface.copy(alpha = 0.82f))
-                    .border(1.dp, colors.subtleBorder, GENRE_PILL_SHAPE)
-                    .padding(horizontal = 10.dp, vertical = 3.dp),
-            ) {
-                Text(
-                    text = genre,
-                    color = Color.White.copy(alpha = 0.88f),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+        genres.forEachIndexed { index, genre ->
+            genreChip(index, genre)
         }
     }
 }
@@ -604,6 +617,18 @@ fun buildContextMenuActions(
     dispatch: (AppEvent) -> Unit,
 ): List<ContextMenuAction> = buildList {
     when (menu.kind) {
+        MediaKind.COLLECTION -> {
+            add(
+                ContextMenuAction(
+                    key = "open-collection",
+                    label = stringResource(R.string.action_open_collection),
+                    icon = ButterfinIcons.Collections,
+                    accented = true,
+                    onSelect = { dispatch(AppEvent.OpenCollection(menu.itemId, menu.title)) },
+                ),
+            )
+        }
+
         MediaKind.SERIES,
         MediaKind.SEASON -> {
             add(

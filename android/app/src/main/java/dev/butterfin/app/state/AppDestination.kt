@@ -20,6 +20,8 @@ sealed interface AppDestination {
     data object Settings : AppDestination
     data class Series(val seriesId: String, val titleHint: String? = null) : AppDestination
     data class Detail(val itemId: String, val titleHint: String? = null) : AppDestination
+    data class Collection(val collectionId: String, val titleHint: String? = null) : AppDestination
+    data class Genre(val genre: String) : AppDestination
     data class Player(
         val plan: PlaybackPlan,
         val isReloading: Boolean = false,

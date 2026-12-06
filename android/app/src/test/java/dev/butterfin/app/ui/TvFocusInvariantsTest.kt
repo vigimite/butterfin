@@ -59,12 +59,14 @@ import dev.butterfin.app.TvBackPressHandler
 import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
+import dev.butterfin.app.state.CollectionState
 import dev.butterfin.app.state.DEFAULT_LIBRARY_FILTERS
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.state.DEFAULT_SUBTITLE_STYLE
 import dev.butterfin.app.state.DetailState
 import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.FavoritesState
+import dev.butterfin.app.state.GenreState
 import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.state.ItemContextMenu
 import dev.butterfin.app.state.LanguageSettingsState
@@ -92,8 +94,10 @@ import dev.butterfin.app.ui.tv.IDLE_CLOCK_TEST_TAG
 import dev.butterfin.app.ui.tv.IDLE_SCREEN_TEST_TAG
 import dev.butterfin.app.ui.tv.IdleTracker
 import dev.butterfin.app.ui.tv.LANGUAGE_PICKER_OVERLAY_TEST_TAG
+import dev.butterfin.app.ui.tv.TvCollectionScreen
 import dev.butterfin.app.ui.tv.TvDetailScreen
 import dev.butterfin.app.ui.tv.TvExitConfirmDialog
+import dev.butterfin.app.ui.tv.TvGenreScreen
 import dev.butterfin.app.ui.tv.TvIdleScreen
 import dev.butterfin.app.ui.tv.TvMediaCard
 import dev.butterfin.app.ui.tv.TvRoot
@@ -2549,13 +2553,23 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+        composeRule.onNodeWithText("Sci-Fi").assertIsFocused()
         composeRule.onNodeWithText(addFavoriteLabel).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Sci-Fi").assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         composeRule.onNodeWithText(playLabel).assertIsFocused()
 
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
@@ -5951,6 +5965,468 @@ class TvFocusInvariantsTest {
             events,
         )
     }
+
+    @Test
+    fun tvDetailScreenSupportsClickableGenresTrailerButtonAndExtrasSimilarRails() {
+        val events = mutableListOf<AppEvent>()
+        val trailerLabel = composeRule.activity.getString(R.string.action_trailer)
+        val extrasHeading = composeRule.activity.getString(R.string.detail_extras)
+        val similarHeading = composeRule.activity.getString(R.string.detail_more_like_this)
+        val extraCard = MediaCard(
+            id = "ext-1",
+            title = "Behind the Scenes",
+            subtitle = null,
+            metadata = ItemMetadata(year = null, runtimeMinutes = 14u, communityRating = null, officialRating = null),
+            overview = null,
+            badge = null,
+            kind = MediaKind.OTHER,
+            aspect = CardAspect.BACKDROP,
+            clickAction = CardClickAction.PLAY,
+            seriesId = null,
+            seriesName = null,
+            imageUrl = null,
+            backdropUrl = null,
+            progressFraction = null,
+            canResume = false,
+            isPlayed = false,
+            isFavorite = false,
+        )
+        val similarCard = sampleSearchCard("mov-2", "Interstellar")
+        val baseState = sampleDetailState()
+        val richState = baseState.copy(
+            detail = baseState.detail!!.copy(
+                localTrailerId = "trl-1",
+                extras = listOf(extraCard),
+                similar = listOf(similarCard),
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvDetailScreen(
+                    state = richState,
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(trailerLabel).assertIsFocused()
+        composeRule.onNodeWithText(trailerLabel).assertIsDisplayed()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.PlayItem("trl-1", false)), events)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Sci-Fi").assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Drama").assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(AppEvent.OpenGenre("Drama"), events.last())
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Amy Adams").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(extrasHeading).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Behind the Scenes").assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(AppEvent.CardClick(extraCard), events.last())
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(similarHeading).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Interstellar").assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(AppEvent.OpenDetail("mov-2", "Interstellar"), events.last())
+    }
+
+    @Test
+    fun tvCollectionAndGenreDestinationsSupportBackNavigationAndSidebarCollections() {
+        val backLabel = composeRule.activity.getString(R.string.action_back)
+        val collectionsLib = LibrarySummary(
+            id = "lib-collections",
+            name = "Collections",
+            kind = LibraryKind.COLLECTIONS,
+        )
+        val boxSetCard = MediaCard(
+            id = "col-dune",
+            title = "Dune Collection",
+            subtitle = null,
+            metadata = ItemMetadata(year = null, runtimeMinutes = null, communityRating = null, officialRating = null),
+            overview = null,
+            badge = null,
+            kind = MediaKind.COLLECTION,
+            aspect = CardAspect.POSTER,
+            clickAction = CardClickAction.OPEN_COLLECTION,
+            seriesId = null,
+            seriesName = null,
+            imageUrl = null,
+            backdropUrl = null,
+            progressFraction = null,
+            canResume = false,
+            isPlayed = false,
+            isFavorite = false,
+        )
+        val collectionItem = sampleSearchCard("mov-dune-1", "Dune")
+        val genreItem = sampleSearchCard("mov-contact", "Contact")
+        val detailState = sampleDetailState()
+        val initialReady = ReadyState(
+            session = SessionSummary(
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+            ),
+            backStack = listOf(AppDestination.Library(collectionsLib.id, collectionsLib.name)),
+            home = HomeState(libraries = listOf(collectionsLib)),
+            library = LibraryState(
+                libraryId = collectionsLib.id,
+                name = collectionsLib.name,
+                kind = LibraryKind.COLLECTIONS,
+                items = listOf(boxSetCard),
+                totalCount = 1u,
+            ),
+            detailById = mapOf(detailState.itemId to detailState),
+        )
+        var readyState by mutableStateOf(initialReady)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(readyState),
+                    dispatch = { event ->
+                        when (event) {
+                            is AppEvent.CardClick -> {
+                                when (event.card.clickAction) {
+                                    CardClickAction.OPEN_COLLECTION -> {
+                                        readyState = readyState.copy(
+                                            backStack = readyState.backStack + AppDestination.Collection(
+                                                collectionId = event.card.id,
+                                                titleHint = event.card.title,
+                                            ),
+                                            collectionById = mapOf(
+                                                event.card.id to CollectionState(
+                                                    collectionId = event.card.id,
+                                                    titleHint = event.card.title,
+                                                    items = listOf(collectionItem),
+                                                    isLoading = false,
+                                                ),
+                                            ),
+                                        )
+                                    }
+
+                                    CardClickAction.PLAY,
+                                    CardClickAction.OPEN_SERIES -> Unit
+                                }
+                            }
+
+                            is AppEvent.OpenGenre -> {
+                                readyState = readyState.copy(
+                                    backStack = readyState.backStack + AppDestination.Genre(event.genre),
+                                    genreByName = mapOf(
+                                        event.genre to GenreState(
+                                            genre = event.genre,
+                                            items = listOf(genreItem),
+                                            isLoading = false,
+                                        ),
+                                    ),
+                                )
+                            }
+
+                            AppEvent.NavigateBack -> {
+                                if (readyState.backStack.size > 1) {
+                                    readyState = readyState.copy(backStack = readyState.backStack.dropLast(1))
+                                }
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Collections").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Dune Collection").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Dune Collection").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Dune").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Dune Collection").assertIsFocused()
+
+        composeRule.runOnIdle {
+            readyState = readyState.copy(
+                backStack = listOf(
+                    AppDestination.Library(collectionsLib.id, collectionsLib.name),
+                    AppDestination.Detail(detailState.itemId, "Arrival"),
+                ),
+            )
+        }
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Sci-Fi").assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Sci-Fi").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Contact").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival").assertIsDisplayed()
+    }
+
+    @Test
+    fun tvDetailScreenUpFromExtrasAndSimilarWithoutCastReturnsToPlayAndAllowsLongPress() {
+        val events = mutableListOf<AppEvent>()
+        val playLabel = composeRule.activity.getString(R.string.action_play)
+        val extraCard = MediaCard(
+            id = "ext-1",
+            title = "Behind the Scenes",
+            subtitle = null,
+            metadata = ItemMetadata(year = null, runtimeMinutes = 14u, communityRating = null, officialRating = null),
+            overview = null,
+            badge = null,
+            kind = MediaKind.OTHER,
+            aspect = CardAspect.BACKDROP,
+            clickAction = CardClickAction.PLAY,
+            seriesId = null,
+            seriesName = null,
+            imageUrl = null,
+            backdropUrl = null,
+            progressFraction = null,
+            canResume = false,
+            isPlayed = false,
+            isFavorite = false,
+        )
+        val similarCard = sampleSearchCard("mov-2", "Interstellar")
+        val baseDetail = sampleDetailState().detail!!
+        val extrasState = DetailState(
+            itemId = "mov-extras",
+            detail = baseDetail.copy(
+                id = "mov-extras",
+                cast = emptyList(),
+                extras = listOf(extraCard),
+                similar = listOf(similarCard),
+            ),
+        )
+        val similarOnlyState = DetailState(
+            itemId = "mov-similar",
+            detail = baseDetail.copy(
+                id = "mov-similar",
+                cast = emptyList(),
+                extras = emptyList(),
+                similar = listOf(similarCard),
+            ),
+        )
+        var state by mutableStateOf(extrasState)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvDetailScreen(
+                    state = state,
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(playLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Behind the Scenes").assertIsFocused()
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount = 0)
+        composeRule.waitForIdle()
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount = 1)
+        composeRule.waitForIdle()
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf("ext-1"), events.filterIsInstance<AppEvent.CardLongPress>().map { it.card.id })
+        assertTrue(events.none { it is AppEvent.CardClick })
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playLabel).assertIsFocused()
+
+        composeRule.runOnIdle { state = similarOnlyState }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Interstellar").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playLabel).assertIsFocused()
+    }
+
+    @Test
+    fun tvCollectionScreenDpadLongPressKeyRepeatDispatchesCardLongPress() {
+        val events = mutableListOf<AppEvent>()
+        val item = sampleSearchCard("mov-dune-1", "Dune")
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvCollectionScreen(
+                    state = CollectionState(
+                        collectionId = "col-dune",
+                        titleHint = "Dune Collection",
+                        items = listOf(item),
+                        isLoading = false,
+                    ),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Dune").assertIsFocused()
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount = 0)
+        composeRule.waitForIdle()
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount = 1)
+        composeRule.waitForIdle()
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("mov-dune-1"), events.filterIsInstance<AppEvent.CardLongPress>().map { it.card.id })
+        assertTrue(events.none { it is AppEvent.CardClick })
+    }
+
+    @Test
+    fun tvCollectionAndGenreEmptyAndErrorFallbackFocusBackButton() {
+        val events = mutableListOf<AppEvent>()
+        val backLabel = composeRule.activity.getString(R.string.action_back)
+        val emptyGenreLabel = composeRule.activity.getString(R.string.genre_empty, "Noir")
+        var showGenre by mutableStateOf(false)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                if (!showGenre) {
+                    TvCollectionScreen(
+                        state = CollectionState(
+                            collectionId = "col-err",
+                            titleHint = "Broken Collection",
+                            isLoading = false,
+                            error = "Collection failed",
+                        ),
+                        dispatch = { events.add(it) },
+                    )
+                } else {
+                    TvGenreScreen(
+                        state = GenreState(
+                            genre = "Noir",
+                            isLoading = false,
+                        ),
+                        dispatch = { events.add(it) },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Collection failed").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
+
+        composeRule.runOnIdle {
+            events.clear()
+            showGenre = true
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(emptyGenreLabel).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
+    }
+
+    @Test
+    fun readyStateItemMutationsPropagateIntoSimilarExtrasCollectionAndGenre() {
+        val similarCard = sampleSearchCard("mov-2", "Interstellar")
+        val extraCard = sampleSearchCard("ext-1", "Behind the Scenes")
+        val untouchedCard = sampleSearchCard("mov-3", "Tenet")
+        val baseDetail = sampleDetailState().detail!!.copy(
+            similar = listOf(similarCard, untouchedCard),
+            extras = listOf(extraCard),
+        )
+        val ready = ReadyState(
+            session = SessionSummary(
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+            ),
+            detailById = mapOf(
+                baseDetail.id to DetailState(itemId = baseDetail.id, detail = baseDetail),
+            ),
+            collectionById = mapOf(
+                "col-1" to CollectionState(
+                    collectionId = "col-1",
+                    titleHint = "Sci-Fi Classics",
+                    items = listOf(similarCard, untouchedCard),
+                    isLoading = false,
+                ),
+            ),
+            genreByName = mapOf(
+                "Sci-Fi" to GenreState(
+                    genre = "Sci-Fi",
+                    items = listOf(similarCard, extraCard, untouchedCard),
+                    isLoading = false,
+                ),
+            ),
+        )
+
+        val afterPlayed = ready.withItemPlayed("mov-2", true)
+        assertTrue(afterPlayed.detailById[baseDetail.id]!!.detail!!.similar[0].isPlayed)
+        assertFalse(afterPlayed.detailById[baseDetail.id]!!.detail!!.similar[1].isPlayed)
+        assertTrue(afterPlayed.collectionById["col-1"]!!.items[0].isPlayed)
+        assertFalse(afterPlayed.collectionById["col-1"]!!.items[1].isPlayed)
+        assertTrue(afterPlayed.genreByName["Sci-Fi"]!!.items[0].isPlayed)
+        assertFalse(afterPlayed.genreByName["Sci-Fi"]!!.items[2].isPlayed)
+
+        val afterFavorite = afterPlayed.withItemFavorite("ext-1", true)
+        assertTrue(afterFavorite.detailById[baseDetail.id]!!.detail!!.extras[0].isFavorite)
+        assertTrue(afterFavorite.genreByName["Sci-Fi"]!!.items[1].isFavorite)
+        assertFalse(afterFavorite.genreByName["Sci-Fi"]!!.items[2].isFavorite)
+
+        val afterCleared = afterFavorite
+            .withItemPlayed("mov-2", false)
+            .withItemFavorite("ext-1", false)
+        assertFalse(afterCleared.detailById[baseDetail.id]!!.detail!!.similar[0].isPlayed)
+        assertFalse(afterCleared.collectionById["col-1"]!!.items[0].isPlayed)
+        assertFalse(afterCleared.genreByName["Sci-Fi"]!!.items[0].isPlayed)
+        assertFalse(afterCleared.detailById[baseDetail.id]!!.detail!!.extras[0].isFavorite)
+        assertFalse(afterCleared.genreByName["Sci-Fi"]!!.items[1].isFavorite)
+    }
 }
 
 private fun samplePlaybackPlan(): PlaybackPlan = PlaybackPlan(
@@ -6190,5 +6666,8 @@ private fun sampleDetailState(): DetailState = DetailState(
         isPlayed = false,
         isFavorite = false,
         resumePositionMs = 0UL,
+        similar = emptyList(),
+        extras = emptyList(),
+        localTrailerId = null,
     ),
 )

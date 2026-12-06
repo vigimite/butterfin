@@ -55,6 +55,7 @@ import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LanguageOption
 import uniffi.butterfin_core.LanguagePreferences
 import uniffi.butterfin_core.LibraryFilters
+import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.LibraryPageRequest
 import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.LibraryViewPreferences
@@ -77,6 +78,7 @@ import uniffi.butterfin_core.seekIntervalPresets
 
 private const val TAG = "ButterfinViewModel"
 private const val LIBRARY_PAGE_SIZE: UInt = 120u
+private const val GENRE_ITEMS_LIMIT: UInt = 120u
 private const val SEARCH_LIMIT: UInt = 40u
 private const val IDLE_BACKDROPS_LIMIT: UInt = 30u
 private const val SEARCH_DEBOUNCE_MS: Long = 300L
@@ -104,6 +106,8 @@ private enum class LoadSlot {
     LIBRARY,
     LIBRARY_MORE,
     LIBRARY_FILTERS,
+    COLLECTION,
+    GENRE,
     SERIES,
     SEASON,
     DETAIL,
@@ -184,6 +188,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             is AppEvent.PlayItem -> playItem(event.itemId, event.resume)
             is AppEvent.OpenSeries -> openSeries(event.seriesId, event.titleHint)
             is AppEvent.OpenDetail -> openDetail(event.itemId, event.titleHint)
+            is AppEvent.OpenCollection -> openCollection(event.collectionId, event.titleHint)
+            is AppEvent.OpenGenre -> openGenre(event.genre)
             is AppEvent.TogglePlayed -> togglePlayed(event.itemId, event.played)
             is AppEvent.ToggleFavorite -> toggleFavorite(event.itemId, event.favorite)
             is AppEvent.OpenSearch -> openSearch(event.scope)
@@ -1398,6 +1404,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun selectNav(nav: NavDestination) {
+        cancelSlot(LoadSlot.COLLECTION)
+        cancelSlot(LoadSlot.GENRE)
         cancelSlot(LoadSlot.SERIES)
         cancelSlot(LoadSlot.SEASON)
         cancelSlot(LoadSlot.DETAIL)
@@ -1476,6 +1484,10 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             is AppDestination.Detail -> cancelSlot(LoadSlot.DETAIL)
+
+            is AppDestination.Collection -> cancelSlot(LoadSlot.COLLECTION)
+
+            is AppDestination.Genre -> cancelSlot(LoadSlot.GENRE)
 
             is AppDestination.Player -> cancelSlot(LoadSlot.PLAYBACK)
 
@@ -1618,6 +1630,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         when (card.clickAction) {
             CardClickAction.PLAY -> playItem(card.id, resume = true)
             CardClickAction.OPEN_SERIES -> openSeries(card.seriesId ?: card.id, card.title)
+            CardClickAction.OPEN_COLLECTION -> openCollection(card.id, card.title)
         }
     }
 
@@ -1805,6 +1818,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         val core = client ?: return
+        val libraryKind = currentReady()?.libraryKind(libraryId) ?: LibraryKind.OTHER
         updateReady { ready ->
             val current = ready.library
             if (current == null || current.libraryId != libraryId || current.filterOptions != null) {
@@ -1814,7 +1828,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
         launchSlot(LoadSlot.LIBRARY_FILTERS) {
             try {
-                val options = withContext(Dispatchers.IO) { core.libraryFilters(libraryId) }
+                val options = withContext(Dispatchers.IO) {
+                    core.libraryFilters(libraryId, libraryKind)
+                }
                 updateReady { ready ->
                     val current = ready.library
                     if (current == null || current.libraryId != libraryId) return@updateReady ready
@@ -1846,6 +1862,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         silent: Boolean = false,
     ) {
         val core = client ?: return
+        val libraryKind = currentReady()?.libraryKind(libraryId) ?: LibraryKind.OTHER
         cancelSlot(LoadSlot.LIBRARY_MORE)
         if (!silent) {
             updateReady { ready ->
@@ -1855,6 +1872,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     library = LibraryState(
                         libraryId = libraryId,
                         name = name,
+                        kind = libraryKind,
                         sortBy = sortBy,
                         sortOrder = sortOrder,
                         filters = filters,
@@ -1872,6 +1890,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     core.libraryPage(
                         LibraryPageRequest(
                             libraryId = libraryId,
+                            libraryKind = libraryKind,
                             sortBy = sortBy,
                             sortOrder = sortOrder,
                             filters = filters,
@@ -1934,6 +1953,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     core.libraryPage(
                         LibraryPageRequest(
                             libraryId = lib.libraryId,
+                            libraryKind = lib.kind,
                             sortBy = lib.sortBy,
                             sortOrder = lib.sortOrder,
                             filters = lib.filters,
@@ -2137,6 +2157,112 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     ready.copy(
                         detailById = ready.detailById + (
                             itemId to current.copy(
+                                isLoading = false,
+                                error = e.displayMessage(),
+                            )
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun openCollection(collectionId: String, titleHint: String?) {
+        val core = client ?: return
+        val trimmedId = collectionId.trim()
+        if (trimmedId.isEmpty()) return
+        updateReady { ready ->
+            val existing = ready.collectionById[trimmedId]
+            val next = existing?.copy(
+                titleHint = titleHint ?: existing.titleHint,
+                isLoading = existing.items.isEmpty(),
+                error = null,
+            ) ?: CollectionState(
+                collectionId = trimmedId,
+                titleHint = titleHint,
+                isLoading = true,
+            )
+            ready.copy(
+                backStack = ready.backStack + AppDestination.Collection(trimmedId, titleHint),
+                collectionById = ready.collectionById + (trimmedId to next),
+                contextMenu = null,
+                transientError = null,
+            )
+        }
+        launchSlot(LoadSlot.COLLECTION) {
+            try {
+                val items = withContext(Dispatchers.IO) { core.collectionItems(trimmedId) }
+                updateReady { ready ->
+                    val current = ready.collectionById[trimmedId] ?: return@updateReady ready
+                    ready.copy(
+                        collectionById = ready.collectionById + (
+                            trimmedId to current.copy(
+                                items = items,
+                                isLoading = false,
+                                error = null,
+                            )
+                        ),
+                    )
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                updateReady { ready ->
+                    val current = ready.collectionById[trimmedId] ?: return@updateReady ready
+                    ready.copy(
+                        collectionById = ready.collectionById + (
+                            trimmedId to current.copy(
+                                isLoading = false,
+                                error = e.displayMessage(),
+                            )
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun openGenre(genre: String) {
+        val core = client ?: return
+        val trimmed = genre.trim()
+        if (trimmed.isEmpty()) return
+        updateReady { ready ->
+            val existing = ready.genreByName[trimmed]
+            val next = existing?.copy(
+                isLoading = existing.items.isEmpty(),
+                error = null,
+            ) ?: GenreState(
+                genre = trimmed,
+                isLoading = true,
+            )
+            ready.copy(
+                backStack = ready.backStack + AppDestination.Genre(trimmed),
+                genreByName = ready.genreByName + (trimmed to next),
+                contextMenu = null,
+                transientError = null,
+            )
+        }
+        launchSlot(LoadSlot.GENRE) {
+            try {
+                val items = withContext(Dispatchers.IO) { core.genreItems(trimmed, GENRE_ITEMS_LIMIT) }
+                updateReady { ready ->
+                    val current = ready.genreByName[trimmed] ?: return@updateReady ready
+                    ready.copy(
+                        genreByName = ready.genreByName + (
+                            trimmed to current.copy(
+                                items = items,
+                                isLoading = false,
+                                error = null,
+                            )
+                        ),
+                    )
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                updateReady { ready ->
+                    val current = ready.genreByName[trimmed] ?: return@updateReady ready
+                    ready.copy(
+                        genreByName = ready.genreByName + (
+                            trimmed to current.copy(
                                 isLoading = false,
                                 error = e.displayMessage(),
                             )
@@ -2733,6 +2859,20 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             refreshSeriesSilently(topSeries.seriesId)
         }
 
+        val topCollection = ready.backStack.asReversed()
+            .filterIsInstance<AppDestination.Collection>()
+            .firstOrNull()
+        if (topCollection != null) {
+            refreshCollectionSilently(topCollection.collectionId)
+        }
+
+        val topGenre = ready.backStack.asReversed()
+            .filterIsInstance<AppDestination.Genre>()
+            .firstOrNull()
+        if (topGenre != null) {
+            refreshGenreSilently(topGenre.genre)
+        }
+
         if (ready.backStack.any { it == AppDestination.Favorites } &&
             ready.favorites.isStale &&
             !ready.favorites.isLoading &&
@@ -2825,6 +2965,50 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun refreshCollectionSilently(collectionId: String) {
+        val core = client ?: return
+        val current = currentReady()?.collectionById?.get(collectionId) ?: return
+        if (current.isLoading) return
+        launchSlot(LoadSlot.COLLECTION) {
+            try {
+                val items = withContext(Dispatchers.IO) { core.collectionItems(collectionId) }
+                updateReady { ready ->
+                    val existing = ready.collectionById[collectionId] ?: return@updateReady ready
+                    ready.copy(
+                        collectionById = ready.collectionById + (
+                            collectionId to existing.copy(items = items, isLoading = false)
+                        ),
+                    )
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                Log.w(TAG, "Silent collection refresh failed for $collectionId: ${e.displayMessage()}")
+            }
+        }
+    }
+
+    private fun refreshGenreSilently(genre: String) {
+        val core = client ?: return
+        val current = currentReady()?.genreByName?.get(genre) ?: return
+        if (current.isLoading) return
+        launchSlot(LoadSlot.GENRE) {
+            try {
+                val items = withContext(Dispatchers.IO) { core.genreItems(genre, GENRE_ITEMS_LIMIT) }
+                updateReady { ready ->
+                    val existing = ready.genreByName[genre] ?: return@updateReady ready
+                    ready.copy(
+                        genreByName = ready.genreByName + (
+                            genre to existing.copy(items = items, isLoading = false)
+                        ),
+                    )
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                Log.w(TAG, "Silent genre refresh failed for $genre: ${e.displayMessage()}")
+            }
+        }
+    }
+
     override fun onCleared() {
         sessionGeneration += 1
         confirmedLanguagePrefs = null
@@ -2878,9 +3062,13 @@ private fun ButterfinException.isTransientQuickConnectError(): Boolean = when (t
 private fun ReadyState.pruneOffStackStates(): ReadyState {
     val activeSeriesIds = backStack.mapNotNull { (it as? AppDestination.Series)?.seriesId }.toSet()
     val activeDetailIds = backStack.mapNotNull { (it as? AppDestination.Detail)?.itemId }.toSet()
+    val activeCollectionIds = backStack.mapNotNull { (it as? AppDestination.Collection)?.collectionId }.toSet()
+    val activeGenres = backStack.mapNotNull { (it as? AppDestination.Genre)?.genre }.toSet()
     return copy(
         seriesById = seriesById.filterKeys { it in activeSeriesIds },
         detailById = detailById.filterKeys { it in activeDetailIds },
+        collectionById = collectionById.filterKeys { it in activeCollectionIds },
+        genreByName = genreByName.filterKeys { it in activeGenres },
     )
 }
 
@@ -2991,14 +3179,41 @@ private fun ReadyState.mapItemState(
             state
         }
     }
-    val nextDetail = detailById[itemId]?.let { state ->
-        val detail = state.detail
-        if (detail != null) {
-            detailById + (itemId to state.copy(detail = updateDetail(detail)))
-        } else {
-            detailById
+    val nextDetail = detailById.mapValues { (id, state) ->
+        val detail = state.detail ?: return@mapValues state
+        var updated = if (id == itemId) updateDetail(detail) else detail
+        val hasSimilar = updated.similar.any { it.id == itemId }
+        val hasExtras = updated.extras.any { it.id == itemId }
+        if (hasSimilar || hasExtras) {
+            updated = updated.copy(
+                similar = if (hasSimilar) {
+                    updated.similar.map { if (it.id == itemId) updateCard(it) else it }
+                } else {
+                    updated.similar
+                },
+                extras = if (hasExtras) {
+                    updated.extras.map { if (it.id == itemId) updateCard(it) else it }
+                } else {
+                    updated.extras
+                },
+            )
         }
-    } ?: detailById
+        if (updated === detail) state else state.copy(detail = updated)
+    }
+    val nextCollections = collectionById.mapValues { (_, state) ->
+        if (state.items.any { it.id == itemId }) {
+            state.copy(items = state.items.map { if (it.id == itemId) updateCard(it) else it })
+        } else {
+            state
+        }
+    }
+    val nextGenres = genreByName.mapValues { (_, state) ->
+        if (state.items.any { it.id == itemId }) {
+            state.copy(items = state.items.map { if (it.id == itemId) updateCard(it) else it })
+        } else {
+            state
+        }
+    }
     return copy(
         home = home.copy(rails = nextRails),
         library = nextLibrary,
@@ -3006,6 +3221,8 @@ private fun ReadyState.mapItemState(
         search = nextSearch,
         seriesById = nextSeries,
         detailById = nextDetail,
+        collectionById = nextCollections,
+        genreByName = nextGenres,
     )
 }
 

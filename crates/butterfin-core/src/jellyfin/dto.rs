@@ -95,6 +95,7 @@ pub(super) enum RawItemType {
     Series,
     Season,
     Episode,
+    BoxSet,
     #[default]
     #[serde(other)]
     Other,
@@ -107,6 +108,8 @@ pub(super) enum RawCollectionType {
     TvShows,
     HomeVideos,
     MusicVideos,
+    #[serde(rename = "boxsets")]
+    BoxSets,
     #[serde(other)]
     Other,
 }
@@ -114,7 +117,11 @@ pub(super) enum RawCollectionType {
 impl RawCollectionType {
     pub(super) const fn is_video(self) -> bool {
         match self {
-            Self::Movies | Self::TvShows | Self::HomeVideos | Self::MusicVideos => true,
+            Self::Movies
+            | Self::TvShows
+            | Self::HomeVideos
+            | Self::MusicVideos
+            | Self::BoxSets => true,
             Self::Other => false,
         }
     }

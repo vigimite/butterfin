@@ -1,5 +1,6 @@
 package dev.butterfin.app.ui.mobile
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -42,6 +44,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DetailState
@@ -49,6 +52,7 @@ import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.DetailBadgesAndGenresRow
 import dev.butterfin.app.ui.shared.FAVORITE_BADGE_TINT
+import dev.butterfin.app.ui.shared.GENRE_PILL_SHAPE
 import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.MediaStatusOverlay
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
@@ -57,7 +61,9 @@ import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.playActionLabel
+import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.ItemDetail
+import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.PersonCredit
 
@@ -145,6 +151,47 @@ internal fun MobileDetailScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 12.dp),
+                                )
+                            }
+                        }
+
+                        if (detail.extras.isNotEmpty()) {
+                            item(key = "detail-extras", contentType = "extras") {
+                                MobileDetailMediaRail(
+                                    heading = stringResource(R.string.detail_extras),
+                                    items = detail.extras,
+                                    forcePoster = false,
+                                    onCardClick = { card -> dispatch(AppEvent.CardClick(card)) },
+                                    onCardLongClick = { card -> dispatch(AppEvent.CardLongPress(card)) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 20.dp),
+                                )
+                            }
+                        }
+
+                        if (detail.similar.isNotEmpty()) {
+                            item(key = "detail-similar", contentType = "similar") {
+                                MobileDetailMediaRail(
+                                    heading = stringResource(R.string.detail_more_like_this),
+                                    items = detail.similar,
+                                    forcePoster = true,
+                                    onCardClick = { card ->
+                                        when (card.clickAction) {
+                                            CardClickAction.OPEN_COLLECTION -> {
+                                                dispatch(AppEvent.OpenCollection(card.id, card.title))
+                                            }
+
+                                            CardClickAction.PLAY,
+                                            CardClickAction.OPEN_SERIES -> {
+                                                dispatch(AppEvent.OpenDetail(card.id, card.title))
+                                            }
+                                        }
+                                    },
+                                    onCardLongClick = { card -> dispatch(AppEvent.CardLongPress(card)) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 20.dp),
                                 )
                             }
                         }
@@ -279,7 +326,23 @@ private fun MobileDetailHeader(
             DetailBadgesAndGenresRow(
                 badges = detail.mediaBadges,
                 genres = detail.genres,
-            )
+            ) { _, genre ->
+                Surface(
+                    onClick = { dispatch(AppEvent.OpenGenre(genre)) },
+                    shape = GENRE_PILL_SHAPE,
+                    color = colors.railSurface.copy(alpha = 0.82f),
+                    contentColor = Color.White.copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, colors.subtleBorder),
+                ) {
+                    Text(
+                        text = genre,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
 
             if (error != null) {
                 Text(
@@ -346,8 +409,10 @@ private fun MobileDetailActionBar(
         }
 
         MediaKind.MOVIE,
+        MediaKind.COLLECTION,
         MediaKind.OTHER -> null
     }
+    val trailerId = detail.localTrailerId
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -355,22 +420,49 @@ private fun MobileDetailActionBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Button(
-                onClick = { dispatch(AppEvent.PlayItem(detail.id, true)) },
-                enabled = !isOpeningPlayback,
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(
-                    imageVector = ButterfinIcons.Play,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = playActionLabel(detail.resumePositionMs),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            when (detail.kind) {
+                MediaKind.COLLECTION -> {
+                    Button(
+                        onClick = { dispatch(AppEvent.OpenCollection(detail.id, detail.title)) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Collections,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_open_collection),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                MediaKind.MOVIE,
+                MediaKind.SERIES,
+                MediaKind.SEASON,
+                MediaKind.EPISODE,
+                MediaKind.OTHER -> {
+                    Button(
+                        onClick = { dispatch(AppEvent.PlayItem(detail.id, true)) },
+                        enabled = !isOpeningPlayback,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Play,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = playActionLabel(detail.resumePositionMs),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
 
             FilledTonalIconToggleButton(
@@ -410,12 +502,20 @@ private fun MobileDetailActionBar(
             }
         }
 
-        if (detail.canStartOver || seriesAction != null) {
+        val showStartOver = detail.canStartOver && when (detail.kind) {
+            MediaKind.COLLECTION -> false
+            MediaKind.MOVIE,
+            MediaKind.SERIES,
+            MediaKind.SEASON,
+            MediaKind.EPISODE,
+            MediaKind.OTHER -> true
+        }
+        if (showStartOver || trailerId != null || seriesAction != null) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (detail.canStartOver) {
+                if (showStartOver) {
                     FilledTonalButton(
                         onClick = { dispatch(AppEvent.PlayItem(detail.id, false)) },
                         enabled = !isOpeningPlayback,
@@ -428,6 +528,25 @@ private fun MobileDetailActionBar(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.action_start_over),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (trailerId != null) {
+                    FilledTonalButton(
+                        onClick = { dispatch(AppEvent.PlayItem(trailerId, false)) },
+                        enabled = !isOpeningPlayback,
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Trailer,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_trailer),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -524,6 +643,46 @@ private fun MobileDetailCastSection(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileDetailMediaRail(
+    heading: String,
+    items: List<MediaCard>,
+    forcePoster: Boolean,
+    onCardClick: (MediaCard) -> Unit,
+    onCardLongClick: (MediaCard) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = heading,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(
+                items = items,
+                key = { it.id },
+                contentType = { it.aspect },
+            ) { card ->
+                MobileMediaCard(
+                    card = card,
+                    onClick = { onCardClick(card) },
+                    onLongClick = { onCardLongClick(card) },
+                    forcePoster = forcePoster,
+                    fillWidth = false,
+                )
             }
         }
     }

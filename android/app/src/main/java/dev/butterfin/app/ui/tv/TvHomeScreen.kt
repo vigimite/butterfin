@@ -302,6 +302,7 @@ private fun TvHomeHero(
                 when (card.clickAction) {
                     CardClickAction.PLAY -> R.string.home_hint_play
                     CardClickAction.OPEN_SERIES -> R.string.home_hint_series
+                    CardClickAction.OPEN_COLLECTION -> R.string.home_hint_collection
                 },
             )
 

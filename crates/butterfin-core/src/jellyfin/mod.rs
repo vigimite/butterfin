@@ -11,12 +11,13 @@ use serde::Serialize;
 use crate::domain::presentation;
 use crate::domain::{
     ActiveSession, AdjacentEpisode, AudioCodec, AudioCodecPreference, ButterfinError, CardAspect,
-    DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed,
-    IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption, LanguagePreferences,
-    LibraryFilterOptions, LibraryPage, LibraryQuery, LibraryScanStatus, LibrarySortBy, MediaCard,
-    MediaRail, MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
-    PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SearchQuery,
-    SearchScope, SearchTarget, SeriesOverview, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
+    DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed, GenreQuery, HdrCapabilities,
+    HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption,
+    LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage, LibraryQuery,
+    LibraryScanStatus, LibrarySortBy, LibrarySummary, MediaCard, MediaRail, MediaSegment,
+    MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport, PlaybackRequest,
+    PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SearchQuery, SearchScope,
+    SearchTarget, SeriesOverview, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
     WatchStatusFilter,
 };
 
@@ -42,6 +43,7 @@ const MAX_SEARCH_PERSONS: usize = 5;
 const PERSON_SEARCH_SORT_BY: &str = "CommunityRating,SortName";
 const PERSON_SEARCH_SORT_ORDER: &str = "Descending";
 const MIN_IDLE_BACKDROPS: usize = 12;
+const COLLECTION_ITEMS_LIMIT: &str = "200";
 
 pub(crate) struct JellyfinServer {
     client: HttpClient,
@@ -331,18 +333,10 @@ impl MediaServer for JellyfinServer {
         let next_up_items = decode::<RawItemsResponse>(&next_up_body)?.items;
         let views = decode::<RawItemsResponse>(&views_body)?.items;
 
-        let video_libraries: Vec<RawBaseItem> = views
-            .into_iter()
-            .filter(|v| v.collection_type.is_none_or(RawCollectionType::is_video))
-            .collect();
+        let (libraries, latest_libraries) = partition_home_libraries(views);
 
-        let libraries = video_libraries
-            .iter()
-            .map(mapper::map_library_summary)
-            .collect();
-
-        let mut latest_tasks = Vec::with_capacity(video_libraries.len());
-        for lib in &video_libraries {
+        let mut latest_tasks = Vec::with_capacity(latest_libraries.len());
+        for lib in &latest_libraries {
             let client = self.client.clone();
             let auth = auth.clone();
             let latest_url = format!("{base}/Users/{uid}/Items/Latest");
@@ -385,7 +379,7 @@ impl MediaServer for JellyfinServer {
             });
         }
 
-        for (lib, task) in video_libraries.into_iter().zip(latest_tasks) {
+        for (lib, task) in latest_libraries.into_iter().zip(latest_tasks) {
             let items = task
                 .await
                 .map_err(|e| ButterfinError::Network {
@@ -493,19 +487,65 @@ impl MediaServer for JellyfinServer {
         session: &ActiveSession,
         identity: &DeviceIdentity,
         library_id: &ItemId,
+        library_kind: LibraryKind,
     ) -> Result<LibraryFilterOptions, ButterfinError> {
         let auth = build_auth_header(identity, Some(&session.access_token));
-        let url = format!("{}/Items/Filters", session.server_url.as_str());
-        let query = [
-            ("UserId", session.user_id.as_str()),
-            ("ParentId", library_id.as_str()),
-            ("IncludeItemTypes", "Movie,Series"),
-        ];
+        let (url, query) = build_library_filters_request(
+            session.server_url.as_str(),
+            &session.user_id,
+            library_id.as_str(),
+            library_kind,
+        );
         let body = self
             .client
             .get_text_with_query(&url, &query, Some(&auth))
             .await?;
         Ok(mapper::map_library_filter_options(decode(&body)?))
+    }
+
+    async fn collection_items(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        collection_id: &ItemId,
+        widths: ImageWidths,
+    ) -> Result<Vec<MediaCard>, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let base = session.server_url.as_str();
+        let (url, params) =
+            build_collection_items_request(base, &session.user_id, collection_id.as_str());
+        let body = self
+            .client
+            .get_text_with_query(&url, &params, Some(&auth))
+            .await?;
+        let envelope: RawItemsResponse = decode(&body)?;
+        Ok(envelope
+            .items
+            .into_iter()
+            .map(|item| mapper::map_card(base, item, CardAspect::Poster, widths))
+            .collect())
+    }
+
+    async fn genre_items(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        query: &GenreQuery,
+        widths: ImageWidths,
+    ) -> Result<Vec<MediaCard>, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let base = session.server_url.as_str();
+        let (url, params) = build_genre_items_request(base, &session.user_id, query);
+        let body = self
+            .client
+            .get_text_with_query(&url, &params, Some(&auth))
+            .await?;
+        let envelope: RawItemsResponse = decode(&body)?;
+        Ok(envelope
+            .items
+            .into_iter()
+            .map(|item| mapper::map_card(base, item, CardAspect::Poster, widths))
+            .collect())
     }
 
     async fn series(
@@ -597,10 +637,33 @@ impl MediaServer for JellyfinServer {
     ) -> Result<ItemDetail, ButterfinError> {
         let auth = build_auth_header(identity, Some(&session.access_token));
         let base = session.server_url.as_str();
-        let item = self
-            .get_item(base, &session.user_id, item_id.as_str(), None, &auth)
-            .await?;
-        Ok(mapper::map_item_detail(base, item, widths))
+        let uid = session.user_id.as_str();
+        let id = item_id.as_str();
+        let (similar_url, similar_query) = build_similar_items_request(base, uid, id);
+        let (extras_url, extras_query) = build_special_features_request(base, uid, id);
+        let trailers_url = build_local_trailers_url(base, uid, id);
+
+        let (item_res, similar_res, extras_res, trailers_res) = tokio::join!(
+            self.get_item(base, uid, id, None, &auth),
+            self.client
+                .get_text_with_query(&similar_url, &similar_query, Some(&auth)),
+            self.client
+                .get_text_with_query(&extras_url, &extras_query, Some(&auth)),
+            self.client.get_text(&trailers_url, Some(&auth)),
+        );
+
+        let item = item_res?;
+        let similar = parse_similar_items_response(base, widths, similar_res);
+        let extras = parse_special_features_response(base, widths, extras_res);
+        let local_trailer_id = parse_local_trailers_response(trailers_res);
+        Ok(mapper::map_item_detail(
+            base,
+            item,
+            similar,
+            extras,
+            local_trailer_id,
+            widths,
+        ))
     }
 
     async fn set_played(
@@ -702,7 +765,8 @@ impl MediaServer for JellyfinServer {
                     .resolve_season_episode(base, uid, &item, &auth)
                     .await?;
             }
-            RawItemType::Movie | RawItemType::Episode | RawItemType::Other => {}
+            RawItemType::Movie | RawItemType::Episode | RawItemType::BoxSet | RawItemType::Other => {
+            }
         }
 
         let playback_url = append_query(
@@ -1372,11 +1436,53 @@ fn sort_order_param(sort_order: SortOrder) -> &'static str {
     }
 }
 
+fn partition_home_libraries(views: Vec<RawBaseItem>) -> (Vec<LibrarySummary>, Vec<RawBaseItem>) {
+    let video_libraries: Vec<RawBaseItem> = views
+        .into_iter()
+        .filter(|v| v.collection_type.is_none_or(RawCollectionType::is_video))
+        .collect();
+    let libraries = video_libraries
+        .iter()
+        .map(mapper::map_library_summary)
+        .collect();
+    let latest_libraries = video_libraries
+        .into_iter()
+        .filter(|lib| lib.collection_type != Some(RawCollectionType::BoxSets))
+        .collect();
+    (libraries, latest_libraries)
+}
+
+fn library_include_item_types(kind: LibraryKind) -> &'static str {
+    match kind {
+        LibraryKind::Collections => "BoxSet",
+        LibraryKind::Movies | LibraryKind::TvShows | LibraryKind::Other => "Movie,Series",
+    }
+}
+
+fn build_library_filters_request<'a>(
+    base: &str,
+    uid: &'a str,
+    library_id: &'a str,
+    library_kind: LibraryKind,
+) -> (String, [(&'static str, &'a str); 3]) {
+    (
+        format!("{base}/Items/Filters"),
+        [
+            ("UserId", uid),
+            ("ParentId", library_id),
+            ("IncludeItemTypes", library_include_item_types(library_kind)),
+        ],
+    )
+}
+
 fn build_library_page_params(query: &LibraryQuery) -> Vec<(&'static str, String)> {
     let mut params: Vec<(&'static str, String)> = vec![
         ("ParentId", query.library_id.as_str().to_string()),
         ("Recursive", "true".into()),
-        ("IncludeItemTypes", "Movie,Series".into()),
+        (
+            "IncludeItemTypes",
+            library_include_item_types(query.library_kind).into(),
+        ),
         ("ImageTypeLimit", "1".into()),
         ("EnableImageTypes", "Primary".into()),
         ("StartIndex", query.start_index.to_string()),
@@ -1742,11 +1848,124 @@ fn map_search_cards(
                 RawItemType::Movie
                 | RawItemType::Series
                 | RawItemType::Season
+                | RawItemType::BoxSet
                 | RawItemType::Other => CardAspect::Poster,
             };
             mapper::map_card(base, item, aspect, widths)
         })
         .collect()
+}
+
+fn build_collection_items_request<'a>(
+    base: &str,
+    uid: &str,
+    collection_id: &'a str,
+) -> (String, [(&'static str, &'a str); 7]) {
+    (
+        format!("{base}/Users/{uid}/Items"),
+        [
+            ("ParentId", collection_id),
+            ("SortBy", "PremiereDate,SortName"),
+            ("SortOrder", "Ascending"),
+            ("ImageTypeLimit", "1"),
+            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+            ("Limit", COLLECTION_ITEMS_LIMIT),
+            ("EnableTotalRecordCount", "false"),
+        ],
+    )
+}
+
+fn build_genre_items_request(
+    base: &str,
+    uid: &str,
+    query: &GenreQuery,
+) -> (String, Vec<(&'static str, String)>) {
+    (
+        format!("{base}/Users/{uid}/Items"),
+        vec![
+            ("Recursive", "true".into()),
+            ("IncludeItemTypes", "Movie,Series".into()),
+            ("Genres", query.genre.clone()),
+            ("SortBy", "CommunityRating,SortName".into()),
+            ("SortOrder", "Descending".into()),
+            ("ImageTypeLimit", "1".into()),
+            ("EnableImageTypes", "Primary,Backdrop,Thumb".into()),
+            ("Limit", query.limit.to_string()),
+            ("EnableTotalRecordCount", "false".into()),
+        ],
+    )
+}
+
+fn build_similar_items_request<'a>(
+    base: &str,
+    uid: &'a str,
+    item_id: &str,
+) -> (String, [(&'static str, &'a str); 5]) {
+    (
+        format!("{base}/Items/{item_id}/Similar"),
+        [
+            ("UserId", uid),
+            ("Limit", "12"),
+            ("ImageTypeLimit", "1"),
+            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+            ("EnableTotalRecordCount", "false"),
+        ],
+    )
+}
+
+fn parse_similar_items_response(
+    base_url: &str,
+    widths: ImageWidths,
+    response: Result<String, ButterfinError>,
+) -> Vec<MediaCard> {
+    parse_optional_items_response(response)
+        .into_iter()
+        .map(|item| mapper::map_card(base_url, item, CardAspect::Poster, widths))
+        .collect()
+}
+
+fn build_special_features_request(
+    base: &str,
+    uid: &str,
+    item_id: &str,
+) -> (String, [(&'static str, &'static str); 2]) {
+    (
+        format!("{base}/Users/{uid}/Items/{item_id}/SpecialFeatures"),
+        [
+            ("ImageTypeLimit", "1"),
+            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+        ],
+    )
+}
+
+fn parse_special_features_response(
+    base_url: &str,
+    widths: ImageWidths,
+    response: Result<String, ButterfinError>,
+) -> Vec<MediaCard> {
+    let Ok(body) = response else {
+        return Vec::new();
+    };
+    let Ok(items) = decode::<Vec<RawBaseItem>>(&body) else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .map(|item| mapper::map_card(base_url, item, CardAspect::Backdrop, widths))
+        .collect()
+}
+
+fn build_local_trailers_url(base: &str, uid: &str, item_id: &str) -> String {
+    format!("{base}/Users/{uid}/Items/{item_id}/LocalTrailers")
+}
+
+fn parse_local_trailers_response(response: Result<String, ButterfinError>) -> Option<String> {
+    let body = response.ok()?;
+    let items: Vec<RawBaseItem> = decode(&body).ok()?;
+    items.into_iter().find_map(|item| {
+        let trimmed = item.id.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    })
 }
 
 fn build_item_url(base: &str, uid: &str, item_id: &str, fields: Option<&str>) -> String {
@@ -2819,6 +3038,7 @@ mod tests {
         for (sort_by, expected_sort) in sort_cases {
             let query = LibraryQuery::new(LibraryPageRequest {
                 library_id: "lib-1".into(),
+                library_kind: LibraryKind::Movies,
                 sort_by,
                 sort_order: SortOrder::Descending,
                 filters: LibraryFilters::default(),
@@ -2827,6 +3047,7 @@ mod tests {
             })
             .unwrap();
             let params = build_library_page_params(&query);
+            assert!(params.contains(&("IncludeItemTypes", "Movie,Series".into())));
             assert!(params.contains(&("SortBy", expected_sort.into())));
             assert!(params.contains(&("SortOrder", "Descending".into())));
             assert!(params.contains(&("EnableImageTypes", "Primary".into())));
@@ -2847,6 +3068,7 @@ mod tests {
 
         let random_query = LibraryQuery::new(LibraryPageRequest {
             library_id: "lib-1".into(),
+            library_kind: LibraryKind::TvShows,
             sort_by: LibrarySortBy::Random,
             sort_order: SortOrder::Descending,
             filters: LibraryFilters {
@@ -2875,6 +3097,7 @@ mod tests {
 
         let hash_watched = LibraryQuery::new(LibraryPageRequest {
             library_id: "lib-1".into(),
+            library_kind: LibraryKind::Other,
             sort_by: LibrarySortBy::Title,
             sort_order: SortOrder::Ascending,
             filters: LibraryFilters {
@@ -2895,6 +3118,7 @@ mod tests {
 
         let unwatched_only = LibraryQuery::new(LibraryPageRequest {
             library_id: "lib-1".into(),
+            library_kind: LibraryKind::Movies,
             sort_by: LibrarySortBy::Title,
             sort_order: SortOrder::Ascending,
             filters: LibraryFilters {
@@ -2911,6 +3135,7 @@ mod tests {
 
         let favorites_only = LibraryQuery::new(LibraryPageRequest {
             library_id: "lib-1".into(),
+            library_kind: LibraryKind::Movies,
             sort_by: LibrarySortBy::Title,
             sort_order: SortOrder::Ascending,
             filters: LibraryFilters {
@@ -2924,6 +3149,20 @@ mod tests {
         assert!(
             build_library_page_params(&favorites_only).contains(&("Filters", "IsFavorite".into()))
         );
+
+        let collections_query = LibraryQuery::new(LibraryPageRequest {
+            library_id: "lib-collections".into(),
+            library_kind: LibraryKind::Collections,
+            sort_by: LibrarySortBy::Title,
+            sort_order: SortOrder::Ascending,
+            filters: LibraryFilters::default(),
+            start_index: 0,
+            limit: 60,
+        })
+        .unwrap();
+        let collections_params = build_library_page_params(&collections_query);
+        assert!(collections_params.contains(&("ParentId", "lib-collections".into())));
+        assert!(collections_params.contains(&("IncludeItemTypes", "BoxSet".into())));
     }
 
     #[test]
@@ -3526,5 +3765,233 @@ mod tests {
         )
         .await;
         assert!(matches!(propagated_err, Err(ButterfinError::Network { .. })));
+    }
+
+    #[test]
+    fn builds_collection_and_genre_requests() {
+        let (col_url, col_params) =
+            build_collection_items_request("https://jf.local", "usr-1", "col-42");
+        assert_eq!(col_url, "https://jf.local/Users/usr-1/Items");
+        assert_eq!(
+            col_params,
+            [
+                ("ParentId", "col-42"),
+                ("SortBy", "PremiereDate,SortName"),
+                ("SortOrder", "Ascending"),
+                ("ImageTypeLimit", "1"),
+                ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+                ("Limit", COLLECTION_ITEMS_LIMIT),
+                ("EnableTotalRecordCount", "false"),
+            ]
+        );
+        assert!(!col_params.iter().any(|(k, _)| *k == "Fields"));
+
+        let genre_query = GenreQuery::new("Sci-Fi", 80).unwrap();
+        let (genre_url, genre_params) =
+            build_genre_items_request("https://jf.local", "usr-1", &genre_query);
+        assert_eq!(genre_url, "https://jf.local/Users/usr-1/Items");
+        assert!(genre_params.contains(&("Recursive", "true".into())));
+        assert!(genre_params.contains(&("IncludeItemTypes", "Movie,Series".into())));
+        assert!(genre_params.contains(&("Genres", "Sci-Fi".into())));
+        assert!(genre_params.contains(&("SortBy", "CommunityRating,SortName".into())));
+        assert!(genre_params.contains(&("SortOrder", "Descending".into())));
+        assert!(genre_params.contains(&("Limit", "80".into())));
+        assert!(genre_params.contains(&("EnableTotalRecordCount", "false".into())));
+        assert!(!genre_params.iter().any(|(k, _)| *k == "ParentId"));
+        assert!(!genre_params.iter().any(|(k, _)| *k == "Fields"));
+    }
+
+    #[test]
+    fn builds_library_filters_request_for_collections_and_standard_libraries() {
+        let (col_url, col_params) = build_library_filters_request(
+            "https://jf.local",
+            "usr-1",
+            "lib-collections",
+            LibraryKind::Collections,
+        );
+        assert_eq!(col_url, "https://jf.local/Items/Filters");
+        assert_eq!(
+            col_params,
+            [
+                ("UserId", "usr-1"),
+                ("ParentId", "lib-collections"),
+                ("IncludeItemTypes", "BoxSet"),
+            ]
+        );
+
+        for kind in [LibraryKind::Movies, LibraryKind::TvShows, LibraryKind::Other] {
+            let (url, params) =
+                build_library_filters_request("https://jf.local", "usr-1", "lib-video", kind);
+            assert_eq!(url, "https://jf.local/Items/Filters");
+            assert_eq!(
+                params,
+                [
+                    ("UserId", "usr-1"),
+                    ("ParentId", "lib-video"),
+                    ("IncludeItemTypes", "Movie,Series"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn home_partitions_boxsets_into_libraries_without_latest_rails() {
+        let views = decode::<RawItemsResponse>(
+            &json!({
+                "Items": [
+                    { "Id": "lib-movies", "Name": "Movies", "CollectionType": "movies" },
+                    { "Id": "lib-shows", "Name": "TV Shows", "CollectionType": "tvshows" },
+                    { "Id": "lib-collections", "Name": "Collections", "CollectionType": "boxsets" },
+                    { "Id": "lib-music", "Name": "Music", "CollectionType": "music" }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .items;
+
+        let (libraries, latest_libraries) = partition_home_libraries(views);
+        assert_eq!(
+            libraries,
+            vec![
+                LibrarySummary {
+                    id: "lib-movies".into(),
+                    name: "Movies".into(),
+                    kind: LibraryKind::Movies,
+                },
+                LibrarySummary {
+                    id: "lib-shows".into(),
+                    name: "TV Shows".into(),
+                    kind: LibraryKind::TvShows,
+                },
+                LibrarySummary {
+                    id: "lib-collections".into(),
+                    name: "Collections".into(),
+                    kind: LibraryKind::Collections,
+                },
+            ]
+        );
+        let latest_ids: Vec<&str> = latest_libraries.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(latest_ids, vec!["lib-movies", "lib-shows"]);
+    }
+
+    #[test]
+    fn detail_discovery_endpoints_decode_and_degrade_non_fatally() {
+        use crate::domain::{CardClickAction, DisplayProfile, MediaKind};
+
+        let widths = DisplayProfile::Tv.image_widths();
+
+        let (similar_url, similar_query) =
+            build_similar_items_request("https://jf.local", "usr-1", "mov-1");
+        assert_eq!(similar_url, "https://jf.local/Items/mov-1/Similar");
+        assert_eq!(
+            similar_query,
+            [
+                ("UserId", "usr-1"),
+                ("Limit", "12"),
+                ("ImageTypeLimit", "1"),
+                ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+                ("EnableTotalRecordCount", "false"),
+            ]
+        );
+        assert!(!similar_query.iter().any(|(k, _)| *k == "Fields"));
+
+        let similar_body = json!({
+            "Items": [
+                {
+                    "Id": "mov-2",
+                    "Name": "Interstellar",
+                    "Type": "Movie",
+                    "ProductionYear": 2014,
+                    "ImageTags": { "Primary": "p2" }
+                }
+            ],
+            "TotalRecordCount": 1
+        })
+        .to_string();
+        let similar = parse_similar_items_response("https://jf.local", widths, Ok(similar_body));
+        assert_eq!(similar.len(), 1);
+        assert_eq!(similar[0].id, "mov-2");
+        assert_eq!(similar[0].kind, MediaKind::Movie);
+        assert_eq!(similar[0].aspect, CardAspect::Poster);
+        assert!(parse_similar_items_response("https://jf.local", widths, Ok("not-json".into())).is_empty());
+        assert!(
+            parse_similar_items_response(
+                "https://jf.local",
+                widths,
+                Err(ButterfinError::Http {
+                    status: 500,
+                    reason: "Internal Server Error".into(),
+                }),
+            )
+            .is_empty()
+        );
+
+        let (extras_url, extras_query) =
+            build_special_features_request("https://jf.local", "usr-1", "mov-1");
+        assert_eq!(
+            extras_url,
+            "https://jf.local/Users/usr-1/Items/mov-1/SpecialFeatures"
+        );
+        assert_eq!(
+            extras_query,
+            [
+                ("ImageTypeLimit", "1"),
+                ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+            ]
+        );
+        assert!(!extras_query.iter().any(|(k, _)| *k == "Fields"));
+
+        let extras_body = json!([
+            {
+                "Id": "ext-1",
+                "Name": "Behind the Scenes",
+                "Type": "Video",
+                "ImageTags": { "Primary": "p-ext" }
+            }
+        ])
+        .to_string();
+        let extras = parse_special_features_response("https://jf.local", widths, Ok(extras_body));
+        assert_eq!(extras.len(), 1);
+        assert_eq!(extras[0].id, "ext-1");
+        assert_eq!(extras[0].title, "Behind the Scenes");
+        assert_eq!(extras[0].aspect, CardAspect::Backdrop);
+        assert_eq!(extras[0].click_action, CardClickAction::Play);
+        assert!(parse_special_features_response("https://jf.local", widths, Ok("[]".into())).is_empty());
+        assert!(parse_special_features_response("https://jf.local", widths, Ok("invalid".into())).is_empty());
+        assert!(
+            parse_special_features_response(
+                "https://jf.local",
+                widths,
+                Err(ButterfinError::Network {
+                    reason: "timeout".into(),
+                }),
+            )
+            .is_empty()
+        );
+
+        assert_eq!(
+            build_local_trailers_url("https://jf.local", "usr-1", "mov-1"),
+            "https://jf.local/Users/usr-1/Items/mov-1/LocalTrailers"
+        );
+        let trailers_body = json!([
+            { "Id": "   ", "Name": "Empty" },
+            { "Id": " trl-1 ", "Name": "Official Trailer" },
+            { "Id": "trl-2", "Name": "Teaser" }
+        ])
+        .to_string();
+        assert_eq!(
+            parse_local_trailers_response(Ok(trailers_body)).as_deref(),
+            Some("trl-1")
+        );
+        assert_eq!(parse_local_trailers_response(Ok("[]".into())), None);
+        assert_eq!(parse_local_trailers_response(Ok("not-json".into())), None);
+        assert_eq!(
+            parse_local_trailers_response(Err(ButterfinError::Http {
+                status: 404,
+                reason: "Not Found".into(),
+            })),
+            None
+        );
     }
 }

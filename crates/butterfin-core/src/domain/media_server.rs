@@ -2,10 +2,10 @@ use std::future::Future;
 
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed,
-    HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption,
-    LanguagePreferences, LibraryFilterOptions, LibraryPage, LibraryQuery, LibraryScanStatus,
-    MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser, QuickConnectSession,
-    QuickConnectStatus, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
+    GenreQuery, HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption,
+    LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage, LibraryQuery,
+    LibraryScanStatus, MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser,
+    QuickConnectSession, QuickConnectStatus, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
 };
 
 pub(crate) trait MediaServer: Send + Sync {
@@ -89,7 +89,24 @@ pub(crate) trait MediaServer: Send + Sync {
         session: &ActiveSession,
         identity: &DeviceIdentity,
         library_id: &ItemId,
+        library_kind: LibraryKind,
     ) -> impl Future<Output = Result<LibraryFilterOptions, ButterfinError>> + Send;
+
+    fn collection_items(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        collection_id: &ItemId,
+        widths: ImageWidths,
+    ) -> impl Future<Output = Result<Vec<MediaCard>, ButterfinError>> + Send;
+
+    fn genre_items(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        query: &GenreQuery,
+        widths: ImageWidths,
+    ) -> impl Future<Output = Result<Vec<MediaCard>, ButterfinError>> + Send;
 
     fn series(
         &self,

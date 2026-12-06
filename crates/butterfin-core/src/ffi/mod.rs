@@ -221,8 +221,24 @@ impl ButterfinClient {
     pub async fn library_filters(
         &self,
         library_id: String,
+        library_kind: LibraryKind,
     ) -> Result<LibraryFilterOptions, ButterfinError> {
-        self.catalog.library_filters(library_id).await
+        self.catalog.library_filters(library_id, library_kind).await
+    }
+
+    pub async fn collection_items(
+        &self,
+        collection_id: String,
+    ) -> Result<Vec<MediaCard>, ButterfinError> {
+        self.catalog.collection_items(collection_id).await
+    }
+
+    pub async fn genre_items(
+        &self,
+        genre: String,
+        limit: u32,
+    ) -> Result<Vec<MediaCard>, ButterfinError> {
+        self.catalog.genre_items(genre, limit).await
     }
 
     pub async fn can_scan_libraries(&self) -> Result<bool, ButterfinError> {

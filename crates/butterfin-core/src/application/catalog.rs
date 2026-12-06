@@ -4,12 +4,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::domain::presentation::MAX_IDLE_BACKDROPS;
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DisplayProfile, EpisodeItem, FavoritesFeed,
-    HomeFeed, IdleBackdropItem, ItemDetail, ItemId, LibraryFilterOptions, LibraryPage,
-    LibraryPageRequest, LibraryQuery, LibraryScanStatus, LibraryViewPreferences, LocalStore,
-    MediaCard, MediaServer, SearchQuery, SearchScope, SeriesOverview,
+    GenreQuery, HomeFeed, IdleBackdropItem, ItemDetail, ItemId, LibraryFilterOptions, LibraryKind,
+    LibraryPage, LibraryPageRequest, LibraryQuery, LibraryScanStatus, LibraryViewPreferences,
+    LocalStore, MediaCard, MediaServer, SearchQuery, SearchScope, SeriesOverview,
 };
 
-type FilterOptionsCacheKey = (String, String, String);
+type FilterOptionsCacheKey = (String, String, String, LibraryKind);
 type SessionCacheKey = (String, String);
 
 #[derive(Default)]
@@ -121,6 +121,7 @@ where
     pub(crate) async fn library_filters(
         &self,
         library_id: String,
+        library_kind: LibraryKind,
     ) -> Result<LibraryFilterOptions, ButterfinError> {
         let session = self.store.require_session()?;
         let library_id = ItemId::parse(library_id)?;
@@ -128,6 +129,7 @@ where
             session.server_id.clone(),
             session.user_id.clone(),
             library_id.as_str().to_string(),
+            library_kind,
         );
         let generation = {
             let cache = self.lock_caches()?;
@@ -138,7 +140,7 @@ where
         };
         let options = self
             .media_server
-            .library_filters(&session, &self.identity, &library_id)
+            .library_filters(&session, &self.identity, &library_id, library_kind)
             .await?;
         {
             let mut cache = self.lock_caches()?;
@@ -147,6 +149,34 @@ where
             }
         }
         Ok(options)
+    }
+
+    pub(crate) async fn collection_items(
+        &self,
+        collection_id: String,
+    ) -> Result<Vec<MediaCard>, ButterfinError> {
+        let session = self.store.require_session()?;
+        let collection_id = ItemId::parse(collection_id)?;
+        self.media_server
+            .collection_items(
+                &session,
+                &self.identity,
+                &collection_id,
+                self.profile.image_widths(),
+            )
+            .await
+    }
+
+    pub(crate) async fn genre_items(
+        &self,
+        genre: String,
+        limit: u32,
+    ) -> Result<Vec<MediaCard>, ButterfinError> {
+        let session = self.store.require_session()?;
+        let query = GenreQuery::new(genre, limit)?;
+        self.media_server
+            .genre_items(&session, &self.identity, &query, self.profile.image_widths())
+            .await
     }
 
     pub(crate) async fn can_scan_libraries(&self) -> Result<bool, ButterfinError> {

@@ -749,9 +749,108 @@ object ButterfinIcons {
         }
     }
 
+    val Collections: ImageVector by lazy {
+        vector("Collections") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(4f, 6f)
+                horizontalLineTo(2f)
+                verticalLineTo(20f)
+                curveTo(2f, 21.1f, 2.9f, 22f, 4f, 22f)
+                horizontalLineTo(18f)
+                verticalLineTo(20f)
+                horizontalLineTo(4f)
+                verticalLineTo(6f)
+                close()
+                moveTo(20f, 2f)
+                horizontalLineTo(8f)
+                curveTo(6.9f, 2f, 6f, 2.9f, 6f, 4f)
+                verticalLineTo(16f)
+                curveTo(6f, 17.1f, 6.9f, 18f, 8f, 18f)
+                horizontalLineTo(20f)
+                curveTo(21.1f, 18f, 22f, 17.1f, 22f, 16f)
+                verticalLineTo(4f)
+                curveTo(22f, 2.9f, 21.1f, 2f, 20f, 2f)
+                close()
+                moveTo(20f, 12f)
+                lineToRelative(-2.5f, -1.5f)
+                lineTo(15f, 12f)
+                verticalLineTo(4f)
+                horizontalLineToRelative(5f)
+                verticalLineToRelative(8f)
+                close()
+            }
+        }
+    }
+
+    val Trailer: ImageVector by lazy {
+        vector("Trailer") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(18f, 3f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(-2f)
+                verticalLineTo(3f)
+                horizontalLineTo(8f)
+                verticalLineToRelative(2f)
+                horizontalLineTo(6f)
+                verticalLineTo(3f)
+                horizontalLineTo(4f)
+                verticalLineToRelative(18f)
+                horizontalLineToRelative(2f)
+                verticalLineToRelative(-2f)
+                horizontalLineToRelative(2f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(8f)
+                verticalLineToRelative(-2f)
+                horizontalLineToRelative(2f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(2f)
+                verticalLineTo(3f)
+                horizontalLineToRelative(-2f)
+                close()
+                moveTo(8f, 17f)
+                horizontalLineTo(6f)
+                verticalLineToRelative(-2f)
+                horizontalLineToRelative(2f)
+                verticalLineToRelative(2f)
+                close()
+                moveTo(8f, 13f)
+                horizontalLineTo(6f)
+                verticalLineToRelative(-2f)
+                horizontalLineToRelative(2f)
+                verticalLineToRelative(2f)
+                close()
+                moveTo(8f, 9f)
+                horizontalLineTo(6f)
+                verticalLineTo(7f)
+                horizontalLineToRelative(2f)
+                verticalLineToRelative(2f)
+                close()
+                moveTo(18f, 17f)
+                horizontalLineToRelative(-2f)
+                verticalLineToRelative(-2f)
+                horizontalLineToRelative(2f)
+                verticalLineToRelative(2f)
+                close()
+                moveTo(18f, 13f)
+                horizontalLineToRelative(-2f)
+                verticalLineToRelative(-2f)
+                horizontalLineToRelative(2f)
+                verticalLineToRelative(2f)
+                close()
+                moveTo(18f, 9f)
+                horizontalLineToRelative(-2f)
+                verticalLineTo(7f)
+                horizontalLineToRelative(2f)
+                verticalLineToRelative(2f)
+                close()
+            }
+        }
+    }
+
     fun forLibrary(kind: LibraryKind): ImageVector = when (kind) {
         LibraryKind.MOVIES -> Movie
         LibraryKind.TV_SHOWS -> TvShows
+        LibraryKind.COLLECTIONS -> Collections
         LibraryKind.OTHER -> Library
     }
 

@@ -367,6 +367,28 @@ private fun TvReadyContent(
                         TvDetailScreen(
                             state = ready.detailState(dest.itemId, dest.titleHint),
                             dispatch = dispatch,
+                            selectedItemId = selectedItemId,
+                            exitDialogOpen = exitDialogOpen,
+                        )
+                    }
+
+                    is AppDestination.Collection -> {
+                        BackHandler(enabled = !exitDialogOpen) { dispatch(AppEvent.NavigateBack) }
+                        TvCollectionScreen(
+                            state = ready.collectionState(dest.collectionId, dest.titleHint),
+                            dispatch = dispatch,
+                            selectedItemId = selectedItemId,
+                            exitDialogOpen = exitDialogOpen,
+                        )
+                    }
+
+                    is AppDestination.Genre -> {
+                        BackHandler(enabled = !exitDialogOpen) { dispatch(AppEvent.NavigateBack) }
+                        TvGenreScreen(
+                            state = ready.genreState(dest.genre),
+                            dispatch = dispatch,
+                            selectedItemId = selectedItemId,
+                            exitDialogOpen = exitDialogOpen,
                         )
                     }
 

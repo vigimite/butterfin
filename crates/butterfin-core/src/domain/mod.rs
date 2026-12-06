@@ -8,7 +8,7 @@ pub use error::ButterfinError;
 pub(crate) use local_store::LocalStore;
 pub(crate) use media_server::MediaServer;
 pub(crate) use model::{
-    ActiveSession, DeviceIdentity, ImageWidths, ItemId, LibraryQuery, PlaybackReport,
+    ActiveSession, DeviceIdentity, GenreQuery, ImageWidths, ItemId, LibraryQuery, PlaybackReport,
     PlaybackRequest, SearchQuery, SearchTarget, ServerUrl,
 };
 pub use model::{
