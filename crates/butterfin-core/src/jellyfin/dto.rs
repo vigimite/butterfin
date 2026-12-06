@@ -133,8 +133,61 @@ pub(super) struct RawBaseItem {
     pub(super) parent_thumb_image_tag: Option<String>,
     #[serde(default)]
     pub(super) user_data: Option<RawUserData>,
+    #[serde(default, deserialize_with = "deserialize_chapters")]
+    pub(super) chapters: Vec<RawChapterInfo>,
     #[serde(default, deserialize_with = "deserialize_trickplay")]
     pub(super) trickplay: Option<RawTrickplayMap>,
+}
+
+#[derive(Debug)]
+pub(super) struct RawChapterInfo {
+    pub(super) index: u32,
+    pub(super) start_position_ticks: u64,
+    pub(super) name: Option<String>,
+    pub(super) image_tag: Option<String>,
+}
+
+fn deserialize_chapters<'de, D>(deserializer: D) -> Result<Vec<RawChapterInfo>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let Some(serde_json::Value::Array(items)) =
+        Option::<serde_json::Value>::deserialize(deserializer)?
+    else {
+        return Ok(Vec::new());
+    };
+
+    let mut chapters = Vec::with_capacity(items.len());
+    for (idx, val) in items.into_iter().enumerate() {
+        let Ok(index) = u32::try_from(idx) else {
+            break;
+        };
+        let Some(obj) = val.as_object() else {
+            continue;
+        };
+        let start_position_ticks = match obj.get("StartPositionTicks") {
+            None | Some(serde_json::Value::Null) => 0,
+            Some(v) => match v.as_u64() {
+                Some(ticks) => ticks,
+                None => continue,
+            },
+        };
+        let name = obj
+            .get("Name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        let image_tag = obj
+            .get("ImageTag")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        chapters.push(RawChapterInfo {
+            index,
+            start_position_ticks,
+            name,
+            image_tag,
+        });
+    }
+    Ok(chapters)
 }
 
 #[derive(Debug, Clone)]

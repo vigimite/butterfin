@@ -107,6 +107,7 @@ import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PersonCredit
 import uniffi.butterfin_core.PersonKind
 import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SeasonSummary
@@ -167,6 +168,223 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
 
         assertEquals(1, events.count { it is AppEvent.ClosePlayback })
+    }
+
+    @Test
+    fun playerHidesChaptersButtonWhenEmptyAndPreservesTransportToSwitcherFocus() {
+        val chaptersLabel = composeRule.activity.getString(R.string.player_chapters)
+        val seekForwardLabel = composeRule.activity.getString(R.string.player_seek_forward, 30)
+        val qualityLabel = composeRule.activity.getString(R.string.player_quality)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val plan = samplePlaybackPlan()
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = false,
+                    dispatch = {},
+                )
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(chaptersLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(seekForwardLabel).requestFocus()
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(qualityLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(seekForwardLabel).assertIsFocused()
+    }
+
+    @Test
+    fun playerChaptersPickerOpensAnchoredRestoresFocusOnBackSeeksAndUpdatesScrubPreview() {
+        val events = mutableListOf<AppEvent>()
+        val chaptersLabel = composeRule.activity.getString(R.string.player_chapters)
+        val qualityLabel = composeRule.activity.getString(R.string.player_quality)
+        val seekForwardLabel = composeRule.activity.getString(R.string.player_seek_forward, 30)
+        val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
+        val fallbackChapterLabel = composeRule.activity.getString(R.string.player_chapter_fallback, 3)
+        val chapters = listOf(
+            PlaybackChapter(
+                index = 0u,
+                name = "Opening",
+                startPositionMs = 0UL,
+                imageUrl = null,
+            ),
+            PlaybackChapter(
+                index = 1u,
+                name = "The Journey",
+                startPositionMs = 60_000UL,
+                imageUrl = "http://127.0.0.1:1/chapter-1.jpg",
+            ),
+            PlaybackChapter(
+                index = 2u,
+                name = null,
+                startPositionMs = 180_000UL,
+                imageUrl = null,
+            ),
+        )
+        val plan = samplePlaybackPlan().copy(
+            resumePositionMs = 75_000UL,
+            chapters = chapters,
+        )
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = false,
+                    dispatch = { events.add(it) },
+                )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            controllerRef.player.pause()
+            events.clear()
+        }
+
+        composeRule.onNodeWithText("The Journey").assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription(seekForwardLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        val chaptersNode = composeRule.onNodeWithContentDescription(chaptersLabel)
+        chaptersNode.assertIsDisplayed().assertIsFocused()
+        val chaptersBounds = chaptersNode.getUnclippedBoundsInRoot()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(qualityLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        chaptersNode.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+
+        chaptersNode.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        val openingNode = composeRule.onNodeWithText("Opening").assertIsDisplayed()
+        assertTrue(openingNode.getUnclippedBoundsInRoot().bottom <= chaptersBounds.top)
+        composeRule.onAllNodesWithText("The Journey")
+            .filterToOne(isFocusable())
+            .assertIsDisplayed()
+            .assertIsFocused()
+            .assertIsSelected()
+        composeRule.onNodeWithText(fallbackChapterLabel).assertIsDisplayed()
+        composeRule.onNodeWithText("0:00").assertIsDisplayed()
+        composeRule.onNodeWithText("1:00").assertIsDisplayed()
+        composeRule.onNodeWithText("3:00").assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(fallbackChapterLabel).assertDoesNotExist()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+        chaptersNode.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(fallbackChapterLabel)
+            .filterToOne(isFocusable())
+            .assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf(180_000L),
+            events.filterIsInstance<AppEvent.ReportPlayback>().map { it.positionMs },
+        )
+        chaptersNode.assertIsFocused()
+        composeRule.onNodeWithText(fallbackChapterLabel).assertIsDisplayed()
+
+        composeRule.runOnIdle { controllerRef.beginTouchScrub(170_000L) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2:50 (-0:10)").assertIsDisplayed()
+        composeRule.onNodeWithText("The Journey").assertIsDisplayed()
+    }
+
+    @Test
+    fun playerChaptersPickerOpensDirectlyAtOffScreenActiveChapterAndFocusesIt() {
+        val chaptersLabel = composeRule.activity.getString(R.string.player_chapters)
+        val chapters = (0 until 20).map { idx ->
+            PlaybackChapter(
+                index = idx.toUInt(),
+                name = "Chapter Title ${idx + 1}",
+                startPositionMs = (idx * 60_000L).toULong(),
+                imageUrl = "http://127.0.0.1:1/chapter-$idx.jpg",
+            )
+        }
+        val plan = samplePlaybackPlan().copy(
+            resumePositionMs = (15 * 60_000L + 15_000L).toULong(),
+            chapters = chapters,
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller = rememberPlayerController(
+                    plan = plan,
+                    isReloading = false,
+                    dispatch = {},
+                )
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val chaptersNode = composeRule.onNodeWithContentDescription(chaptersLabel)
+        chaptersNode.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithText("Chapter Title 16")
+            .filterToOne(isFocusable())
+            .assertIsDisplayed()
+            .assertIsFocused()
+            .assertIsSelected()
+        composeRule.onNodeWithText("Chapter Title 1").assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        chaptersNode.assertIsFocused()
     }
 
     @Test
@@ -2287,6 +2505,7 @@ private fun samplePlaybackPlan(): PlaybackPlan = PlaybackPlan(
         audioLanguage = "eng",
     ),
     trickplay = null,
+    chapters = emptyList(),
 )
 
 private fun samplePlayerReadyState(plan: PlaybackPlan): ReadyState = ReadyState(

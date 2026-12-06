@@ -52,8 +52,10 @@ import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.ui.shared.AnchoredOverlayLayout
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.bitrateBpsLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
+import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import java.util.Locale
 import kotlin.math.abs
@@ -61,6 +63,7 @@ import kotlin.math.roundToInt
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SubtitleTrack
 
@@ -69,20 +72,34 @@ private const val FPS_INTEGER_TOLERANCE = 0.02f
 private val TV_PICKER_SHEET_SHAPE = RoundedCornerShape(14.dp)
 private val MOBILE_PICKER_SHEET_SHAPE = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 private val PICKER_ROW_SHAPE = RoundedCornerShape(10.dp)
+private val CHAPTER_THUMB_SHAPE = RoundedCornerShape(6.dp)
+private val TV_CHAPTER_THUMB_WIDTH = 72.dp
+private val TV_CHAPTER_THUMB_HEIGHT = 40.dp
+private val MOBILE_CHAPTER_THUMB_WIDTH = 64.dp
+private val MOBILE_CHAPTER_THUMB_HEIGHT = 36.dp
 private val STATS_CARD_SHAPE = RoundedCornerShape(12.dp)
 private val TV_PICKER_ANCHOR_GAP = 12.dp
 private val TV_PICKER_SAFE_MARGIN = 48.dp
 
 internal enum class PlayerPicker {
+    Chapters,
     Quality,
     Audio,
     Subtitles,
 }
 
+@Composable
+internal fun chapterDisplayTitle(
+    chapter: PlaybackChapter,
+    displayIndex: Int,
+): String = chapter.name?.takeIf { it.isNotBlank() }
+    ?: stringResource(R.string.player_chapter_fallback, displayIndex)
+
 private data class PickerEntry(
     val key: String,
     val title: String,
     val detail: String?,
+    val imageUrl: String? = null,
     val selected: Boolean,
     val onSelect: () -> Unit,
 )
@@ -91,9 +108,11 @@ private data class PickerEntry(
 internal fun PlayerPickerOverlay(
     picker: PlayerPicker,
     plan: PlaybackPlan,
+    activeChapterIndex: Int,
     selectedAudioIndex: UInt?,
     selectedSubtitleIndex: Int?,
     isTv: Boolean,
+    onSelectChapter: (PlaybackChapter) -> Unit,
     onSelectBitrate: (BitrateOption) -> Unit,
     onSelectAudio: (AudioTrack) -> Unit,
     onSelectSubtitle: (Int) -> Unit,
@@ -103,27 +122,40 @@ internal fun PlayerPickerOverlay(
 ) {
     val colors = ButterfinTheme.colors
     val title = when (picker) {
+        PlayerPicker.Chapters -> stringResource(R.string.player_chapters)
         PlayerPicker.Quality -> stringResource(R.string.player_quality)
         PlayerPicker.Audio -> stringResource(R.string.player_audio)
         PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles)
     }
+    val emptyText = when (picker) {
+        PlayerPicker.Chapters -> stringResource(R.string.player_no_chapters)
+        PlayerPicker.Quality -> stringResource(R.string.player_quality)
+        PlayerPicker.Audio -> stringResource(R.string.player_no_audio_tracks)
+        PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles_off)
+    }
     val entries = buildPickerEntries(
         picker = picker,
         plan = plan,
+        activeChapterIndex = activeChapterIndex,
         selectedAudioIndex = selectedAudioIndex,
         selectedSubtitleIndex = selectedSubtitleIndex,
+        onSelectChapter = onSelectChapter,
         onSelectBitrate = onSelectBitrate,
         onSelectAudio = onSelectAudio,
         onSelectSubtitle = onSelectSubtitle,
     )
-    val focusIndex = entries.indexOfFirst { it.selected }.let { if (it >= 0) it else 0 }
+    val initialFocusIndex = remember(picker, entries.size) {
+        entries.indexOfFirst { it.selected }.let { if (it >= 0) it else 0 }
+    }
     val activeItemFocus = remember(picker) { FocusRequester() }
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialFocusIndex)
 
     LaunchedEffect(picker, entries.size) {
         if (entries.isNotEmpty()) {
-            listState.scrollToItem(focusIndex)
-            if (isTv) {
+            if (listState.firstVisibleItemIndex != initialFocusIndex) {
+                listState.scrollToItem(initialFocusIndex)
+            }
+            if (isTv && !activeItemFocus.requestFocusSafely()) {
                 withFrameNanos {}
                 activeItemFocus.requestFocusSafely()
             }
@@ -139,7 +171,7 @@ internal fun PlayerPickerOverlay(
 
         if (entries.isEmpty()) {
             Text(
-                text = stringResource(R.string.player_no_audio_tracks),
+                text = emptyText,
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.mutedText,
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -153,19 +185,22 @@ internal fun PlayerPickerOverlay(
                 itemsIndexed(
                     items = entries,
                     key = { _, entry -> entry.key },
-                    contentType = { _, _ -> "picker-option" },
+                    contentType = { _, entry ->
+                        if (entry.imageUrl != null) "picker-option-thumb" else "picker-option"
+                    },
                 ) { index, entry ->
                     val isFirst = index == 0
                     val isLast = index == entries.lastIndex
                     PickerOptionRow(
                         title = entry.title,
                         detail = entry.detail,
+                        imageUrl = entry.imageUrl,
                         selected = entry.selected,
                         isTv = isTv,
                         onClick = entry.onSelect,
                         modifier = Modifier
                             .then(
-                                if (index == focusIndex) {
+                                if (index == initialFocusIndex) {
                                     Modifier.focusRequester(activeItemFocus)
                                 } else {
                                     Modifier
@@ -184,6 +219,7 @@ internal fun PlayerPickerOverlay(
     }
 
     if (isTv) {
+        val sheetWidth = if (picker == PlayerPicker.Chapters) 400.dp else 360.dp
         AnchoredOverlayLayout(
             anchorBounds = anchorBounds,
             gap = TV_PICKER_ANCHOR_GAP,
@@ -195,7 +231,7 @@ internal fun PlayerPickerOverlay(
         ) {
             Column(
                 modifier = Modifier
-                    .width(360.dp)
+                    .width(sheetWidth)
                     .heightIn(max = 380.dp)
                     .clip(TV_PICKER_SHEET_SHAPE)
                     .background(colors.railSurface.copy(alpha = 0.96f))
@@ -367,14 +403,28 @@ internal fun StatsForNerdsOverlay(
 private fun buildPickerEntries(
     picker: PlayerPicker,
     plan: PlaybackPlan,
+    activeChapterIndex: Int,
     selectedAudioIndex: UInt?,
     selectedSubtitleIndex: Int?,
+    onSelectChapter: (PlaybackChapter) -> Unit,
     onSelectBitrate: (BitrateOption) -> Unit,
     onSelectAudio: (AudioTrack) -> Unit,
     onSelectSubtitle: (Int) -> Unit,
 ): List<PickerEntry> {
     val separator = stringResource(R.string.metadata_separator)
     return when (picker) {
+        PlayerPicker.Chapters -> plan.chapters.mapIndexed { index, chapter ->
+            val startMs = chapter.startPositionMs.coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
+            PickerEntry(
+                key = "c-${chapter.index}",
+                title = chapterDisplayTitle(chapter, index + 1),
+                detail = formatTimestampMs(startMs),
+                imageUrl = chapter.imageUrl,
+                selected = index == activeChapterIndex,
+                onSelect = { onSelectChapter(chapter) },
+            )
+        }
+
         PlayerPicker.Quality -> {
             val sourceDetail = plan.mediaInfo.sourceBitrateBps?.let { bitrateBpsLabel(it.toLong()) }
             plan.bitrateOptions.map { option ->
@@ -463,6 +513,7 @@ private fun buildPickerEntries(
 private fun PickerOptionRow(
     title: String,
     detail: String?,
+    imageUrl: String?,
     selected: Boolean,
     isTv: Boolean,
     onClick: () -> Unit,
@@ -504,6 +555,17 @@ private fun PickerOptionRow(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (imageUrl != null) {
+                    MediaArtwork(
+                        url = imageUrl,
+                        contentDescription = title,
+                        crossfadeMs = 0,
+                        modifier = Modifier
+                            .size(width = TV_CHAPTER_THUMB_WIDTH, height = TV_CHAPTER_THUMB_HEIGHT)
+                            .clip(CHAPTER_THUMB_SHAPE),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -551,6 +613,17 @@ private fun PickerOptionRow(
                     .padding(horizontal = 12.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (imageUrl != null) {
+                    MediaArtwork(
+                        url = imageUrl,
+                        contentDescription = title,
+                        crossfadeMs = 0,
+                        modifier = Modifier
+                            .size(width = MOBILE_CHAPTER_THUMB_WIDTH, height = MOBILE_CHAPTER_THUMB_HEIGHT)
+                            .clip(CHAPTER_THUMB_SHAPE),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),

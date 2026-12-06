@@ -20,6 +20,7 @@ import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.PlayerPicker
 import dev.butterfin.app.ui.player.ScrubAccelerator
 import dev.butterfin.app.ui.player.TrickplayTileCache
+import dev.butterfin.app.ui.player.resolveActiveChapterIndex
 import dev.butterfin.app.ui.player.resolveTrickplayFrame
 import java.time.Duration
 import kotlinx.coroutines.CancellationException
@@ -41,6 +42,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.TrickplayTrack
@@ -775,17 +777,118 @@ class PlayerScrubTest {
         }
     }
 
+    @Test
+    fun resolveActiveChapterIndexMatchesLastChapterAtOrBeforePosition() {
+        val chapters = listOf(
+            PlaybackChapter(index = 0u, name = "Prologue", startPositionMs = 10_000UL, imageUrl = null),
+            PlaybackChapter(index = 1u, name = "Title Card", startPositionMs = 60_000UL, imageUrl = null),
+            PlaybackChapter(index = 2u, name = "Act I", startPositionMs = 60_000UL, imageUrl = null),
+            PlaybackChapter(index = 3u, name = null, startPositionMs = 180_000UL, imageUrl = null),
+        )
+
+        assertEquals(-1, resolveActiveChapterIndex(emptyList(), 0L))
+        assertEquals(-1, resolveActiveChapterIndex(chapters, -1L))
+        assertEquals(-1, resolveActiveChapterIndex(chapters, 9_999L))
+        assertEquals(0, resolveActiveChapterIndex(chapters, 10_000L))
+        assertEquals(0, resolveActiveChapterIndex(chapters, 59_999L))
+        assertEquals(2, resolveActiveChapterIndex(chapters, 60_000L))
+        assertEquals(2, resolveActiveChapterIndex(chapters, 179_999L))
+        assertEquals(3, resolveActiveChapterIndex(chapters, 180_000L))
+        assertEquals(3, resolveActiveChapterIndex(chapters, 999_999L))
+    }
+
+    @Test
+    fun seekToChapterClosesPickerCancelsScrubPreservesPlayStateAndReportsProgress() {
+        val chapters = listOf(
+            PlaybackChapter(index = 0u, name = "Opening", startPositionMs = 0UL, imageUrl = null),
+            PlaybackChapter(index = 1u, name = "Middle", startPositionMs = 180_000UL, imageUrl = null),
+            PlaybackChapter(index = 2u, name = "Climax", startPositionMs = 360_000UL, imageUrl = null),
+            PlaybackChapter(index = 3u, name = "Beyond End", startPositionMs = 999_000UL, imageUrl = null),
+        )
+        val events = mutableListOf<AppEvent>()
+        val controller = createController(
+            resumePositionMs = 30_000L,
+            durationMs = 600_000L,
+            events = events,
+            chapters = chapters,
+        )
+        val detach = controller.attach()
+        try {
+            prepareReadyPlayingMedia(controller, durationMs = 600_000L, positionMs = 30_000L)
+            events.clear()
+
+            controller.openPicker(PlayerPicker.Chapters)
+            assertEquals(PlayerPicker.Chapters, controller.hudState.activePicker)
+            controller.seekToChapter(chapters[1])
+            waitUntilPlaying(controller)
+
+            assertNull(controller.hudState.activePicker)
+            assertNull(controller.hudState.scrubPreviewMs)
+            assertTrue(controller.hudState.showHud)
+            assertTrue(controller.player.playWhenReady)
+            assertTrue(controller.player.currentPosition in 180_000L..185_000L)
+            val playingReports = events.filterIsInstance<AppEvent.ReportPlayback>()
+            assertEquals(listOf(PlaybackEvent.PROGRESS), playingReports.map { it.event })
+            assertEquals(180_000L, playingReports.single().positionMs)
+
+            events.clear()
+            controller.stepScrub(1)
+            assertFalse(controller.player.playWhenReady)
+            assertNotNull(controller.hudState.scrubPreviewMs)
+            controller.seekToChapter(chapters[0])
+            waitUntilPlaying(controller)
+
+            assertNull(controller.hudState.scrubPreviewMs)
+            assertEquals(0L, controller.hudState.scrubDeltaMs)
+            assertEquals(0, controller.hudState.scrubDirection)
+            assertTrue(controller.player.playWhenReady)
+            assertTrue(controller.player.currentPosition < 5_000L)
+            val scrubInterruptReports = events.filterIsInstance<AppEvent.ReportPlayback>()
+            assertEquals(listOf(PlaybackEvent.PROGRESS), scrubInterruptReports.map { it.event })
+            assertEquals(0L, scrubInterruptReports.single().positionMs)
+
+            controller.player.pause()
+            waitUntilPaused(controller)
+            events.clear()
+            controller.stepScrub(1)
+            controller.seekToChapter(chapters[2])
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertFalse(controller.player.playWhenReady)
+            assertNull(controller.hudState.scrubPreviewMs)
+            assertEquals(360_000L, controller.hudState.positionMs)
+            assertEquals(360_000L, controller.player.currentPosition)
+            val pausedReports = events.filterIsInstance<AppEvent.ReportPlayback>()
+            assertEquals(listOf(PlaybackEvent.PAUSED), pausedReports.map { it.event })
+            assertEquals(360_000L, pausedReports.single().positionMs)
+
+            events.clear()
+            controller.seekToChapter(chapters[3])
+            assertEquals(600_000L, controller.hudState.positionMs)
+            val clampedReports = events.filterIsInstance<AppEvent.ReportPlayback>()
+            assertEquals(listOf(PlaybackEvent.PAUSED), clampedReports.map { it.event })
+            assertEquals(600_000L, clampedReports.single().positionMs)
+        } finally {
+            detach()
+        }
+    }
+
     private fun createController(
         resumePositionMs: Long,
         durationMs: Long,
         events: MutableList<AppEvent> = mutableListOf(),
         seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
         seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
+        chapters: List<PlaybackChapter> = emptyList(),
     ): PlayerController {
         val context = ApplicationProvider.getApplicationContext<Context>()
         return PlayerController(
             context = context,
-            initialPlan = scrubTestPlan(resumePositionMs = resumePositionMs, durationMs = durationMs),
+            initialPlan = scrubTestPlan(
+                resumePositionMs = resumePositionMs,
+                durationMs = durationMs,
+                chapters = chapters,
+            ),
             dispatch = { events.add(it) },
             seekBackSeconds = seekBackSeconds,
             seekForwardSeconds = seekForwardSeconds,
@@ -812,11 +915,22 @@ class PlayerScrubTest {
         assertTrue(controller.player.isPlaying)
         assertTrue(controller.hudState.isPlaying)
     }
+
+    private fun waitUntilPaused(controller: PlayerController) {
+        val deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos()
+        while ((controller.player.isPlaying || controller.hudState.isPlaying) && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5L)
+        }
+        assertFalse(controller.player.isPlaying)
+        assertFalse(controller.hudState.isPlaying)
+    }
 }
 
 private fun scrubTestPlan(
     resumePositionMs: Long,
     durationMs: Long,
+    chapters: List<PlaybackChapter> = emptyList(),
 ): PlaybackPlan = PlaybackPlan(
     itemId = "mov-scrub",
     mediaSourceId = "src-scrub",
@@ -850,4 +964,5 @@ private fun scrubTestPlan(
         audioLanguage = "eng",
     ),
     trickplay = null,
+    chapters = chapters,
 )

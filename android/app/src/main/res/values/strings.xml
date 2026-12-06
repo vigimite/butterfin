@@ -155,6 +155,9 @@
     <string name="player_next_episode">Next episode</string>
     <string name="player_timeline">Playback timeline</string>
     <string name="player_scrub_preview">%1$s (%2$s%3$s)</string>
+    <string name="player_chapters">Chapters</string>
+    <string name="player_chapter_fallback">Chapter %1$d</string>
+    <string name="player_no_chapters">No chapters available</string>
     <string name="player_quality">Quality</string>
     <string name="player_audio">Audio</string>
     <string name="player_subtitles">Subtitles</string>

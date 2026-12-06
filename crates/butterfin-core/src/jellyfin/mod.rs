@@ -22,7 +22,7 @@ use dto::{
 const HOME_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryImageAspectRatio";
 const LIBRARY_FIELDS: &str = "Overview,CommunityRating,OfficialRating";
 const EPISODE_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryImageAspectRatio";
-const PLAYBACK_FIELDS: &str = "Trickplay";
+const PLAYBACK_FIELDS: &str = "Chapters,Trickplay";
 
 const RAIL_CONTINUE_WATCHING: &str = "continue-watching";
 const RAIL_NEXT_UP: &str = "next-up";
@@ -1556,24 +1556,24 @@ mod tests {
     }
 
     #[test]
-    fn playback_item_and_series_episode_requests_include_trickplay_field() {
+    fn playback_item_and_series_episode_requests_include_chapters_and_trickplay_fields() {
         assert_eq!(
             build_item_url("https://jf.local", "usr-1", "mov-1", None),
             "https://jf.local/Users/usr-1/Items/mov-1"
         );
         assert_eq!(
             build_item_url("https://jf.local", "usr-1", "mov-1", Some(PLAYBACK_FIELDS)),
-            "https://jf.local/Users/usr-1/Items/mov-1?Fields=Trickplay"
+            "https://jf.local/Users/usr-1/Items/mov-1?Fields=Chapters%2CTrickplay"
         );
 
         let (next_up_url, next_up_query) =
             build_series_next_up_request("https://jf.local", "usr-1", "ser-1");
         assert_eq!(next_up_url, "https://jf.local/Shows/NextUp");
-        assert!(next_up_query.contains(&("Fields", "Trickplay")));
+        assert!(next_up_query.contains(&("Fields", "Chapters,Trickplay")));
 
         let (episodes_url, episodes_query) =
             build_series_first_episode_request("https://jf.local", "usr-1", "ser-1");
         assert_eq!(episodes_url, "https://jf.local/Shows/ser-1/Episodes");
-        assert!(episodes_query.contains(&("Fields", "Trickplay")));
+        assert!(episodes_query.contains(&("Fields", "Chapters,Trickplay")));
     }
 }

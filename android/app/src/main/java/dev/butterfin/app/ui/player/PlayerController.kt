@@ -52,6 +52,7 @@ import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SubtitleTrack
@@ -67,6 +68,20 @@ private const val POLL_INTERVAL_MS = 500L
 private const val HEARTBEAT_POLL_TICKS = 20
 private const val HUD_AUTO_HIDE_MS = 4_000L
 private const val EXTERNAL_SUBTITLE_ID_PREFIX = "jf-sub-"
+
+internal fun resolveActiveChapterIndex(
+    chapters: List<PlaybackChapter>,
+    positionMs: Long,
+): Int {
+    if (chapters.isEmpty() || positionMs < 0L) return -1
+    val pos = positionMs.toULong()
+    for (i in chapters.lastIndex downTo 0) {
+        if (chapters[i].startPositionMs <= pos) {
+            return i
+        }
+    }
+    return -1
+}
 
 internal object ScrubAccelerator {
     private val STEP_LADDER_MS = longArrayOf(
@@ -287,11 +302,20 @@ internal class PlayerController(
     }
 
     fun seekBy(deltaMs: Long) {
+        seekToPosition(currentPositionMs() + deltaMs)
+    }
+
+    fun seekToChapter(chapter: PlaybackChapter) {
+        closePicker()
+        val target = chapter.startPositionMs.coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
+        seekToPosition(target)
+    }
+
+    private fun seekToPosition(rawTargetMs: Long) {
         val shouldResume = resumeAfterScrub && !externallyPaused
         resumeAfterScrub = false
         clearScrubState()
-        val duration = effectiveDurationMs()
-        val target = clampPosition(currentPositionMs() + deltaMs, duration)
+        val target = clampPosition(rawTargetMs, effectiveDurationMs())
         if (shouldResume) {
             suppressNextUnpausedReport = true
         }
@@ -784,6 +808,10 @@ internal class PlayerController(
             override fun onIsPlayingChanged(playing: Boolean) {
                 hudState = hudState.copy(isPlaying = playing)
                 if (hudState.scrubPreviewMs != null) return
+                if (!playing && player.playWhenReady && player.playbackState == Player.STATE_BUFFERING) {
+                    suppressNextUnpausedReport = true
+                    return
+                }
                 if (playing && suppressNextUnpausedReport) {
                     suppressNextUnpausedReport = false
                     return

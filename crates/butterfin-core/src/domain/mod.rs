@@ -17,7 +17,7 @@ pub use model::{
     ItemMetadata, ItemSubtitle, LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage,
     LibraryPageRequest, LibrarySortBy, LibrarySummary, LibraryViewPreferences, MediaBadges,
     MediaCard, MediaKind, MediaRail, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod,
-    PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope, SeasonSummary,
-    SeriesOverview, ServerInfo, SessionSummary, SortOrder, SubtitleTrack, TrickplayTrack,
-    WatchStatusFilter,
+    PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind, SearchScope,
+    SeasonSummary, SeriesOverview, ServerInfo, SessionSummary, SortOrder, SubtitleTrack,
+    TrickplayTrack, WatchStatusFilter,
 };

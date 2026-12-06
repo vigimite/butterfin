@@ -423,6 +423,49 @@ object ButterfinIcons {
         }
     }
 
+    val Chapters: ImageVector by lazy {
+        vector("Chapters") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(4f, 10.5f)
+                curveTo(3.17f, 10.5f, 2.5f, 11.17f, 2.5f, 12f)
+                reflectiveCurveTo(3.17f, 13.5f, 4f, 13.5f)
+                reflectiveCurveTo(5.5f, 12.83f, 5.5f, 12f)
+                reflectiveCurveTo(4.83f, 10.5f, 4f, 10.5f)
+                close()
+                moveTo(4f, 4.5f)
+                curveTo(3.17f, 4.5f, 2.5f, 5.17f, 2.5f, 6f)
+                reflectiveCurveTo(3.17f, 7.5f, 4f, 7.5f)
+                reflectiveCurveTo(5.5f, 6.83f, 5.5f, 6f)
+                reflectiveCurveTo(4.83f, 4.5f, 4f, 4.5f)
+                close()
+                moveTo(4f, 16.5f)
+                curveTo(3.17f, 16.5f, 2.5f, 17.17f, 2.5f, 18f)
+                reflectiveCurveTo(3.17f, 19.5f, 4f, 19.5f)
+                reflectiveCurveTo(5.5f, 18.83f, 5.5f, 18f)
+                reflectiveCurveTo(4.83f, 16.5f, 4f, 16.5f)
+                close()
+                moveTo(7f, 19f)
+                horizontalLineTo(21f)
+                verticalLineTo(17f)
+                horizontalLineTo(7f)
+                verticalLineTo(19f)
+                close()
+                moveTo(7f, 13f)
+                horizontalLineTo(21f)
+                verticalLineTo(11f)
+                horizontalLineTo(7f)
+                verticalLineTo(13f)
+                close()
+                moveTo(7f, 5f)
+                verticalLineTo(7f)
+                horizontalLineTo(21f)
+                verticalLineTo(5f)
+                horizontalLineTo(7f)
+                close()
+            }
+        }
+    }
+
     val Quality: ImageVector by lazy {
         vector("Quality") {
             path(fill = SolidColor(Color.White)) {

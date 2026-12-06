@@ -341,6 +341,7 @@ mod tests {
                     bitrate_options: crate::domain::presentation::default_bitrate_options(),
                     media_info: MediaStreamInfo::default(),
                     trickplay: None,
+                    chapters: Vec::new(),
                 }))
         }
 

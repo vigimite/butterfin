@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -66,6 +67,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -87,6 +89,7 @@ import dev.butterfin.app.ui.shared.captureAnchorBounds
 import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.TrickplayTrack
 
@@ -149,6 +152,7 @@ internal fun PlayerScreenContent(
     val timelineFocus = remember { FocusRequester() }
     val playPauseFocus = remember { FocusRequester() }
     val lastTransportFocus = remember { FocusRequester() }
+    val chaptersFocus = remember { FocusRequester() }
     val qualityFocus = remember { FocusRequester() }
     val audioFocus = remember { FocusRequester() }
     val subtitlesFocus = remember { FocusRequester() }
@@ -206,6 +210,12 @@ internal fun PlayerScreenContent(
 
         if (prevPicker != null) {
             when (prevPicker) {
+                PlayerPicker.Chapters -> {
+                    if (!chaptersFocus.requestFocusSafely()) {
+                        qualityFocus.requestFocusSafely()
+                    }
+                }
+
                 PlayerPicker.Quality -> qualityFocus.requestFocusSafely()
                 PlayerPicker.Audio -> audioFocus.requestFocusSafely()
                 PlayerPicker.Subtitles -> subtitlesFocus.requestFocusSafely()
@@ -303,6 +313,7 @@ internal fun PlayerScreenContent(
                 timelineFocus = timelineFocus,
                 playPauseFocus = playPauseFocus,
                 lastTransportFocus = lastTransportFocus,
+                chaptersFocus = chaptersFocus,
                 qualityFocus = qualityFocus,
                 audioFocus = audioFocus,
                 subtitlesFocus = subtitlesFocus,
@@ -345,13 +356,16 @@ internal fun PlayerScreenContent(
 
         val activePicker = hudState.activePicker
         if (activePicker != null) {
+            val activeChapterIndex = resolveActiveChapterIndex(plan.chapters, hudState.positionMs)
             PlayerPickerOverlay(
                 picker = activePicker,
                 plan = plan,
+                activeChapterIndex = activeChapterIndex,
                 selectedAudioIndex = hudState.selectedAudioIndex,
                 selectedSubtitleIndex = hudState.selectedSubtitleIndex,
                 isTv = isTv,
                 anchorBounds = activePickerAnchor,
+                onSelectChapter = controller::seekToChapter,
                 onSelectBitrate = controller::selectBitrate,
                 onSelectAudio = controller::selectAudioTrack,
                 onSelectSubtitle = controller::selectSubtitleTrack,
@@ -480,6 +494,7 @@ private fun PlayerBottomHud(
     timelineFocus: FocusRequester,
     playPauseFocus: FocusRequester,
     lastTransportFocus: FocusRequester,
+    chaptersFocus: FocusRequester,
     qualityFocus: FocusRequester,
     audioFocus: FocusRequester,
     subtitlesFocus: FocusRequester,
@@ -498,9 +513,12 @@ private fun PlayerBottomHud(
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
+    val chaptersAnchor = remember { AnchorBoundsRef() }
     val qualityAnchor = remember { AnchorBoundsRef() }
     val audioAnchor = remember { AnchorBoundsRef() }
     val subtitlesAnchor = remember { AnchorBoundsRef() }
+    val hasChapters = plan.chapters.isNotEmpty()
+    val firstSwitcherFocus = if (hasChapters) chaptersFocus else qualityFocus
     val horizontalPad = if (isTv) 48.dp else 16.dp
     val bottomPad = if (isTv) 32.dp else 18.dp
     val hasActiveSubtitles = hudState.selectedSubtitleIndex != null && hudState.selectedSubtitleIndex >= 0
@@ -545,6 +563,7 @@ private fun PlayerBottomHud(
 
         PlayerTimeline(
             hudState = hudState,
+            chapters = plan.chapters,
             trickplay = plan.trickplay,
             trickplayCache = trickplayCache,
             isTv = isTv,
@@ -611,7 +630,7 @@ private fun PlayerBottomHud(
                             .focusRequester(lastTransportFocus)
                             .focusProperties {
                                 up = timelineFocus
-                                right = qualityFocus
+                                right = firstSwitcherFocus
                             }
                     } else {
                         Modifier.focusProperties { up = timelineFocus }
@@ -627,7 +646,7 @@ private fun PlayerBottomHud(
                             .focusRequester(lastTransportFocus)
                             .focusProperties {
                                 up = timelineFocus
-                                right = qualityFocus
+                                right = firstSwitcherFocus
                             },
                     )
                 }
@@ -640,6 +659,23 @@ private fun PlayerBottomHud(
                 horizontalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (hasChapters) {
+                    PlayerIconButton(
+                        icon = ButterfinIcons.Chapters,
+                        contentDescription = stringResource(R.string.player_chapters),
+                        isTv = isTv,
+                        highlighted = hudState.activePicker == PlayerPicker.Chapters,
+                        onClick = { onOpenPicker(PlayerPicker.Chapters, chaptersAnchor.snapshot()) },
+                        modifier = Modifier
+                            .captureAnchorBounds(chaptersAnchor)
+                            .focusRequester(chaptersFocus)
+                            .focusProperties {
+                                up = timelineFocus
+                                left = lastTransportFocus
+                                right = qualityFocus
+                            },
+                    )
+                }
                 PlayerIconButton(
                     icon = ButterfinIcons.Quality,
                     contentDescription = stringResource(R.string.player_quality),
@@ -652,7 +688,8 @@ private fun PlayerBottomHud(
                         .focusRequester(qualityFocus)
                         .focusProperties {
                             up = timelineFocus
-                            left = lastTransportFocus
+                            left = if (hasChapters) chaptersFocus else lastTransportFocus
+                            right = audioFocus
                         },
                 )
                 PlayerIconButton(
@@ -664,7 +701,11 @@ private fun PlayerBottomHud(
                     modifier = Modifier
                         .captureAnchorBounds(audioAnchor)
                         .focusRequester(audioFocus)
-                        .focusProperties { up = timelineFocus },
+                        .focusProperties {
+                            up = timelineFocus
+                            left = qualityFocus
+                            right = subtitlesFocus
+                        },
                 )
                 PlayerIconButton(
                     icon = ButterfinIcons.Subtitles,
@@ -676,7 +717,10 @@ private fun PlayerBottomHud(
                     modifier = Modifier
                         .captureAnchorBounds(subtitlesAnchor)
                         .focusRequester(subtitlesFocus)
-                        .focusProperties { up = timelineFocus },
+                        .focusProperties {
+                            up = timelineFocus
+                            left = audioFocus
+                        },
                 )
             }
         }
@@ -687,17 +731,13 @@ private fun PlayerBottomHud(
                 switcherControls(Modifier.align(Alignment.CenterEnd))
             }
         } else {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    transportControls(Modifier)
-                }
+                transportControls(Modifier)
                 switcherControls(Modifier)
             }
         }
@@ -707,6 +747,7 @@ private fun PlayerBottomHud(
 @Composable
 private fun PlayerTimeline(
     hudState: PlayerHudState,
+    chapters: List<PlaybackChapter>,
     trickplay: TrickplayTrack?,
     trickplayCache: TrickplayTileCache?,
     isTv: Boolean,
@@ -723,6 +764,12 @@ private fun PlayerTimeline(
     val colors = ButterfinTheme.colors
     val durationMs = hudState.durationMs
     val displayedMs = hudState.scrubPreviewMs ?: hudState.positionMs
+    val displayedChapterIndex = resolveActiveChapterIndex(chapters, displayedMs)
+    val displayedChapterTitle = if (displayedChapterIndex >= 0) {
+        chapterDisplayTitle(chapters[displayedChapterIndex], displayedChapterIndex + 1)
+    } else {
+        null
+    }
     val playedFraction = if (durationMs > 0L) {
         (displayedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
@@ -749,6 +796,7 @@ private fun PlayerTimeline(
                 tileCache = trickplayCache,
                 scrubDirection = hudState.scrubDirection,
                 isTv = isTv,
+                chapterTitle = displayedChapterTitle,
             )
         } else {
             Spacer(Modifier.height(4.dp))
@@ -813,6 +861,8 @@ private fun PlayerTimeline(
                     TimelineTrackCanvas(
                         playedFraction = playedFraction,
                         bufferedFraction = bufferedFraction,
+                        chapters = chapters,
+                        durationMs = durationMs,
                         accentColor = colors.accent,
                         emphasized = isFocused || previewMs != null,
                     )
@@ -863,6 +913,8 @@ private fun PlayerTimeline(
                 TimelineTrackCanvas(
                     playedFraction = playedFraction,
                     bufferedFraction = bufferedFraction,
+                    chapters = chapters,
+                    durationMs = durationMs,
                     accentColor = colors.accent,
                     emphasized = previewMs != null,
                 )
@@ -871,18 +923,35 @@ private fun PlayerTimeline(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = formatTimestampMs(displayedMs),
                 style = MaterialTheme.typography.labelMedium,
                 color = if (previewMs != null) colors.accent else Color.White,
+                maxLines = 1,
+                softWrap = false,
             )
+            if (previewMs == null && displayedChapterTitle != null) {
+                Text(
+                    text = displayedChapterTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.78f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
             Text(
                 text = formatTimestampMs(durationMs),
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.78f),
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
@@ -892,6 +961,8 @@ private fun PlayerTimeline(
 private fun TimelineTrackCanvas(
     playedFraction: Float,
     bufferedFraction: Float,
+    chapters: List<PlaybackChapter>,
+    durationMs: Long,
     accentColor: Color,
     emphasized: Boolean,
 ) {
@@ -929,6 +1000,32 @@ private fun TimelineTrackCanvas(
                 size = Size(playedWidth, trackHeight),
                 cornerRadius = corner,
             )
+        }
+
+        if (durationMs > 0L && chapters.isNotEmpty() && size.width > 0f) {
+            val durationULong = durationMs.toULong()
+            val durationDouble = durationMs.toDouble()
+            val tickWidth = (if (emphasized) 2.dp else 1.5.dp).toPx()
+            val halfTick = tickWidth / 2f
+            val maxTickX = (size.width - halfTick).coerceAtLeast(halfTick)
+            for (i in chapters.indices) {
+                val chapter = chapters[i]
+                val startMs = chapter.startPositionMs
+                if (startMs > 0UL && startMs < durationULong) {
+                    val x = ((startMs.toDouble() / durationDouble).toFloat() * size.width)
+                        .coerceIn(halfTick, maxTickX)
+                    val tickColor = if (x <= playedWidth) {
+                        Color.Black.copy(alpha = 0.65f)
+                    } else {
+                        Color.White.copy(alpha = 0.72f)
+                    }
+                    drawRect(
+                        color = tickColor,
+                        topLeft = Offset(x - halfTick, trackTop),
+                        size = Size(tickWidth, trackHeight),
+                    )
+                }
+            }
         }
 
         val thumbRadius = (if (emphasized) 7.dp else 5.dp).toPx()

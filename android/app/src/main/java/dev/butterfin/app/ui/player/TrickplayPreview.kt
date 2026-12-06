@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,10 +28,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -302,6 +305,7 @@ internal fun TrickplayScrubPreview(
     scrubDirection: Int,
     isTv: Boolean,
     modifier: Modifier = Modifier,
+    chapterTitle: String? = null,
 ) {
     val colors = ButterfinTheme.colors
     val sign = if (deltaMs >= 0L) "+" else "-"
@@ -314,23 +318,38 @@ internal fun TrickplayScrubPreview(
     )
     val alignment = BiasAlignment((playedFraction * 2f - 1f).coerceIn(-1f, 1f), 0f)
     val spec = track?.let { resolveTrickplayFrame(it, previewMs, scrubDirection) }
+    val normalizedChapter = chapterTitle?.takeIf { it.isNotBlank() }
 
     if (track == null || spec == null || tileCache == null || tileCache.hasFailed(spec.tileUrl)) {
+        val pillShape = if (normalizedChapter != null) PREVIEW_CARD_SHAPE else SCRUB_PILL_SHAPE
         Box(modifier = modifier.fillMaxWidth()) {
-            Box(
+            Column(
                 modifier = Modifier
                     .align(alignment)
-                    .clip(SCRUB_PILL_SHAPE)
+                    .widthIn(max = if (isTv) 280.dp else 220.dp)
+                    .clip(pillShape)
                     .background(colors.railSurface.copy(alpha = 0.94f))
-                    .border(1.dp, colors.accent, SCRUB_PILL_SHAPE)
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .border(1.dp, colors.accent, pillShape)
+                    .padding(horizontal = 12.dp, vertical = if (normalizedChapter != null) 6.dp else 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = previewLabel,
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.accent,
                     maxLines = 1,
+                    softWrap = false,
                 )
+                if (normalizedChapter != null) {
+                    Text(
+                        text = normalizedChapter,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         return
@@ -347,6 +366,7 @@ internal fun TrickplayScrubPreview(
     val thumbHeight = (maxWidth / aspectRatio).coerceAtMost(maxHeight)
     val thumbWidth = thumbHeight * aspectRatio
     val cardPadding = if (isTv) 6.dp else 5.dp
+    val labelMaxWidth = thumbWidth.coerceAtLeast(if (isTv) 160.dp else 132.dp)
 
     Box(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -395,6 +415,16 @@ internal fun TrickplayScrubPreview(
                 maxLines = 1,
                 softWrap = false,
             )
+            if (normalizedChapter != null) {
+                Text(
+                    text = normalizedChapter,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.88f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = labelMaxWidth),
+                )
+            }
         }
     }
 }

@@ -6,20 +6,22 @@ use crate::domain::{
     AdjacentEpisode, AudioTrack, ButterfinError, CardAspect, CardBadge, EpisodeItem, ImageWidths,
     ItemDetail, ItemMetadata, ItemSubtitle, LibraryFilterOptions, LibraryKind, LibrarySummary,
     MediaBadges, MediaCard, MediaKind, MediaStreamInfo, PersonCredit, PersonKind, PlayMethod,
-    PlaybackPlan, SeasonSummary, SeriesOverview, ServerInfo, SubtitleTrack, TrickplayTrack,
+    PlaybackChapter, PlaybackPlan, SeasonSummary, SeriesOverview, ServerInfo, SubtitleTrack,
+    TrickplayTrack,
 };
 
 use super::client::append_query;
 use super::dto::{
-    RawBaseItem, RawCollectionType, RawDeliveryMethod, RawItemType, RawMediaSource, RawMediaStream,
-    RawPerson, RawPlaybackInfoResponse, RawPublicServerInfo, RawQueryFilters, RawStreamType,
-    RawTrickplayInfo, RawTrickplayMap,
+    RawBaseItem, RawChapterInfo, RawCollectionType, RawDeliveryMethod, RawItemType, RawMediaSource,
+    RawMediaStream, RawPerson, RawPlaybackInfoResponse, RawPublicServerInfo, RawQueryFilters,
+    RawStreamType, RawTrickplayInfo, RawTrickplayMap,
 };
 
 const MAX_DETAIL_GENRES: usize = 5;
 const MAX_DETAIL_CREW: usize = 5;
 const MAX_DETAIL_ACTORS: usize = 12;
 const PERSON_IMAGE_WIDTH_PX: u32 = 240;
+const CHAPTER_IMAGE_WIDTH_PX: u32 = 320;
 const TRICKPLAY_TARGET_WIDTH: u32 = 320;
 const MAX_TRICKPLAY_TILES: u32 = 2048;
 
@@ -645,6 +647,7 @@ pub(super) fn map_playback_plan(
         .or(item.run_time_ticks)
         .map(presentation::ticks_to_ms);
     let trickplay = map_trickplay(ctx.base_url, &item.id, &source.id, item.trickplay.as_ref());
+    let chapters = map_chapters(ctx.base_url, &item.id, &item.chapters);
 
     Ok(PlaybackPlan {
         item_id: item.id.clone(),
@@ -668,7 +671,37 @@ pub(super) fn map_playback_plan(
         bitrate_options,
         media_info,
         trickplay,
+        chapters,
     })
+}
+
+fn map_chapters(
+    base_url: &str,
+    item_id: &str,
+    raw_chapters: &[RawChapterInfo],
+) -> Vec<PlaybackChapter> {
+    let mut chapters: Vec<PlaybackChapter> = raw_chapters
+        .iter()
+        .map(|raw| {
+            let image_url = non_empty_trimmed(raw.image_tag.as_deref()).map(|tag| {
+                image_url(
+                    base_url,
+                    item_id,
+                    &format!("Chapter/{}", raw.index),
+                    CHAPTER_IMAGE_WIDTH_PX,
+                    &tag,
+                )
+            });
+            PlaybackChapter {
+                index: raw.index,
+                name: non_empty_trimmed(raw.name.as_deref()),
+                start_position_ms: presentation::ticks_to_ms(raw.start_position_ticks),
+                image_url,
+            }
+        })
+        .collect();
+    chapters.sort_by_key(|chapter| chapter.start_position_ms);
+    chapters
 }
 
 fn map_trickplay(
@@ -2603,5 +2636,183 @@ mod tests {
         .unwrap();
         assert_eq!(track.width, 320);
         assert_eq!(track.tile_urls.len(), 1);
+    }
+
+    #[test]
+    fn maps_chapters_preserving_original_image_index_converting_ticks_and_sorting() {
+        let item_json = json!({
+            "Id": "mov-ch",
+            "Name": "Dune",
+            "Type": "Movie",
+            "Chapters": [
+                {
+                    "StartPositionTicks": 6_000_000_000_u64,
+                    "Name": "  The Desert  ",
+                    "ImageTag": "tag+0"
+                },
+                {
+                    "StartPositionTicks": 0_u64,
+                    "Name": "   ",
+                    "ImageTag": "tag1"
+                },
+                {
+                    "StartPositionTicks": 1_850_000_000_u64,
+                    "Name": "Arrival on Arrakis",
+                    "ImageTag": "   "
+                },
+                {
+                    "StartPositionTicks": 1_850_000_000_u64,
+                    "ImageTag": "tag3"
+                }
+            ]
+        })
+        .to_string();
+        let item: RawBaseItem = decode(&item_json).unwrap();
+        let playback_info: RawPlaybackInfoResponse = decode(
+            &json!({
+                "PlaySessionId": "sess-ch",
+                "MediaSources": [{
+                    "Id": "src-ch",
+                    "SupportsDirectPlay": true
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let plan = map_playback_plan(default_playback_context(), &item, playback_info).unwrap();
+        assert_eq!(
+            plan.chapters,
+            vec![
+                PlaybackChapter {
+                    index: 1,
+                    name: None,
+                    start_position_ms: 0,
+                    image_url: Some(
+                        "https://jf.local/Items/mov-ch/Images/Chapter/1?maxWidth=320&quality=90&tag=tag1"
+                            .into()
+                    ),
+                },
+                PlaybackChapter {
+                    index: 2,
+                    name: Some("Arrival on Arrakis".into()),
+                    start_position_ms: 185_000,
+                    image_url: None,
+                },
+                PlaybackChapter {
+                    index: 3,
+                    name: None,
+                    start_position_ms: 185_000,
+                    image_url: Some(
+                        "https://jf.local/Items/mov-ch/Images/Chapter/3?maxWidth=320&quality=90&tag=tag3"
+                            .into()
+                    ),
+                },
+                PlaybackChapter {
+                    index: 0,
+                    name: Some("The Desert".into()),
+                    start_position_ms: 600_000,
+                    image_url: Some(
+                        "https://jf.local/Items/mov-ch/Images/Chapter/0?maxWidth=320&quality=90&tag=tag%2B0"
+                            .into()
+                    ),
+                },
+            ]
+        );
+
+        let null_chapters: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-null-ch",
+                "Name": "No Chapters",
+                "Type": "Movie",
+                "Chapters": null
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(map_chapters("https://jf.local", &null_chapters.id, &null_chapters.chapters).is_empty());
+    }
+
+    #[test]
+    fn tolerates_malformed_chapters_json_while_preserving_original_server_indices() {
+        let non_array_cases = [
+            json!({
+                "Id": "mov-null",
+                "Name": "Null",
+                "Type": "Movie",
+                "Chapters": null
+            }),
+            json!({
+                "Id": "mov-obj",
+                "Name": "Object",
+                "Type": "Movie",
+                "Chapters": { "0": { "StartPositionTicks": 0 } }
+            }),
+            json!({
+                "Id": "mov-str",
+                "Name": "String",
+                "Type": "Movie",
+                "Chapters": "unexpected"
+            }),
+        ];
+        for raw in non_array_cases {
+            let item: RawBaseItem = decode(&raw.to_string()).unwrap();
+            assert!(map_chapters("https://jf.local", &item.id, &item.chapters).is_empty());
+        }
+
+        let mixed: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-mixed",
+                "Name": "Mixed",
+                "Type": "Movie",
+                "Chapters": [
+                    null,
+                    "not-an-object",
+                    {
+                        "StartPositionTicks": -100,
+                        "Name": "Negative Ticks",
+                        "ImageTag": "neg"
+                    },
+                    {
+                        "StartPositionTicks": "bad-type",
+                        "Name": "String Ticks",
+                        "ImageTag": "str"
+                    },
+                    {
+                        "StartPositionTicks": 1_200_000_000_u64,
+                        "Name": 42,
+                        "ImageTag": ["not-a-string"]
+                    },
+                    {
+                        "StartPositionTicks": null,
+                        "Name": "Opening",
+                        "ImageTag": "tag5"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            map_chapters("https://jf.local", &mixed.id, &mixed.chapters),
+            vec![
+                PlaybackChapter {
+                    index: 5,
+                    name: Some("Opening".into()),
+                    start_position_ms: 0,
+                    image_url: Some(
+                        "https://jf.local/Items/mov-mixed/Images/Chapter/5?maxWidth=320&quality=90&tag=tag5"
+                            .into()
+                    ),
+                },
+                PlaybackChapter {
+                    index: 4,
+                    name: None,
+                    start_position_ms: 120_000,
+                    image_url: None,
+                },
+            ]
+        );
     }
 }

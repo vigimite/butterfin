@@ -730,6 +730,14 @@ pub struct TrickplayTrack {
     pub tile_urls: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PlaybackChapter {
+    pub index: u32,
+    pub name: Option<String>,
+    pub start_position_ms: u64,
+    pub image_url: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PlaybackPlan {
     pub item_id: String,
@@ -753,6 +761,7 @@ pub struct PlaybackPlan {
     pub bitrate_options: Vec<BitrateOption>,
     pub media_info: MediaStreamInfo,
     pub trickplay: Option<TrickplayTrack>,
+    pub chapters: Vec<PlaybackChapter>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
