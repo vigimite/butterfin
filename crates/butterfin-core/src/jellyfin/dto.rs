@@ -47,6 +47,20 @@ pub(super) struct RawItemsResponse {
     pub(super) total_record_count: u32,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawPersonsResponse {
+    #[serde(default)]
+    pub(super) items: Vec<RawPersonSummary>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawPersonSummary {
+    #[serde(default)]
+    pub(super) id: String,
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub(super) enum RawItemType {
     Movie,

@@ -316,11 +316,45 @@ data class ItemContextMenu(
 data class SearchState(
     val scope: SearchScope = SearchScope.ALL,
     val query: String = "",
+    val personId: String? = null,
     val results: List<MediaCard> = emptyList(),
     val isSearching: Boolean = false,
     val hasSearched: Boolean = false,
     val error: String? = null,
-)
+) {
+    fun withScope(nextScope: SearchScope): SearchState {
+        if (scope == nextScope) return this
+        val activePersonId = personId
+        return SearchState(
+            scope = nextScope,
+            query = query,
+            personId = activePersonId,
+            isSearching = activePersonId != null || query.isNotBlank(),
+        )
+    }
+
+    fun withEditedQuery(nextQuery: String): SearchState = if (nextQuery.isBlank()) {
+        SearchState(scope = scope, query = nextQuery)
+    } else {
+        copy(
+            query = nextQuery,
+            personId = null,
+            isSearching = false,
+            error = null,
+        )
+    }
+
+    fun withSubmittedQuery(nextQuery: String): SearchState = if (nextQuery.isBlank()) {
+        SearchState(scope = scope, query = nextQuery)
+    } else {
+        copy(
+            query = nextQuery,
+            personId = null,
+            isSearching = true,
+            error = null,
+        )
+    }
+}
 
 @Immutable
 data class ReadyState(
@@ -408,6 +442,39 @@ data class ReadyState(
         )
     }
 
+    fun openSearch(scope: SearchScope): ReadyState {
+        val nextBackStack = if (backStack.lastOrNull() == AppDestination.Search) {
+            backStack
+        } else {
+            backStack + AppDestination.Search
+        }
+        return copy(
+            backStack = nextBackStack,
+            search = SearchState(scope = scope),
+            contextMenu = null,
+            transientError = null,
+        )
+    }
+
+    fun openPersonSearch(personId: String, personName: String): ReadyState {
+        val nextBackStack = if (backStack.lastOrNull() == AppDestination.Search) {
+            backStack
+        } else {
+            backStack + AppDestination.Search
+        }
+        return copy(
+            backStack = nextBackStack,
+            search = SearchState(
+                scope = SearchScope.ALL,
+                query = personName,
+                personId = personId,
+                isSearching = true,
+            ),
+            contextMenu = null,
+            transientError = null,
+        )
+    }
+
     fun defaultSearchScope(libraryId: String): SearchScope =
         when (home.libraries.firstOrNull { it.id == libraryId }?.kind) {
             LibraryKind.MOVIES -> SearchScope.MOVIES
@@ -481,6 +548,7 @@ sealed interface AppEvent {
     data class TogglePlayed(val itemId: String, val played: Boolean) : AppEvent
     data class ToggleFavorite(val itemId: String, val favorite: Boolean) : AppEvent
     data class OpenSearch(val scope: SearchScope) : AppEvent
+    data class SearchByPerson(val personId: String, val personName: String) : AppEvent
     data class SearchScopeChange(val scope: SearchScope) : AppEvent
     data class SearchQueryChange(val query: String) : AppEvent
     data class SubmitSearch(val query: String) : AppEvent

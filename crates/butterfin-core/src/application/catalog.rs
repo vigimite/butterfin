@@ -258,6 +258,24 @@ where
             .await
     }
 
+    pub(crate) async fn search_by_person(
+        &self,
+        person_id: String,
+        scope: SearchScope,
+        limit: u32,
+    ) -> Result<Vec<MediaCard>, ButterfinError> {
+        let session = self.store.require_session()?;
+        let search_query = SearchQuery::by_person(person_id, scope, limit)?;
+        self.media_server
+            .search(
+                &session,
+                &self.identity,
+                &search_query,
+                self.profile.image_widths(),
+            )
+            .await
+    }
+
     fn home_cache_key(&self, session: &ActiveSession) -> String {
         let widths = self.profile.image_widths();
         format!(

@@ -1,5 +1,6 @@
 package dev.butterfin.app.ui.mobile
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +62,7 @@ import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.PersonCredit
 
 private val DETAIL_POSTER_SHAPE = RoundedCornerShape(10.dp)
+private val CAST_CARD_SHAPE = RoundedCornerShape(10.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -139,6 +141,7 @@ internal fun MobileDetailScreen(
                             item(key = "detail-cast", contentType = "cast") {
                                 MobileDetailCastSection(
                                     actors = detail.cast,
+                                    dispatch = dispatch,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 12.dp),
@@ -452,6 +455,7 @@ private fun MobileDetailActionBar(
 @Composable
 private fun MobileDetailCastSection(
     actors: List<PersonCredit>,
+    dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
@@ -476,7 +480,18 @@ private fun MobileDetailCastSection(
                 contentType = { "cast-card" },
             ) { person ->
                 Column(
-                    modifier = Modifier.width(84.dp),
+                    modifier = Modifier
+                        .width(84.dp)
+                        .clip(CAST_CARD_SHAPE)
+                        .clickable {
+                            dispatch(
+                                AppEvent.SearchByPerson(
+                                    personId = person.id,
+                                    personName = person.name,
+                                ),
+                            )
+                        }
+                        .padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {

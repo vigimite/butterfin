@@ -199,6 +199,17 @@ impl ButterfinClient {
         self.catalog.search(query, scope, limit).await
     }
 
+    pub async fn search_by_person(
+        &self,
+        person_id: String,
+        scope: SearchScope,
+        limit: u32,
+    ) -> Result<Vec<MediaCard>, ButterfinError> {
+        self.catalog
+            .search_by_person(person_id, scope, limit)
+            .await
+    }
+
     pub async fn resolve_playback(
         &self,
         item_id: String,

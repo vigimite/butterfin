@@ -714,8 +714,14 @@ pub enum SearchScope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SearchTarget {
+    Text(String),
+    Person(ItemId),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SearchQuery {
-    pub(crate) term: String,
+    pub(crate) target: SearchTarget,
     pub(crate) scope: SearchScope,
     pub(crate) limit: u32,
 }
@@ -734,7 +740,20 @@ impl SearchQuery {
             });
         }
         Ok(Self {
-            term: trimmed.to_string(),
+            target: SearchTarget::Text(trimmed.to_string()),
+            scope,
+            limit: limit.clamp(1, 100),
+        })
+    }
+
+    pub(crate) fn by_person(
+        person_id: impl Into<String>,
+        scope: SearchScope,
+        limit: u32,
+    ) -> Result<Self, ButterfinError> {
+        let person_id = ItemId::parse(person_id)?;
+        Ok(Self {
+            target: SearchTarget::Person(person_id),
             scope,
             limit: limit.clamp(1, 100),
         })
@@ -1246,12 +1265,12 @@ mod tests {
     #[test]
     fn search_query_trims_validates_and_clamps_limit() {
         let global = SearchQuery::new("  dune  ", SearchScope::All, 500).unwrap();
-        assert_eq!(global.term, "dune");
+        assert_eq!(global.target, SearchTarget::Text("dune".into()));
         assert_eq!(global.scope, SearchScope::All);
         assert_eq!(global.limit, 100);
 
         let scoped = SearchQuery::new("andor", SearchScope::Shows, 0).unwrap();
-        assert_eq!(scoped.term, "andor");
+        assert_eq!(scoped.target, SearchTarget::Text("andor".into()));
         assert_eq!(scoped.scope, SearchScope::Shows);
         assert_eq!(scoped.limit, 1);
 
@@ -1265,6 +1284,31 @@ mod tests {
         ));
         assert!(matches!(
             SearchQuery::new("   \t\n  ", SearchScope::Episodes, 20),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        let person_max = SearchQuery::by_person("  person-1  ", SearchScope::All, 500).unwrap();
+        assert_eq!(
+            person_max.target,
+            SearchTarget::Person(ItemId::parse("person-1").unwrap())
+        );
+        assert_eq!(person_max.scope, SearchScope::All);
+        assert_eq!(person_max.limit, 100);
+
+        let person_min = SearchQuery::by_person("person-2", SearchScope::Movies, 0).unwrap();
+        assert_eq!(
+            person_min.target,
+            SearchTarget::Person(ItemId::parse("person-2").unwrap())
+        );
+        assert_eq!(person_min.scope, SearchScope::Movies);
+        assert_eq!(person_min.limit, 1);
+
+        assert!(matches!(
+            SearchQuery::by_person("", SearchScope::All, 20),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            SearchQuery::by_person("   \t\n  ", SearchScope::Shows, 20),
             Err(ButterfinError::InvalidInput { .. })
         ));
     }

@@ -63,7 +63,9 @@ internal fun MobileSearchScreen(
     val inputFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
-        inputFocus.requestFocusSafely()
+        if (search.personId == null) {
+            inputFocus.requestFocusSafely()
+        }
     }
 
     val placeholder = searchScopePlaceholder(search.scope)

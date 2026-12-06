@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,9 +72,33 @@ internal fun TvSearchScreen(
     val colors = ButterfinTheme.colors
     val inputFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
+    val firstResultFocus = remember { FocusRequester() }
+    var pendingPersonFocus by remember(state.personId) { mutableStateOf(state.personId != null) }
 
     LaunchedEffect(Unit) {
-        inputFocus.requestFocusSafely()
+        if (state.personId == null) {
+            inputFocus.requestFocusSafely()
+        }
+    }
+
+    LaunchedEffect(
+        state.personId,
+        state.isSearching,
+        state.results.firstOrNull()?.id,
+        state.error,
+    ) {
+        if (!pendingPersonFocus || state.personId == null) return@LaunchedEffect
+        val target = when {
+            state.error != null -> backFocus
+            state.results.isNotEmpty() -> firstResultFocus
+            !state.isSearching -> backFocus
+            else -> return@LaunchedEffect
+        }
+        if (!target.requestFocusSafely()) {
+            withFrameNanos {}
+            target.requestFocusSafely()
+        }
+        pendingPersonFocus = false
     }
 
     val placeholder = searchScopePlaceholder(state.scope)
@@ -177,7 +202,7 @@ internal fun TvSearchScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .focusRestorer(),
+                            .focusRestorer(firstResultFocus),
                         contentPadding = PaddingValues(
                             start = 44.dp,
                             end = 44.dp,
@@ -187,17 +212,18 @@ internal fun TvSearchScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        items(
+                        itemsIndexed(
                             items = state.results,
-                            key = { card -> card.id },
-                            contentType = { card -> card.aspect },
-                        ) { card ->
+                            key = { _, card -> card.id },
+                            contentType = { _, card -> card.aspect },
+                        ) { index, card ->
                             TvMediaCard(
                                 card = card,
                                 highlighted = selectedItemId == card.id,
                                 onClick = { dispatch(AppEvent.CardClick(card)) },
                                 onLongClick = { anchor -> dispatch(AppEvent.CardLongPress(card, anchor)) },
                                 forcePoster = true,
+                                focusRequester = if (index == 0) firstResultFocus else null,
                             )
                         }
                     }

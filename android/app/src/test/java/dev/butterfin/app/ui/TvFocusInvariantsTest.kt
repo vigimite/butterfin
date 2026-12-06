@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
@@ -124,6 +125,7 @@ import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SeasonSummary
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SeriesOverview
@@ -2273,6 +2275,188 @@ class TvFocusInvariantsTest {
     }
 
     @Test
+    fun tvDetailCastCardClickDispatchesSearchByPerson() {
+        val events = mutableListOf<AppEvent>()
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvDetailScreen(
+                    state = sampleDetailState(),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Amy Adams").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.SearchByPerson(
+                    personId = "act-1",
+                    personName = "Amy Adams",
+                ),
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun tvSearchScreenPersonSearchSkipsInputFocusAndFocusesFirstResultOnLoad() {
+        val events = mutableListOf<AppEvent>()
+        val results = listOf(
+            sampleSearchCard("mov-1", "Arrival"),
+            sampleSearchCard("mov-2", "Nocturnal Animals"),
+        )
+        var ready by mutableStateOf(
+            ReadyState(
+                session = SessionSummary(
+                    serverUrl = "https://jf.local",
+                    serverName = "Jellyfin",
+                    userId = "usr-1",
+                    username = "alice",
+                ),
+                backStack = listOf(
+                    AppDestination.Home,
+                    AppDestination.Detail(itemId = "mov-1", titleHint = "Arrival"),
+                    AppDestination.Search,
+                ),
+                search = SearchState(
+                    scope = SearchScope.ALL,
+                    query = "Amy Adams",
+                    personId = "act-1",
+                    isSearching = true,
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(ready),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Amy Adams").assertIsDisplayed().assertIsNotFocused()
+
+        composeRule.runOnIdle {
+            ready = ready.copy(
+                search = ready.search.copy(
+                    results = results,
+                    isSearching = false,
+                    hasSearched = true,
+                ),
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Amy Adams").assertIsNotFocused()
+        composeRule.onNodeWithContentDescription("Arrival").assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Nocturnal Animals").assertIsFocused()
+        assertTrue(events.isEmpty())
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
+    }
+
+    @Test
+    fun tvSearchScreenPersonSearchEmptyResultsFallsBackToBackButton() {
+        val events = mutableListOf<AppEvent>()
+        val backLabel = composeRule.activity.getString(R.string.action_back)
+        var state by mutableStateOf(
+            SearchState(
+                scope = SearchScope.ALL,
+                query = "Amy Adams",
+                personId = "act-1",
+                isSearching = true,
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvSearchScreen(
+                    state = state,
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Amy Adams").assertIsNotFocused()
+
+        composeRule.runOnIdle {
+            state = state.copy(
+                results = emptyList(),
+                isSearching = false,
+                hasSearched = true,
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Amy Adams").assertIsNotFocused()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
+    }
+
+    @Test
+    fun tvSearchScreenPersonSearchErrorFallsBackToBackButton() {
+        val events = mutableListOf<AppEvent>()
+        val backLabel = composeRule.activity.getString(R.string.action_back)
+        var state by mutableStateOf(
+            SearchState(
+                scope = SearchScope.ALL,
+                query = "Amy Adams",
+                personId = "act-1",
+                isSearching = true,
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvSearchScreen(
+                    state = state,
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Amy Adams").assertIsNotFocused()
+
+        composeRule.runOnIdle {
+            state = state.copy(
+                results = listOf(sampleSearchCard("mov-1", "Arrival")),
+                isSearching = false,
+                hasSearched = true,
+                error = "Offline",
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Offline").assertIsDisplayed()
+        composeRule.onNodeWithText("Amy Adams").assertIsNotFocused()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
+    }
+
+    @Test
     fun tvMediaCardRendersSymbolStatusBadgesAndOmitsUnwatchedCounts() {
         val watchedLabel = composeRule.activity.getString(R.string.badge_watched)
         val favoriteLabel = composeRule.activity.getString(R.string.badge_favorite)
@@ -3753,6 +3937,31 @@ private fun sampleSeriesState(): SeriesState = SeriesState(
             ),
         ),
     ),
+)
+
+private fun sampleSearchCard(id: String, title: String): MediaCard = MediaCard(
+    id = id,
+    title = title,
+    subtitle = null,
+    metadata = ItemMetadata(
+        year = 2016u,
+        runtimeMinutes = 116u,
+        communityRating = null,
+        officialRating = null,
+    ),
+    overview = null,
+    badge = null,
+    kind = MediaKind.MOVIE,
+    aspect = CardAspect.POSTER,
+    clickAction = CardClickAction.PLAY,
+    seriesId = null,
+    seriesName = null,
+    imageUrl = null,
+    backdropUrl = null,
+    progressFraction = null,
+    canResume = false,
+    isPlayed = false,
+    isFavorite = false,
 )
 
 private fun sampleDetailState(): DetailState = DetailState(

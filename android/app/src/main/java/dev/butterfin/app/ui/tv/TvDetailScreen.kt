@@ -180,6 +180,7 @@ internal fun TvDetailScreen(
                                 castFocus = castFocus,
                                 firstCastFocus = firstCastFocus,
                                 upFocus = primaryFocus,
+                                dispatch = dispatch,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -534,6 +535,7 @@ private fun TvDetailCastSection(
     castFocus: FocusRequester,
     firstCastFocus: FocusRequester,
     upFocus: FocusRequester,
+    dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
@@ -588,7 +590,14 @@ private fun TvDetailCastSection(
                 contentType = { _, _ -> "cast-card" },
             ) { index, person ->
                 Surface(
-                    onClick = {},
+                    onClick = {
+                        dispatch(
+                            AppEvent.SearchByPerson(
+                                personId = person.id,
+                                personName = person.name,
+                            ),
+                        )
+                    },
                     shape = cardShape,
                     colors = cardColors,
                     scale = cardScale,

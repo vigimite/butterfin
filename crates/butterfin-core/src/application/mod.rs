@@ -472,6 +472,12 @@ mod tests {
         assert_eq!(catalog.cached_home().unwrap(), None);
         assert_eq!(catalog.refresh_home().await, Err(ButterfinError::NotSignedIn));
         assert_eq!(catalog.favorites(false).await, Err(ButterfinError::NotSignedIn));
+        assert_eq!(
+            catalog
+                .search_by_person("person-1".into(), SearchScope::All, 20)
+                .await,
+            Err(ButterfinError::NotSignedIn)
+        );
 
         assert!(
             catalog
@@ -513,11 +519,23 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(scoped_hits.len(), 1);
+        let person_hits = catalog
+            .search_by_person("  person-42  ".into(), SearchScope::Movies, 200)
+            .await
+            .unwrap();
+        assert_eq!(person_hits.len(), 1);
+        assert!(matches!(
+            catalog
+                .search_by_person("   ".into(), SearchScope::All, 20)
+                .await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
         assert_eq!(
             *server.search_queries.lock().unwrap(),
             vec![
                 SearchQuery::new("dune", SearchScope::All, 100).unwrap(),
                 SearchQuery::new("andor", SearchScope::Shows, 1).unwrap(),
+                SearchQuery::by_person("person-42", SearchScope::Movies, 100).unwrap(),
             ]
         );
 

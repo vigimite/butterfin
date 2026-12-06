@@ -2,6 +2,9 @@ mod client;
 mod dto;
 mod mapper;
 
+use std::collections::HashSet;
+use std::future::Future;
+
 use serde::Serialize;
 
 use crate::domain::presentation;
@@ -10,14 +13,14 @@ use crate::domain::{
     DeviceIdentity, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail,
     ItemId, LibraryFilterOptions, LibraryPage, LibraryQuery, LibrarySortBy, MediaCard, MediaRail,
     MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
-    PlaybackRequest, RailKind, SearchQuery, SearchScope, SeriesOverview, ServerInfo, ServerUrl,
-    SortOrder, SubtitleSelection, WatchStatusFilter,
+    PlaybackRequest, RailKind, SearchQuery, SearchScope, SearchTarget, SeriesOverview, ServerInfo,
+    ServerUrl, SortOrder, SubtitleSelection, WatchStatusFilter,
 };
 
 use client::{HttpClient, append_query, build_auth_header};
 use dto::{
     AuthByNameRequest, RawAuthResponse, RawBaseItem, RawCollectionType, RawItemType,
-    RawItemsResponse, RawMediaSegmentsResponse, decode,
+    RawItemsResponse, RawMediaSegmentsResponse, RawPersonsResponse, decode,
 };
 
 const HOME_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryImageAspectRatio";
@@ -30,6 +33,10 @@ const RAIL_NEXT_UP: &str = "next-up";
 const RAIL_LATEST: &str = "latest";
 const DEFAULT_MAX_STREAMING_BITRATE: u32 = 120_000_000;
 const JELLYFIN_SUBTITLE_OFF_INDEX: i32 = -1;
+const MIN_PERSON_SEARCH_CHARS: usize = 3;
+const MAX_SEARCH_PERSONS: usize = 5;
+const PERSON_SEARCH_SORT_BY: &str = "CommunityRating,SortName";
+const PERSON_SEARCH_SORT_ORDER: &str = "Descending";
 
 pub(crate) struct JellyfinServer {
     client: HttpClient,
@@ -523,27 +530,21 @@ impl MediaServer for JellyfinServer {
         widths: ImageWidths,
     ) -> Result<Vec<MediaCard>, ButterfinError> {
         let auth = build_auth_header(identity, Some(&session.access_token));
-        let base = session.server_url.as_str();
-        let (url, params) = build_search_request(base, &session.user_id, query);
-
-        let body = self
-            .client
-            .get_text_with_query(&url, &params, Some(&auth))
-            .await?;
-        let envelope: RawItemsResponse = decode(&body)?;
-        Ok(envelope
-            .items
-            .into_iter()
-            .map(|item| {
-                let aspect = match item.item_type {
-                    RawItemType::Episode => CardAspect::Backdrop,
-                    RawItemType::Movie | RawItemType::Series | RawItemType::Other => {
-                        CardAspect::Poster
-                    }
-                };
-                mapper::map_card(base, item, aspect, widths)
-            })
-            .collect())
+        execute_search(
+            session.server_url.as_str(),
+            session.user_id.as_str(),
+            query,
+            widths,
+            |url, params| {
+                let auth = auth.as_str();
+                async move {
+                    self.client
+                        .get_text_with_query(&url, &params, Some(auth))
+                        .await
+                }
+            },
+        )
+        .await
     }
 
     async fn playback(
@@ -1182,25 +1183,191 @@ fn build_favorites_request(
     (url, params)
 }
 
-fn build_search_request(
+async fn execute_search<F, Fut>(
+    base: &str,
+    uid: &str,
+    query: &SearchQuery,
+    widths: ImageWidths,
+    fetch: F,
+) -> Result<Vec<MediaCard>, ButterfinError>
+where
+    F: Fn(String, Vec<(&'static str, String)>) -> Fut,
+    Fut: Future<Output = Result<String, ButterfinError>>,
+{
+    let items = match &query.target {
+        SearchTarget::Person(person_id) => {
+            let (url, params) = build_person_items_request(
+                base,
+                uid,
+                person_id.as_str(),
+                query.scope,
+                query.limit,
+            );
+            let body = fetch(url, params).await?;
+            let envelope: RawItemsResponse = decode(&body)?;
+            merge_search_items(envelope.items, Vec::new(), query.limit)
+        }
+        SearchTarget::Text(term) => {
+            let (title_url, title_params) =
+                build_text_search_request(base, uid, term, query.scope, query.limit);
+            let person_lookup = build_person_lookup_request(base, uid, term);
+            let (title_response, person_ids) = tokio::join!(fetch(title_url, title_params), async {
+                let Some((url, params)) = person_lookup else {
+                    return Vec::new();
+                };
+                parse_person_lookup_response(fetch(url, params).await)
+            });
+            let title_items = merge_search_items(
+                decode::<RawItemsResponse>(&title_response?)?.items,
+                Vec::new(),
+                query.limit,
+            );
+            if person_ids.is_empty() || title_items.len() >= query.limit as usize {
+                title_items
+            } else {
+                let joined_ids = person_ids.join(",");
+                let (person_url, person_params) =
+                    build_person_items_request(base, uid, &joined_ids, query.scope, query.limit);
+                let person_items =
+                    parse_optional_items_response(fetch(person_url, person_params).await);
+                merge_search_items(title_items, person_items, query.limit)
+            }
+        }
+    };
+
+    Ok(map_search_cards(base, items, widths))
+}
+
+fn build_text_search_request(
     base: &str,
     user_id: &str,
-    query: &SearchQuery,
+    term: &str,
+    scope: SearchScope,
+    limit: u32,
 ) -> (String, Vec<(&'static str, String)>) {
     let url = format!("{base}/Users/{user_id}/Items");
     let params = vec![
-        ("SearchTerm", query.term.clone()),
+        ("SearchTerm", term.to_string()),
         ("Recursive", "true".into()),
-        (
-            "IncludeItemTypes",
-            search_include_item_types(query.scope).into(),
-        ),
+        ("IncludeItemTypes", search_include_item_types(scope).into()),
         ("Fields", LIBRARY_FIELDS.into()),
         ("ImageTypeLimit", "1".into()),
         ("EnableImageTypes", "Primary,Backdrop,Thumb".into()),
-        ("Limit", query.limit.to_string()),
+        ("Limit", limit.to_string()),
     ];
     (url, params)
+}
+
+fn build_person_lookup_request(
+    base: &str,
+    user_id: &str,
+    term: &str,
+) -> Option<(String, Vec<(&'static str, String)>)> {
+    if term.chars().count() < MIN_PERSON_SEARCH_CHARS {
+        return None;
+    }
+    let url = format!("{base}/Persons");
+    let params = vec![
+        ("SearchTerm", term.to_string()),
+        ("UserId", user_id.to_string()),
+        ("Limit", MAX_SEARCH_PERSONS.to_string()),
+        ("EnableImages", "false".into()),
+        ("EnableUserData", "false".into()),
+    ];
+    Some((url, params))
+}
+
+fn build_person_items_request(
+    base: &str,
+    user_id: &str,
+    person_ids: &str,
+    scope: SearchScope,
+    limit: u32,
+) -> (String, Vec<(&'static str, String)>) {
+    let url = format!("{base}/Users/{user_id}/Items");
+    let params = vec![
+        ("PersonIds", person_ids.to_string()),
+        ("Recursive", "true".into()),
+        ("IncludeItemTypes", search_include_item_types(scope).into()),
+        ("Fields", LIBRARY_FIELDS.into()),
+        ("ImageTypeLimit", "1".into()),
+        ("EnableImageTypes", "Primary,Backdrop,Thumb".into()),
+        ("SortBy", PERSON_SEARCH_SORT_BY.into()),
+        ("SortOrder", PERSON_SEARCH_SORT_ORDER.into()),
+        ("Limit", limit.to_string()),
+    ];
+    (url, params)
+}
+
+fn parse_person_lookup_response(response: Result<String, ButterfinError>) -> Vec<String> {
+    let Ok(body) = response else {
+        return Vec::new();
+    };
+    let Ok(envelope) = decode::<RawPersonsResponse>(&body) else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::with_capacity(MAX_SEARCH_PERSONS);
+    let mut ids = Vec::with_capacity(MAX_SEARCH_PERSONS);
+    for person in envelope.items {
+        if ids.len() >= MAX_SEARCH_PERSONS {
+            break;
+        }
+        let trimmed = person.id.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let id = trimmed.to_string();
+        if seen.insert(id.clone()) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+fn parse_optional_items_response(response: Result<String, ButterfinError>) -> Vec<RawBaseItem> {
+    match response {
+        Ok(body) => match decode::<RawItemsResponse>(&body) {
+            Ok(envelope) => envelope.items,
+            Err(_) => Vec::new(),
+        },
+        Err(_) => Vec::new(),
+    }
+}
+
+fn merge_search_items(
+    title_items: Vec<RawBaseItem>,
+    person_items: Vec<RawBaseItem>,
+    limit: u32,
+) -> Vec<RawBaseItem> {
+    let cap = limit as usize;
+    let mut seen = HashSet::with_capacity(cap);
+    let mut merged = Vec::with_capacity(cap);
+    for item in title_items.into_iter().chain(person_items) {
+        if merged.len() >= cap {
+            break;
+        }
+        if seen.insert(item.id.clone()) {
+            merged.push(item);
+        }
+    }
+    merged
+}
+
+fn map_search_cards(
+    base: &str,
+    items: Vec<RawBaseItem>,
+    widths: ImageWidths,
+) -> Vec<MediaCard> {
+    items
+        .into_iter()
+        .map(|item| {
+            let aspect = match item.item_type {
+                RawItemType::Episode => CardAspect::Backdrop,
+                RawItemType::Movie | RawItemType::Series | RawItemType::Other => CardAspect::Poster,
+            };
+            mapper::map_card(base, item, aspect, widths)
+        })
+        .collect()
 }
 
 fn build_item_url(base: &str, uid: &str, item_id: &str, fields: Option<&str>) -> String {
@@ -1713,8 +1880,8 @@ mod tests {
             (SearchScope::Episodes, "Episode"),
         ];
         for (scope, expected_types) in cases {
-            let query = SearchQuery::new("harry potter", scope, 40).unwrap();
-            let (url, params) = build_search_request("https://jf.local", "usr-1", &query);
+            let (url, params) =
+                build_text_search_request("https://jf.local", "usr-1", "harry potter", scope, 40);
             assert_eq!(url, "https://jf.local/Users/usr-1/Items");
             assert!(params.contains(&("SearchTerm", "harry potter".into())));
             assert!(params.contains(&("Recursive", "true".into())));
@@ -1727,6 +1894,316 @@ mod tests {
             let full_url = append_query(&url, &params);
             assert!(!full_url.contains("ParentId="));
         }
+    }
+
+    #[test]
+    fn builds_person_items_and_lookup_requests_with_min_char_threshold() {
+        let cases = [
+            (SearchScope::All, "Movie,Series,Episode"),
+            (SearchScope::Movies, "Movie"),
+            (SearchScope::Shows, "Series"),
+            (SearchScope::Episodes, "Episode"),
+        ];
+        for (scope, expected_types) in cases {
+            let (url, params) = build_person_items_request(
+                "https://jf.local",
+                "usr-1",
+                "person-1,person-2",
+                scope,
+                25,
+            );
+            assert_eq!(url, "https://jf.local/Users/usr-1/Items");
+            assert!(params.contains(&("PersonIds", "person-1,person-2".into())));
+            assert!(params.contains(&("Recursive", "true".into())));
+            assert!(params.contains(&("IncludeItemTypes", expected_types.into())));
+            assert!(params.contains(&("Fields", LIBRARY_FIELDS.into())));
+            assert!(params.contains(&("ImageTypeLimit", "1".into())));
+            assert!(params.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb".into())));
+            assert!(params.contains(&("SortBy", "CommunityRating,SortName".into())));
+            assert!(params.contains(&("SortOrder", "Descending".into())));
+            assert!(params.contains(&("Limit", "25".into())));
+            assert!(!params.iter().any(|(k, _)| matches!(*k, "ParentId" | "SearchTerm")));
+        }
+
+        assert_eq!(
+            build_person_lookup_request("https://jf.local", "usr-1", "ab"),
+            None
+        );
+        assert_eq!(
+            build_person_lookup_request("https://jf.local", "usr-1", "Éd"),
+            None
+        );
+
+        let (url, params) =
+            build_person_lookup_request("https://jf.local", "usr-1", "Keanu Reeves").unwrap();
+        assert_eq!(url, "https://jf.local/Persons");
+        assert!(params.contains(&("SearchTerm", "Keanu Reeves".into())));
+        assert!(params.contains(&("UserId", "usr-1".into())));
+        assert!(params.contains(&("Limit", "5".into())));
+        assert!(params.contains(&("EnableImages", "false".into())));
+        assert!(params.contains(&("EnableUserData", "false".into())));
+
+        assert!(build_person_lookup_request("https://jf.local", "usr-1", "李小龙").is_some());
+    }
+
+    #[test]
+    fn parses_person_lookup_with_cap_dedup_and_non_fatal_errors() {
+        let ok_body = json!({
+            "Items": [
+                { "Id": " p-1 " },
+                { "Id": "" },
+                { "Id": "p-1" },
+                { "Id": "p-2" },
+                { "Id": "p-3" },
+                { "Id": "p-4" },
+                { "Id": "p-5" },
+                { "Id": "p-6" }
+            ]
+        })
+        .to_string();
+        assert_eq!(
+            parse_person_lookup_response(Ok(ok_body)),
+            vec!["p-1", "p-2", "p-3", "p-4", "p-5"]
+        );
+
+        assert!(parse_person_lookup_response(Ok("not-json".into())).is_empty());
+        assert!(
+            parse_person_lookup_response(Err(ButterfinError::Http {
+                status: 500,
+                reason: "Internal Server Error".into(),
+            }))
+            .is_empty()
+        );
+        assert!(
+            parse_person_lookup_response(Err(ButterfinError::Network {
+                reason: "timeout".into(),
+            }))
+            .is_empty()
+        );
+
+        assert!(parse_optional_items_response(Ok("not-json".into())).is_empty());
+        assert!(
+            parse_optional_items_response(Err(ButterfinError::Http {
+                status: 503,
+                reason: "Unavailable".into(),
+            }))
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn merges_title_and_person_search_items_ranked_deduplicated_and_capped() {
+        let decode_item = |id: &str, name: &str| -> RawBaseItem {
+            decode(&json!({ "Id": id, "Name": name, "Type": "Movie" }).to_string()).unwrap()
+        };
+
+        let title_items = vec![
+            decode_item("mov-1", "The Matrix"),
+            decode_item("mov-2", "Matrix Reloaded"),
+        ];
+        let person_items = vec![
+            decode_item("mov-2", "Matrix Reloaded"),
+            decode_item("mov-3", "John Wick"),
+            decode_item("mov-4", "Speed"),
+        ];
+
+        let merged = merge_search_items(title_items, person_items, 3);
+        let ids: Vec<&str> = merged.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["mov-1", "mov-2", "mov-3"]);
+    }
+
+    #[tokio::test]
+    async fn execute_search_orchestrates_person_smart_merge_short_skip_and_non_fatal_fallbacks() {
+        use std::sync::Mutex;
+
+        let widths = ImageWidths {
+            card_px: 480,
+            backdrop_px: 1280,
+        };
+        let recorded = Mutex::new(Vec::<String>::new());
+
+        let smart_cards = execute_search(
+            "https://jf.local",
+            "usr-1",
+            &SearchQuery::new("Keanu", SearchScope::Movies, 3).unwrap(),
+            widths,
+            |url, params| {
+                let full_url = append_query(&url, &params);
+                recorded.lock().unwrap().push(full_url.clone());
+                async move {
+                    if full_url.contains("/Persons?") {
+                        Ok(json!({
+                            "Items": [
+                                { "Id": "p-1" },
+                                { "Id": "p-2" },
+                                { "Id": "p-3" },
+                                { "Id": "p-4" },
+                                { "Id": "p-5" },
+                                { "Id": "p-6" }
+                            ]
+                        })
+                        .to_string())
+                    } else if full_url.contains("PersonIds=") {
+                        Ok(json!({
+                            "Items": [
+                                { "Id": "mov-title-dup", "Name": "Matrix", "Type": "Movie" },
+                                { "Id": "mov-person-1", "Name": "John Wick", "Type": "Movie" },
+                                { "Id": "mov-person-2", "Name": "Speed", "Type": "Movie" }
+                            ]
+                        })
+                        .to_string())
+                    } else {
+                        Ok(json!({
+                            "Items": [
+                                { "Id": "mov-title-dup", "Name": "Matrix", "Type": "Movie" },
+                                { "Id": "mov-title-2", "Name": "Matrix Reloaded", "Type": "Movie" }
+                            ]
+                        })
+                        .to_string())
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        let smart_ids: Vec<&str> = smart_cards.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            smart_ids,
+            vec!["mov-title-dup", "mov-title-2", "mov-person-1"]
+        );
+        {
+            let calls = recorded.lock().unwrap();
+            assert_eq!(calls.len(), 3);
+            assert!(
+                calls
+                    .iter()
+                    .any(|u| u.contains("/Persons?") && u.contains("Limit=5"))
+            );
+            assert!(calls.iter().any(|u| {
+                u.contains("PersonIds=p-1%2Cp-2%2Cp-3%2Cp-4%2Cp-5") && !u.contains("p-6")
+            }));
+        }
+
+        recorded.lock().unwrap().clear();
+        let short_cards = execute_search(
+            "https://jf.local",
+            "usr-1",
+            &SearchQuery::new("ab", SearchScope::All, 10).unwrap(),
+            widths,
+            |url, params| {
+                let full_url = append_query(&url, &params);
+                recorded.lock().unwrap().push(full_url);
+                async move {
+                    Ok(json!({
+                        "Items": [
+                            { "Id": "mov-1", "Name": "AB", "Type": "Movie" }
+                        ]
+                    })
+                    .to_string())
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(short_cards.len(), 1);
+        {
+            let calls = recorded.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            assert!(!calls.iter().any(|u| u.contains("/Persons")));
+        }
+
+        recorded.lock().unwrap().clear();
+        let exact_person_cards = execute_search(
+            "https://jf.local",
+            "usr-1",
+            &SearchQuery::by_person("p-exact", SearchScope::Shows, 10).unwrap(),
+            widths,
+            |url, params| {
+                let full_url = append_query(&url, &params);
+                recorded.lock().unwrap().push(full_url);
+                async move {
+                    Ok(json!({
+                        "Items": [
+                            { "Id": "ser-1", "Name": "Severance", "Type": "Series" }
+                        ]
+                    })
+                    .to_string())
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(exact_person_cards.len(), 1);
+        assert_eq!(exact_person_cards[0].id, "ser-1");
+        {
+            let calls = recorded.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            assert!(calls[0].contains("PersonIds=p-exact"));
+            assert!(calls[0].contains("IncludeItemTypes=Series"));
+            assert!(calls[0].contains("SortBy=CommunityRating%2CSortName"));
+            assert!(calls[0].contains("SortOrder=Descending"));
+            assert!(!calls[0].contains("/Persons"));
+        }
+
+        let fallback_persons_err = execute_search(
+            "https://jf.local",
+            "usr-1",
+            &SearchQuery::new("Dune", SearchScope::All, 10).unwrap(),
+            widths,
+            |url, params| {
+                let full_url = append_query(&url, &params);
+                async move {
+                    if full_url.contains("/Persons?") {
+                        Err(ButterfinError::Http {
+                            status: 500,
+                            reason: "Internal Server Error".into(),
+                        })
+                    } else {
+                        Ok(json!({
+                            "Items": [
+                                { "Id": "mov-title-only", "Name": "Dune", "Type": "Movie" }
+                            ]
+                        })
+                        .to_string())
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(fallback_persons_err.len(), 1);
+        assert_eq!(fallback_persons_err[0].id, "mov-title-only");
+
+        let fallback_person_items_err = execute_search(
+            "https://jf.local",
+            "usr-1",
+            &SearchQuery::new("Arrival", SearchScope::All, 10).unwrap(),
+            widths,
+            |url, params| {
+                let full_url = append_query(&url, &params);
+                async move {
+                    if full_url.contains("/Persons?") {
+                        Ok(json!({ "Items": [{ "Id": "p-1" }] }).to_string())
+                    } else if full_url.contains("PersonIds=") {
+                        Err(ButterfinError::Http {
+                            status: 503,
+                            reason: "Unavailable".into(),
+                        })
+                    } else {
+                        Ok(json!({
+                            "Items": [
+                                { "Id": "mov-title-survives", "Name": "Arrival", "Type": "Movie" }
+                            ]
+                        })
+                        .to_string())
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(fallback_person_items_err.len(), 1);
+        assert_eq!(fallback_person_items_err[0].id, "mov-title-survives");
     }
 
     #[test]

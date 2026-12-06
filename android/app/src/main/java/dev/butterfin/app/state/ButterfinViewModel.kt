@@ -20,10 +20,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -130,6 +132,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             is AppEvent.TogglePlayed -> togglePlayed(event.itemId, event.played)
             is AppEvent.ToggleFavorite -> toggleFavorite(event.itemId, event.favorite)
             is AppEvent.OpenSearch -> openSearch(event.scope)
+            is AppEvent.SearchByPerson -> searchByPerson(event.personId, event.personName)
             is AppEvent.SearchScopeChange -> setSearchScope(event.scope)
             is AppEvent.SearchQueryChange -> updateSearchQuery(event.query)
             is AppEvent.SubmitSearch -> runSearchNow(event.query)
@@ -1321,18 +1324,17 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun openSearch(scope: SearchScope) {
         cancelSlot(LoadSlot.SEARCH)
-        updateReady { ready ->
-            val nextBackStack = if (ready.backStack.lastOrNull() == AppDestination.Search) {
-                ready.backStack
-            } else {
-                ready.backStack + AppDestination.Search
-            }
-            ready.copy(
-                backStack = nextBackStack,
-                search = SearchState(scope = scope),
-                contextMenu = null,
-                transientError = null,
-            )
+        updateReady { ready -> ready.openSearch(scope) }
+    }
+
+    private fun searchByPerson(personId: String, personName: String) {
+        val trimmedId = personId.trim()
+        if (trimmedId.isEmpty()) return
+        val trimmedName = personName.trim()
+        cancelSlot(LoadSlot.SEARCH)
+        updateReady { ready -> ready.openPersonSearch(trimmedId, trimmedName) }
+        launchSlot(LoadSlot.SEARCH) {
+            executePersonSearch(trimmedId, SearchScope.ALL)
         }
     }
 
@@ -1340,41 +1342,26 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         val current = currentReady()?.search ?: return
         if (current.scope == scope) return
         cancelSlot(LoadSlot.SEARCH)
-        if (current.query.isBlank()) {
-            updateReady { ready ->
-                ready.copy(search = SearchState(scope = scope, query = current.query))
-            }
-            return
-        }
-        val query = current.query
-        updateReady { ready ->
-            ready.copy(
-                search = SearchState(
-                    scope = scope,
-                    query = query,
-                    isSearching = true,
-                ),
-            )
-        }
+        val next = current.withScope(scope)
+        updateReady { ready -> ready.copy(search = next) }
+        if (!next.isSearching) return
+        val personId = next.personId
         launchSlot(LoadSlot.SEARCH) {
-            executeSearch(query, scope)
+            if (personId != null) {
+                executePersonSearch(personId, scope)
+            } else {
+                executeSearch(next.query, scope)
+            }
         }
     }
 
     private fun updateSearchQuery(query: String) {
-        val scope = currentReady()?.search?.scope ?: return
-        updateReady { ready ->
-            ready.copy(search = ready.search.copy(query = query, error = null))
-        }
+        val current = currentReady()?.search ?: return
         cancelSlot(LoadSlot.SEARCH)
-        if (query.trim().length < 2) {
-            if (query.isBlank()) {
-                updateReady { ready ->
-                    ready.copy(search = SearchState(scope = ready.search.scope, query = query))
-                }
-            }
-            return
-        }
+        val next = current.withEditedQuery(query)
+        updateReady { ready -> ready.copy(search = next) }
+        if (query.trim().length < 2) return
+        val scope = next.scope
         launchSlot(LoadSlot.SEARCH) {
             delay(SEARCH_DEBOUNCE_MS)
             executeSearch(query, scope)
@@ -1382,35 +1369,44 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun runSearchNow(query: String) {
-        val scope = currentReady()?.search?.scope ?: return
+        val current = currentReady()?.search ?: return
         cancelSlot(LoadSlot.SEARCH)
-        updateReady { ready ->
-            ready.copy(search = ready.search.copy(query = query, error = null))
-        }
-        if (query.isBlank()) {
-            updateReady { ready ->
-                ready.copy(search = SearchState(scope = ready.search.scope, query = query))
-            }
-            return
-        }
+        val next = current.withSubmittedQuery(query)
+        updateReady { ready -> ready.copy(search = next) }
+        if (!next.isSearching) return
+        val scope = next.scope
         launchSlot(LoadSlot.SEARCH) {
             executeSearch(query, scope)
         }
     }
 
     private suspend fun executeSearch(query: String, scope: SearchScope) {
+        runSearch(
+            matches = { it.personId == null && it.query == query && it.scope == scope },
+            fetch = { core -> core.search(query, scope, SEARCH_LIMIT) },
+        )
+    }
+
+    private suspend fun executePersonSearch(personId: String, scope: SearchScope) {
+        runSearch(
+            matches = { it.personId == personId && it.scope == scope },
+            fetch = { core -> core.searchByPerson(personId, scope, SEARCH_LIMIT) },
+        )
+    }
+
+    private suspend fun runSearch(
+        matches: (SearchState) -> Boolean,
+        fetch: suspend (ButterfinClient) -> List<MediaCard>,
+    ) {
         val core = client ?: return
         updateReady { ready ->
+            if (!matches(ready.search)) return@updateReady ready
             ready.copy(search = ready.search.copy(isSearching = true, error = null))
         }
         try {
-            val results = withContext(Dispatchers.IO) {
-                core.search(query, scope, SEARCH_LIMIT)
-            }
+            val results = withContext(Dispatchers.IO) { fetch(core) }
             updateReady { ready ->
-                if (ready.search.query != query || ready.search.scope != scope) {
-                    return@updateReady ready
-                }
+                if (!matches(ready.search)) return@updateReady ready
                 ready.copy(
                     search = ready.search.copy(
                         results = results,
@@ -1421,10 +1417,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
         } catch (e: ButterfinException) {
+            if (!currentCoroutineContext().isActive) return
             updateReady { ready ->
-                if (ready.search.query != query || ready.search.scope != scope) {
-                    return@updateReady ready
-                }
+                if (!matches(ready.search)) return@updateReady ready
                 ready.copy(
                     search = ready.search.copy(
                         isSearching = false,

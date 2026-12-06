@@ -110,9 +110,9 @@
 
     <!-- Search -->
     <string name="search_title">Search</string>
-    <string name="search_trigger_all">Search movies, shows…</string>
+    <string name="search_trigger_all">Search titles or people…</string>
     <string name="search_trigger_scope">Search %1$s…</string>
-    <string name="search_placeholder_all">Search movies, shows, and episodes…</string>
+    <string name="search_placeholder_all">Search titles or people…</string>
     <string name="search_scope_all">All</string>
     <string name="search_scope_movies">Movies</string>
     <string name="search_scope_shows">Shows</string>
@@ -121,7 +121,7 @@
     <string name="search_submitting">Searching…</string>
     <string name="search_no_results_all">No results for “%1$s”.</string>
     <string name="search_no_results_scope">No results for “%1$s” in %2$s.</string>
-    <string name="search_prompt_all">Search movies, shows, and episodes.</string>
+    <string name="search_prompt_all">Search titles or people.</string>
     <string name="search_prompt_scope">Search in %1$s.</string>
     <string name="search_all">Search all</string>
 
