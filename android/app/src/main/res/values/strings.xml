@@ -6,7 +6,6 @@
     <!-- Common actions and badges -->
     <string name="action_back">Back</string>
     <string name="action_cancel">Cancel</string>
-    <string name="action_exit">Exit</string>
     <string name="action_refresh">Refresh</string>
     <string name="action_retry">Retry</string>
     <string name="action_clear">Clear</string>
@@ -36,8 +35,6 @@
     <string name="boot_loading">Loading Butterfin…</string>
     <string name="playback_starting">Starting playback…</string>
     <string name="home_session_header">%1$s · %2$s</string>
-    <string name="exit_confirm_title">Exit Butterfin?</string>
-    <string name="exit_confirm_body">Are you sure you want to leave the app?</string>
 
     <!-- Sign-in -->
     <string name="sign_in_connect_subtitle">Connect to your Jellyfin server</string>

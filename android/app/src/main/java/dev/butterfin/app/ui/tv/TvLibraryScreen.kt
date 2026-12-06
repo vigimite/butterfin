@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,7 +87,6 @@ internal fun TvLibraryScreen(
     autoFocusContent: Boolean = true,
     onContentFocused: () -> Unit = {},
     selectedItemId: String? = null,
-    exitDialogOpen: Boolean = false,
 ) {
     val colors = ButterfinTheme.colors
     val sortTriggerFocus = remember(library.libraryId) { FocusRequester() }
@@ -476,7 +474,6 @@ internal fun TvLibraryScreen(
                 },
                 onDismiss = dismissOverlay,
                 sheetFocus = initialFocus,
-                backEnabled = !exitDialogOpen,
             )
 
             TvLibraryOverlay.Filter -> TvLibraryFilterOverlay(
@@ -493,7 +490,6 @@ internal fun TvLibraryScreen(
                 },
                 onDismiss = dismissOverlay,
                 sheetFocus = initialFocus,
-                backEnabled = !exitDialogOpen,
             )
 
             null -> Unit
@@ -573,7 +569,6 @@ internal fun TvCollectionScreen(
     state: CollectionState,
     dispatch: (AppEvent) -> Unit,
     selectedItemId: String? = null,
-    exitDialogOpen: Boolean = false,
 ) {
     val title = state.titleHint?.takeIf { it.isNotBlank() }
         ?: stringResource(R.string.collection_fallback_title)
@@ -587,7 +582,6 @@ internal fun TvCollectionScreen(
         emptyMessage = stringResource(R.string.collection_empty),
         fallbackErrorMessage = stringResource(R.string.collection_load_error),
         selectedItemId = selectedItemId,
-        exitDialogOpen = exitDialogOpen,
         dispatch = dispatch,
     )
 }
@@ -597,7 +591,6 @@ internal fun TvGenreScreen(
     state: GenreState,
     dispatch: (AppEvent) -> Unit,
     selectedItemId: String? = null,
-    exitDialogOpen: Boolean = false,
 ) {
     TvBrowseGridScreen(
         screenKey = "genre-${state.genre}",
@@ -609,7 +602,6 @@ internal fun TvGenreScreen(
         emptyMessage = stringResource(R.string.genre_empty, state.genre),
         fallbackErrorMessage = stringResource(R.string.genre_load_error, state.genre),
         selectedItemId = selectedItemId,
-        exitDialogOpen = exitDialogOpen,
         dispatch = dispatch,
     )
 }
@@ -625,7 +617,6 @@ private fun TvBrowseGridScreen(
     emptyMessage: String,
     fallbackErrorMessage: String,
     selectedItemId: String?,
-    exitDialogOpen: Boolean,
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
@@ -638,8 +629,8 @@ private fun TvBrowseGridScreen(
         Modifier.focusProperties { up = backFocus }
     }
 
-    LaunchedEffect(screenKey, items.isNotEmpty(), isLoading, error, exitDialogOpen) {
-        if (exitDialogOpen || hasFocusedInitial) return@LaunchedEffect
+    LaunchedEffect(screenKey, items.isNotEmpty(), isLoading, error) {
+        if (hasFocusedInitial) return@LaunchedEffect
         if (isLoading && items.isEmpty()) return@LaunchedEffect
         val target = if (items.isNotEmpty()) firstItemFocus else backFocus
         if (requestFocusWithRetry(target)) {

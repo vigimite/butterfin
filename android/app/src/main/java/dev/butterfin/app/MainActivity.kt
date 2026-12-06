@@ -15,14 +15,10 @@ import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.util.Rational
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.ViewConfiguration
-import android.view.WindowInsets
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -34,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.butterfin.app.state.ButterfinViewModel
 import dev.butterfin.app.ui.mobile.MobileRoot
@@ -45,7 +40,6 @@ import dev.butterfin.app.ui.shared.butterfinColors
 import dev.butterfin.app.ui.tv.IdleTracker
 import dev.butterfin.app.ui.tv.TvRoot
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 private const val TAG = "MainActivity"
 private const val ACTION_PIP_CONTROL = "dev.butterfin.app.action.PIP_CONTROL"
@@ -109,67 +103,8 @@ internal fun computePipAspectRatio(
     }
 }
 
-internal class TvBackPressHandler(
-    private val longPressTimeoutMs: Long,
-    private val scheduleTimeout: (Long, Runnable) -> Unit,
-    private val cancelTimeout: (Runnable) -> Unit,
-    private val onShortBackPress: () -> Unit,
-    private val onLongBackPress: () -> Unit,
-) {
-    private var isTracking = false
-    private var longPressTriggered = false
-
-    private val timeoutRunnable = Runnable {
-        if (!isTracking || longPressTriggered) return@Runnable
-        longPressTriggered = true
-        onLongBackPress()
-    }
-
-    fun handle(event: KeyEvent): Boolean {
-        if (event.keyCode != KeyEvent.KEYCODE_BACK) return false
-        return when (event.action) {
-            KeyEvent.ACTION_DOWN -> {
-                if (event.repeatCount == 0) {
-                    cancelTimeout(timeoutRunnable)
-                    isTracking = true
-                    longPressTriggered = false
-                    scheduleTimeout(longPressTimeoutMs, timeoutRunnable)
-                } else if (isTracking && !longPressTriggered && event.isLongPress) {
-                    cancelTimeout(timeoutRunnable)
-                    longPressTriggered = true
-                    onLongBackPress()
-                }
-                true
-            }
-
-            KeyEvent.ACTION_UP -> {
-                cancelTimeout(timeoutRunnable)
-                if (!isTracking) return false
-                val wasLongPress = longPressTriggered
-                isTracking = false
-                longPressTriggered = false
-                if (!wasLongPress && !event.isCanceled) {
-                    onShortBackPress()
-                }
-                true
-            }
-
-            else -> false
-        }
-    }
-
-    fun cancel() {
-        cancelTimeout(timeoutRunnable)
-        isTracking = false
-        longPressTriggered = false
-    }
-}
-
 class MainActivity : ComponentActivity() {
-    private var backPressHandler: TvBackPressHandler? = null
     private var idleTracker: IdleTracker? = null
-    private var showExitDialog by mutableStateOf(false)
-    private var isExiting = false
     private var isTv = false
     private var supportsPip = false
     private var pipState = PlayerPipState()
@@ -201,19 +136,7 @@ class MainActivity : ComponentActivity() {
         if (!isTv) {
             enableEdgeToEdge()
         } else {
-            val mainHandler = Handler(Looper.getMainLooper())
             idleTracker = IdleTracker()
-            backPressHandler = TvBackPressHandler(
-                longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong(),
-                scheduleTimeout = { delay, runnable -> mainHandler.postDelayed(runnable, delay) },
-                cancelTimeout = { runnable -> mainHandler.removeCallbacks(runnable) },
-                onShortBackPress = { onBackPressedDispatcher.onBackPressed() },
-                onLongBackPress = {
-                    if (!isExiting) {
-                        showExitDialog = true
-                    }
-                },
-            )
         }
 
         setContent {
@@ -230,26 +153,7 @@ class MainActivity : ComponentActivity() {
                         dispatch = vm::dispatch,
                         idleTracker = idleTracker,
                         loadIdleBackdrops = vm::loadIdleBackdrops,
-                        showExitDialog = showExitDialog,
-                        onDismissExitDialog = {
-                            if (!isExiting) {
-                                showExitDialog = false
-                            }
-                        },
-                        onConfirmExit = { stopped ->
-                            if (!isExiting) {
-                                isExiting = true
-                                lifecycleScope.launch {
-                                    try {
-                                        if (stopped != null) {
-                                            vm.reportPlaybackStoppedForExit(stopped)
-                                        }
-                                    } finally {
-                                        finish()
-                                    }
-                                }
-                            }
-                        },
+                        onExitApp = ::finish,
                     )
                 } else {
                     MobileRoot(
@@ -456,25 +360,14 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (isExiting) return true
         val tracker = idleTracker
         if (tracker != null && tracker.onKeyEvent(event)) {
-            backPressHandler?.cancel()
             return true
-        }
-        val handler = backPressHandler
-        if (handler != null && event.keyCode == KeyEvent.KEYCODE_BACK) {
-            if (isImeVisible()) {
-                handler.cancel()
-                return super.dispatchKeyEvent(event)
-            }
-            if (handler.handle(event)) return true
         }
         return super.dispatchKeyEvent(event)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (isExiting) return true
         val tracker = idleTracker
         if (tracker != null && tracker.onTouchEvent(ev)) {
             return true
@@ -483,7 +376,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-        if (isExiting) return true
         val tracker = idleTracker
         if (tracker != null && tracker.onGenericMotionEvent(ev)) {
             return true
@@ -491,12 +383,7 @@ class MainActivity : ComponentActivity() {
         return super.dispatchGenericMotionEvent(ev)
     }
 
-    private fun isImeVisible(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
-
     override fun onPause() {
-        backPressHandler?.cancel()
         idleTracker?.clearPendingWakeConsumption()
         idleTracker?.dismiss()
         super.onPause()
@@ -506,7 +393,6 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) {
             idleTracker?.recordInteraction()
         } else {
-            backPressHandler?.cancel()
             idleTracker?.clearPendingWakeConsumption()
         }
         super.onWindowFocusChanged(hasFocus)
@@ -516,7 +402,6 @@ class MainActivity : ComponentActivity() {
         unregisterPipActionReceiver()
         pipActionHandler = null
         pipDismissHandler = null
-        backPressHandler?.cancel()
         idleTracker?.clearPendingWakeConsumption()
         super.onDestroy()
     }

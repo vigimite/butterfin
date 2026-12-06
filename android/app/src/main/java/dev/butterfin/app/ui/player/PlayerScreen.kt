@@ -90,7 +90,6 @@ import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.state.DEFAULT_SUBTITLE_STYLE
-import dev.butterfin.app.state.PlaybackStopSnapshot
 import dev.butterfin.app.ui.shared.AnchorBoundsRef
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
@@ -122,8 +121,6 @@ fun PlayerScreen(
     subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE,
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
     autoPlayNextEpisode: Boolean = true,
-    suspendPlayback: Boolean = false,
-    onRegisterExitStopper: ((() -> PlaybackStopSnapshot?)?) -> Unit = {},
     onPlaybackActiveChanged: (Boolean) -> Unit = {},
     isInPictureInPictureMode: Boolean = false,
     shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
@@ -150,8 +147,6 @@ fun PlayerScreen(
         seekBackSeconds = seekBackSeconds,
         seekForwardSeconds = seekForwardSeconds,
         subtitleStyle = subtitleStyle,
-        suspendPlayback = suspendPlayback,
-        onRegisterExitStopper = onRegisterExitStopper,
         isInPictureInPictureMode = isInPictureInPictureMode,
         onPipStateChanged = onPipStateChanged,
         onRegisterPipHandlers = onRegisterPipHandlers,
@@ -169,8 +164,6 @@ internal fun PlayerScreenContent(
     seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE,
-    suspendPlayback: Boolean = false,
-    onRegisterExitStopper: ((() -> PlaybackStopSnapshot?)?) -> Unit = {},
     isInPictureInPictureMode: Boolean = false,
     onPipStateChanged: (PlayerPipState) -> Unit = {},
     onRegisterPipHandlers: (((PipAction) -> Unit)?, (() -> Unit)?) -> Unit = { _, _ -> },
@@ -315,7 +308,7 @@ internal fun PlayerScreenContent(
         }
     }
 
-    BackHandler(enabled = !suspendPlayback && !inPip) {
+    BackHandler(enabled = !inPip) {
         when {
             touchLocked -> {
                 isTouchLocked = false
@@ -327,17 +320,6 @@ internal fun PlayerScreenContent(
             !hudState.showHud && showSkipPill -> controller.dismissActiveSegment()
             else -> controller.finish()
         }
-    }
-
-    DisposableEffect(controller, onRegisterExitStopper) {
-        onRegisterExitStopper(controller::stopForExit)
-        onDispose {
-            onRegisterExitStopper(null)
-        }
-    }
-
-    LaunchedEffect(controller, suspendPlayback) {
-        controller.setExternallyPaused(suspendPlayback)
     }
 
     LaunchedEffect(reloadError) {
@@ -376,9 +358,8 @@ internal fun PlayerScreenContent(
         showSkipPill,
         activeSegment?.id,
         isTv,
-        suspendPlayback,
     ) {
-        if (!isTv || suspendPlayback) return@LaunchedEffect
+        if (!isTv) return@LaunchedEffect
 
         val prevHud = wasHudVisible
         val prevError = wasPlaybackErrorVisible
@@ -493,7 +474,7 @@ internal fun PlayerScreenContent(
         }
 
         if (isTv && !hudState.showHud && hudState.activePicker == null && !showSkipPill && !showUpNext) {
-            HiddenHudFocusSink(suspendPlayback = suspendPlayback)
+            HiddenHudFocusSink()
         }
 
         if (!inPip && (hudState.isBuffering || isReloading) && displayedPlaybackError == null) {
@@ -759,12 +740,12 @@ internal fun PlayerScreenContent(
 }
 
 @Composable
-private fun HiddenHudFocusSink(suspendPlayback: Boolean) {
+private fun HiddenHudFocusSink() {
     val hiddenHudFocus = remember { FocusRequester() }
     var isFocused by remember { mutableStateOf(false) }
 
-    LaunchedEffect(suspendPlayback, isFocused) {
-        if (suspendPlayback || isFocused) return@LaunchedEffect
+    LaunchedEffect(isFocused) {
+        if (isFocused) return@LaunchedEffect
         if (!hiddenHudFocus.requestFocusSafely() || !isFocused) {
             withFrameNanos {}
             if (!isFocused) {

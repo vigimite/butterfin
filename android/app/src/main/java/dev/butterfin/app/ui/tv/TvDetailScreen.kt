@@ -99,7 +99,6 @@ internal fun TvDetailScreen(
     state: DetailState,
     dispatch: (AppEvent) -> Unit,
     selectedItemId: String? = null,
-    exitDialogOpen: Boolean = false,
 ) {
     val colors = ButterfinTheme.colors
     val detail = state.detail
@@ -109,15 +108,15 @@ internal fun TvDetailScreen(
     val firstGenreFocus = remember(state.itemId) { FocusRequester() }
     var hasFocusedDetail by remember(state.itemId) { mutableStateOf(false) }
 
-    LaunchedEffect(state.itemId, detail?.id, exitDialogOpen) {
-        if (exitDialogOpen || detail == null || hasFocusedDetail) return@LaunchedEffect
+    LaunchedEffect(state.itemId, detail?.id) {
+        if (detail == null || hasFocusedDetail) return@LaunchedEffect
         if (requestFocusWithRetry(primaryFocus)) {
             hasFocusedDetail = true
         }
     }
 
-    LaunchedEffect(state.itemId, detail == null, state.isLoading, exitDialogOpen) {
-        if (exitDialogOpen || detail != null || state.isLoading) return@LaunchedEffect
+    LaunchedEffect(state.itemId, detail == null, state.isLoading) {
+        if (detail != null || state.isLoading) return@LaunchedEffect
         requestFocusWithRetry(backFocus)
     }
 

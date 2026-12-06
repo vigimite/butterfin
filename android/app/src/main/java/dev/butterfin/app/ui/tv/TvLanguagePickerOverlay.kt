@@ -22,10 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,8 +68,6 @@ internal fun TvLanguagePickerOverlay(
     onSelect: (String?) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    sheetFocus: FocusRequester = remember { FocusRequester() },
-    backEnabled: Boolean = true,
 ) {
     val colors = ButterfinTheme.colors
     val normalizedSelected = selectedCode?.trim()?.takeIf { it.isNotEmpty() }
@@ -113,7 +108,6 @@ internal fun TvLanguagePickerOverlay(
     }
     val activeItemFocus = remember { FocusRequester() }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = activeIndex)
-    var wasSuspended by remember { mutableStateOf(false) }
     val focusedRowBorder = remember(colors.accent) {
         Border(BorderStroke(2.dp, colors.accent), shape = LANGUAGE_ROW_SHAPE)
     }
@@ -166,30 +160,15 @@ internal fun TvLanguagePickerOverlay(
         }
     }
 
-    BackHandler(enabled = backEnabled, onBack = onDismiss)
+    BackHandler(onBack = onDismiss)
 
     LaunchedEffect(languages.isNotEmpty()) {
         if (listState.firstVisibleItemIndex != activeIndex) {
             listState.scrollToItem(activeIndex)
         }
-        if (backEnabled) {
-            if (!activeItemFocus.requestFocusSafely()) {
-                withFrameNanos {}
-                activeItemFocus.requestFocusSafely()
-            }
-        }
-    }
-
-    LaunchedEffect(backEnabled) {
-        if (!backEnabled) {
-            sheetFocus.saveFocusedChild()
-            wasSuspended = true
-        } else if (wasSuspended) {
-            wasSuspended = false
+        if (!activeItemFocus.requestFocusSafely()) {
             withFrameNanos {}
-            if (!sheetFocus.restoreFocusedChild()) {
-                activeItemFocus.requestFocusSafely()
-            }
+            activeItemFocus.requestFocusSafely()
         }
     }
 
@@ -208,7 +187,6 @@ internal fun TvLanguagePickerOverlay(
                 .clip(LANGUAGE_SHEET_SHAPE)
                 .background(colors.railSurface.copy(alpha = 0.96f))
                 .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), LANGUAGE_SHEET_SHAPE)
-                .focusRequester(sheetFocus)
                 .focusGroup()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

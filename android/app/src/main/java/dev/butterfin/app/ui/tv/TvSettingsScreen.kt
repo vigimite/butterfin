@@ -114,7 +114,7 @@ internal fun TvSettingsScreen(
     libraryScan: LibraryScanState = LibraryScanState(),
     libraries: List<LibrarySummary> = emptyList(),
     lastCrashLog: String? = null,
-    exitDialogOpen: Boolean = false,
+    autoFocusContent: Boolean = true,
 ) {
     val colors = ButterfinTheme.colors
     val audioLanguageFocus = remember { FocusRequester() }
@@ -139,7 +139,9 @@ internal fun TvSettingsScreen(
     }
 
     LaunchedEffect(Unit) {
-        initialFocus.requestFocusSafely()
+        if (autoFocusContent) {
+            initialFocus.requestFocusSafely()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -655,7 +657,6 @@ internal fun TvSettingsScreen(
                     dismissLanguagePicker()
                 },
                 onDismiss = dismissLanguagePicker,
-                backEnabled = !exitDialogOpen,
             )
         }
     }

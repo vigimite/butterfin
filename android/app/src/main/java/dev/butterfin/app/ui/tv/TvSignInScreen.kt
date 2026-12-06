@@ -74,7 +74,6 @@ private val QUICK_CONNECT_CODE_SHAPE = RoundedCornerShape(12.dp)
 internal fun TvSignInScreen(
     state: AppUiState.SignIn,
     dispatch: (AppEvent) -> Unit,
-    exitDialogOpen: Boolean = false,
 ) {
     val connection = state.connection
     Box(
@@ -87,7 +86,6 @@ internal fun TvSignInScreen(
             TvServerConnectStep(
                 state = state,
                 dispatch = dispatch,
-                exitDialogOpen = exitDialogOpen,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -95,7 +93,6 @@ internal fun TvSignInScreen(
                 state = state,
                 connection = connection,
                 dispatch = dispatch,
-                exitDialogOpen = exitDialogOpen,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -106,7 +103,6 @@ internal fun TvSignInScreen(
 private fun TvServerConnectStep(
     state: AppUiState.SignIn,
     dispatch: (AppEvent) -> Unit,
-    exitDialogOpen: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
@@ -134,7 +130,6 @@ private fun TvServerConnectStep(
     val serverTileGlow = ClickableSurfaceDefaults.glow()
 
     LaunchedEffect(Unit) {
-        if (exitDialogOpen) return@LaunchedEffect
         if (state.discoveredServers.isNotEmpty()) {
             requestFocusWithRetry(firstServerFocus)
         } else {
@@ -149,7 +144,7 @@ private fun TvServerConnectStep(
         }
         if (wasConnecting) {
             wasConnecting = false
-            if (!exitDialogOpen && state.error != null && state.discoveredServers.isEmpty()) {
+            if (state.error != null && state.discoveredServers.isEmpty()) {
                 requestFocusWithRetry(connectButtonFocus)
             }
         }
@@ -346,12 +341,11 @@ private fun TvAccountSignInStep(
     state: AppUiState.SignIn,
     connection: ServerConnectionInfo,
     dispatch: (AppEvent) -> Unit,
-    exitDialogOpen: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
 
-    BackHandler(enabled = !exitDialogOpen && !state.isSubmitting) {
+    BackHandler(enabled = !state.isSubmitting) {
         dispatch(AppEvent.SignInBack)
     }
 
@@ -401,7 +395,6 @@ private fun TvAccountSignInStep(
                 connection = connection,
                 error = state.error,
                 dispatch = dispatch,
-                exitDialogOpen = exitDialogOpen,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -411,7 +404,6 @@ private fun TvAccountSignInStep(
                 mode = mode,
                 error = state.error,
                 dispatch = dispatch,
-                exitDialogOpen = exitDialogOpen,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -422,7 +414,6 @@ private fun TvAccountSignInStep(
                 error = state.error,
                 canGoBackToPicker = state.hasAccountChoices,
                 dispatch = dispatch,
-                exitDialogOpen = exitDialogOpen,
                 modifier = Modifier
                     .widthIn(max = 460.dp)
                     .fillMaxWidth(),
@@ -436,7 +427,6 @@ private fun TvAccountPickerContent(
     connection: ServerConnectionInfo,
     error: String?,
     dispatch: (AppEvent) -> Unit,
-    exitDialogOpen: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
@@ -468,7 +458,6 @@ private fun TvAccountPickerContent(
         connection.quickConnectEnabled,
         connection.publicUsers.firstOrNull()?.id,
     ) {
-        if (exitDialogOpen) return@LaunchedEffect
         when {
             connection.quickConnectEnabled -> requestFocusWithRetry(quickConnectFocus)
             connection.publicUsers.isNotEmpty() -> requestFocusWithRetry(firstUserFocus)
@@ -590,7 +579,6 @@ private fun TvQuickConnectContent(
     mode: SignInAuthMode.QuickConnect,
     error: String?,
     dispatch: (AppEvent) -> Unit,
-    exitDialogOpen: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
@@ -599,7 +587,6 @@ private fun TvQuickConnectContent(
     val showNewCode = mode.isExpired || (mode.session == null && !mode.isStarting)
 
     LaunchedEffect(showNewCode) {
-        if (exitDialogOpen) return@LaunchedEffect
         if (showNewCode) {
             requestFocusWithRetry(newCodeFocus)
         } else {
@@ -723,7 +710,6 @@ private fun TvPasswordSignInContent(
     error: String?,
     canGoBackToPicker: Boolean,
     dispatch: (AppEvent) -> Unit,
-    exitDialogOpen: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val usernameFocus = remember { FocusRequester() }
@@ -731,7 +717,6 @@ private fun TvPasswordSignInContent(
     var wasSubmitting by remember { mutableStateOf(false) }
 
     LaunchedEffect(serverUrl, mode.selectedUser?.id) {
-        if (exitDialogOpen) return@LaunchedEffect
         if (mode.username.isNotBlank()) {
             requestFocusWithRetry(passwordFocus)
         } else {
@@ -746,7 +731,7 @@ private fun TvPasswordSignInContent(
         }
         if (wasSubmitting) {
             wasSubmitting = false
-            if (!exitDialogOpen && error != null) {
+            if (error != null) {
                 if (mode.username.isNotBlank()) {
                     requestFocusWithRetry(passwordFocus)
                 } else {

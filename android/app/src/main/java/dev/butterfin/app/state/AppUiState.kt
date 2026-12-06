@@ -408,14 +408,6 @@ data class LibraryScanState(
 }
 
 @Immutable
-data class PlaybackStopSnapshot(
-    val plan: PlaybackPlan,
-    val positionMs: Long,
-    val audioStreamIndex: UInt?,
-    val subtitleSelection: SubtitleSelection,
-)
-
-@Immutable
 data class ReadyState(
     val session: SessionSummary,
     val settings: AppSettings = DEFAULT_APP_SETTINGS,

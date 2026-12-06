@@ -51,7 +51,6 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
-import dev.butterfin.app.state.PlaybackStopSnapshot
 import dev.butterfin.app.ui.shared.modeFor
 import java.util.Locale
 import kotlin.math.pow
@@ -300,9 +299,6 @@ internal class PlayerController(
     internal var autoSkippedNoticeGeneration: Long by mutableLongStateOf(0L)
         private set
 
-    internal var isExternallyPaused: Boolean by mutableStateOf(false)
-        private set
-
     internal var isLifecycleStarted: Boolean by mutableStateOf(true)
         private set
 
@@ -321,7 +317,6 @@ internal class PlayerController(
     private var dismissedUpNextForSession: String? = null
     private var reportedStart: Boolean = false
     private var closed: Boolean = false
-    private var resumeAfterExternalPause: Boolean = false
     private var resumeAfterScrub: Boolean = false
     private var suppressNextUnpausedReport: Boolean = false
     private var appliedInitialTracksForSession: String? = null
@@ -381,7 +376,6 @@ internal class PlayerController(
         }
         activePlan = plan
         reportedStart = false
-        resumeAfterExternalPause = isExternallyPaused
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
         appliedInitialTracksForSession = null
@@ -567,7 +561,7 @@ internal class PlayerController(
     }
 
     internal fun tickUpNextCountdown() {
-        if (closed || isReloading || isExternallyPaused || !isLifecycleStarted || !autoPlayNextEpisode) return
+        if (closed || isReloading || !isLifecycleStarted || !autoPlayNextEpisode) return
         val current = hudState.upNextState ?: return
         if (!current.isPlaybackEnded && !player.isPlaying) return
         val remaining = current.remainingSeconds ?: return
@@ -586,7 +580,7 @@ internal class PlayerController(
         val target = clampPosition(segment.endPositionMs.toLong(), effectiveDurationMs())
         handledSegmentIds.add(segment.id)
         player.seekTo(target)
-        val willBePlaying = !isExternallyPaused && (player.playWhenReady || player.isPlaying)
+        val willBePlaying = player.playWhenReady || player.isPlaying
         report(target, if (willBePlaying) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
         if (hudState.showHud) {
             hudState = hudState.copy(
@@ -695,7 +689,7 @@ internal class PlayerController(
     }
 
     private fun seekToPosition(rawTargetMs: Long, showHud: Boolean = true) {
-        val shouldResume = resumeAfterScrub && !isExternallyPaused
+        val shouldResume = resumeAfterScrub
         resumeAfterScrub = false
         clearScrubState()
         clearUpNextIfPresent()
@@ -707,7 +701,7 @@ internal class PlayerController(
         if (shouldResume) {
             player.play()
         }
-        val willBePlaying = shouldResume || (!isExternallyPaused && (player.playWhenReady || player.isPlaying))
+        val willBePlaying = shouldResume || player.playWhenReady || player.isPlaying
         if (showHud || hudState.showHud) {
             bumpHud(positionOverrideMs = target)
         }
@@ -726,7 +720,7 @@ internal class PlayerController(
         val existingPreview = hudState.scrubPreviewMs
         var pauseForScrub = false
         if (existingPreview == null) {
-            pauseForScrub = !isExternallyPaused && (player.playWhenReady || player.isPlaying)
+            pauseForScrub = player.playWhenReady || player.isPlaying
             resumeAfterScrub = pauseForScrub
             scrubAnchorMs = currentPos
             scrubStreakDirection = stepDirection
@@ -772,7 +766,7 @@ internal class PlayerController(
         val currentPos = currentPositionMs()
         val duration = effectiveDurationMs()
         val enteringScrub = hudState.scrubPreviewMs == null
-        val pauseForScrub = enteringScrub && !isExternallyPaused && (player.playWhenReady || player.isPlaying)
+        val pauseForScrub = enteringScrub && (player.playWhenReady || player.isPlaying)
         if (enteringScrub) {
             resumeAfterScrub = pauseForScrub
             scrubAnchorMs = currentPos
@@ -826,7 +820,7 @@ internal class PlayerController(
 
     fun commitPendingScrub(): Boolean {
         val target = hudState.scrubPreviewMs ?: return false
-        val shouldResume = resumeAfterScrub && !isExternallyPaused
+        val shouldResume = resumeAfterScrub
         resumeAfterScrub = false
         isTouchScrubbing = false
         resetScrubStreak()
@@ -852,7 +846,7 @@ internal class PlayerController(
 
     fun cancelScrub() {
         val wasScrubbing = hudState.scrubPreviewMs != null || resumeAfterScrub
-        val shouldResume = resumeAfterScrub && !isExternallyPaused
+        val shouldResume = resumeAfterScrub
         resumeAfterScrub = false
         clearScrubState()
         if (!wasScrubbing) return
@@ -1082,8 +1076,6 @@ internal class PlayerController(
     fun finish() {
         if (closed) return
         closed = true
-        isExternallyPaused = false
-        resumeAfterExternalPause = false
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
         swallowKeyCodeUntilUp = null
@@ -1099,51 +1091,6 @@ internal class PlayerController(
                 audioStreamIndex = hudState.selectedAudioIndex,
                 subtitleSelection = hudState.selectedSubtitle,
             ),
-        )
-    }
-
-    internal fun setExternallyPaused(paused: Boolean) {
-        if (closed) return
-        isExternallyPaused = paused
-        if (paused) {
-            val wasPausedForScrub = resumeAfterScrub
-            val wasPlayingOrPendingResume = wasPausedForScrub || player.playWhenReady || player.isPlaying
-            resumeAfterScrub = false
-            suppressNextUnpausedReport = false
-            swallowKeyCodeUntilUp = null
-            clearSpeedHoldBoost()
-            clearScrubState()
-            if (!resumeAfterExternalPause && wasPlayingOrPendingResume) {
-                resumeAfterExternalPause = true
-                player.pause()
-            }
-            if (wasPausedForScrub && reportedStart && !closed) {
-                report(currentPositionMs(), PlaybackEvent.PAUSED)
-            }
-        } else if (resumeAfterExternalPause) {
-            resumeAfterExternalPause = false
-            player.play()
-        }
-    }
-
-    internal fun stopForExit(): PlaybackStopSnapshot? {
-        if (closed) return null
-        closed = true
-        isExternallyPaused = false
-        resumeAfterExternalPause = false
-        resumeAfterScrub = false
-        suppressNextUnpausedReport = false
-        swallowKeyCodeUntilUp = null
-        isSpeedBoostActive = false
-        clearScrubState()
-        notifyPlaybackActive(false)
-        val pos = currentPositionMs()
-        player.stop()
-        return PlaybackStopSnapshot(
-            plan = activePlan,
-            positionMs = pos,
-            audioStreamIndex = hudState.selectedAudioIndex,
-            subtitleSelection = hudState.selectedSubtitle,
         )
     }
 
@@ -1294,7 +1241,7 @@ internal class PlayerController(
                 }
                 if (playing && suppressNextUnpausedReport) {
                     suppressNextUnpausedReport = false
-                    evaluateSegments(playbackActive = !isExternallyPaused)
+                    evaluateSegments(playbackActive = true)
                     return
                 }
                 if (!playing) {
@@ -1304,11 +1251,11 @@ internal class PlayerController(
                     val event = if (playing) PlaybackEvent.UNPAUSED else PlaybackEvent.PAUSED
                     report(currentPositionMs(), event)
                 }
-                if (!playing && !closed && !isExternallyPaused) {
+                if (!playing && !closed) {
                     bumpHud()
                 }
                 if (playing) {
-                    evaluateSegments(playbackActive = !isExternallyPaused)
+                    evaluateSegments(playbackActive = true)
                 }
             }
 
@@ -1513,7 +1460,7 @@ internal class PlayerController(
 
         player.setMediaItem(itemBuilder.build(), plan.resumePositionMs.toLong())
         applyEffectivePlaybackSpeed()
-        player.playWhenReady = !isExternallyPaused
+        player.playWhenReady = true
         player.prepare()
     }
 
@@ -1951,7 +1898,7 @@ internal class PlayerController(
     }
 
     private fun isPlaybackActiveForAutoSkip(): Boolean =
-        !isExternallyPaused && player.isPlaying
+        player.isPlaying
 
     private fun effectiveDurationMs(): Long =
         player.duration.takeIf { it > 0L } ?: hudState.durationMs
@@ -1974,7 +1921,7 @@ internal class PlayerController(
 
     private fun reportCurrentTrackSelection() {
         if (closed) return
-        val playing = !isExternallyPaused && (player.playWhenReady || player.isPlaying)
+        val playing = player.playWhenReady || player.isPlaying
         report(currentPositionMs(), if (playing) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
     }
 
@@ -2182,7 +2129,6 @@ internal fun rememberPlayerController(
         hudState.upNextState?.isPlaybackEnded,
         hudState.upNextState?.remainingSeconds,
         hudState.isPlaying,
-        controller.isExternallyPaused,
         controller.isLifecycleStarted,
         isReloading,
     ) {
@@ -2191,7 +2137,6 @@ internal fun rememberPlayerController(
             upNext != null &&
             upNext.remainingSeconds != null &&
             (upNext.isPlaybackEnded || hudState.isPlaying) &&
-            !controller.isExternallyPaused &&
             controller.isLifecycleStarted &&
             !isReloading
         ) {

@@ -86,7 +86,6 @@ internal fun TvLibrarySortOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     sheetFocus: FocusRequester = remember { FocusRequester() },
-    backEnabled: Boolean = true,
 ) {
     val colors = ButterfinTheme.colors
     val sortEntries = LibrarySortBy.entries
@@ -107,9 +106,7 @@ internal fun TvLibrarySortOverlay(
     TvSideSheetOverlay(
         title = stringResource(R.string.library_sort_sheet_title),
         width = 380.dp,
-        backEnabled = backEnabled,
         sheetFocus = sheetFocus,
-        initialFocus = activeSortFocus,
         onDismiss = onDismiss,
         modifier = modifier,
     ) {
@@ -177,7 +174,6 @@ internal fun TvLibraryFilterOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     sheetFocus: FocusRequester = remember { FocusRequester() },
-    backEnabled: Boolean = true,
 ) {
     val colors = ButterfinTheme.colors
     var draft by remember(filters) { mutableStateOf(filters) }
@@ -219,9 +215,7 @@ internal fun TvLibraryFilterOverlay(
     TvSideSheetOverlay(
         title = stringResource(R.string.library_filter_sheet_title),
         width = 420.dp,
-        backEnabled = backEnabled,
         sheetFocus = sheetFocus,
-        initialFocus = statusAllFocus,
         onDismiss = onDismiss,
         modifier = modifier,
         contentSpacing = 10.dp,
@@ -389,31 +383,15 @@ internal fun TvLibraryFilterOverlay(
 private fun TvSideSheetOverlay(
     title: String,
     width: Dp,
-    backEnabled: Boolean,
     sheetFocus: FocusRequester,
-    initialFocus: FocusRequester,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     contentSpacing: Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    var wasSuspended by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = backEnabled, onBack = onDismiss)
-
-    LaunchedEffect(backEnabled) {
-        if (!backEnabled) {
-            sheetFocus.saveFocusedChild()
-            wasSuspended = true
-        } else if (wasSuspended) {
-            wasSuspended = false
-            withFrameNanos {}
-            if (!sheetFocus.restoreFocusedChild()) {
-                initialFocus.requestFocusSafely()
-            }
-        }
-    }
+    BackHandler(onBack = onDismiss)
 
     Box(
         modifier = modifier

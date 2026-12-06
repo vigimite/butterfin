@@ -34,7 +34,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.AudioCodec
@@ -84,7 +83,6 @@ private const val IDLE_BACKDROPS_LIMIT: UInt = 30u
 private const val SEARCH_DEBOUNCE_MS: Long = 300L
 private const val QUICK_CONNECT_POLL_INTERVAL_MS: Long = 2_500L
 private const val QUICK_CONNECT_MAX_CONSECUTIVE_ERRORS: Int = 12
-private const val EXIT_STOP_REPORT_TIMEOUT_MS: Long = 1_500L
 private const val LIBRARY_SCAN_POLL_INTERVAL_MS: Long = 2_000L
 private const val LIBRARY_SCAN_SETTLE_DELAY_MS: Long = 1_500L
 private const val LIBRARY_SCAN_MAX_POLL_ATTEMPTS: Int = 150
@@ -306,20 +304,6 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 ),
             )
             refreshHome(clearError = cacheError == null)
-        }
-    }
-
-    suspend fun reportPlaybackStoppedForExit(snapshot: PlaybackStopSnapshot) {
-        val core = client ?: return
-        cancelSlot(LoadSlot.PLAYBACK)
-        withTimeoutOrNull(EXIT_STOP_REPORT_TIMEOUT_MS) {
-            reportPlaybackStoppedSilently(
-                core = core,
-                plan = snapshot.plan,
-                positionMs = snapshot.positionMs,
-                audioStreamIndex = snapshot.audioStreamIndex,
-                subtitleSelection = snapshot.subtitleSelection,
-            )
         }
     }
 

@@ -363,20 +363,6 @@ class PlayerScrubTest {
             prepareReadyPlayingMedia(controller, durationMs = 3_600_000L, positionMs = 60_000L)
             events.clear()
 
-            controller.stepScrub(1)
-            assertFalse(controller.player.playWhenReady)
-
-            controller.setExternallyPaused(true)
-            assertFalse(controller.player.playWhenReady)
-            assertNull(controller.hudState.scrubPreviewMs)
-
-            controller.setExternallyPaused(false)
-            waitUntilPlaying(controller)
-            assertEquals(
-                listOf(PlaybackEvent.PAUSED, PlaybackEvent.UNPAUSED),
-                events.filterIsInstance<AppEvent.ReportPlayback>().map { it.event },
-            )
-
             events.clear()
             controller.stepScrub(1)
             controller.seekBy(30_000L)
@@ -611,25 +597,6 @@ class PlayerScrubTest {
             )
         } finally {
             detach()
-        }
-
-        val exitController = createController(resumePositionMs = 60_000L, durationMs = 3_600_000L)
-        val detachExit = exitController.attach()
-        try {
-            exitController.hideHud()
-            assertTrue(
-                exitController.handleKeyEvent(
-                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_LEFT)),
-                ),
-            )
-            assertNotNull(exitController.stopForExit())
-            assertFalse(
-                exitController.handleKeyEvent(
-                    KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_DPAD_LEFT)),
-                ),
-            )
-        } finally {
-            detachExit()
         }
     }
 
@@ -1073,7 +1040,7 @@ class PlayerScrubTest {
     }
 
     @Test
-    fun autoSkipStaysSuppressedWhilePausedOrExternallyPausedAndTriggersOnResume() {
+    fun autoSkipStaysSuppressedWhilePausedAndTriggersOnResume() {
         val events = mutableListOf<AppEvent>()
         val intro = MediaSegment(
             id = "seg-intro",
@@ -1100,12 +1067,6 @@ class PlayerScrubTest {
             assertNull(controller.hudState.autoSkippedNotice)
             assertTrue(events.filterIsInstance<AppEvent.ReportPlayback>().isEmpty())
 
-            controller.setExternallyPaused(true)
-            assertFalse(controller.evaluateSegments())
-            assertEquals(15_000L, controller.player.currentPosition)
-            assertNull(controller.hudState.autoSkippedNotice)
-
-            controller.setExternallyPaused(false)
             controller.player.play()
             waitUntilPlaying(controller)
 
@@ -1563,12 +1524,6 @@ class PlayerScrubTest {
             assertEquals(1, scrubbedController.hudState.upNextState?.remainingSeconds)
             assertTrue(scrubbedEvents.none { it is AppEvent.SwitchEpisode })
 
-            scrubbedController.setExternallyPaused(true)
-            scrubbedController.tickUpNextCountdown()
-            assertEquals(1, scrubbedController.hudState.upNextState?.remainingSeconds)
-            assertTrue(scrubbedEvents.none { it is AppEvent.SwitchEpisode })
-
-            scrubbedController.setExternallyPaused(false)
             scrubbedController.setLifecycleStarted(false)
             scrubbedController.tickUpNextCountdown()
             assertEquals(1, scrubbedController.hudState.upNextState?.remainingSeconds)

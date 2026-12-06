@@ -57,10 +57,10 @@ private val MENU_THUMBNAIL_SHAPE = RoundedCornerShape(6.dp)
 private val MENU_ANCHOR_GAP = 14.dp
 private val MENU_SAFE_MARGIN = 48.dp
 
-internal class ConfirmKeyGuard {
+private class ConfirmKeyGuard {
     private var hasFreshDown: Boolean = false
 
-    internal fun handle(keyEvent: KeyEvent): Boolean {
+    fun handle(keyEvent: KeyEvent): Boolean {
         if (!isConfirmKeyCode(keyEvent.nativeKeyEvent.keyCode)) {
             return false
         }
@@ -88,14 +88,6 @@ internal class ConfirmKeyGuard {
     }
 }
 
-@Composable
-internal fun rememberConfirmKeyGuard(resetKey: Any): ConfirmKeyGuard = remember(resetKey) {
-    ConfirmKeyGuard()
-}
-
-internal fun Modifier.confirmKeyGuard(guard: ConfirmKeyGuard): Modifier =
-    onPreviewKeyEvent(guard::handle)
-
 private fun isConfirmKeyCode(keyCode: Int): Boolean = when (keyCode) {
     AndroidKeyEvent.KEYCODE_DPAD_CENTER,
     AndroidKeyEvent.KEYCODE_ENTER,
@@ -110,12 +102,11 @@ internal fun TvContextMenuOverlay(
     menu: ItemContextMenu,
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
-    backEnabled: Boolean = true,
 ) {
     val colors = ButterfinTheme.colors
     val actions = buildContextMenuActions(menu, dispatch)
     val firstOptionFocus = remember(menu.itemId) { FocusRequester() }
-    val confirmKeyGuard = rememberConfirmKeyGuard(menu.itemId)
+    val confirmKeyGuard = remember(menu.itemId) { ConfirmKeyGuard() }
 
     val rowShape = ClickableSurfaceDefaults.shape(shape = MENU_ROW_SHAPE)
     val rowColors = ClickableSurfaceDefaults.colors(
@@ -131,7 +122,7 @@ internal fun TvContextMenuOverlay(
     val rowBorder = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder)
     val rowGlow = ClickableSurfaceDefaults.glow()
 
-    BackHandler(enabled = backEnabled) { dispatch(AppEvent.DismissContextMenu) }
+    BackHandler { dispatch(AppEvent.DismissContextMenu) }
 
     LaunchedEffect(menu.itemId) {
         withFrameNanos {}
@@ -146,7 +137,7 @@ internal fun TvContextMenuOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.36f))
-            .confirmKeyGuard(confirmKeyGuard),
+            .onPreviewKeyEvent(confirmKeyGuard::handle),
     ) {
         Column(
             modifier = Modifier

@@ -69,7 +69,6 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.NavDestination
-import dev.butterfin.app.state.PlaybackStopSnapshot
 import dev.butterfin.app.state.ReadyState
 import dev.butterfin.app.ui.player.PlayerScreen
 import dev.butterfin.app.ui.shared.ButterfinIcons
@@ -82,13 +81,12 @@ import uniffi.butterfin_core.MediaRail
 
 private val RAIL_ITEM_SHAPE = RoundedCornerShape(8.dp)
 private val RAIL_INDICATOR_SHAPE = RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)
-private val EXIT_DIALOG_SHAPE = RoundedCornerShape(14.dp)
 private const val IDLE_OVERLAY_ENTER_FADE_MS = 600
 private const val IDLE_OVERLAY_EXIT_FADE_MS = 220
 
 private class FocusFlag(var isFocused: Boolean = false)
 
-private class PlaybackStopperRef(var stop: (() -> PlaybackStopSnapshot?)? = null)
+private class RailFocusGate(var allowFocus: Boolean = false)
 
 @Stable
 internal class TvLibraryScrollMemory {
@@ -155,31 +153,12 @@ internal fun TvRoot(
     dispatch: (AppEvent) -> Unit,
     idleTracker: IdleTracker? = null,
     loadIdleBackdrops: suspend () -> List<IdleBackdropItem> = { emptyList() },
-    showExitDialog: Boolean = false,
-    onDismissExitDialog: () -> Unit = {},
-    onConfirmExit: (PlaybackStopSnapshot?) -> Unit = {},
+    onExitApp: () -> Unit = {},
 ) {
     val rootContentFocus = remember { FocusRequester() }
     val rootFocusFlag = remember { FocusFlag() }
-    val playbackStopper = remember { PlaybackStopperRef() }
-    val registerExitStopper = remember(playbackStopper) {
-        { stopper: (() -> PlaybackStopSnapshot?)? -> playbackStopper.stop = stopper }
-    }
     val onPlaybackActiveChanged = remember(idleTracker) {
         { isPlaying: Boolean -> idleTracker?.setPlaybackActive(isPlaying) ?: Unit }
-    }
-    var wasExitDialogOpen by remember { mutableStateOf(false) }
-
-    LaunchedEffect(showExitDialog) {
-        if (showExitDialog) {
-            if (!wasExitDialogOpen) {
-                rootContentFocus.saveFocusedChild()
-            }
-            wasExitDialogOpen = true
-        } else if (wasExitDialogOpen) {
-            wasExitDialogOpen = false
-            restoreFocusGroup(rootContentFocus)
-        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -208,15 +187,13 @@ internal fun TvRoot(
                 is AppUiState.SignIn -> TvSignInScreen(
                     state = state,
                     dispatch = dispatch,
-                    exitDialogOpen = showExitDialog,
                 )
 
                 is AppUiState.Ready -> TvReadyContent(
                     ready = state.ready,
                     dispatch = dispatch,
-                    exitDialogOpen = showExitDialog,
-                    onRegisterExitStopper = registerExitStopper,
                     onPlaybackActiveChanged = onPlaybackActiveChanged,
+                    onExitApp = onExitApp,
                 )
             }
         }
@@ -225,19 +202,12 @@ internal fun TvRoot(
             val ready = (state as? AppUiState.Ready)?.ready
             TvIdleOverlayHost(
                 idleTracker = idleTracker,
-                enabled = ready != null && !showExitDialog,
+                enabled = ready != null,
                 timeoutMinutes = state.settings.idleTimeoutMinutes,
                 homeRails = ready?.home?.rails.orEmpty(),
                 loadIdleBackdrops = loadIdleBackdrops,
                 rootContentFocus = rootContentFocus,
                 rootFocusFlag = rootFocusFlag,
-            )
-        }
-
-        if (showExitDialog) {
-            TvExitConfirmDialog(
-                onDismiss = onDismissExitDialog,
-                onConfirmExit = { onConfirmExit(playbackStopper.stop?.invoke()) },
             )
         }
     }
@@ -298,9 +268,8 @@ private fun TvIdleOverlayHost(
 private fun TvReadyContent(
     ready: ReadyState,
     dispatch: (AppEvent) -> Unit,
-    exitDialogOpen: Boolean,
-    onRegisterExitStopper: ((() -> PlaybackStopSnapshot?)?) -> Unit,
     onPlaybackActiveChanged: (Boolean) -> Unit,
+    onExitApp: () -> Unit,
 ) {
     val dest = ready.currentDestination
     val screenFocus = remember(dest) { FocusRequester() }
@@ -339,8 +308,6 @@ private fun TvReadyContent(
                 subtitleStyle = ready.settings.subtitleStyle,
                 segmentSkipPreferences = ready.settings.segmentSkipPreferences,
                 autoPlayNextEpisode = ready.settings.autoPlayNextEpisode,
-                suspendPlayback = exitDialogOpen,
-                onRegisterExitStopper = onRegisterExitStopper,
                 onPlaybackActiveChanged = onPlaybackActiveChanged,
             )
         } else {
@@ -354,7 +321,7 @@ private fun TvReadyContent(
             ) {
                 when (dest) {
                     is AppDestination.Series -> {
-                        BackHandler(enabled = !exitDialogOpen) { dispatch(AppEvent.NavigateBack) }
+                        BackHandler { dispatch(AppEvent.NavigateBack) }
                         TvSeriesScreen(
                             state = ready.seriesState(dest.seriesId, dest.titleHint),
                             dispatch = dispatch,
@@ -363,37 +330,34 @@ private fun TvReadyContent(
                     }
 
                     is AppDestination.Detail -> {
-                        BackHandler(enabled = !exitDialogOpen) { dispatch(AppEvent.NavigateBack) }
+                        BackHandler { dispatch(AppEvent.NavigateBack) }
                         TvDetailScreen(
                             state = ready.detailState(dest.itemId, dest.titleHint),
                             dispatch = dispatch,
                             selectedItemId = selectedItemId,
-                            exitDialogOpen = exitDialogOpen,
                         )
                     }
 
                     is AppDestination.Collection -> {
-                        BackHandler(enabled = !exitDialogOpen) { dispatch(AppEvent.NavigateBack) }
+                        BackHandler { dispatch(AppEvent.NavigateBack) }
                         TvCollectionScreen(
                             state = ready.collectionState(dest.collectionId, dest.titleHint),
                             dispatch = dispatch,
                             selectedItemId = selectedItemId,
-                            exitDialogOpen = exitDialogOpen,
                         )
                     }
 
                     is AppDestination.Genre -> {
-                        BackHandler(enabled = !exitDialogOpen) { dispatch(AppEvent.NavigateBack) }
+                        BackHandler { dispatch(AppEvent.NavigateBack) }
                         TvGenreScreen(
                             state = ready.genreState(dest.genre),
                             dispatch = dispatch,
                             selectedItemId = selectedItemId,
-                            exitDialogOpen = exitDialogOpen,
                         )
                     }
 
                     AppDestination.Search -> {
-                        BackHandler(enabled = !exitDialogOpen) { dispatch(AppEvent.NavigateBack) }
+                        BackHandler { dispatch(AppEvent.NavigateBack) }
                         TvSearchScreen(
                             state = ready.search,
                             dispatch = dispatch,
@@ -408,9 +372,9 @@ private fun TvReadyContent(
                         TvBrowseShell(
                             ready = ready,
                             selectedItemId = selectedItemId,
-                            exitDialogOpen = exitDialogOpen,
                             browseMemory = browseMemory,
                             dispatch = dispatch,
+                            onExitApp = onExitApp,
                         )
                     }
                 }
@@ -422,7 +386,6 @@ private fun TvReadyContent(
             TvContextMenuOverlay(
                 menu = contextMenu,
                 dispatch = dispatch,
-                backEnabled = !exitDialogOpen,
             )
         }
 
@@ -442,18 +405,19 @@ private fun TvReadyContent(
 private fun TvBrowseShell(
     ready: ReadyState,
     selectedItemId: String?,
-    exitDialogOpen: Boolean,
     browseMemory: TvBrowseFocusMemory,
     dispatch: (AppEvent) -> Unit,
+    onExitApp: () -> Unit,
 ) {
     val railFocus = remember { FocusRequester() }
     val railFocusFlag = remember { FocusFlag() }
     val onRailFocusChanged = remember(railFocusFlag) {
         { focused: Boolean -> railFocusFlag.isFocused = focused }
     }
-    var blockAutoRailFocus by remember { mutableStateOf(true) }
-    val onContentFocused = remember {
-        { blockAutoRailFocus = false }
+    val railFocusGate = remember { RailFocusGate() }
+    val allowRailFocus = remember(railFocusGate) { { railFocusGate.allowFocus } }
+    val onContentFocused = remember(railFocusGate) {
+        { railFocusGate.allowFocus = true }
     }
     val contentFocus = remember(ready.activeNav) { FocusRequester() }
     val initialContentFocus = remember(ready.activeNav) { FocusRequester() }
@@ -461,14 +425,14 @@ private fun TvBrowseShell(
 
     LaunchedEffect(Unit) {
         repeat(3) { withFrameNanos {} }
-        blockAutoRailFocus = false
+        railFocusGate.allowFocus = true
     }
 
-    BackHandler(enabled = !exitDialogOpen) {
+    BackHandler {
         if (railFocusFlag.isFocused) {
-            contentFocus.requestFocusSafely()
+            onExitApp()
         } else {
-            blockAutoRailFocus = false
+            railFocusGate.allowFocus = true
             railFocus.requestFocusSafely()
         }
     }
@@ -519,7 +483,6 @@ private fun TvBrowseShell(
                             autoFocusContent = autoFocusContent,
                             onContentFocused = onContentFocused,
                             selectedItemId = selectedItemId,
-                            exitDialogOpen = exitDialogOpen,
                         )
                     }
 
@@ -536,7 +499,7 @@ private fun TvBrowseShell(
                         libraryScan = ready.libraryScan,
                         libraries = ready.home.libraries,
                         lastCrashLog = ready.lastCrashLog,
-                        exitDialogOpen = exitDialogOpen,
+                        autoFocusContent = autoFocusContent,
                     )
                 }
             }
@@ -547,7 +510,7 @@ private fun TvBrowseShell(
             libraries = ready.home.libraries,
             railFocus = railFocus,
             contentFocus = contentFocus,
-            allowFocus = !blockAutoRailFocus,
+            allowFocus = allowRailFocus,
             onRailFocusChanged = onRailFocusChanged,
             dispatch = dispatch,
             modifier = Modifier
@@ -563,7 +526,7 @@ private fun TvOverlayRail(
     libraries: List<LibrarySummary>,
     railFocus: FocusRequester,
     contentFocus: FocusRequester,
-    allowFocus: Boolean,
+    allowFocus: () -> Boolean,
     onRailFocusChanged: (Boolean) -> Unit,
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
@@ -577,7 +540,7 @@ private fun TvOverlayRail(
     )
     val contentRightModifier = remember(contentFocus, allowFocus) {
         Modifier.focusProperties {
-            canFocus = allowFocus
+            canFocus = allowFocus()
             right = contentFocus
         }
     }
@@ -597,7 +560,7 @@ private fun TvOverlayRail(
                 .focusRequester(railFocus)
                 .focusProperties {
                     onEnter = {
-                        if (allowFocus) {
+                        if (allowFocus()) {
                             selectedRailFocus.requestFocusSafely()
                         } else {
                             cancelFocusChange()
@@ -777,90 +740,6 @@ private fun TvRailItem(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun TvExitConfirmDialog(
-    onDismiss: () -> Unit,
-    onConfirmExit: () -> Unit,
-) {
-    val colors = ButterfinTheme.colors
-    val cancelFocus = remember { FocusRequester() }
-    val exitFocus = remember { FocusRequester() }
-    val confirmKeyGuard = rememberConfirmKeyGuard(Unit)
-
-    BackHandler(onBack = onDismiss)
-
-    LaunchedEffect(Unit) {
-        withFrameNanos {}
-        cancelFocus.requestFocusSafely()
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.64f))
-            .confirmKeyGuard(confirmKeyGuard)
-            .padding(horizontal = 48.dp, vertical = 36.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(min = 340.dp, max = 440.dp)
-                .clip(EXIT_DIALOG_SHAPE)
-                .background(colors.railSurface.copy(alpha = 0.96f))
-                .border(1.dp, colors.subtleBorder.copy(alpha = 0.75f), EXIT_DIALOG_SHAPE)
-                .focusGroup()
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = stringResource(R.string.exit_confirm_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Color.White,
-                )
-                Text(
-                    text = stringResource(R.string.exit_confirm_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.mutedText,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TvActionButton(
-                    label = stringResource(R.string.action_cancel),
-                    onClick = onDismiss,
-                    primary = false,
-                    modifier = Modifier
-                        .focusRequester(cancelFocus)
-                        .focusProperties {
-                            left = FocusRequester.Cancel
-                            up = FocusRequester.Cancel
-                            down = FocusRequester.Cancel
-                            right = exitFocus
-                        },
-                )
-                TvActionButton(
-                    label = stringResource(R.string.action_exit),
-                    onClick = onConfirmExit,
-                    primary = true,
-                    modifier = Modifier
-                        .focusRequester(exitFocus)
-                        .focusProperties {
-                            left = cancelFocus
-                            right = FocusRequester.Cancel
-                            up = FocusRequester.Cancel
-                            down = FocusRequester.Cancel
-                        },
-                )
             }
         }
     }
