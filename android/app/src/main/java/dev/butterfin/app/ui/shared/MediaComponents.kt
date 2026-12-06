@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.material3.MaterialTheme as M3MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography as M3Typography
 import androidx.compose.material3.darkColorScheme as m3DarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme as TvMaterialTheme
+import androidx.tv.material3.Typography as TvTypography
 import androidx.tv.material3.darkColorScheme as tvDarkColorScheme
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -504,7 +506,7 @@ private fun DetailSpecBadge(label: String) {
         Text(
             text = label,
             color = colors.accent,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
@@ -789,6 +791,24 @@ object ButterfinTheme {
         get() = LocalButterfinColors.current
 }
 
+private val BUTTERFIN_M3_TYPOGRAPHY = M3Typography().let { defaults ->
+    M3Typography(
+        labelSmall = defaults.labelSmall.copy(
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+        ),
+    )
+}
+
+private val BUTTERFIN_TV_TYPOGRAPHY = TvTypography().let { defaults ->
+    TvTypography(
+        labelSmall = defaults.labelSmall.copy(
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+        ),
+    )
+}
+
 @Composable
 fun ButterfinTheme(
     colors: ButterfinColors = ButterfinColors(),
@@ -820,9 +840,13 @@ fun ButterfinTheme(
         )
     }
     CompositionLocalProvider(LocalButterfinColors provides colors) {
-        M3MaterialTheme(colorScheme = m3Scheme) {
+        M3MaterialTheme(
+            colorScheme = m3Scheme,
+            typography = BUTTERFIN_M3_TYPOGRAPHY,
+        ) {
             TvMaterialTheme(
                 colorScheme = tvScheme,
+                typography = BUTTERFIN_TV_TYPOGRAPHY,
                 content = content,
             )
         }
@@ -1064,7 +1088,7 @@ private fun CardCornerBadge(
         Text(
             text = text,
             color = Color.White,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,

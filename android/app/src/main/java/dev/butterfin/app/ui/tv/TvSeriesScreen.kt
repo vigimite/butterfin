@@ -83,7 +83,6 @@ internal fun TvSeriesScreen(
     }
     val initialEpisodeFocus = remember(state.seriesId) { FocusRequester() }
     val selectedSeasonFocus = remember(state.seriesId) { FocusRequester() }
-    val backFocus = remember(state.seriesId) { FocusRequester() }
     var hasFocusedInitial by remember(state.seriesId) { mutableStateOf(false) }
     var lastAppliedTargetKey by remember(state.seriesId) {
         mutableStateOf<Triple<String, String?, String?>?>(null)
@@ -116,20 +115,14 @@ internal fun TvSeriesScreen(
         val target = when {
             loaded.episodes.isNotEmpty() -> initialEpisodeFocus
             loaded.seasons.isNotEmpty() -> selectedSeasonFocus
-            else -> backFocus
-        }
+            else -> null
+        } ?: return@LaunchedEffect
         if (!target.requestFocusSafely()) {
             withFrameNanos {}
             if (!target.requestFocusSafely()) {
                 withFrameNanos {}
                 target.requestFocusSafely()
             }
-        }
-    }
-
-    LaunchedEffect(state.seriesId, overview == null, state.isLoading) {
-        if (overview == null && !state.isLoading) {
-            backFocus.requestFocusSafely()
         }
     }
 
@@ -148,60 +141,50 @@ internal fun TvSeriesScreen(
                 contentDescription = heroTitle,
                 modifier = Modifier.fillMaxSize(),
             )
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 48.dp, end = 56.dp, top = 20.dp, bottom = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.Top,
+                    .padding(start = 56.dp, end = 56.dp, top = 24.dp, bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                TvBackButton(
-                    onClick = { dispatch(AppEvent.NavigateBack) },
-                    modifier = Modifier.focusRequester(backFocus),
+                Text(
+                    text = heroTitle,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                val metaLine = overview?.let { metadataLineText(it.metadata) }
+                if (!metaLine.isNullOrBlank()) {
                     Text(
-                        text = heroTitle,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = Color.White,
+                        text = metaLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.accent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val metaLine = overview?.let { metadataLineText(it.metadata) }
-                    if (!metaLine.isNullOrBlank()) {
-                        Text(
-                            text = metaLine,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.accent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    val description = overview?.overview
-                    if (!description.isNullOrBlank()) {
-                        Text(
-                            text = description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.82f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                }
+                val description = overview?.overview
+                if (!description.isNullOrBlank()) {
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.82f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
 
         if (overview != null && overview.seasons.isNotEmpty()) {
-            val seasonChipModifier = remember(backFocus) {
-                Modifier.focusProperties { up = backFocus }
+            val seasonChipModifier = remember {
+                Modifier.focusProperties { up = FocusRequester.Cancel }
             }
-            val selectedSeasonModifier = remember(backFocus, selectedSeasonFocus) {
+            val selectedSeasonModifier = remember(selectedSeasonFocus) {
                 Modifier
                     .focusRequester(selectedSeasonFocus)
-                    .focusProperties { up = backFocus }
+                    .focusProperties { up = FocusRequester.Cancel }
             }
             LazyRow(
                 state = seasonListState,

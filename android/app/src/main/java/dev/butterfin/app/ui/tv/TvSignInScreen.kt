@@ -412,7 +412,6 @@ private fun TvAccountSignInStep(
                 mode = mode,
                 isSubmitting = state.isSubmitting,
                 error = state.error,
-                canGoBackToPicker = state.hasAccountChoices,
                 dispatch = dispatch,
                 modifier = Modifier
                     .widthIn(max = 460.dp)
@@ -708,7 +707,6 @@ private fun TvPasswordSignInContent(
     mode: SignInAuthMode.Password,
     isSubmitting: Boolean,
     error: String?,
-    canGoBackToPicker: Boolean,
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -778,28 +776,14 @@ private fun TvPasswordSignInContent(
                 dispatch(AppEvent.SignIn(serverUrl, username, password))
             },
             submitButton = { enabled, onClick ->
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TvActionButton(
-                        label = stringResource(
-                            if (isSubmitting) R.string.sign_in_submitting else R.string.sign_in_submit,
-                        ),
-                        onClick = onClick,
-                        primary = true,
-                        enabled = enabled,
-                    )
-                    if (canGoBackToPicker) {
-                        TvActionButton(
-                            label = stringResource(R.string.action_back),
-                            onClick = { dispatch(AppEvent.SignInBackToPicker) },
-                            primary = false,
-                            enabled = !isSubmitting,
-                            icon = ButterfinIcons.ArrowBack,
-                        )
-                    }
-                }
+                TvActionButton(
+                    label = stringResource(
+                        if (isSubmitting) R.string.sign_in_submitting else R.string.sign_in_submit,
+                    ),
+                    onClick = onClick,
+                    primary = true,
+                    enabled = enabled,
+                )
             },
             usernameFocusRequester = usernameFocus,
             passwordFocusRequester = passwordFocus,

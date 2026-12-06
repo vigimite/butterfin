@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -103,7 +102,6 @@ internal fun TvDetailScreen(
     val colors = ButterfinTheme.colors
     val detail = state.detail
     val primaryFocus = remember(state.itemId) { FocusRequester() }
-    val backFocus = remember(state.itemId) { FocusRequester() }
     val genresFocus = remember(state.itemId) { FocusRequester() }
     val firstGenreFocus = remember(state.itemId) { FocusRequester() }
     var hasFocusedDetail by remember(state.itemId) { mutableStateOf(false) }
@@ -113,11 +111,6 @@ internal fun TvDetailScreen(
         if (requestFocusWithRetry(primaryFocus)) {
             hasFocusedDetail = true
         }
-    }
-
-    LaunchedEffect(state.itemId, detail == null, state.isLoading) {
-        if (detail != null || state.isLoading) return@LaunchedEffect
-        requestFocusWithRetry(backFocus)
     }
 
     Box(
@@ -157,44 +150,20 @@ internal fun TvDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 item(key = "detail-hero", contentType = "hero") {
-                    Column(
+                    TvDetailHeroBlock(
+                        detail = detail,
+                        error = state.error,
+                        isUpdatingPlayed = state.isUpdatingPlayed,
+                        isUpdatingFavorite = state.isUpdatingFavorite,
+                        primaryFocus = primaryFocus,
+                        genresFocus = genresFocus,
+                        firstGenreFocus = firstGenreFocus,
+                        onHeroFocused = scrollToHeroTop,
+                        dispatch = dispatch,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 24.dp),
-                    ) {
-                        TvBackButton(
-                            onClick = { dispatch(AppEvent.NavigateBack) },
-                            modifier = Modifier
-                                .padding(start = 48.dp)
-                                .focusRequester(backFocus)
-                                .focusProperties {
-                                    down = if (detail.genres.isNotEmpty()) genresFocus else primaryFocus
-                                }
-                                .onFocusChanged { focusState ->
-                                    if (focusState.isFocused) {
-                                        scrollToHeroTop()
-                                    }
-                                },
-                        )
-
-                        Spacer(Modifier.height(12.dp))
-
-                        TvDetailHeroBlock(
-                            detail = detail,
-                            error = state.error,
-                            isUpdatingPlayed = state.isUpdatingPlayed,
-                            isUpdatingFavorite = state.isUpdatingFavorite,
-                            primaryFocus = primaryFocus,
-                            backFocus = backFocus,
-                            genresFocus = genresFocus,
-                            firstGenreFocus = firstGenreFocus,
-                            onHeroFocused = scrollToHeroTop,
-                            dispatch = dispatch,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 58.dp),
-                        )
-                    }
+                            .padding(start = 58.dp, end = 58.dp, top = 36.dp),
+                    )
                 }
 
                 if (detail.cast.isNotEmpty()) {
@@ -296,14 +265,6 @@ internal fun TvDetailScreen(
                     }
                 }
             }
-
-            TvBackButton(
-                onClick = { dispatch(AppEvent.NavigateBack) },
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 48.dp, top = 24.dp)
-                    .focusRequester(backFocus),
-            )
         }
     }
 }
@@ -315,7 +276,6 @@ private fun TvDetailHeroBlock(
     isUpdatingPlayed: Boolean,
     isUpdatingFavorite: Boolean,
     primaryFocus: FocusRequester,
-    backFocus: FocusRequester,
     genresFocus: FocusRequester,
     firstGenreFocus: FocusRequester,
     onHeroFocused: () -> Unit,
@@ -339,10 +299,10 @@ private fun TvDetailHeroBlock(
         focusedBorder = GENRE_FOCUSED_BORDER,
     )
     val genreGlow = ClickableSurfaceDefaults.glow()
-    val genreFocusModifier = remember(backFocus, primaryFocus, onHeroFocused) {
+    val genreFocusModifier = remember(primaryFocus, onHeroFocused) {
         Modifier
             .focusProperties {
-                up = backFocus
+                up = FocusRequester.Cancel
                 down = primaryFocus
             }
             .onFocusChanged { focusState ->
@@ -453,7 +413,7 @@ private fun TvDetailHeroBlock(
                         ) {
                             Text(
                                 text = genre,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -476,7 +436,7 @@ private fun TvDetailHeroBlock(
                 isUpdatingPlayed = isUpdatingPlayed,
                 isUpdatingFavorite = isUpdatingFavorite,
                 primaryFocus = primaryFocus,
-                upFocus = if (detail.genres.isNotEmpty()) genresFocus else backFocus,
+                upFocus = if (detail.genres.isNotEmpty()) genresFocus else FocusRequester.Cancel,
                 onActionRowFocused = onHeroFocused,
                 dispatch = dispatch,
             )

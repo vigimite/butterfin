@@ -620,20 +620,16 @@ private fun TvBrowseGridScreen(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    val backFocus = remember(screenKey) { FocusRequester() }
-    val gridFocus = remember(screenKey) { FocusRequester() }
     val firstItemFocus = remember(screenKey) { FocusRequester() }
     val gridState = remember(screenKey) { LazyGridState() }
     var hasFocusedInitial by remember(screenKey) { mutableStateOf(false) }
-    val topRowUpModifier = remember(backFocus) {
-        Modifier.focusProperties { up = backFocus }
+    val topRowUpModifier = remember {
+        Modifier.focusProperties { up = FocusRequester.Cancel }
     }
 
-    LaunchedEffect(screenKey, items.isNotEmpty(), isLoading, error) {
-        if (hasFocusedInitial) return@LaunchedEffect
-        if (isLoading && items.isEmpty()) return@LaunchedEffect
-        val target = if (items.isNotEmpty()) firstItemFocus else backFocus
-        if (requestFocusWithRetry(target)) {
+    LaunchedEffect(screenKey, items.isNotEmpty()) {
+        if (hasFocusedInitial || items.isEmpty()) return@LaunchedEffect
+        if (requestFocusWithRetry(firstItemFocus)) {
             hasFocusedInitial = true
         }
     }
@@ -648,21 +644,10 @@ private fun TvBrowseGridScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 44.dp)
-                .focusGroup(),
+                .padding(horizontal = 44.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TvBackButton(
-                onClick = { dispatch(AppEvent.NavigateBack) },
-                modifier = Modifier
-                    .focusRequester(backFocus)
-                    .focusProperties {
-                        if (items.isNotEmpty()) {
-                            down = gridFocus
-                        }
-                    },
-            )
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
@@ -746,7 +731,6 @@ private fun TvBrowseGridScreen(
                             state = gridState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .focusRequester(gridFocus)
                                 .focusRestorer(firstItemFocus)
                                 .focusGroup(),
                             contentPadding = PaddingValues(

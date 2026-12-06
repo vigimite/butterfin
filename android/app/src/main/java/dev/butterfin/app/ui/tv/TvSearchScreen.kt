@@ -15,11 +15,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -71,7 +69,7 @@ internal fun TvSearchScreen(
 ) {
     val colors = ButterfinTheme.colors
     val inputFocus = remember { FocusRequester() }
-    val backFocus = remember { FocusRequester() }
+    val selectedScopeFocus = remember { FocusRequester() }
     val firstResultFocus = remember { FocusRequester() }
     var pendingPersonFocus by remember(state.personId) { mutableStateOf(state.personId != null) }
 
@@ -89,10 +87,13 @@ internal fun TvSearchScreen(
     ) {
         if (!pendingPersonFocus || state.personId == null) return@LaunchedEffect
         val target = when {
-            state.error != null -> backFocus
+            state.error != null -> selectedScopeFocus
             state.results.isNotEmpty() -> firstResultFocus
-            !state.isSearching -> backFocus
+            !state.isSearching -> selectedScopeFocus
             else -> return@LaunchedEffect
+        }
+        if (target === firstResultFocus) {
+            withFrameNanos {}
         }
         if (!target.requestFocusSafely()) {
             withFrameNanos {}
@@ -115,59 +116,51 @@ internal fun TvSearchScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 44.dp)
                 .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                TvBackButton(
-                    onClick = { dispatch(AppEvent.NavigateBack) },
-                    modifier = Modifier
-                        .focusRequester(backFocus)
-                        .focusProperties { right = inputFocus },
-                )
-            }
             TvSearchInput(
                 query = state.query,
                 placeholder = placeholder,
                 onQueryChange = { dispatch(AppEvent.SearchQueryChange(it)) },
                 onSearch = { dispatch(AppEvent.SubmitSearch(state.query)) },
                 focusRequester = inputFocus,
-                backFocus = backFocus,
+                downFocus = selectedScopeFocus,
                 modifier = Modifier.width(460.dp),
             )
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 12.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                TvActionButton(
-                    label = stringResource(
-                        if (state.isSearching) R.string.search_submitting else R.string.search_submit,
-                    ),
-                    onClick = { dispatch(AppEvent.SubmitSearch(state.query)) },
-                    enabled = !state.isSearching,
-                )
-            }
+            TvActionButton(
+                label = stringResource(
+                    if (state.isSearching) R.string.search_submitting else R.string.search_submit,
+                ),
+                onClick = { dispatch(AppEvent.SubmitSearch(state.query)) },
+                enabled = !state.isSearching,
+                modifier = Modifier.focusProperties {
+                    up = FocusRequester.Cancel
+                    right = FocusRequester.Cancel
+                    down = selectedScopeFocus
+                },
+            )
         }
 
-        LazyRow(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .focusRestorer(),
-            contentPadding = PaddingValues(horizontal = 44.dp),
+                .padding(horizontal = 44.dp)
+                .focusRestorer(selectedScopeFocus)
+                .focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(items = SearchScope.entries, key = { it.name }) { scope ->
+            for (scope in SearchScope.entries) {
                 TvFilterChip(
                     label = searchScopeLabel(scope),
                     selected = state.scope == scope,
                     onClick = { dispatch(AppEvent.SearchScopeChange(scope)) },
+                    modifier = if (state.scope == scope) {
+                        Modifier.focusRequester(selectedScopeFocus)
+                    } else {
+                        Modifier
+                    },
                 )
             }
         }
@@ -292,7 +285,7 @@ private fun TvSearchInput(
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     focusRequester: FocusRequester,
-    backFocus: FocusRequester,
+    downFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
@@ -310,18 +303,21 @@ private fun TvSearchInput(
         modifier = modifier
             .height(40.dp)
             .focusRequester(focusRequester)
-            .onFocusChanged { isFocused = it.isFocused }
+            .focusProperties {
+                left = FocusRequester.Cancel
+                up = FocusRequester.Cancel
+                down = downFocus
+            }
             .onPreviewKeyEvent { keyEvent ->
-                if (
-                    query.isEmpty() &&
-                    keyEvent.type == KeyEventType.KeyDown &&
-                    keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT
+                if (keyEvent.type == KeyEventType.KeyDown &&
+                    keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
                 ) {
-                    backFocus.requestFocusSafely()
+                    downFocus.requestFocusSafely()
                 } else {
                     false
                 }
-            },
+            }
+            .onFocusChanged { isFocused = it.isFocused },
         decorationBox = { innerTextField ->
             Row(
                 modifier = Modifier

@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,7 +47,6 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
-import dev.butterfin.app.R
 import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.ui.shared.AnchorBoundsRef
 import dev.butterfin.app.ui.shared.ButterfinIcons
@@ -296,42 +294,6 @@ internal fun TvIconActionButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
-@Composable
-internal fun TvBackButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = ButterfinTheme.colors
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = colors.railSurface.copy(alpha = 0.86f),
-            contentColor = Color.White,
-            focusedContainerColor = colors.accent,
-            focusedContentColor = colors.onAccent,
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.85f)), shape = CircleShape),
-            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
-        ),
-        glow = ClickableSurfaceDefaults.glow(),
-        modifier = modifier.size(40.dp),
-    ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = ButterfinIcons.ArrowBack,
-                contentDescription = stringResource(R.string.action_back),
-                modifier = Modifier.size(18.dp),
             )
         }
     }

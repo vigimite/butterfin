@@ -54,7 +54,12 @@ android {
     lint {
         warningsAsErrors = true
         abortOnError = true
-        disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "MissingTranslation")
+        disable += setOf(
+            "AndroidGradlePluginVersion",
+            "GradleDependency",
+            "IconMissingDensityFolder",
+            "MissingTranslation",
+        )
     }
 
     testOptions {

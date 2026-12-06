@@ -176,7 +176,6 @@ internal fun PlayerScreenContent(
         authHeader = plan.authHeader,
     )
 
-    val backFocus = remember { FocusRequester() }
     val infoFocus = remember { FocusRequester() }
     val timelineFocus = remember { FocusRequester() }
     val playPauseFocus = remember { FocusRequester() }
@@ -501,7 +500,7 @@ internal fun PlayerScreenContent(
                             }
                         }
                         .focusProperties {
-                            up = backFocus
+                            up = infoFocus
                             down = timelineFocus
                             left = FocusRequester.Cancel
                             right = FocusRequester.Cancel
@@ -517,7 +516,6 @@ internal fun PlayerScreenContent(
                 plan = plan,
                 showStatsForNerds = hudState.showStatsForNerds,
                 isTv = isTv,
-                backFocus = backFocus,
                 infoFocus = infoFocus,
                 timelineFocus = timelineFocus,
                 floatingActionFocus = when {
@@ -526,7 +524,6 @@ internal fun PlayerScreenContent(
                     showSkipPill -> skipPillFocus
                     else -> null
                 },
-                errorRetryFocus = if (displayedPlaybackError != null) retryFocus else null,
                 onBack = controller::finish,
                 onLockControls = {
                     controller.closePicker()
@@ -547,7 +544,7 @@ internal fun PlayerScreenContent(
                 isTv = isTv,
                 seekBackSeconds = seekBackSeconds,
                 seekForwardSeconds = seekForwardSeconds,
-                backFocus = backFocus,
+                infoFocus = infoFocus,
                 errorRetryFocus = if (displayedPlaybackError != null) retryFocus else null,
                 timelineFocus = timelineFocus,
                 playPauseFocus = playPauseFocus,
@@ -842,11 +839,9 @@ private fun PlayerTopBar(
     plan: PlaybackPlan,
     showStatsForNerds: Boolean,
     isTv: Boolean,
-    backFocus: FocusRequester,
     infoFocus: FocusRequester,
     timelineFocus: FocusRequester,
     floatingActionFocus: FocusRequester?,
-    errorRetryFocus: FocusRequester?,
     onBack: () -> Unit,
     onLockControls: () -> Unit,
     onToggleStats: () -> Unit,
@@ -870,18 +865,14 @@ private fun PlayerTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        PlayerIconButton(
-            icon = ButterfinIcons.ArrowBack,
-            contentDescription = stringResource(R.string.action_back),
-            isTv = isTv,
-            onClick = onBack,
-            modifier = Modifier
-                .focusRequester(backFocus)
-                .focusProperties {
-                    down = errorRetryFocus ?: timelineFocus
-                    right = infoFocus
-                },
-        )
+        if (!isTv) {
+            PlayerIconButton(
+                icon = ButterfinIcons.ArrowBack,
+                contentDescription = stringResource(R.string.action_back),
+                isTv = false,
+                onClick = onBack,
+            )
+        }
 
         Column(
             modifier = Modifier.weight(1f),
@@ -921,12 +912,16 @@ private fun PlayerTopBar(
             isTv = isTv,
             active = showStatsForNerds,
             onClick = onToggleStats,
-            modifier = Modifier
-                .focusRequester(infoFocus)
-                .focusProperties {
-                    down = floatingActionFocus ?: timelineFocus
-                    left = backFocus
-                },
+            modifier = if (isTv) {
+                Modifier
+                    .focusRequester(infoFocus)
+                    .focusProperties {
+                        down = floatingActionFocus ?: timelineFocus
+                        left = FocusRequester.Cancel
+                    }
+            } else {
+                Modifier
+            },
         )
     }
 }
@@ -940,7 +935,7 @@ private fun PlayerBottomHud(
     isTv: Boolean,
     seekBackSeconds: Int,
     seekForwardSeconds: Int,
-    backFocus: FocusRequester,
+    infoFocus: FocusRequester,
     errorRetryFocus: FocusRequester?,
     timelineFocus: FocusRequester,
     playPauseFocus: FocusRequester,
@@ -1028,7 +1023,7 @@ private fun PlayerBottomHud(
             trickplay = plan.trickplay,
             trickplayCache = trickplayCache,
             isTv = isTv,
-            upFocus = errorRetryFocus ?: backFocus,
+            upFocus = errorRetryFocus ?: infoFocus,
             timelineFocus = timelineFocus,
             playPauseFocus = playPauseFocus,
             onStepScrub = onStepScrub,
@@ -1211,7 +1206,10 @@ private fun PlayerBottomHud(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .wrapContentSize(align = Alignment.TopEnd, unbounded = true)
-                                .offset(x = 6.dp, y = (-4).dp),
+                                .offset(
+                                    x = if (isTv) 8.dp else 6.dp,
+                                    y = if (isTv) (-6).dp else (-4).dp,
+                                ),
                         )
                     }
                 }
@@ -1540,7 +1538,7 @@ private fun OptionsBadgePill(
     val colors = ButterfinTheme.colors
     val density = LocalDensity.current
     val style = remember(density, isTv) {
-        val sizeSp = with(density) { (if (isTv) 9.dp else 8.dp).toSp() }
+        val sizeSp = with(density) { (if (isTv) 12.dp else 8.dp).toSp() }
         TextStyle(
             fontSize = sizeSp,
             lineHeight = sizeSp,
@@ -1553,7 +1551,10 @@ private fun OptionsBadgePill(
             .testTag(PLAYER_OPTIONS_BADGE_TEST_TAG)
             .clip(OPTIONS_BADGE_SHAPE)
             .background(colors.accent)
-            .padding(horizontal = 4.dp, vertical = 1.5.dp),
+            .padding(
+                horizontal = if (isTv) 5.dp else 4.dp,
+                vertical = if (isTv) 2.dp else 1.5.dp,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
