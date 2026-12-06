@@ -5,6 +5,7 @@ import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.EpisodeItem
+import uniffi.butterfin_core.FavoritesFeed
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LibraryFilterOptions
@@ -70,6 +71,139 @@ internal val DEFAULT_LIBRARY_VIEW_PREFERENCES = LibraryViewPreferences(
     sortOrder = SortOrder.ASCENDING,
     filters = DEFAULT_LIBRARY_FILTERS,
 )
+internal val DEFAULT_FAVORITES_FEED = FavoritesFeed(
+    movies = emptyList(),
+    series = emptyList(),
+    episodes = emptyList(),
+)
+
+enum class FavoritesSection {
+    All,
+    Movies,
+    Series,
+    Episodes,
+}
+
+internal data class RemovedFavoriteCard(
+    val section: FavoritesSection,
+    val index: Int,
+    val card: MediaCard,
+)
+
+@Immutable
+data class FavoritesState(
+    val feed: FavoritesFeed = DEFAULT_FAVORITES_FEED,
+    val unwatchedOnly: Boolean = false,
+    val selectedTab: FavoritesSection = FavoritesSection.All,
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val hasLoaded: Boolean = false,
+    val isStale: Boolean = false,
+) {
+    val totalCount: Int
+        get() = feed.movies.size + feed.series.size + feed.episodes.size
+
+    val isEmpty: Boolean
+        get() = totalCount == 0
+
+    val availableSections: List<FavoritesSection>
+        get() = buildList {
+            add(FavoritesSection.All)
+            if (feed.movies.isNotEmpty()) add(FavoritesSection.Movies)
+            if (feed.series.isNotEmpty()) add(FavoritesSection.Series)
+            if (feed.episodes.isNotEmpty()) add(FavoritesSection.Episodes)
+        }
+
+    val nonEmptySections: List<Pair<FavoritesSection, List<MediaCard>>>
+        get() = buildList {
+            if (feed.movies.isNotEmpty()) add(FavoritesSection.Movies to feed.movies)
+            if (feed.series.isNotEmpty()) add(FavoritesSection.Series to feed.series)
+            if (feed.episodes.isNotEmpty()) add(FavoritesSection.Episodes to feed.episodes)
+        }
+
+    val effectiveTab: FavoritesSection
+        get() = if (selectedTab in availableSections) selectedTab else FavoritesSection.All
+
+    fun itemsFor(section: FavoritesSection): List<MediaCard> = when (section) {
+        FavoritesSection.All -> feed.movies + feed.series + feed.episodes
+        FavoritesSection.Movies -> feed.movies
+        FavoritesSection.Series -> feed.series
+        FavoritesSection.Episodes -> feed.episodes
+    }
+
+    fun withFeed(nextFeed: FavoritesFeed): FavoritesState {
+        val updated = copy(
+            feed = nextFeed,
+            isLoading = false,
+            error = null,
+            hasLoaded = true,
+            isStale = false,
+        )
+        return updated.copy(selectedTab = updated.effectiveTab)
+    }
+
+    fun withoutItem(itemId: String): FavoritesState {
+        val hasMovie = feed.movies.any { it.id == itemId }
+        val hasSeries = feed.series.any { it.id == itemId }
+        val hasEpisode = feed.episodes.any { it.id == itemId }
+        if (!hasMovie && !hasSeries && !hasEpisode) return this
+        val nextFeed = FavoritesFeed(
+            movies = if (hasMovie) feed.movies.filterNot { it.id == itemId } else feed.movies,
+            series = if (hasSeries) feed.series.filterNot { it.id == itemId } else feed.series,
+            episodes = if (hasEpisode) feed.episodes.filterNot { it.id == itemId } else feed.episodes,
+        )
+        val updated = copy(feed = nextFeed)
+        return updated.copy(selectedTab = updated.effectiveTab)
+    }
+
+    fun mapCards(
+        itemId: String,
+        updateCard: (MediaCard) -> MediaCard,
+    ): FavoritesState {
+        val hasMovie = feed.movies.any { it.id == itemId }
+        val hasSeries = feed.series.any { it.id == itemId }
+        val hasEpisode = feed.episodes.any { it.id == itemId }
+        if (!hasMovie && !hasSeries && !hasEpisode) return this
+        return copy(
+            feed = FavoritesFeed(
+                movies = if (hasMovie) feed.movies.map { if (it.id == itemId) updateCard(it) else it } else feed.movies,
+                series = if (hasSeries) feed.series.map { if (it.id == itemId) updateCard(it) else it } else feed.series,
+                episodes = if (hasEpisode) feed.episodes.map { if (it.id == itemId) updateCard(it) else it } else feed.episodes,
+            ),
+        )
+    }
+
+    internal fun findCard(itemId: String): RemovedFavoriteCard? {
+        val movieIdx = feed.movies.indexOfFirst { it.id == itemId }
+        if (movieIdx >= 0) {
+            return RemovedFavoriteCard(FavoritesSection.Movies, movieIdx, feed.movies[movieIdx])
+        }
+        val seriesIdx = feed.series.indexOfFirst { it.id == itemId }
+        if (seriesIdx >= 0) {
+            return RemovedFavoriteCard(FavoritesSection.Series, seriesIdx, feed.series[seriesIdx])
+        }
+        val episodeIdx = feed.episodes.indexOfFirst { it.id == itemId }
+        if (episodeIdx >= 0) {
+            return RemovedFavoriteCard(FavoritesSection.Episodes, episodeIdx, feed.episodes[episodeIdx])
+        }
+        return null
+    }
+
+    internal fun restoreCard(removed: RemovedFavoriteCard): FavoritesState {
+        if (findCard(removed.card.id) != null) return this
+        fun insertAt(list: List<MediaCard>): List<MediaCard> = buildList(list.size + 1) {
+            addAll(list)
+            add(removed.index.coerceIn(0, list.size), removed.card)
+        }
+        val nextFeed = when (removed.section) {
+            FavoritesSection.Movies -> feed.copy(movies = insertAt(feed.movies))
+            FavoritesSection.Series -> feed.copy(series = insertAt(feed.series))
+            FavoritesSection.Episodes -> feed.copy(episodes = insertAt(feed.episodes))
+            FavoritesSection.All -> feed
+        }
+        return copy(feed = nextFeed)
+    }
+}
 
 @Immutable
 data class HomeState(
@@ -196,6 +330,7 @@ data class ReadyState(
     val seekIntervalOptions: List<UInt> = emptyList(),
     val backStack: List<AppDestination> = listOf(AppDestination.Home),
     val home: HomeState = HomeState(),
+    val favorites: FavoritesState = FavoritesState(),
     val library: LibraryState? = null,
     val libraryPrefsById: Map<String, LibraryViewPreferences> = emptyMap(),
     val seriesById: Map<String, SeriesState> = emptyMap(),
@@ -212,6 +347,7 @@ data class ReadyState(
         get() = backStack.asReversed().firstNotNullOfOrNull { dest ->
             when (dest) {
                 AppDestination.Home -> NavDestination.Home
+                AppDestination.Favorites -> NavDestination.Favorites
                 is AppDestination.Library -> NavDestination.Library(dest.libraryId, dest.name)
                 AppDestination.Settings -> NavDestination.Settings
                 AppDestination.Search,
@@ -318,6 +454,9 @@ sealed interface AppEvent {
     data class SelectNav(val nav: NavDestination) : AppEvent
     data object NavigateBack : AppEvent
     data object RefreshHome : AppEvent
+    data class FavoritesSelectSection(val section: FavoritesSection) : AppEvent
+    data class FavoritesSetUnwatchedOnly(val unwatchedOnly: Boolean) : AppEvent
+    data object RefreshFavorites : AppEvent
     data class CardClick(val card: MediaCard) : AppEvent
     data class CardLongPress(val card: MediaCard, val anchorBounds: AnchorBounds? = null) : AppEvent
     data class EpisodeLongPress(

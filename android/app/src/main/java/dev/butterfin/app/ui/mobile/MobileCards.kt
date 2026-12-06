@@ -36,20 +36,26 @@ internal fun MobileMediaCard(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     forcePoster: Boolean = false,
+    fillWidth: Boolean = forcePoster,
 ) {
-    val (cardWidth, artworkHeight) = when (card.aspect) {
-        CardAspect.BACKDROP -> 220.dp to 124.dp
-        CardAspect.POSTER -> 124.dp to 186.dp
+    val usePoster = forcePoster || when (card.aspect) {
+        CardAspect.POSTER -> true
+        CardAspect.BACKDROP -> false
     }
-    val cardModifier = if (forcePoster) {
+    val (cardWidth, artworkHeight) = if (usePoster) {
+        124.dp to 186.dp
+    } else {
+        220.dp to 124.dp
+    }
+    val cardModifier = if (fillWidth) {
         modifier.fillMaxWidth()
     } else {
         modifier.width(cardWidth)
     }
-    val artworkModifier = if (forcePoster) {
+    val artworkModifier = if (fillWidth) {
         Modifier
             .fillMaxWidth()
-            .aspectRatio(2f / 3f)
+            .aspectRatio(if (usePoster) 2f / 3f else 16f / 9f)
     } else {
         Modifier
             .fillMaxWidth()

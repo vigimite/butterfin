@@ -235,6 +235,7 @@ private fun TvReadyContent(
                     }
 
                     AppDestination.Home,
+                    AppDestination.Favorites,
                     is AppDestination.Library,
                     AppDestination.Settings -> {
                         TvBrowseShell(
@@ -310,6 +311,14 @@ private fun TvBrowseShell(
                 when (val nav = ready.activeNav) {
                     NavDestination.Home -> TvHomeScreen(
                         home = ready.home,
+                        dispatch = dispatch,
+                        railFocus = railFocus,
+                        initialFocus = initialContentFocus,
+                        selectedItemId = selectedItemId,
+                    )
+
+                    NavDestination.Favorites -> TvFavoritesScreen(
+                        favorites = ready.favorites,
                         dispatch = dispatch,
                         railFocus = railFocus,
                         initialFocus = initialContentFocus,
@@ -429,6 +438,17 @@ private fun TvOverlayRail(
                         onClick = { dispatch(AppEvent.SelectNav(NavDestination.Home)) },
                         modifier = contentRightModifier,
                         focusRequester = if (activeNav == NavDestination.Home) selectedRailFocus else null,
+                    )
+                }
+                item(key = "nav-favorites") {
+                    TvRailItem(
+                        icon = ButterfinIcons.Favorite,
+                        label = stringResource(R.string.nav_favorites),
+                        selected = activeNav == NavDestination.Favorites,
+                        expanded = railHasFocus,
+                        onClick = { dispatch(AppEvent.SelectNav(NavDestination.Favorites)) },
+                        modifier = contentRightModifier,
+                        focusRequester = if (activeNav == NavDestination.Favorites) selectedRailFocus else null,
                     )
                 }
                 items(

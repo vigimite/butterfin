@@ -7,8 +7,8 @@ use serde::Serialize;
 use crate::domain::presentation;
 use crate::domain::{
     ActiveSession, AdjacentEpisode, AudioCodec, AudioCodecPreference, ButterfinError, CardAspect,
-    DeviceIdentity, EpisodeItem, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId,
-    LibraryFilterOptions, LibraryPage, LibraryQuery, LibrarySortBy, MediaCard, MediaRail,
+    DeviceIdentity, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail,
+    ItemId, LibraryFilterOptions, LibraryPage, LibraryQuery, LibrarySortBy, MediaCard, MediaRail,
     MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
     PlaybackRequest, RailKind, SearchQuery, SearchScope, SeriesOverview, ServerInfo, ServerUrl,
     SortOrder, SubtitleSelection, WatchStatusFilter,
@@ -305,6 +305,24 @@ impl MediaServer for JellyfinServer {
         }
 
         Ok(HomeFeed { libraries, rails })
+    }
+
+    async fn favorites(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        unwatched_only: bool,
+        widths: ImageWidths,
+    ) -> Result<FavoritesFeed, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let base = session.server_url.as_str();
+        let (url, params) = build_favorites_request(base, &session.user_id, unwatched_only);
+        let body = self
+            .client
+            .get_text_with_query(&url, &params, Some(&auth))
+            .await?;
+        let envelope: RawItemsResponse = decode(&body)?;
+        Ok(mapper::map_favorites_feed(base, envelope.items, widths))
     }
 
     async fn library_page(
@@ -1139,6 +1157,31 @@ fn search_include_item_types(scope: SearchScope) -> &'static str {
     }
 }
 
+fn build_favorites_request(
+    base: &str,
+    user_id: &str,
+    unwatched_only: bool,
+) -> (String, [(&'static str, &'static str); 9]) {
+    let url = format!("{base}/Users/{user_id}/Items");
+    let filters = if unwatched_only {
+        "IsFavorite,IsUnplayed"
+    } else {
+        "IsFavorite"
+    };
+    let params = [
+        ("Recursive", "true"),
+        ("IncludeItemTypes", "Movie,Series,Episode"),
+        ("Filters", filters),
+        ("SortBy", "SortName"),
+        ("SortOrder", "Ascending"),
+        ("Fields", HOME_FIELDS),
+        ("ImageTypeLimit", "1"),
+        ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+        ("Limit", "150"),
+    ];
+    (url, params)
+}
+
 fn build_search_request(
     base: &str,
     user_id: &str,
@@ -1905,7 +1948,6 @@ mod tests {
             .is_empty()
         );
     }
-
     #[test]
     fn series_requests_include_user_data_and_non_fatal_episode_hints() {
         let (episodes_url, episodes_query) =
@@ -1979,5 +2021,29 @@ mod tests {
             }))
             .is_none()
         );
+    }
+
+    #[test]
+    fn builds_favorites_request_with_all_and_unwatched_filters() {
+        let cases = [
+            (false, "IsFavorite"),
+            (true, "IsFavorite,IsUnplayed"),
+        ];
+        for (unwatched_only, expected_filters) in cases {
+            let (url, params) = build_favorites_request("https://jf.local", "usr-1", unwatched_only);
+            assert_eq!(url, "https://jf.local/Users/usr-1/Items");
+            assert!(params.contains(&("Recursive", "true")));
+            assert!(params.contains(&("IncludeItemTypes", "Movie,Series,Episode")));
+            assert!(params.contains(&("Filters", expected_filters)));
+            assert!(params.contains(&("SortBy", "SortName")));
+            assert!(params.contains(&("SortOrder", "Ascending")));
+            assert!(params.contains(&("Fields", HOME_FIELDS)));
+            assert!(params.contains(&("ImageTypeLimit", "1")));
+            assert!(params.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb")));
+            assert!(params.contains(&("Limit", "150")));
+            assert!(!params.iter().any(|(k, _)| *k == "ParentId"));
+            let full_url = append_query(&url, &params);
+            assert!(!full_url.contains("ParentId="));
+        }
     }
 }

@@ -17,14 +17,15 @@ mod tests {
     use crate::domain::{
         AccentPalette, ActiveSession, AppSettings, AudioCodec, AudioCodecPreference,
         ButterfinError, CardAspect, CardClickAction, DeviceIdentity, DisplayProfile, EpisodeItem,
-        HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle,
-        LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
-        LibraryQuery, LibrarySortBy, LibrarySummary, LibraryViewPreferences, LocalStore,
-        MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo, PlayMethod,
-        PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest, RailKind,
-        SearchQuery, SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
-        ServerInfo, ServerUrl, SortOrder, SubtitleBackground, SubtitleColor, SubtitleEdge,
-        SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, WatchStatusFilter,
+        FavoritesFeed, HdrCapabilities, HomeFeed, ImageWidths, ItemDetail, ItemId, ItemMetadata,
+        ItemSubtitle, LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage,
+        LibraryPageRequest, LibraryQuery, LibrarySortBy, LibrarySummary, LibraryViewPreferences,
+        LocalStore, MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo,
+        PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest,
+        RailKind, SearchQuery, SearchScope, SegmentSkipMode, SegmentSkipPreferences,
+        SeriesOverview, ServerInfo, ServerUrl, SortOrder, SubtitleBackground, SubtitleColor,
+        SubtitleEdge, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
+        WatchStatusFilter,
     };
 
     #[derive(Default)]
@@ -115,6 +116,7 @@ mod tests {
     struct FakeServer {
         home_feed: Mutex<Option<HomeFeed>>,
         home_widths: Mutex<Vec<ImageWidths>>,
+        favorites_requests: Mutex<Vec<(bool, ImageWidths)>>,
         library_filter_requests: Mutex<Vec<(String, String, String)>>,
         library_filter_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
         library_filter_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
@@ -178,6 +180,24 @@ mod tests {
                         items: vec![sample_card("mov-1")],
                     }],
                 }))
+        }
+
+        async fn favorites(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            unwatched_only: bool,
+            widths: ImageWidths,
+        ) -> Result<FavoritesFeed, ButterfinError> {
+            self.favorites_requests
+                .lock()
+                .unwrap()
+                .push((unwatched_only, widths));
+            Ok(FavoritesFeed {
+                movies: vec![sample_card("fav-mov-1")],
+                series: Vec::new(),
+                episodes: Vec::new(),
+            })
         }
 
         async fn library_page(
@@ -451,6 +471,7 @@ mod tests {
 
         assert_eq!(catalog.cached_home().unwrap(), None);
         assert_eq!(catalog.refresh_home().await, Err(ButterfinError::NotSignedIn));
+        assert_eq!(catalog.favorites(false).await, Err(ButterfinError::NotSignedIn));
 
         assert!(
             catalog
@@ -535,6 +556,18 @@ mod tests {
         assert_eq!(
             *server.favorite_updates.lock().unwrap(),
             vec![("mov-1".to_string(), true)]
+        );
+
+        let all_favorites = catalog.favorites(false).await.unwrap();
+        assert_eq!(all_favorites.movies.len(), 1);
+        let unwatched_favorites = catalog.favorites(true).await.unwrap();
+        assert_eq!(unwatched_favorites.movies.len(), 1);
+        assert_eq!(
+            *server.favorites_requests.lock().unwrap(),
+            vec![
+                (false, DisplayProfile::Tv.image_widths()),
+                (true, DisplayProfile::Tv.image_widths()),
+            ]
         );
 
         auth.sign_out().unwrap();

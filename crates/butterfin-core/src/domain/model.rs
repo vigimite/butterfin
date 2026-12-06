@@ -537,6 +537,13 @@ pub struct HomeFeed {
     pub rails: Vec<MediaRail>,
 }
 
+#[derive(Debug, Default, Clone, PartialEq, uniffi::Record)]
+pub struct FavoritesFeed {
+    pub movies: Vec<MediaCard>,
+    pub series: Vec<MediaCard>,
+    pub episodes: Vec<MediaCard>,
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum LibrarySortBy {
     #[default]

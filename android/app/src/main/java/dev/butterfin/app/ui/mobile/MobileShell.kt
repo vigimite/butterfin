@@ -136,6 +136,7 @@ private fun MobileReadyShell(
             }
 
             AppDestination.Home,
+            AppDestination.Favorites,
             is AppDestination.Library,
             AppDestination.Settings -> {
                 BackHandler(enabled = dest !is AppDestination.Home) {
@@ -298,6 +299,13 @@ private fun MobileTabbedScaffold(
                             )
                         }
 
+                        NavDestination.Favorites -> Text(
+                            text = stringResource(R.string.nav_favorites),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+
                         is NavDestination.Library -> Text(
                             text = activeNav.name,
                             style = MaterialTheme.typography.titleLarge,
@@ -328,6 +336,21 @@ private fun MobileTabbedScaffold(
                             }
                         }
 
+                        NavDestination.Favorites -> {
+                            IconButton(onClick = { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) }) {
+                                Icon(
+                                    imageVector = ButterfinIcons.Search,
+                                    contentDescription = stringResource(R.string.search_title),
+                                )
+                            }
+                            TextButton(
+                                onClick = { dispatch(AppEvent.RefreshFavorites) },
+                                enabled = !ready.favorites.isLoading,
+                            ) {
+                                Text(stringResource(R.string.action_refresh))
+                            }
+                        }
+
                         is NavDestination.Library -> {
                             IconButton(
                                 onClick = {
@@ -352,6 +375,7 @@ private fun MobileTabbedScaffold(
         },
         bottomBar = {
             val homeLabel = stringResource(R.string.nav_home)
+            val favoritesLabel = stringResource(R.string.nav_favorites)
             val librariesLabel = stringResource(R.string.nav_libraries)
             val settingsLabel = stringResource(R.string.settings_title)
             NavigationBar(containerColor = colors.railSurface) {
@@ -360,6 +384,12 @@ private fun MobileTabbedScaffold(
                     onClick = { dispatch(AppEvent.SelectNav(NavDestination.Home)) },
                     icon = { Icon(ButterfinIcons.Home, contentDescription = homeLabel) },
                     label = { Text(homeLabel) },
+                )
+                NavigationBarItem(
+                    selected = activeNav is NavDestination.Favorites,
+                    onClick = { dispatch(AppEvent.SelectNav(NavDestination.Favorites)) },
+                    icon = { Icon(ButterfinIcons.Favorite, contentDescription = favoritesLabel) },
+                    label = { Text(favoritesLabel) },
                 )
                 NavigationBarItem(
                     selected = activeNav is NavDestination.Library,
@@ -406,6 +436,12 @@ private fun MobileTabbedScaffold(
             when (activeNav) {
                 NavDestination.Home -> MobileHomeScreen(
                     home = ready.home,
+                    dispatch = dispatch,
+                    modifier = Modifier.weight(1f),
+                )
+
+                NavDestination.Favorites -> MobileFavoritesScreen(
+                    favorites = ready.favorites,
                     dispatch = dispatch,
                     modifier = Modifier.weight(1f),
                 )

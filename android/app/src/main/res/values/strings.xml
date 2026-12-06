@@ -28,6 +28,7 @@
 
     <!-- Navigation and shell -->
     <string name="nav_home">Home</string>
+    <string name="nav_favorites">Favorites</string>
     <string name="nav_libraries">Libraries</string>
     <string name="boot_loading">Loading Butterfin…</string>
     <string name="playback_starting">Starting playback…</string>
@@ -51,6 +52,17 @@
     <string name="home_refreshing">Refreshing…</string>
     <string name="home_hint_play">Select to play · Hold Select for options</string>
     <string name="home_hint_series">Select for episodes · Hold Select for options</string>
+
+    <!-- Favorites -->
+    <string name="favorites_tab_all">All</string>
+    <string name="favorites_tab_movies">Movies</string>
+    <string name="favorites_tab_shows">Shows</string>
+    <string name="favorites_tab_episodes">Episodes</string>
+    <string name="favorites_filter_unwatched">Unwatched</string>
+    <string name="favorites_loading">Loading favorites…</string>
+    <string name="favorites_empty">No favorites yet</string>
+    <string name="favorites_empty_unwatched">No unwatched favorites</string>
+    <string name="favorites_show_all">Show all favorites</string>
 
     <!-- Library -->
     <string name="library_sort_title">Title</string>

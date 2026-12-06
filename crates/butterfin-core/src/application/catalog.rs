@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::domain::{
-    ActiveSession, ButterfinError, DeviceIdentity, DisplayProfile, EpisodeItem, HomeFeed,
-    ItemDetail, ItemId, LibraryFilterOptions, LibraryPage, LibraryPageRequest, LibraryQuery,
-    LibraryViewPreferences, LocalStore, MediaCard, MediaServer, SearchQuery, SearchScope,
-    SeriesOverview,
+    ActiveSession, ButterfinError, DeviceIdentity, DisplayProfile, EpisodeItem, FavoritesFeed,
+    HomeFeed, ItemDetail, ItemId, LibraryFilterOptions, LibraryPage, LibraryPageRequest,
+    LibraryQuery, LibraryViewPreferences, LocalStore, MediaCard, MediaServer, SearchQuery,
+    SearchScope, SeriesOverview,
 };
 
 type FilterOptionsCacheKey = (String, String, String);
@@ -68,6 +68,21 @@ where
         let key = self.home_cache_key(&session);
         self.store.save_home_cache(&key, &feed)?;
         Ok(feed)
+    }
+
+    pub(crate) async fn favorites(
+        &self,
+        unwatched_only: bool,
+    ) -> Result<FavoritesFeed, ButterfinError> {
+        let session = self.store.require_session()?;
+        self.media_server
+            .favorites(
+                &session,
+                &self.identity,
+                unwatched_only,
+                self.profile.image_widths(),
+            )
+            .await
     }
 
     pub(crate) async fn library_page(

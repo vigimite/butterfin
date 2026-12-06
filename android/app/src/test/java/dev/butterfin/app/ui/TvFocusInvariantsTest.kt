@@ -52,6 +52,8 @@ import dev.butterfin.app.state.DEFAULT_LIBRARY_FILTERS
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.state.DEFAULT_SUBTITLE_STYLE
 import dev.butterfin.app.state.DetailState
+import dev.butterfin.app.state.FavoritesSection
+import dev.butterfin.app.state.FavoritesState
 import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.state.ItemContextMenu
 import dev.butterfin.app.state.LibraryState
@@ -59,6 +61,8 @@ import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.state.ReadyState
 import dev.butterfin.app.state.SearchState
 import dev.butterfin.app.state.SeriesState
+import dev.butterfin.app.state.withItemFavorite
+import dev.butterfin.app.state.withItemPlayed
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.PlayerScreenContent
 import dev.butterfin.app.ui.player.SUBTITLE_PREVIEW_TEST_TAG
@@ -100,6 +104,7 @@ import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.EpisodeItem
+import uniffi.butterfin_core.FavoritesFeed
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.LibraryFilterOptions
@@ -3107,6 +3112,10 @@ class TvFocusInvariantsTest {
                                     readyState = readyState.copy(backStack = listOf(AppDestination.Home))
                                 }
 
+                                NavDestination.Favorites -> {
+                                    readyState = readyState.copy(backStack = listOf(AppDestination.Favorites))
+                                }
+
                                 NavDestination.Settings -> {
                                     readyState = readyState.copy(backStack = listOf(AppDestination.Settings))
                                 }
@@ -3261,6 +3270,263 @@ class TvFocusInvariantsTest {
             cache.clear()
             scope.cancel()
         }
+    }
+
+    @Test
+    fun tvFavoritesScreenFiltersSectionsPreservesFocusAndReturnsToRail() {
+        val events = mutableListOf<AppEvent>()
+        val favoritesLabel = composeRule.activity.getString(R.string.nav_favorites)
+        val allLabel = composeRule.activity.getString(R.string.favorites_tab_all)
+        val moviesLabel = composeRule.activity.getString(R.string.favorites_tab_movies)
+        val showsLabel = composeRule.activity.getString(R.string.favorites_tab_shows)
+        val episodesLabel = composeRule.activity.getString(R.string.favorites_tab_episodes)
+        val unwatchedLabel = composeRule.activity.getString(R.string.favorites_filter_unwatched)
+        val loadingLabel = composeRule.activity.getString(R.string.favorites_loading)
+        val emptyUnwatchedLabel = composeRule.activity.getString(R.string.favorites_empty_unwatched)
+        val showAllLabel = composeRule.activity.getString(R.string.favorites_show_all)
+        val removeFavoriteLabel = composeRule.activity.getString(R.string.action_remove_favorite)
+
+        val movie = MediaCard(
+            id = "fav-mov-1",
+            title = "Arrival",
+            subtitle = null,
+            metadata = ItemMetadata(year = 2016u, runtimeMinutes = 116u, communityRating = null, officialRating = null),
+            overview = null,
+            badge = null,
+            kind = MediaKind.MOVIE,
+            aspect = CardAspect.POSTER,
+            clickAction = CardClickAction.PLAY,
+            seriesId = null,
+            seriesName = null,
+            imageUrl = null,
+            backdropUrl = null,
+            progressFraction = null,
+            canResume = false,
+            isPlayed = false,
+            isFavorite = true,
+        )
+        val episode = MediaCard(
+            id = "fav-ep-1",
+            title = "One Way Out",
+            subtitle = null,
+            metadata = ItemMetadata(year = 2022u, runtimeMinutes = 46u, communityRating = null, officialRating = null),
+            overview = null,
+            badge = null,
+            kind = MediaKind.EPISODE,
+            aspect = CardAspect.BACKDROP,
+            clickAction = CardClickAction.PLAY,
+            seriesId = "ser-1",
+            seriesName = "Andor",
+            imageUrl = null,
+            backdropUrl = null,
+            progressFraction = null,
+            canResume = false,
+            isPlayed = false,
+            isFavorite = true,
+        )
+        val fullFeed = FavoritesFeed(
+            movies = listOf(movie),
+            series = emptyList(),
+            episodes = listOf(episode),
+        )
+        var readyState by mutableStateOf(
+            ReadyState(
+                session = SessionSummary(
+                    serverUrl = "https://jf.local",
+                    serverName = "Jellyfin",
+                    userId = "usr-1",
+                    username = "alice",
+                ),
+                backStack = listOf(AppDestination.Favorites),
+                favorites = FavoritesState(
+                    feed = fullFeed,
+                    hasLoaded = true,
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(readyState),
+                    dispatch = { event ->
+                        events.add(event)
+                        when (event) {
+                            is AppEvent.FavoritesSelectSection -> {
+                                readyState = readyState.copy(
+                                    favorites = readyState.favorites.copy(selectedTab = event.section),
+                                )
+                            }
+
+                            is AppEvent.FavoritesSetUnwatchedOnly -> {
+                                readyState = readyState.copy(
+                                    favorites = if (event.unwatchedOnly) {
+                                        FavoritesState(
+                                            feed = FavoritesFeed(emptyList(), emptyList(), emptyList()),
+                                            unwatchedOnly = true,
+                                            hasLoaded = true,
+                                        )
+                                    } else {
+                                        FavoritesState(
+                                            feed = FavoritesFeed(emptyList(), emptyList(), emptyList()),
+                                            unwatchedOnly = false,
+                                            isLoading = true,
+                                            hasLoaded = false,
+                                        )
+                                    },
+                                )
+                            }
+
+                            is AppEvent.CardLongPress -> {
+                                readyState = readyState.copy(
+                                    contextMenu = ItemContextMenu(
+                                        itemId = event.card.id,
+                                        title = event.card.title,
+                                        subtitle = event.card.subtitle,
+                                        kind = event.card.kind,
+                                        seriesId = event.card.seriesId,
+                                        seriesName = event.card.seriesName,
+                                        imageUrl = event.card.imageUrl,
+                                        anchorBounds = event.anchorBounds,
+                                        canResume = event.card.canResume,
+                                        isPlayed = event.card.isPlayed,
+                                        isFavorite = event.card.isFavorite,
+                                        showGoToSeries = event.card.kind == MediaKind.EPISODE &&
+                                            event.card.seriesId != null,
+                                    ),
+                                )
+                            }
+
+                            AppEvent.DismissContextMenu -> {
+                                readyState = readyState.copy(contextMenu = null)
+                            }
+
+                            is AppEvent.ToggleFavorite -> {
+                                readyState = readyState
+                                    .copy(contextMenu = null)
+                                    .withItemFavorite(event.itemId, event.favorite)
+                            }
+
+                            is AppEvent.TogglePlayed -> {
+                                readyState = readyState
+                                    .copy(contextMenu = null)
+                                    .withItemPlayed(event.itemId, event.played)
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithText(allLabel).filterToOne(isFocusable()).assertIsSelected()
+        composeRule.onAllNodesWithText(moviesLabel).filterToOne(isFocusable()).assertIsDisplayed()
+        composeRule.onAllNodesWithText(episodesLabel).filterToOne(isFocusable()).assertIsDisplayed()
+        composeRule.onNodeWithText(showsLabel).assertDoesNotExist()
+
+        composeRule.onNodeWithContentDescription("Arrival").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Arrival").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(favoritesLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Arrival").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(favoritesLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Arrival").assertIsFocused()
+
+        composeRule.onAllNodesWithText(allLabel).filterToOne(isFocusable()).requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(allLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(favoritesLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(allLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(episodesLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertTrue(events.contains(AppEvent.FavoritesSelectSection(FavoritesSection.Episodes)))
+        composeRule.onAllNodesWithText(episodesLabel).filterToOne(isFocusable()).assertIsSelected().assertIsFocused()
+        composeRule.onNodeWithContentDescription("One Way Out").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Arrival").assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("One Way Out").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(favoritesLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("One Way Out").assertIsFocused()
+
+        composeRule.onAllNodesWithText(unwatchedLabel).filterToOne(isFocusable()).requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(unwatchedLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertTrue(events.contains(AppEvent.FavoritesSetUnwatchedOnly(true)))
+        composeRule.onNodeWithText(emptyUnwatchedLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(showAllLabel).assertIsDisplayed()
+        composeRule.onAllNodesWithText(unwatchedLabel).filterToOne(isFocusable()).assertIsSelected().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(showAllLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertTrue(events.contains(AppEvent.FavoritesSetUnwatchedOnly(false)))
+        composeRule.onNodeWithText(loadingLabel).assertIsDisplayed()
+        composeRule.onAllNodesWithText(allLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        composeRule.runOnIdle {
+            readyState = readyState.copy(favorites = readyState.favorites.withFeed(fullFeed))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Arrival").assertIsDisplayed()
+        composeRule.onAllNodesWithText(allLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Arrival").assertIsFocused()
+
+        composeRule.onNodeWithContentDescription("Arrival")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(removeFavoriteLabel).filterToOne(isFocusable()).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertTrue(events.contains(AppEvent.ToggleFavorite("fav-mov-1", false)))
+        composeRule.onNodeWithContentDescription("Arrival").assertDoesNotExist()
+        composeRule.onNodeWithText(moviesLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("One Way Out").assertIsDisplayed()
     }
 
     private fun sendKey(keyCode: Int) {

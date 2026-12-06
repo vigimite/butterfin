@@ -65,6 +65,7 @@ import coil3.request.crossfade
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
+import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.ItemContextMenu
 import kotlinx.coroutines.flow.distinctUntilChanged
 import uniffi.butterfin_core.AccentPalette
@@ -286,6 +287,16 @@ fun railTitle(kind: RailKind): String = when (kind) {
     RailKind.NextUp -> stringResource(R.string.rail_next_up)
     is RailKind.Latest -> stringResource(R.string.rail_latest_in, kind.libraryName)
 }
+
+@Composable
+fun favoritesSectionLabel(section: FavoritesSection): String = stringResource(
+    when (section) {
+        FavoritesSection.All -> R.string.favorites_tab_all
+        FavoritesSection.Movies -> R.string.favorites_tab_movies
+        FavoritesSection.Series -> R.string.favorites_tab_shows
+        FavoritesSection.Episodes -> R.string.favorites_tab_episodes
+    },
+)
 
 @Composable
 fun searchScopeLabel(scope: SearchScope): String = stringResource(

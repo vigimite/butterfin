@@ -67,6 +67,7 @@ private const val EXIT_STOP_REPORT_TIMEOUT_MS: Long = 1_500L
 
 private enum class LoadSlot {
     HOME,
+    FAVORITES,
     LIBRARY,
     LIBRARY_MORE,
     LIBRARY_FILTERS,
@@ -106,6 +107,9 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             is AppEvent.SelectNav -> selectNav(event.nav)
             AppEvent.NavigateBack -> navigateBack()
             AppEvent.RefreshHome -> refreshHome()
+            is AppEvent.FavoritesSelectSection -> selectFavoritesSection(event.section)
+            is AppEvent.FavoritesSetUnwatchedOnly -> setFavoritesUnwatchedOnly(event.unwatchedOnly)
+            AppEvent.RefreshFavorites -> refreshFavorites()
             is AppEvent.CardClick -> handleCardClick(event.card)
             is AppEvent.CardLongPress -> openCardContextMenu(event.card, event.anchorBounds)
             is AppEvent.EpisodeLongPress -> openEpisodeContextMenu(
@@ -433,6 +437,25 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                 ).pruneOffStackStates()
             }
 
+            NavDestination.Favorites -> {
+                val current = currentReady()?.favorites
+                val shouldLoad = current == null ||
+                    (!current.isLoading && (!current.hasLoaded || current.isStale || current.error != null))
+                updateReady { ready ->
+                    ready.copy(
+                        backStack = listOf(AppDestination.Favorites),
+                        contextMenu = null,
+                        transientError = null,
+                    ).pruneOffStackStates()
+                }
+                if (shouldLoad) {
+                    loadFavorites(
+                        unwatchedOnly = current?.unwatchedOnly ?: false,
+                        resetFeed = false,
+                    )
+                }
+            }
+
             NavDestination.Settings -> updateReady { ready ->
                 ready.copy(
                     backStack = listOf(AppDestination.Settings),
@@ -481,6 +504,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             AppDestination.Search -> cancelSlot(LoadSlot.SEARCH)
 
             AppDestination.Home,
+            AppDestination.Favorites,
             is AppDestination.Library,
             AppDestination.Settings -> Unit
         }
@@ -524,6 +548,87 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                             error = e.displayMessage(),
                         ),
                     )
+                }
+            }
+        }
+    }
+
+    private fun selectFavoritesSection(section: FavoritesSection) {
+        updateReady { ready ->
+            val target = if (section in ready.favorites.availableSections) {
+                section
+            } else {
+                FavoritesSection.All
+            }
+            if (ready.favorites.selectedTab == target) {
+                ready
+            } else {
+                ready.copy(favorites = ready.favorites.copy(selectedTab = target))
+            }
+        }
+    }
+
+    private fun setFavoritesUnwatchedOnly(unwatchedOnly: Boolean) {
+        val current = currentReady()?.favorites ?: return
+        val filterChanged = current.unwatchedOnly != unwatchedOnly
+        if (!filterChanged && !current.isStale && current.error == null && current.hasLoaded) return
+        loadFavorites(unwatchedOnly = unwatchedOnly, resetFeed = filterChanged)
+    }
+
+    private fun refreshFavorites() {
+        val current = currentReady()?.favorites ?: return
+        loadFavorites(unwatchedOnly = current.unwatchedOnly, resetFeed = false)
+    }
+
+    private fun loadFavorites(
+        unwatchedOnly: Boolean,
+        resetFeed: Boolean,
+        silent: Boolean = false,
+    ) {
+        val core = client ?: return
+        if (!silent) {
+            updateReady { ready ->
+                ready.copy(
+                    favorites = ready.favorites.copy(
+                        feed = if (resetFeed) DEFAULT_FAVORITES_FEED else ready.favorites.feed,
+                        unwatchedOnly = unwatchedOnly,
+                        selectedTab = if (resetFeed) FavoritesSection.All else ready.favorites.selectedTab,
+                        isLoading = true,
+                        error = null,
+                        hasLoaded = if (resetFeed) false else ready.favorites.hasLoaded,
+                    ),
+                )
+            }
+        }
+        launchSlot(LoadSlot.FAVORITES) {
+            try {
+                val feed = withContext(Dispatchers.IO) { core.favorites(unwatchedOnly) }
+                updateReady { ready ->
+                    if (ready.favorites.unwatchedOnly != unwatchedOnly) {
+                        return@updateReady ready
+                    }
+                    val loaded = ready.favorites.withFeed(feed)
+                    val hasPendingMutations = pendingFavoriteUpdates.isNotEmpty() ||
+                        pendingPlayedUpdates.isNotEmpty()
+                    ready.copy(
+                        favorites = if (hasPendingMutations) loaded.copy(isStale = true) else loaded,
+                    )
+                }
+            } catch (e: ButterfinException) {
+                if (silent) {
+                    Log.w(TAG, "Silent favorites refresh failed: ${e.displayMessage()}")
+                } else {
+                    updateReady { ready ->
+                        if (ready.favorites.unwatchedOnly != unwatchedOnly) {
+                            return@updateReady ready
+                        }
+                        ready.copy(
+                            favorites = ready.favorites.copy(
+                                isLoading = false,
+                                error = e.displayMessage(),
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -1049,10 +1154,25 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     private fun togglePlayed(itemId: String, played: Boolean) {
         val core = client ?: return
         if (!pendingPlayedUpdates.add(itemId)) return
+        val currentFavorites = currentReady()?.favorites
+        val removedFavorite = if (played && currentFavorites?.unwatchedOnly == true) {
+            currentFavorites.findCard(itemId)
+        } else {
+            null
+        }
+        val canceledFavoritesLoad = jobs[LoadSlot.FAVORITES]?.isActive == true
+        if (canceledFavoritesLoad) {
+            cancelSlot(LoadSlot.FAVORITES)
+        }
         updateReady { ready ->
-            val updated = ready
+            val base = ready
                 .copy(contextMenu = null, transientError = null)
                 .withItemPlayed(itemId, played)
+            val updated = if (canceledFavoritesLoad) {
+                base.copy(favorites = base.favorites.copy(isLoading = false, isStale = true))
+            } else {
+                base
+            }
             val currentDetail = updated.detailById[itemId]
             if (currentDetail != null) {
                 updated.copy(
@@ -1082,11 +1202,21 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     }
                 }
+                pendingPlayedUpdates.remove(itemId)
                 refreshHome()
                 refreshActiveBackStack(excludeDetailId = itemId)
             } catch (e: ButterfinException) {
                 updateReady { ready ->
-                    val reverted = ready.withItemPlayed(itemId, !played)
+                    val previousStale = ready.favorites.isStale
+                    val revertedBase = ready.withItemPlayed(itemId, !played)
+                    val revertedFavorites = if (removedFavorite != null && revertedBase.favorites.unwatchedOnly) {
+                        revertedBase.favorites
+                            .restoreCard(removedFavorite)
+                            .copy(isStale = previousStale)
+                    } else {
+                        revertedBase.favorites.copy(isStale = previousStale)
+                    }
+                    val reverted = revertedBase.copy(favorites = revertedFavorites)
                     val currentDetail = reverted.detailById[itemId]
                     if (currentDetail != null) {
                         reverted.copy(
@@ -1110,10 +1240,21 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
     private fun toggleFavorite(itemId: String, favorite: Boolean) {
         val core = client ?: return
         if (!pendingFavoriteUpdates.add(itemId)) return
+        val currentFavorites = currentReady()?.favorites
+        val removedFavorite = if (!favorite) currentFavorites?.findCard(itemId) else null
+        val canceledFavoritesLoad = jobs[LoadSlot.FAVORITES]?.isActive == true
+        if (canceledFavoritesLoad) {
+            cancelSlot(LoadSlot.FAVORITES)
+        }
         updateReady { ready ->
-            val updated = ready
+            val base = ready
                 .copy(contextMenu = null, transientError = null)
                 .withItemFavorite(itemId, favorite)
+            val updated = if (canceledFavoritesLoad) {
+                base.copy(favorites = base.favorites.copy(isLoading = false, isStale = true))
+            } else {
+                base
+            }
             val currentDetail = updated.detailById[itemId]
             if (currentDetail != null) {
                 updated.copy(
@@ -1139,11 +1280,25 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                         ),
                     )
                 }
+                pendingFavoriteUpdates.remove(itemId)
                 refreshHome()
                 refreshActiveBackStack(excludeDetailId = itemId)
             } catch (e: ButterfinException) {
                 updateReady { ready ->
-                    val reverted = ready.withItemFavorite(itemId, !favorite)
+                    val previousStale = ready.favorites.isStale
+                    val revertedBase = ready.withItemFavorite(itemId, !favorite)
+                    val revertedFavorites = if (
+                        !favorite &&
+                        removedFavorite != null &&
+                        (!revertedBase.favorites.unwatchedOnly || !removedFavorite.card.isPlayed)
+                    ) {
+                        revertedBase.favorites
+                            .restoreCard(removedFavorite)
+                            .copy(isStale = previousStale)
+                    } else {
+                        revertedBase.favorites.copy(isStale = previousStale)
+                    }
+                    val reverted = revertedBase.copy(favorites = revertedFavorites)
                     val currentDetail = reverted.detailById[itemId]
                     if (currentDetail != null) {
                         reverted.copy(
@@ -1447,6 +1602,11 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                             plan = nextPlan,
                             isReloading = false,
                         ),
+                        favorites = if (ready.favorites.hasLoaded) {
+                            ready.favorites.copy(isStale = true)
+                        } else {
+                            ready.favorites
+                        },
                         transientError = null,
                     )
                 }
@@ -1494,7 +1654,15 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
                 ready.backStack
             }
-            ready.copy(backStack = popped, transientError = null)
+            ready.copy(
+                backStack = popped,
+                favorites = if (ready.favorites.hasLoaded) {
+                    ready.favorites.copy(isStale = true)
+                } else {
+                    ready.favorites
+                },
+                transientError = null,
+            )
         }
         viewModelScope.launch {
             try {
@@ -1531,6 +1699,19 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             .firstOrNull()
         if (topSeries != null) {
             refreshSeriesSilently(topSeries.seriesId)
+        }
+
+        if (ready.backStack.any { it == AppDestination.Favorites } &&
+            ready.favorites.isStale &&
+            !ready.favorites.isLoading &&
+            pendingFavoriteUpdates.isEmpty() &&
+            pendingPlayedUpdates.isEmpty()
+        ) {
+            loadFavorites(
+                unwatchedOnly = ready.favorites.unwatchedOnly,
+                resetFeed = false,
+                silent = true,
+            )
         }
     }
 
@@ -1634,41 +1815,68 @@ private fun ReadyState.pruneOffStackStates(): ReadyState {
     )
 }
 
-private fun ReadyState.withItemPlayed(itemId: String, played: Boolean): ReadyState = mapItemState(
-    itemId = itemId,
-    updateCard = { card ->
+internal fun ReadyState.withItemPlayed(itemId: String, played: Boolean): ReadyState {
+    val updateCard: (MediaCard) -> MediaCard = { card ->
         card.copy(
             isPlayed = played,
             progressFraction = null,
             canResume = false,
             badge = if (card.badge is CardBadge.RemainingMinutes) null else card.badge,
         )
-    },
-    updateEpisode = { episode ->
-        episode.copy(
-            isPlayed = played,
-            progressFraction = null,
-            resumePositionMs = 0UL,
-            remainingMinutes = null,
-            canResume = false,
+    }
+    val mapped = mapItemState(
+        itemId = itemId,
+        updateCard = updateCard,
+        updateEpisode = { episode ->
+            episode.copy(
+                isPlayed = played,
+                progressFraction = null,
+                resumePositionMs = 0UL,
+                remainingMinutes = null,
+                canResume = false,
+            )
+        },
+        updateDetail = { detail ->
+            detail.copy(
+                isPlayed = played,
+                progressFraction = null,
+                resumePositionMs = 0UL,
+                canStartOver = false,
+            )
+        },
+    )
+    val nextFavorites = when {
+        played && favorites.unwatchedOnly -> favorites.withoutItem(itemId)
+        !played && favorites.unwatchedOnly -> favorites.mapCards(itemId, updateCard).copy(isStale = true)
+        else -> favorites.mapCards(itemId, updateCard)
+    }
+    val hasRelatedSeriesOrEpisodes = favorites.hasLoaded && (
+        favorites.feed.episodes.any { it.seriesId == itemId } ||
+            (favorites.findCard(itemId) == null && favorites.feed.series.isNotEmpty())
         )
-    },
-    updateDetail = { detail ->
-        detail.copy(
-            isPlayed = played,
-            progressFraction = null,
-            resumePositionMs = 0UL,
-            canStartOver = false,
-        )
-    },
-)
+    return mapped.copy(
+        favorites = if (hasRelatedSeriesOrEpisodes) {
+            nextFavorites.copy(isStale = true)
+        } else {
+            nextFavorites
+        },
+    )
+}
 
-private fun ReadyState.withItemFavorite(itemId: String, favorite: Boolean): ReadyState = mapItemState(
-    itemId = itemId,
-    updateCard = { card -> card.copy(isFavorite = favorite) },
-    updateEpisode = { episode -> episode.copy(isFavorite = favorite) },
-    updateDetail = { detail -> detail.copy(isFavorite = favorite) },
-)
+internal fun ReadyState.withItemFavorite(itemId: String, favorite: Boolean): ReadyState {
+    val mapped = mapItemState(
+        itemId = itemId,
+        updateCard = { card -> card.copy(isFavorite = favorite) },
+        updateEpisode = { episode -> episode.copy(isFavorite = favorite) },
+        updateDetail = { detail -> detail.copy(isFavorite = favorite) },
+    )
+    val nextFavorites = if (favorite) {
+        favorites.mapCards(itemId) { card -> card.copy(isFavorite = true) }.copy(isStale = true)
+    } else {
+        favorites.withoutItem(itemId)
+    }
+    return mapped.copy(favorites = nextFavorites)
+}
 
 private fun ReadyState.mapItemState(
     itemId: String,

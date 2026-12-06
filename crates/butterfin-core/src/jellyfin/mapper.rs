@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use crate::domain::presentation;
 use crate::domain::{
     AdjacentEpisode, AudioChannelLayout, AudioCodec, AudioTrack, ButterfinError, CardAspect,
-    CardBadge, EpisodeItem, ImageWidths, ItemDetail, ItemMetadata, ItemSubtitle,
+    CardBadge, EpisodeItem, FavoritesFeed, ImageWidths, ItemDetail, ItemMetadata, ItemSubtitle,
     LibraryFilterOptions, LibraryKind, LibrarySummary, MediaBadges, MediaCard, MediaKind,
     MediaSegment, MediaSegmentKind, MediaStreamInfo, PersonCredit, PlayMethod, PlaybackChapter,
     PlaybackPlan, SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec, SubtitleSelection,
@@ -202,6 +202,32 @@ pub(super) fn map_card(
         is_played,
         is_favorite,
     }
+}
+
+pub(super) fn map_favorites_feed(
+    base_url: &str,
+    items: Vec<RawBaseItem>,
+    widths: ImageWidths,
+) -> FavoritesFeed {
+    let mut feed = FavoritesFeed::default();
+    for item in items {
+        match item.item_type {
+            RawItemType::Movie => {
+                feed.movies
+                    .push(map_card(base_url, item, CardAspect::Poster, widths));
+            }
+            RawItemType::Series => {
+                feed.series
+                    .push(map_card(base_url, item, CardAspect::Poster, widths));
+            }
+            RawItemType::Episode => {
+                feed.episodes
+                    .push(map_card(base_url, item, CardAspect::Backdrop, widths));
+            }
+            RawItemType::Other => {}
+        }
+    }
+    feed
 }
 
 pub(super) fn select_default_season_id(seasons: &[RawBaseItem]) -> Option<String> {
@@ -3729,5 +3755,85 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn maps_favorites_feed_partitioning_types_and_card_aspects() {
+        let json = json!({
+            "Items": [
+                {
+                    "Id": "mov-1",
+                    "Name": "Arrival",
+                    "Type": "Movie",
+                    "ProductionYear": 2016,
+                    "ImageTags": { "Primary": "p-mov" },
+                    "UserData": { "IsFavorite": true, "Played": false }
+                },
+                {
+                    "Id": "ser-1",
+                    "Name": "Andor",
+                    "Type": "Series",
+                    "ProductionYear": 2022,
+                    "ImageTags": { "Primary": "p-ser" },
+                    "UserData": { "IsFavorite": true, "UnplayedItemCount": 4 }
+                },
+                {
+                    "Id": "ep-1",
+                    "Name": "One Way Out",
+                    "Type": "Episode",
+                    "SeriesId": "ser-1",
+                    "SeriesName": "Andor",
+                    "ParentIndexNumber": 1,
+                    "IndexNumber": 10,
+                    "ImageTags": { "Primary": "p-ep" },
+                    "ParentBackdropItemId": "ser-1",
+                    "ParentBackdropImageTags": ["bg-ser"],
+                    "UserData": { "IsFavorite": true, "Played": false }
+                },
+                {
+                    "Id": "box-1",
+                    "Name": "Sci-Fi Collection",
+                    "Type": "BoxSet",
+                    "UserData": { "IsFavorite": true }
+                }
+            ]
+        })
+        .to_string();
+
+        let parsed: RawItemsResponse = decode(&json).unwrap();
+        let feed = map_favorites_feed(
+            "https://jf.local",
+            parsed.items,
+            DisplayProfile::Tv.image_widths(),
+        );
+
+        assert_eq!(feed.movies.len(), 1);
+        assert_eq!(feed.movies[0].id, "mov-1");
+        assert_eq!(feed.movies[0].kind, MediaKind::Movie);
+        assert_eq!(feed.movies[0].aspect, CardAspect::Poster);
+        assert_eq!(feed.movies[0].click_action, CardClickAction::Play);
+        assert!(feed.movies[0].is_favorite);
+        assert!(
+            feed.movies[0]
+                .image_url
+                .as_deref()
+                .unwrap()
+                .contains("/Items/mov-1/Images/Primary")
+        );
+
+        assert_eq!(feed.series.len(), 1);
+        assert_eq!(feed.series[0].id, "ser-1");
+        assert_eq!(feed.series[0].kind, MediaKind::Series);
+        assert_eq!(feed.series[0].aspect, CardAspect::Poster);
+        assert_eq!(feed.series[0].click_action, CardClickAction::OpenSeries);
+        assert!(feed.series[0].is_favorite);
+
+        assert_eq!(feed.episodes.len(), 1);
+        assert_eq!(feed.episodes[0].id, "ep-1");
+        assert_eq!(feed.episodes[0].kind, MediaKind::Episode);
+        assert_eq!(feed.episodes[0].aspect, CardAspect::Backdrop);
+        assert_eq!(feed.episodes[0].click_action, CardClickAction::Play);
+        assert_eq!(feed.episodes[0].series_id.as_deref(), Some("ser-1"));
+        assert!(feed.episodes[0].is_favorite);
     }
 }

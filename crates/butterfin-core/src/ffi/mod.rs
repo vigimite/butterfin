@@ -9,12 +9,12 @@ use crate::sqlite::SqliteStore;
 pub use crate::domain::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioChannelLayout, AudioCodec,
     AudioCodecPreference, AudioTrack, BitrateOption, ButterfinError, CardAspect, CardBadge,
-    CardClickAction, DisplayProfile, EpisodeItem, HdrCapabilities, HomeFeed, ItemDetail,
-    ItemMetadata, ItemSubtitle, LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage,
-    LibraryPageRequest, LibrarySortBy, LibrarySummary, LibraryViewPreferences, MediaBadges,
-    MediaCard, MediaKind, MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, PersonCredit,
-    PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, RailKind,
-    SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
+    CardClickAction, DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed,
+    ItemDetail, ItemMetadata, ItemSubtitle, LibraryFilterOptions, LibraryFilters, LibraryKind,
+    LibraryPage, LibraryPageRequest, LibrarySortBy, LibrarySummary, LibraryViewPreferences,
+    MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo,
+    PersonCredit, PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan,
+    RailKind, SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
     ServerInfo, SessionSummary, SortOrder, SubtitleBackground, SubtitleCodec, SubtitleColor,
     SubtitleEdge, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
     TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
@@ -128,6 +128,10 @@ impl ButterfinClient {
 
     pub async fn refresh_home(&self) -> Result<HomeFeed, ButterfinError> {
         self.catalog.refresh_home().await
+    }
+
+    pub async fn favorites(&self, unwatched_only: bool) -> Result<FavoritesFeed, ButterfinError> {
+        self.catalog.favorites(unwatched_only).await
     }
 
     pub async fn library_page(
