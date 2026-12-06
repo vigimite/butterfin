@@ -15,10 +15,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -48,6 +48,8 @@ import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text as TvText
 import dev.butterfin.app.R
+import dev.butterfin.app.state.AnchorBounds
+import dev.butterfin.app.ui.shared.AnchoredOverlayLayout
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.bitrateBpsLabel
@@ -64,6 +66,12 @@ import uniffi.butterfin_core.SubtitleTrack
 
 private const val MS_PER_SECOND_DOUBLE = 1_000.0
 private const val FPS_INTEGER_TOLERANCE = 0.02f
+private val TV_PICKER_SHEET_SHAPE = RoundedCornerShape(14.dp)
+private val MOBILE_PICKER_SHEET_SHAPE = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+private val PICKER_ROW_SHAPE = RoundedCornerShape(10.dp)
+private val STATS_CARD_SHAPE = RoundedCornerShape(12.dp)
+private val TV_PICKER_ANCHOR_GAP = 12.dp
+private val TV_PICKER_SAFE_MARGIN = 48.dp
 
 internal enum class PlayerPicker {
     Quality,
@@ -91,6 +99,7 @@ internal fun PlayerPickerOverlay(
     onSelectSubtitle: (Int) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    anchorBounds: AnchorBounds? = null,
 ) {
     val colors = ButterfinTheme.colors
     val title = when (picker) {
@@ -121,106 +130,112 @@ internal fun PlayerPickerOverlay(
         }
     }
 
-    val sheetShape = RoundedCornerShape(14.dp)
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.52f))
-            .then(
-                if (!isTv) {
-                    Modifier.clickable(
+    val sheetContent: @Composable () -> Unit = {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+        )
+
+        if (entries.isEmpty()) {
+            Text(
+                text = stringResource(R.string.player_no_audio_tracks),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.mutedText,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        } else {
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                itemsIndexed(
+                    items = entries,
+                    key = { _, entry -> entry.key },
+                    contentType = { _, _ -> "picker-option" },
+                ) { index, entry ->
+                    val isFirst = index == 0
+                    val isLast = index == entries.lastIndex
+                    PickerOptionRow(
+                        title = entry.title,
+                        detail = entry.detail,
+                        selected = entry.selected,
+                        isTv = isTv,
+                        onClick = entry.onSelect,
+                        modifier = Modifier
+                            .then(
+                                if (index == focusIndex) {
+                                    Modifier.focusRequester(activeItemFocus)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                if (isFirst) up = FocusRequester.Cancel
+                                if (isLast) down = FocusRequester.Cancel
+                            },
+                    )
+                }
+            }
+        }
+    }
+
+    if (isTv) {
+        AnchoredOverlayLayout(
+            anchorBounds = anchorBounds,
+            gap = TV_PICKER_ANCHOR_GAP,
+            safeMargin = TV_PICKER_SAFE_MARGIN,
+            preferVerticalPlacement = true,
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.36f)),
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(360.dp)
+                    .heightIn(max = 380.dp)
+                    .clip(TV_PICKER_SHEET_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.96f))
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), TV_PICKER_SHEET_SHAPE)
+                    .focusGroup()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                sheetContent()
+            }
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.52f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .clip(MOBILE_PICKER_SHEET_SHAPE)
+                    .background(colors.railSurface)
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), MOBILE_PICKER_SHEET_SHAPE)
+                    .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onDismiss,
+                        onClick = {},
                     )
-                } else {
-                    Modifier
-                },
-            )
-            .padding(
-                horizontal = if (isTv) 48.dp else 20.dp,
-                vertical = if (isTv) 40.dp else 24.dp,
-            ),
-    ) {
-        Column(
-            modifier = Modifier
-                .align(if (isTv) Alignment.CenterEnd else Alignment.Center)
-                .then(
-                    if (isTv) {
-                        Modifier.width(360.dp)
-                    } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 360.dp)
-                    },
-                )
-                .heightIn(max = if (isTv) 440.dp else 380.dp)
-                .clip(sheetShape)
-                .background(colors.railSurface.copy(alpha = 0.96f))
-                .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), sheetShape)
-                .then(
-                    if (!isTv) {
-                        Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
-                .focusGroup()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-            )
-
-            if (entries.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.player_no_audio_tracks),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.mutedText,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
-            } else {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    itemsIndexed(
-                        items = entries,
-                        key = { _, entry -> entry.key },
-                    ) { index, entry ->
-                        val isFirst = index == 0
-                        val isLast = index == entries.lastIndex
-                        PickerOptionRow(
-                            title = entry.title,
-                            detail = entry.detail,
-                            selected = entry.selected,
-                            isTv = isTv,
-                            onClick = entry.onSelect,
-                            modifier = Modifier
-                                .then(
-                                    if (index == focusIndex) {
-                                        Modifier.focusRequester(activeItemFocus)
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .focusProperties {
-                                    left = FocusRequester.Cancel
-                                    right = FocusRequester.Cancel
-                                    if (isFirst) up = FocusRequester.Cancel
-                                    if (isLast) down = FocusRequester.Cancel
-                                },
-                        )
-                    }
-                }
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                sheetContent()
             }
         }
     }
@@ -295,13 +310,12 @@ internal fun StatsForNerdsOverlay(
         telemetry.bufferedAheadMs / MS_PER_SECOND_DOUBLE,
     )
 
-    val cardShape = RoundedCornerShape(12.dp)
     Column(
         modifier = modifier
             .width(if (isTv) 320.dp else 264.dp)
-            .clip(cardShape)
+            .clip(STATS_CARD_SHAPE)
             .background(colors.railSurface.copy(alpha = 0.88f))
-            .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), cardShape)
+            .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), STATS_CARD_SHAPE)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -455,12 +469,14 @@ private fun PickerOptionRow(
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
-    val shape = RoundedCornerShape(10.dp)
     if (isTv) {
+        val focusedBorder = remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = PICKER_ROW_SHAPE)
+        }
         Surface(
             selected = selected,
             onClick = onClick,
-            shape = SelectableSurfaceDefaults.shape(shape = shape),
+            shape = SelectableSurfaceDefaults.shape(shape = PICKER_ROW_SHAPE),
             colors = SelectableSurfaceDefaults.colors(
                 containerColor = Color.Transparent,
                 contentColor = Color.White,
@@ -476,8 +492,8 @@ private fun PickerOptionRow(
                 focusedSelectedScale = 1.01f,
             ),
             border = SelectableSurfaceDefaults.border(
-                focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
-                focusedSelectedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
+                focusedBorder = focusedBorder,
+                focusedSelectedBorder = focusedBorder,
             ),
             glow = SelectableSurfaceDefaults.glow(),
             modifier = modifier.fillMaxWidth(),
@@ -523,7 +539,7 @@ private fun PickerOptionRow(
         M3Surface(
             selected = selected,
             onClick = onClick,
-            shape = shape,
+            shape = PICKER_ROW_SHAPE,
             color = if (selected) colors.accent.copy(alpha = 0.18f) else Color.Transparent,
             contentColor = if (selected) colors.accent else Color.White,
             border = if (selected) BorderStroke(1.dp, colors.accent.copy(alpha = 0.55f)) else null,

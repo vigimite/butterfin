@@ -63,6 +63,7 @@ internal fun TvLibraryScreen(
     dispatch: (AppEvent) -> Unit,
     railFocus: FocusRequester,
     initialFocus: FocusRequester,
+    selectedItemId: String? = null,
 ) {
     val colors = ButterfinTheme.colors
     val gridState = rememberLazyGridState()
@@ -274,8 +275,9 @@ internal fun TvLibraryScreen(
                         ) { index, card ->
                             TvMediaCard(
                                 card = card,
+                                highlighted = selectedItemId == card.id,
                                 onClick = { dispatch(AppEvent.CardClick(card)) },
-                                onLongClick = { dispatch(AppEvent.CardLongPress(card)) },
+                                onLongClick = { anchor -> dispatch(AppEvent.CardLongPress(card, anchor)) },
                                 forcePoster = true,
                                 modifier = if (index % LIBRARY_GRID_COLUMNS == 0) railLeftModifier else Modifier,
                                 focusRequester = if (index == 0) initialFocus else null,

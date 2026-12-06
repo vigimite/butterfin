@@ -39,10 +39,13 @@ import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.butterfin.app.R
+import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.SeriesState
+import dev.butterfin.app.ui.shared.AnchorBoundsRef
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
+import dev.butterfin.app.ui.shared.captureAnchorBounds
 import dev.butterfin.app.ui.shared.episodeLabelText
 import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.requestFocusSafely
@@ -54,6 +57,7 @@ private val EPISODE_THUMBNAIL_SHAPE = RoundedCornerShape(8.dp)
 internal fun TvSeriesScreen(
     state: SeriesState,
     dispatch: (AppEvent) -> Unit,
+    selectedItemId: String? = null,
 ) {
     val colors = ButterfinTheme.colors
     val overview = state.overview
@@ -242,8 +246,11 @@ internal fun TvSeriesScreen(
                             ) { index, ep ->
                                 TvEpisodeRow(
                                     episode = ep,
+                                    highlighted = selectedItemId == ep.id,
                                     onClick = { dispatch(AppEvent.PlayItem(ep.id, true)) },
-                                    onLongClick = { dispatch(AppEvent.EpisodeLongPress(overview.id, ep)) },
+                                    onLongClick = { anchor ->
+                                        dispatch(AppEvent.EpisodeLongPress(overview.id, ep, anchor))
+                                    },
                                     modifier = if (index == 0) {
                                         Modifier.focusRequester(firstEpisodeFocus)
                                     } else {
@@ -263,20 +270,28 @@ internal fun TvSeriesScreen(
 private fun TvEpisodeRow(
     episode: EpisodeItem,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onLongClick: (AnchorBounds?) -> Unit,
     modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
 ) {
     val colors = ButterfinTheme.colors
+    val anchorRef = remember { AnchorBoundsRef() }
+    val accentBorder = remember(colors.accent) {
+        Border(BorderStroke(2.dp, colors.accent))
+    }
     Card(
         onClick = onClick,
-        onLongClick = onLongClick,
+        onLongClick = { onLongClick(anchorRef.snapshot()) },
         colors = CardDefaults.colors(containerColor = colors.railSurface),
         scale = CardDefaults.scale(focusedScale = 1.02f),
         border = CardDefaults.border(
-            focusedBorder = Border(BorderStroke(2.dp, colors.accent)),
+            border = if (highlighted) accentBorder else Border.None,
+            focusedBorder = accentBorder,
         ),
         glow = CardDefaults.glow(),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .captureAnchorBounds(anchorRef),
     ) {
         Row(
             modifier = Modifier

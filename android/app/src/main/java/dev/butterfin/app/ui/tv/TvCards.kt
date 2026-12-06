@@ -46,10 +46,13 @@ import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import dev.butterfin.app.R
+import dev.butterfin.app.state.AnchorBounds
+import dev.butterfin.app.ui.shared.AnchorBoundsRef
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
+import dev.butterfin.app.ui.shared.captureAnchorBounds
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.remainingBadgeText
 import uniffi.butterfin_core.CardAspect
@@ -83,14 +86,16 @@ internal fun ProvideTvPivotScroll(
 internal fun TvMediaCard(
     card: MediaCard,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onLongClick: (AnchorBounds?) -> Unit,
     modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
     onFocused: (() -> Unit)? = null,
     forcePoster: Boolean = false,
     focusRequester: FocusRequester? = null,
 ) {
     val colors = ButterfinTheme.colors
-    val focusedBorder = remember(colors.accent) {
+    val anchorRef = remember { AnchorBoundsRef() }
+    val accentBorder = remember(colors.accent) {
         Border(BorderStroke(2.dp, colors.accent))
     }
     val usePoster = forcePoster || when (card.aspect) {
@@ -103,13 +108,17 @@ internal fun TvMediaCard(
     Column(modifier = modifier.width(cardWidth)) {
         Card(
             onClick = onClick,
-            onLongClick = onLongClick,
+            onLongClick = { onLongClick(anchorRef.snapshot()) },
             scale = CardDefaults.scale(focusedScale = 1.04f),
-            border = CardDefaults.border(focusedBorder = focusedBorder),
+            border = CardDefaults.border(
+                border = if (highlighted) accentBorder else Border.None,
+                focusedBorder = accentBorder,
+            ),
             glow = CardDefaults.glow(),
             modifier = Modifier
                 .width(cardWidth)
                 .height(imageHeight)
+                .captureAnchorBounds(anchorRef)
                 .semantics { contentDescription = card.title }
                 .then(
                     if (focusRequester != null) {

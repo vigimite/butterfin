@@ -68,6 +68,14 @@ data class DetailState(
 )
 
 @Immutable
+data class AnchorBounds(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+)
+
+@Immutable
 data class ItemContextMenu(
     val itemId: String,
     val title: String,
@@ -75,6 +83,8 @@ data class ItemContextMenu(
     val kind: MediaKind,
     val seriesId: String? = null,
     val seriesName: String? = null,
+    val imageUrl: String? = null,
+    val anchorBounds: AnchorBounds? = null,
     val canResume: Boolean = false,
     val isPlayed: Boolean = false,
     val isFavorite: Boolean = false,
@@ -185,8 +195,12 @@ sealed interface AppEvent {
     data object NavigateBack : AppEvent
     data object RefreshHome : AppEvent
     data class CardClick(val card: MediaCard) : AppEvent
-    data class CardLongPress(val card: MediaCard) : AppEvent
-    data class EpisodeLongPress(val seriesId: String, val episode: EpisodeItem) : AppEvent
+    data class CardLongPress(val card: MediaCard, val anchorBounds: AnchorBounds? = null) : AppEvent
+    data class EpisodeLongPress(
+        val seriesId: String,
+        val episode: EpisodeItem,
+        val anchorBounds: AnchorBounds? = null,
+    ) : AppEvent
     data object DismissContextMenu : AppEvent
     data class LibrarySortChange(val sort: LibrarySort) : AppEvent
     data class LibraryJumpLetter(val letter: String?) : AppEvent

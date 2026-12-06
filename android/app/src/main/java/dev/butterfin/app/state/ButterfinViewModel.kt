@@ -86,8 +86,12 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
             AppEvent.NavigateBack -> navigateBack()
             AppEvent.RefreshHome -> refreshHome()
             is AppEvent.CardClick -> handleCardClick(event.card)
-            is AppEvent.CardLongPress -> openCardContextMenu(event.card)
-            is AppEvent.EpisodeLongPress -> openEpisodeContextMenu(event.seriesId, event.episode)
+            is AppEvent.CardLongPress -> openCardContextMenu(event.card, event.anchorBounds)
+            is AppEvent.EpisodeLongPress -> openEpisodeContextMenu(
+                event.seriesId,
+                event.episode,
+                event.anchorBounds,
+            )
             AppEvent.DismissContextMenu -> dismissContextMenu()
             is AppEvent.LibrarySortChange -> setLibrarySort(event.sort)
             is AppEvent.LibraryJumpLetter -> jumpLibraryLetter(event.letter)
@@ -449,7 +453,7 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun openCardContextMenu(card: MediaCard) {
+    private fun openCardContextMenu(card: MediaCard, anchorBounds: AnchorBounds?) {
         updateReady { ready ->
             ready.copy(
                 contextMenu = ItemContextMenu(
@@ -459,6 +463,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     kind = card.kind,
                     seriesId = card.seriesId,
                     seriesName = if (card.kind == MediaKind.EPISODE) card.title else null,
+                    imageUrl = card.imageUrl,
+                    anchorBounds = anchorBounds,
                     canResume = (card.progressFraction ?: 0f) > 0f,
                     isPlayed = card.isPlayed,
                     isFavorite = card.isFavorite,
@@ -469,7 +475,11 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun openEpisodeContextMenu(seriesId: String, episode: EpisodeItem) {
+    private fun openEpisodeContextMenu(
+        seriesId: String,
+        episode: EpisodeItem,
+        anchorBounds: AnchorBounds?,
+    ) {
         val subtitle = if (episode.seasonNumber != null || episode.episodeNumber != null) {
             ItemSubtitle.Episode(
                 seasonNumber = episode.seasonNumber,
@@ -488,6 +498,8 @@ class ButterfinViewModel(application: Application) : AndroidViewModel(applicatio
                     kind = MediaKind.EPISODE,
                     seriesId = seriesId,
                     seriesName = null,
+                    imageUrl = episode.imageUrl,
+                    anchorBounds = anchorBounds,
                     canResume = (episode.progressFraction ?: 0f) > 0f,
                     isPlayed = episode.isPlayed,
                     isFavorite = episode.isFavorite,

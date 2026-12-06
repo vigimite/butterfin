@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -45,13 +44,18 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.ItemContextMenu
+import dev.butterfin.app.ui.shared.AnchoredOverlayLayout
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.buildContextMenuActions
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.requestFocusSafely
 
 private val MENU_SHEET_SHAPE = RoundedCornerShape(14.dp)
 private val MENU_ROW_SHAPE = RoundedCornerShape(10.dp)
+private val MENU_THUMBNAIL_SHAPE = RoundedCornerShape(6.dp)
+private val MENU_ANCHOR_GAP = 14.dp
+private val MENU_SAFE_MARGIN = 48.dp
 
 internal class ConfirmKeyGuard {
     private var hasFreshDown: Boolean = false
@@ -134,16 +138,18 @@ internal fun TvContextMenuOverlay(
         firstOptionFocus.requestFocusSafely()
     }
 
-    Box(
+    AnchoredOverlayLayout(
+        anchorBounds = menu.anchorBounds,
+        gap = MENU_ANCHOR_GAP,
+        safeMargin = MENU_SAFE_MARGIN,
+        preferVerticalPlacement = false,
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f))
-            .confirmKeyGuard(confirmKeyGuard)
-            .padding(horizontal = 48.dp, vertical = 36.dp),
+            .background(Color.Black.copy(alpha = 0.36f))
+            .confirmKeyGuard(confirmKeyGuard),
     ) {
         Column(
             modifier = Modifier
-                .align(Alignment.CenterEnd)
                 .width(360.dp)
                 .heightIn(max = 460.dp)
                 .clip(MENU_SHEET_SHAPE)
@@ -153,23 +159,43 @@ internal fun TvContextMenuOverlay(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = menu.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val subtitle = itemSubtitleText(menu.subtitle)
-                if (!subtitle.isNullOrBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val imageUrl = menu.imageUrl
+                if (imageUrl != null) {
+                    MediaArtwork(
+                        url = imageUrl,
+                        contentDescription = menu.title,
+                        crossfadeMs = 0,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(MENU_THUMBNAIL_SHAPE),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.mutedText,
-                        maxLines = 1,
+                        text = menu.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val subtitle = itemSubtitleText(menu.subtitle)
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
@@ -180,6 +206,7 @@ internal fun TvContextMenuOverlay(
                 itemsIndexed(
                     items = actions,
                     key = { _, action -> action.key },
+                    contentType = { _, _ -> "menu-action" },
                 ) { index, action ->
                     val isFirst = index == 0
                     val isLast = index == actions.lastIndex

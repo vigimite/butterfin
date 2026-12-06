@@ -74,9 +74,12 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon as TvIcon
 import androidx.tv.material3.Surface
 import dev.butterfin.app.R
+import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.ui.shared.AnchorBoundsRef
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.captureAnchorBounds
 import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.requestFocusSafely
@@ -161,6 +164,19 @@ internal fun PlayerScreenContent(
 
     var wasHudVisible by remember { mutableStateOf(false) }
     var previousPicker by remember { mutableStateOf<PlayerPicker?>(null) }
+    var activePickerAnchor by remember { mutableStateOf<AnchorBounds?>(null) }
+    val onOpenPicker = remember(controller) {
+        { picker: PlayerPicker, anchor: AnchorBounds? ->
+            activePickerAnchor = anchor
+            controller.openPicker(picker)
+        }
+    }
+
+    LaunchedEffect(hudState.activePicker) {
+        if (hudState.activePicker == null) {
+            activePickerAnchor = null
+        }
+    }
 
     LaunchedEffect(hudState.showHud, hudState.activePicker, isTv, suspendPlayback) {
         if (!isTv || suspendPlayback) return@LaunchedEffect
@@ -295,7 +311,7 @@ internal fun PlayerScreenContent(
                 onTogglePlayPause = controller::togglePlayPause,
                 onSeekForward = { controller.seekBy(SEEK_FORWARD_MS) },
                 onNextEpisode = controller::switchToNextEpisode,
-                onOpenPicker = controller::openPicker,
+                onOpenPicker = onOpenPicker,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -329,6 +345,7 @@ internal fun PlayerScreenContent(
                 selectedAudioIndex = hudState.selectedAudioIndex,
                 selectedSubtitleIndex = hudState.selectedSubtitleIndex,
                 isTv = isTv,
+                anchorBounds = activePickerAnchor,
                 onSelectBitrate = controller::selectBitrate,
                 onSelectAudio = controller::selectAudioTrack,
                 onSelectSubtitle = controller::selectSubtitleTrack,
@@ -444,10 +461,13 @@ private fun PlayerBottomHud(
     onTogglePlayPause: () -> Unit,
     onSeekForward: () -> Unit,
     onNextEpisode: () -> Unit,
-    onOpenPicker: (PlayerPicker) -> Unit,
+    onOpenPicker: (PlayerPicker, AnchorBounds?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
+    val qualityAnchor = remember { AnchorBoundsRef() }
+    val audioAnchor = remember { AnchorBoundsRef() }
+    val subtitlesAnchor = remember { AnchorBoundsRef() }
     val horizontalPad = if (isTv) 48.dp else 16.dp
     val bottomPad = if (isTv) 32.dp else 18.dp
     val hasActiveSubtitles = hudState.selectedSubtitleIndex != null && hudState.selectedSubtitleIndex >= 0
@@ -584,9 +604,11 @@ private fun PlayerBottomHud(
                     icon = ButterfinIcons.Quality,
                     contentDescription = stringResource(R.string.player_quality),
                     isTv = isTv,
-                    active = hudState.activePicker == PlayerPicker.Quality || plan.maxBitrateBps != null,
-                    onClick = { onOpenPicker(PlayerPicker.Quality) },
+                    active = plan.maxBitrateBps != null,
+                    highlighted = hudState.activePicker == PlayerPicker.Quality,
+                    onClick = { onOpenPicker(PlayerPicker.Quality, qualityAnchor.snapshot()) },
                     modifier = Modifier
+                        .captureAnchorBounds(qualityAnchor)
                         .focusRequester(qualityFocus)
                         .focusProperties {
                             up = timelineFocus
@@ -597,9 +619,10 @@ private fun PlayerBottomHud(
                     icon = ButterfinIcons.AudioTrack,
                     contentDescription = stringResource(R.string.player_audio),
                     isTv = isTv,
-                    active = hudState.activePicker == PlayerPicker.Audio,
-                    onClick = { onOpenPicker(PlayerPicker.Audio) },
+                    highlighted = hudState.activePicker == PlayerPicker.Audio,
+                    onClick = { onOpenPicker(PlayerPicker.Audio, audioAnchor.snapshot()) },
                     modifier = Modifier
+                        .captureAnchorBounds(audioAnchor)
                         .focusRequester(audioFocus)
                         .focusProperties { up = timelineFocus },
                 )
@@ -607,9 +630,11 @@ private fun PlayerBottomHud(
                     icon = ButterfinIcons.Subtitles,
                     contentDescription = stringResource(R.string.player_subtitles),
                     isTv = isTv,
-                    active = hudState.activePicker == PlayerPicker.Subtitles || hasActiveSubtitles,
-                    onClick = { onOpenPicker(PlayerPicker.Subtitles) },
+                    active = hasActiveSubtitles,
+                    highlighted = hudState.activePicker == PlayerPicker.Subtitles,
+                    onClick = { onOpenPicker(PlayerPicker.Subtitles, subtitlesAnchor.snapshot()) },
                     modifier = Modifier
+                        .captureAnchorBounds(subtitlesAnchor)
                         .focusRequester(subtitlesFocus)
                         .focusProperties { up = timelineFocus },
                 )
@@ -899,6 +924,7 @@ private fun PlayerIconButton(
     modifier: Modifier = Modifier,
     primary: Boolean = false,
     active: Boolean = false,
+    highlighted: Boolean = false,
     size: Dp = if (isTv) 44.dp else 36.dp,
     iconSize: Dp = if (isTv) 22.dp else 20.dp,
 ) {
@@ -906,10 +932,11 @@ private fun PlayerIconButton(
     if (isTv) {
         val containerColor = when {
             primary -> Color.White.copy(alpha = 0.22f)
+            highlighted -> colors.accent.copy(alpha = 0.34f)
             active -> colors.accent.copy(alpha = 0.24f)
             else -> Color.White.copy(alpha = 0.12f)
         }
-        val contentColor = if (active && !primary) colors.accent else Color.White
+        val contentColor = if ((active || highlighted) && !primary) colors.accent else Color.White
         Surface(
             onClick = onClick,
             shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
@@ -921,10 +948,10 @@ private fun PlayerIconButton(
             ),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
             border = ClickableSurfaceDefaults.border(
-                border = if (active && !primary) {
-                    Border(BorderStroke(1.dp, colors.accent.copy(alpha = 0.7f)), shape = CircleShape)
-                } else {
-                    Border.None
+                border = when {
+                    highlighted && !primary -> Border(BorderStroke(2.dp, colors.accent), shape = CircleShape)
+                    active && !primary -> Border(BorderStroke(1.dp, colors.accent.copy(alpha = 0.7f)), shape = CircleShape)
+                    else -> Border.None
                 },
                 focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
             ),
@@ -943,14 +970,16 @@ private fun PlayerIconButton(
             }
         }
     } else {
+        val emphasized = active || highlighted
         val containerColor = when {
             primary -> colors.accent
+            highlighted -> colors.accent.copy(alpha = 0.30f)
             active -> colors.accent.copy(alpha = 0.22f)
             else -> Color.White.copy(alpha = 0.14f)
         }
         val contentColor = when {
             primary -> colors.onAccent
-            active -> colors.accent
+            emphasized -> colors.accent
             else -> Color.White
         }
         M3Surface(
@@ -958,10 +987,10 @@ private fun PlayerIconButton(
             shape = CircleShape,
             color = containerColor,
             contentColor = contentColor,
-            border = if (active && !primary) {
-                BorderStroke(1.dp, colors.accent.copy(alpha = 0.65f))
-            } else {
-                null
+            border = when {
+                highlighted && !primary -> BorderStroke(1.5.dp, colors.accent)
+                active && !primary -> BorderStroke(1.dp, colors.accent.copy(alpha = 0.65f))
+                else -> null
             },
             modifier = modifier.size(size),
         ) {

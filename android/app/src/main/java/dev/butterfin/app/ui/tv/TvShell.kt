@@ -195,6 +195,7 @@ private fun TvReadyContent(
                 onRegisterExitStopper = onRegisterExitStopper,
             )
         } else {
+            val selectedItemId = ready.contextMenu?.itemId
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -208,6 +209,7 @@ private fun TvReadyContent(
                         TvSeriesScreen(
                             state = ready.seriesState(dest.seriesId, dest.titleHint),
                             dispatch = dispatch,
+                            selectedItemId = selectedItemId,
                         )
                     }
 
@@ -224,6 +226,7 @@ private fun TvReadyContent(
                         TvSearchScreen(
                             state = ready.search,
                             dispatch = dispatch,
+                            selectedItemId = selectedItemId,
                         )
                     }
 
@@ -232,6 +235,7 @@ private fun TvReadyContent(
                     AppDestination.Settings -> {
                         TvBrowseShell(
                             ready = ready,
+                            selectedItemId = selectedItemId,
                             exitDialogOpen = exitDialogOpen,
                             dispatch = dispatch,
                         )
@@ -264,6 +268,7 @@ private fun TvReadyContent(
 @Composable
 private fun TvBrowseShell(
     ready: ReadyState,
+    selectedItemId: String?,
     exitDialogOpen: Boolean,
     dispatch: (AppEvent) -> Unit,
 ) {
@@ -304,6 +309,7 @@ private fun TvBrowseShell(
                         dispatch = dispatch,
                         railFocus = railFocus,
                         initialFocus = initialContentFocus,
+                        selectedItemId = selectedItemId,
                     )
 
                     is NavDestination.Library -> TvLibraryScreen(
@@ -312,6 +318,7 @@ private fun TvBrowseShell(
                         dispatch = dispatch,
                         railFocus = railFocus,
                         initialFocus = initialContentFocus,
+                        selectedItemId = selectedItemId,
                     )
 
                     NavDestination.Settings -> TvSettingsScreen(

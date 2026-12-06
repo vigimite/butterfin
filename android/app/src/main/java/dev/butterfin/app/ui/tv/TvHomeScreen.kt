@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.butterfin.app.R
+import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.ui.shared.ButterfinTheme
@@ -66,6 +67,7 @@ internal fun TvHomeScreen(
     dispatch: (AppEvent) -> Unit,
     railFocus: FocusRequester,
     initialFocus: FocusRequester,
+    selectedItemId: String? = null,
 ) {
     val colors = ButterfinTheme.colors
     val firstNonEmptyRailIndex = home.rails.indexOfFirst { it.items.isNotEmpty() }
@@ -102,7 +104,9 @@ internal fun TvHomeScreen(
         { card: MediaCard -> dispatch(AppEvent.CardClick(card)) }
     }
     val onCardLongClick = remember(dispatch) {
-        { card: MediaCard -> dispatch(AppEvent.CardLongPress(card)) }
+        { card: MediaCard, anchorBounds: AnchorBounds? ->
+            dispatch(AppEvent.CardLongPress(card, anchorBounds))
+        }
     }
     val onCardFocused = remember(heroSelection) {
         { card: MediaCard -> heroSelection.card = card }
@@ -181,6 +185,7 @@ internal fun TvHomeScreen(
                 ) { index, rail ->
                     TvHomeRail(
                         rail = rail,
+                        selectedItemId = selectedItemId,
                         onCardClick = onCardClick,
                         onCardLongClick = onCardLongClick,
                         onCardFocused = onCardFocused,
@@ -312,8 +317,9 @@ private fun TvHomeHero(
 @Composable
 private fun TvHomeRail(
     rail: MediaRail,
+    selectedItemId: String?,
     onCardClick: (MediaCard) -> Unit,
-    onCardLongClick: (MediaCard) -> Unit,
+    onCardLongClick: (MediaCard, AnchorBounds?) -> Unit,
     onCardFocused: (MediaCard) -> Unit,
     horizontalBringIntoView: BringIntoViewSpec,
     modifier: Modifier = Modifier,
@@ -345,8 +351,9 @@ private fun TvHomeRail(
                 ) { cardIndex, card ->
                     TvMediaCard(
                         card = card,
+                        highlighted = selectedItemId == card.id,
                         onClick = { onCardClick(card) },
-                        onLongClick = { onCardLongClick(card) },
+                        onLongClick = { anchor -> onCardLongClick(card, anchor) },
                         onFocused = { onCardFocused(card) },
                         modifier = if (cardIndex == 0) railLeftModifier else Modifier,
                         focusRequester = if (cardIndex == 0) firstCardFocus else null,

@@ -66,6 +66,7 @@ import uniffi.butterfin_core.SearchScope
 internal fun TvSearchScreen(
     state: SearchState,
     dispatch: (AppEvent) -> Unit,
+    selectedItemId: String? = null,
 ) {
     val colors = ButterfinTheme.colors
     val inputFocus = remember { FocusRequester() }
@@ -193,8 +194,9 @@ internal fun TvSearchScreen(
                         ) { card ->
                             TvMediaCard(
                                 card = card,
+                                highlighted = selectedItemId == card.id,
                                 onClick = { dispatch(AppEvent.CardClick(card)) },
-                                onLongClick = { dispatch(AppEvent.CardLongPress(card)) },
+                                onLongClick = { anchor -> dispatch(AppEvent.CardLongPress(card, anchor)) },
                                 forcePoster = true,
                             )
                         }

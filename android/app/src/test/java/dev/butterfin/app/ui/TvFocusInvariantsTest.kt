@@ -5,9 +5,11 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocusable
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.requestFocus
 import dev.butterfin.app.R
 import dev.butterfin.app.TvBackPressHandler
@@ -94,20 +97,23 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithContentDescription(audioLabel).requestFocus()
+        val audioNode = composeRule.onNodeWithContentDescription(audioLabel)
+        audioNode.requestFocus()
         composeRule.waitForIdle()
+        val audioBounds = audioNode.getUnclippedBoundsInRoot()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("English").assertIsDisplayed().assertIsFocused()
-        composeRule.onNodeWithText("German").assertIsDisplayed()
+        val germanNode = composeRule.onNodeWithText("German").assertIsDisplayed()
+        assertTrue(germanNode.getUnclippedBoundsInRoot().bottom <= audioBounds.top)
 
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("German").assertDoesNotExist()
         assertTrue(events.none { it is AppEvent.ClosePlayback })
-        composeRule.onNodeWithContentDescription(audioLabel).assertIsFocused()
+        audioNode.assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
@@ -299,6 +305,104 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
 
         assertEquals(listOf(AppEvent.PlayItem("mov-7", false)), events.filterIsInstance<AppEvent.PlayItem>())
+    }
+
+    @Test
+    fun tvAnchoredContextMenuDisplaysThumbnailBesideCardAndRestoresFocusOnBack() {
+        val events = mutableListOf<AppEvent>()
+        val baseReady = sampleLibraryReadyState()
+        val itemsWithImages = baseReady.library!!.items.map { card ->
+            card.copy(imageUrl = "http://127.0.0.1:1/${card.id}.jpg")
+        }
+        var readyState by mutableStateOf(
+            baseReady.copy(library = baseReady.library.copy(items = itemsWithImages)),
+        )
+        val playLabel = composeRule.activity.getString(R.string.action_play)
+        val detailsLabel = composeRule.activity.getString(R.string.action_details)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(readyState),
+                    dispatch = { event ->
+                        events.add(event)
+                        when (event) {
+                            is AppEvent.CardLongPress -> {
+                                readyState = readyState.copy(
+                                    contextMenu = ItemContextMenu(
+                                        itemId = event.card.id,
+                                        title = event.card.title,
+                                        subtitle = event.card.subtitle,
+                                        kind = event.card.kind,
+                                        seriesId = event.card.seriesId,
+                                        imageUrl = event.card.imageUrl,
+                                        anchorBounds = event.anchorBounds,
+                                        canResume = (event.card.progressFraction ?: 0f) > 0f,
+                                        isPlayed = event.card.isPlayed,
+                                        isFavorite = event.card.isFavorite,
+                                    ),
+                                )
+                            }
+
+                            AppEvent.DismissContextMenu -> {
+                                readyState = readyState.copy(contextMenu = null)
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasContentDescription("Movie 1") and isFocusable()).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+
+        val card7Node = composeRule.onNode(hasContentDescription("Movie 7") and isFocusable())
+        card7Node.assertIsFocused()
+        val card7BoundsDp = card7Node.getUnclippedBoundsInRoot()
+
+        card7Node.performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.waitForIdle()
+
+        val longPress7 = events.filterIsInstance<AppEvent.CardLongPress>().single()
+        assertNotNull(longPress7.anchorBounds)
+        val playNode = composeRule.onNodeWithText(playLabel).assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText(detailsLabel).assertIsDisplayed()
+        val thumbnailNode = composeRule.onNode(
+            hasContentDescription("Movie 7") and !isFocusable(),
+        ).assertIsDisplayed()
+        assertTrue(thumbnailNode.getUnclippedBoundsInRoot().left >= card7BoundsDp.right)
+        assertTrue(playNode.getUnclippedBoundsInRoot().left >= card7BoundsDp.right)
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(detailsLabel).assertDoesNotExist()
+        assertEquals(1, events.count { it is AppEvent.DismissContextMenu })
+        card7Node.assertIsFocused()
+
+        repeat(5) {
+            sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+            composeRule.waitForIdle()
+        }
+        val card12Node = composeRule.onNode(hasContentDescription("Movie 12") and isFocusable())
+        card12Node.assertIsFocused()
+        val card12BoundsDp = card12Node.getUnclippedBoundsInRoot()
+
+        card12Node.performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.waitForIdle()
+
+        val flippedPlayNode = composeRule.onNodeWithText(playLabel).assertIsDisplayed().assertIsFocused()
+        assertTrue(flippedPlayNode.getUnclippedBoundsInRoot().right <= card12BoundsDp.left)
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        card12Node.assertIsFocused()
     }
 
     @Test
