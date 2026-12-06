@@ -24,9 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface as M3Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,10 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Icon as TvIcon
 import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
-import androidx.tv.material3.Text as TvText
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.ui.shared.AnchoredOverlayLayout
@@ -62,9 +58,6 @@ import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.episodeCodeText
 import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.requestFocusSafely
-import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.MediaSegmentKind
@@ -73,6 +66,13 @@ import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import androidx.compose.material3.Icon as M3Icon
+import androidx.compose.material3.Surface as M3Surface
+import androidx.tv.material3.Icon as TvIcon
+import androidx.tv.material3.Text as TvText
 
 private const val MS_PER_SECOND_DOUBLE = 1_000.0
 private const val FPS_INTEGER_TOLERANCE = 0.02f
@@ -109,33 +109,36 @@ internal enum class PlayerPicker {
 }
 
 @Composable
-internal fun playbackSpeedLabel(speed: PlaybackSpeed): String = stringResource(
-    when (speed) {
-        PlaybackSpeed.X0_5 -> R.string.player_speed_0_5
-        PlaybackSpeed.X0_75 -> R.string.player_speed_0_75
-        PlaybackSpeed.X1_0 -> R.string.player_speed_1_0
-        PlaybackSpeed.X1_25 -> R.string.player_speed_1_25
-        PlaybackSpeed.X1_5 -> R.string.player_speed_1_5
-        PlaybackSpeed.X1_75 -> R.string.player_speed_1_75
-        PlaybackSpeed.X2_0 -> R.string.player_speed_2_0
-    },
-)
+internal fun playbackSpeedLabel(speed: PlaybackSpeed): String =
+    stringResource(
+        when (speed) {
+            PlaybackSpeed.X0_5 -> R.string.player_speed_0_5
+            PlaybackSpeed.X0_75 -> R.string.player_speed_0_75
+            PlaybackSpeed.X1_0 -> R.string.player_speed_1_0
+            PlaybackSpeed.X1_25 -> R.string.player_speed_1_25
+            PlaybackSpeed.X1_5 -> R.string.player_speed_1_5
+            PlaybackSpeed.X1_75 -> R.string.player_speed_1_75
+            PlaybackSpeed.X2_0 -> R.string.player_speed_2_0
+        },
+    )
 
 @Composable
-internal fun videoAspectModeLabel(mode: VideoAspectMode): String = stringResource(
-    when (mode) {
-        VideoAspectMode.Fit -> R.string.player_aspect_fit
-        VideoAspectMode.Crop -> R.string.player_aspect_crop
-        VideoAspectMode.Stretch -> R.string.player_aspect_stretch
-    },
-)
+internal fun videoAspectModeLabel(mode: VideoAspectMode): String =
+    stringResource(
+        when (mode) {
+            VideoAspectMode.Fit -> R.string.player_aspect_fit
+            VideoAspectMode.Crop -> R.string.player_aspect_crop
+            VideoAspectMode.Stretch -> R.string.player_aspect_stretch
+        },
+    )
 
 @Composable
 internal fun chapterDisplayTitle(
     chapter: PlaybackChapter,
     displayIndex: Int,
-): String = chapter.name?.takeIf { it.isNotBlank() }
-    ?: stringResource(R.string.player_chapter_fallback, displayIndex)
+): String =
+    chapter.name?.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.player_chapter_fallback, displayIndex)
 
 private data class PickerEntry(
     val key: String,
@@ -167,13 +170,14 @@ internal fun PlayerPickerOverlay(
     anchorBounds: AnchorBounds? = null,
 ) {
     val colors = ButterfinTheme.colors
-    val title = when (picker) {
-        PlayerPicker.Chapters -> stringResource(R.string.player_chapters)
-        PlayerPicker.Quality -> stringResource(R.string.player_quality)
-        PlayerPicker.Audio -> stringResource(R.string.player_audio)
-        PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles)
-        PlayerPicker.Options -> stringResource(R.string.player_options)
-    }
+    val title =
+        when (picker) {
+            PlayerPicker.Chapters -> stringResource(R.string.player_chapters)
+            PlayerPicker.Quality -> stringResource(R.string.player_quality)
+            PlayerPicker.Audio -> stringResource(R.string.player_audio)
+            PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles)
+            PlayerPicker.Options -> stringResource(R.string.player_options)
+        }
 
     val sheetContent: @Composable () -> Unit = {
         Text(
@@ -207,31 +211,37 @@ internal fun PlayerPickerOverlay(
     }
 
     if (isTv) {
-        val sheetWidth = when (picker) {
-            PlayerPicker.Chapters -> 400.dp
-            PlayerPicker.Options -> 380.dp
-            PlayerPicker.Quality,
-            PlayerPicker.Audio,
-            PlayerPicker.Subtitles -> 360.dp
-        }
+        val sheetWidth =
+            when (picker) {
+                PlayerPicker.Chapters -> 400.dp
+
+                PlayerPicker.Options -> 380.dp
+
+                PlayerPicker.Quality,
+                PlayerPicker.Audio,
+                PlayerPicker.Subtitles,
+                -> 360.dp
+            }
         AnchoredOverlayLayout(
             anchorBounds = anchorBounds,
             gap = TV_PICKER_ANCHOR_GAP,
             safeMargin = TV_PICKER_SAFE_MARGIN,
             preferVerticalPlacement = true,
-            modifier = modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.36f)),
+            modifier =
+                modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.36f)),
         ) {
             Column(
-                modifier = Modifier
-                    .width(sheetWidth)
-                    .heightIn(max = 380.dp)
-                    .clip(TV_PICKER_SHEET_SHAPE)
-                    .background(colors.railSurface.copy(alpha = 0.96f))
-                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), TV_PICKER_SHEET_SHAPE)
-                    .focusGroup()
-                    .padding(16.dp),
+                modifier =
+                    Modifier
+                        .width(sheetWidth)
+                        .heightIn(max = 380.dp)
+                        .clip(TV_PICKER_SHEET_SHAPE)
+                        .background(colors.railSurface.copy(alpha = 0.96f))
+                        .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), TV_PICKER_SHEET_SHAPE)
+                        .focusGroup()
+                        .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 sheetContent()
@@ -239,30 +249,31 @@ internal fun PlayerPickerOverlay(
         }
     } else {
         Box(
-            modifier = modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.52f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-        ) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp)
-                    .clip(MOBILE_PICKER_SHEET_SHAPE)
-                    .background(colors.railSurface)
-                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), MOBILE_PICKER_SHEET_SHAPE)
+            modifier =
+                modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.52f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {},
-                    )
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                        onClick = onDismiss,
+                    ),
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .clip(MOBILE_PICKER_SHEET_SHAPE)
+                        .background(colors.railSurface)
+                        .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), MOBILE_PICKER_SHEET_SHAPE)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ).navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 sheetContent()
@@ -285,27 +296,30 @@ private fun StandardListPickerContent(
     onSelectSubtitle: (SubtitleSelection) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    val emptyText = when (picker) {
-        PlayerPicker.Chapters -> stringResource(R.string.player_no_chapters)
-        PlayerPicker.Quality -> stringResource(R.string.player_quality)
-        PlayerPicker.Audio -> stringResource(R.string.player_no_audio_tracks)
-        PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles_off)
-        PlayerPicker.Options -> stringResource(R.string.player_options)
-    }
-    val entries = buildPickerEntries(
-        picker = picker,
-        plan = plan,
-        activeChapterIndex = activeChapterIndex,
-        selectedAudioIndex = selectedAudioIndex,
-        selectedSubtitle = selectedSubtitle,
-        onSelectChapter = onSelectChapter,
-        onSelectBitrate = onSelectBitrate,
-        onSelectAudio = onSelectAudio,
-        onSelectSubtitle = onSelectSubtitle,
-    )
-    val initialFocusIndex = remember(picker, entries.size) {
-        entries.indexOfFirst { it.selected }.let { if (it >= 0) it else 0 }
-    }
+    val emptyText =
+        when (picker) {
+            PlayerPicker.Chapters -> stringResource(R.string.player_no_chapters)
+            PlayerPicker.Quality -> stringResource(R.string.player_quality)
+            PlayerPicker.Audio -> stringResource(R.string.player_no_audio_tracks)
+            PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles_off)
+            PlayerPicker.Options -> stringResource(R.string.player_options)
+        }
+    val entries =
+        buildPickerEntries(
+            picker = picker,
+            plan = plan,
+            activeChapterIndex = activeChapterIndex,
+            selectedAudioIndex = selectedAudioIndex,
+            selectedSubtitle = selectedSubtitle,
+            onSelectChapter = onSelectChapter,
+            onSelectBitrate = onSelectBitrate,
+            onSelectAudio = onSelectAudio,
+            onSelectSubtitle = onSelectSubtitle,
+        )
+    val initialFocusIndex =
+        remember(picker, entries.size) {
+            entries.indexOfFirst { it.selected }.let { if (it >= 0) it else 0 }
+        }
     val activeItemFocus = remember(picker) { FocusRequester() }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialFocusIndex)
 
@@ -350,20 +364,20 @@ private fun StandardListPickerContent(
                     selected = entry.selected,
                     isTv = isTv,
                     onClick = entry.onSelect,
-                    modifier = Modifier
-                        .then(
-                            if (index == initialFocusIndex) {
-                                Modifier.focusRequester(activeItemFocus)
-                            } else {
-                                Modifier
+                    modifier =
+                        Modifier
+                            .then(
+                                if (index == initialFocusIndex) {
+                                    Modifier.focusRequester(activeItemFocus)
+                                } else {
+                                    Modifier
+                                },
+                            ).focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                if (isFirst) up = FocusRequester.Cancel
+                                if (isLast) down = FocusRequester.Cancel
                             },
-                        )
-                        .focusProperties {
-                            left = FocusRequester.Cancel
-                            right = FocusRequester.Cancel
-                            if (isFirst) up = FocusRequester.Cancel
-                            if (isLast) down = FocusRequester.Cancel
-                        },
                 )
             }
         }
@@ -418,30 +432,33 @@ private fun PlaybackOptionsPickerContent(
                         selected = speed == selectedSpeed,
                         isTv = isTv,
                         onClick = { onSelectSpeed(speed) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(
-                                if (isTv) {
-                                    Modifier
-                                        .focusRequester(speedFocusRequesters[index])
-                                        .focusProperties {
-                                            up = FocusRequester.Cancel
-                                            left = if (index == 0) {
-                                                FocusRequester.Cancel
-                                            } else {
-                                                speedFocusRequesters[index - 1]
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .then(
+                                    if (isTv) {
+                                        Modifier
+                                            .focusRequester(speedFocusRequesters[index])
+                                            .focusProperties {
+                                                up = FocusRequester.Cancel
+                                                left =
+                                                    if (index == 0) {
+                                                        FocusRequester.Cancel
+                                                    } else {
+                                                        speedFocusRequesters[index - 1]
+                                                    }
+                                                right =
+                                                    if (index == speedRowSplit - 1) {
+                                                        FocusRequester.Cancel
+                                                    } else {
+                                                        speedFocusRequesters[index + 1]
+                                                    }
+                                                down = speedFocusRequesters[(index + speedRowSplit).coerceAtMost(speeds.lastIndex)]
                                             }
-                                            right = if (index == speedRowSplit - 1) {
-                                                FocusRequester.Cancel
-                                            } else {
-                                                speedFocusRequesters[index + 1]
-                                            }
-                                            down = speedFocusRequesters[(index + speedRowSplit).coerceAtMost(speeds.lastIndex)]
-                                        }
-                                } else {
-                                    Modifier
-                                },
-                            ),
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                     )
                 }
             }
@@ -457,30 +474,33 @@ private fun PlaybackOptionsPickerContent(
                         selected = speed == selectedSpeed,
                         isTv = isTv,
                         onClick = { onSelectSpeed(speed) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(
-                                if (isTv) {
-                                    Modifier
-                                        .focusRequester(speedFocusRequesters[index])
-                                        .focusProperties {
-                                            up = speedFocusRequesters[col]
-                                            left = if (col == 0) {
-                                                FocusRequester.Cancel
-                                            } else {
-                                                speedFocusRequesters[index - 1]
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .then(
+                                    if (isTv) {
+                                        Modifier
+                                            .focusRequester(speedFocusRequesters[index])
+                                            .focusProperties {
+                                                up = speedFocusRequesters[col]
+                                                left =
+                                                    if (col == 0) {
+                                                        FocusRequester.Cancel
+                                                    } else {
+                                                        speedFocusRequesters[index - 1]
+                                                    }
+                                                right =
+                                                    if (index == speeds.lastIndex) {
+                                                        FocusRequester.Cancel
+                                                    } else {
+                                                        speedFocusRequesters[index + 1]
+                                                    }
+                                                down = aspectFocusRequesters[col.coerceAtMost(aspectModes.lastIndex)]
                                             }
-                                            right = if (index == speeds.lastIndex) {
-                                                FocusRequester.Cancel
-                                            } else {
-                                                speedFocusRequesters[index + 1]
-                                            }
-                                            down = aspectFocusRequesters[col.coerceAtMost(aspectModes.lastIndex)]
-                                        }
-                                } else {
-                                    Modifier
-                                },
-                            ),
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -507,30 +527,33 @@ private fun PlaybackOptionsPickerContent(
                         selected = mode == selectedAspectMode,
                         isTv = isTv,
                         onClick = { onSelectAspectMode(mode) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(
-                                if (isTv) {
-                                    Modifier
-                                        .focusRequester(aspectFocusRequesters[index])
-                                        .focusProperties {
-                                            up = speedFocusRequesters[(speedRowSplit + index).coerceAtMost(speeds.lastIndex)]
-                                            left = if (index == 0) {
-                                                FocusRequester.Cancel
-                                            } else {
-                                                aspectFocusRequesters[index - 1]
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .then(
+                                    if (isTv) {
+                                        Modifier
+                                            .focusRequester(aspectFocusRequesters[index])
+                                            .focusProperties {
+                                                up = speedFocusRequesters[(speedRowSplit + index).coerceAtMost(speeds.lastIndex)]
+                                                left =
+                                                    if (index == 0) {
+                                                        FocusRequester.Cancel
+                                                    } else {
+                                                        aspectFocusRequesters[index - 1]
+                                                    }
+                                                right =
+                                                    if (index == aspectModes.lastIndex) {
+                                                        FocusRequester.Cancel
+                                                    } else {
+                                                        aspectFocusRequesters[index + 1]
+                                                    }
+                                                down = FocusRequester.Cancel
                                             }
-                                            right = if (index == aspectModes.lastIndex) {
-                                                FocusRequester.Cancel
-                                            } else {
-                                                aspectFocusRequesters[index + 1]
-                                            }
-                                            down = FocusRequester.Cancel
-                                        }
-                                } else {
-                                    Modifier
-                                },
-                            ),
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                     )
                 }
             }
@@ -548,43 +571,49 @@ private fun OptionsChip(
 ) {
     val colors = ButterfinTheme.colors
     if (isTv) {
-        val selectedBorder = remember(colors.accent) {
-            Border(BorderStroke(1.dp, colors.accent.copy(alpha = 0.7f)), shape = PICKER_ROW_SHAPE)
-        }
-        val focusedBorder = remember(colors.accent) {
-            Border(BorderStroke(2.dp, colors.accent), shape = PICKER_ROW_SHAPE)
-        }
+        val selectedBorder =
+            remember(colors.accent) {
+                Border(BorderStroke(1.dp, colors.accent.copy(alpha = 0.7f)), shape = PICKER_ROW_SHAPE)
+            }
+        val focusedBorder =
+            remember(colors.accent) {
+                Border(BorderStroke(2.dp, colors.accent), shape = PICKER_ROW_SHAPE)
+            }
         Surface(
             selected = selected,
             onClick = onClick,
             shape = SelectableSurfaceDefaults.shape(shape = PICKER_ROW_SHAPE),
-            colors = SelectableSurfaceDefaults.colors(
-                containerColor = Color.White.copy(alpha = 0.08f),
-                contentColor = Color.White,
-                selectedContainerColor = colors.accent.copy(alpha = 0.22f),
-                selectedContentColor = colors.accent,
-                focusedContainerColor = colors.cardPlaceholder,
-                focusedContentColor = Color.White,
-                focusedSelectedContainerColor = colors.accent.copy(alpha = 0.34f),
-                focusedSelectedContentColor = Color.White,
-            ),
-            scale = SelectableSurfaceDefaults.scale(
-                focusedScale = 1.03f,
-                focusedSelectedScale = 1.03f,
-            ),
-            border = SelectableSurfaceDefaults.border(
-                border = Border.None,
-                selectedBorder = selectedBorder,
-                focusedBorder = focusedBorder,
-                focusedSelectedBorder = focusedBorder,
-            ),
+            colors =
+                SelectableSurfaceDefaults.colors(
+                    containerColor = Color.White.copy(alpha = 0.08f),
+                    contentColor = Color.White,
+                    selectedContainerColor = colors.accent.copy(alpha = 0.22f),
+                    selectedContentColor = colors.accent,
+                    focusedContainerColor = colors.cardPlaceholder,
+                    focusedContentColor = Color.White,
+                    focusedSelectedContainerColor = colors.accent.copy(alpha = 0.34f),
+                    focusedSelectedContentColor = Color.White,
+                ),
+            scale =
+                SelectableSurfaceDefaults.scale(
+                    focusedScale = 1.03f,
+                    focusedSelectedScale = 1.03f,
+                ),
+            border =
+                SelectableSurfaceDefaults.border(
+                    border = Border.None,
+                    selectedBorder = selectedBorder,
+                    focusedBorder = focusedBorder,
+                    focusedSelectedBorder = focusedBorder,
+                ),
             glow = SelectableSurfaceDefaults.glow(),
             modifier = modifier,
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 TvText(
@@ -607,9 +636,10 @@ private fun OptionsChip(
             modifier = modifier,
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 11.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 11.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -637,69 +667,89 @@ internal fun StatsForNerdsOverlay(
     val separator = stringResource(R.string.metadata_separator)
     val mediaInfo = plan.mediaInfo
 
-    val playMethodText = when (plan.playMethod) {
-        PlayMethod.DIRECT_PLAY -> stringResource(R.string.player_method_direct_play)
-        PlayMethod.TRANSCODE -> if (plan.isHls) {
-            stringResource(R.string.player_method_transcode_hls)
-        } else {
-            stringResource(R.string.player_method_transcode)
+    val playMethodText =
+        when (plan.playMethod) {
+            PlayMethod.DIRECT_PLAY -> {
+                stringResource(R.string.player_method_direct_play)
+            }
+
+            PlayMethod.TRANSCODE -> {
+                if (plan.isHls) {
+                    stringResource(R.string.player_method_transcode_hls)
+                } else {
+                    stringResource(R.string.player_method_transcode)
+                }
+            }
         }
-    }
     val containerText = mediaInfo.container ?: unknown
     val sourceBitrate = mediaInfo.sourceBitrateBps?.toLong()
     val capBitrate = plan.maxBitrateBps?.toLong()
-    val bitrateText = when {
-        sourceBitrate != null && capBitrate != null -> stringResource(
-            R.string.player_stats_bitrate_capped,
-            bitrateBpsLabel(sourceBitrate),
-            bitrateBpsLabel(capBitrate),
-        )
+    val bitrateText =
+        when {
+            sourceBitrate != null && capBitrate != null -> {
+                stringResource(
+                    R.string.player_stats_bitrate_capped,
+                    bitrateBpsLabel(sourceBitrate),
+                    bitrateBpsLabel(capBitrate),
+                )
+            }
 
-        sourceBitrate != null -> bitrateBpsLabel(sourceBitrate)
-        capBitrate != null -> stringResource(
-            R.string.player_stats_bitrate_cap_only,
-            bitrateBpsLabel(capBitrate),
-        )
+            sourceBitrate != null -> {
+                bitrateBpsLabel(sourceBitrate)
+            }
 
-        else -> unknown
-    }
+            capBitrate != null -> {
+                stringResource(
+                    R.string.player_stats_bitrate_cap_only,
+                    bitrateBpsLabel(capBitrate),
+                )
+            }
 
-    val videoParts = buildList {
-        mediaInfo.videoCodec?.let { add(it) }
-        val w = mediaInfo.videoWidth
-        val h = mediaInfo.videoHeight
-        if (w != null && h != null) {
-            add(stringResource(R.string.player_stats_resolution, w.toInt(), h.toInt()))
+            else -> {
+                unknown
+            }
         }
-        mediaInfo.videoFps
-            ?.takeIf { it.isFinite() && it > 0f }
-            ?.let { add(stringResource(R.string.player_stats_fps, formatFps(it))) }
-        mediaInfo.videoRange?.let { add(it) }
-    }
+
+    val videoParts =
+        buildList {
+            mediaInfo.videoCodec?.let { add(it) }
+            val w = mediaInfo.videoWidth
+            val h = mediaInfo.videoHeight
+            if (w != null && h != null) {
+                add(stringResource(R.string.player_stats_resolution, w.toInt(), h.toInt()))
+            }
+            mediaInfo.videoFps
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { add(stringResource(R.string.player_stats_fps, formatFps(it))) }
+            mediaInfo.videoRange?.let { add(it) }
+        }
     val videoText = if (videoParts.isEmpty()) unknown else videoParts.joinToString(separator)
 
     val activeAudio = plan.audioTracks.firstOrNull { it.index == selectedAudioIndex }
     val audioCodec = activeAudio?.codec ?: mediaInfo.audioCodec
-    val audioChannels = activeAudio?.channelLayout
-        ?: (activeAudio?.channels ?: mediaInfo.audioChannels)?.let {
-            stringResource(R.string.player_stats_channels, it.toInt())
-        }
+    val audioChannels =
+        activeAudio?.channelLayout
+            ?: (activeAudio?.channels ?: mediaInfo.audioChannels)?.let {
+                stringResource(R.string.player_stats_channels, it.toInt())
+            }
     val audioLang = activeAudio?.language ?: mediaInfo.audioLanguage
     val audioParts = listOfNotNull(audioCodec, audioChannels, audioLang)
     val audioText = if (audioParts.isEmpty()) unknown else audioParts.joinToString(separator)
 
-    val bufferText = stringResource(
-        R.string.player_stats_buffer_seconds,
-        telemetry.bufferedAheadMs / MS_PER_SECOND_DOUBLE,
-    )
+    val bufferText =
+        stringResource(
+            R.string.player_stats_buffer_seconds,
+            telemetry.bufferedAheadMs / MS_PER_SECOND_DOUBLE,
+        )
 
     Column(
-        modifier = modifier
-            .width(if (isTv) 320.dp else 264.dp)
-            .clip(STATS_CARD_SHAPE)
-            .background(colors.railSurface.copy(alpha = 0.88f))
-            .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), STATS_CARD_SHAPE)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+        modifier =
+            modifier
+                .width(if (isTv) 320.dp else 264.dp)
+                .clip(STATS_CARD_SHAPE)
+                .background(colors.railSurface.copy(alpha = 0.88f))
+                .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), STATS_CARD_SHAPE)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Text(
@@ -747,26 +797,28 @@ internal fun StatsForNerdsOverlay(
 }
 
 @Composable
-internal fun skipSegmentLabel(kind: MediaSegmentKind): String = stringResource(
-    when (kind) {
-        MediaSegmentKind.INTRO -> R.string.player_skip_intro
-        MediaSegmentKind.RECAP -> R.string.player_skip_recap
-        MediaSegmentKind.OUTRO -> R.string.player_skip_outro
-        MediaSegmentKind.PREVIEW -> R.string.player_skip_preview
-        MediaSegmentKind.COMMERCIAL -> R.string.player_skip_commercial
-    },
-)
+internal fun skipSegmentLabel(kind: MediaSegmentKind): String =
+    stringResource(
+        when (kind) {
+            MediaSegmentKind.INTRO -> R.string.player_skip_intro
+            MediaSegmentKind.RECAP -> R.string.player_skip_recap
+            MediaSegmentKind.OUTRO -> R.string.player_skip_outro
+            MediaSegmentKind.PREVIEW -> R.string.player_skip_preview
+            MediaSegmentKind.COMMERCIAL -> R.string.player_skip_commercial
+        },
+    )
 
 @Composable
-internal fun autoSkippedSegmentLabel(kind: MediaSegmentKind): String = stringResource(
-    when (kind) {
-        MediaSegmentKind.INTRO -> R.string.player_skipped_intro
-        MediaSegmentKind.RECAP -> R.string.player_skipped_recap
-        MediaSegmentKind.OUTRO -> R.string.player_skipped_outro
-        MediaSegmentKind.PREVIEW -> R.string.player_skipped_preview
-        MediaSegmentKind.COMMERCIAL -> R.string.player_skipped_commercial
-    },
-)
+internal fun autoSkippedSegmentLabel(kind: MediaSegmentKind): String =
+    stringResource(
+        when (kind) {
+            MediaSegmentKind.INTRO -> R.string.player_skipped_intro
+            MediaSegmentKind.RECAP -> R.string.player_skipped_recap
+            MediaSegmentKind.OUTRO -> R.string.player_skipped_outro
+            MediaSegmentKind.PREVIEW -> R.string.player_skipped_preview
+            MediaSegmentKind.COMMERCIAL -> R.string.player_skipped_commercial
+        },
+    )
 
 @Composable
 internal fun SkipSegmentPill(
@@ -778,23 +830,26 @@ internal fun SkipSegmentPill(
     val colors = ButterfinTheme.colors
     val label = skipSegmentLabel(kind)
     if (isTv) {
-        val defaultBorder = remember(colors.accent) {
-            Border(BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.85f)), shape = SKIP_PILL_SHAPE)
-        }
+        val defaultBorder =
+            remember(colors.accent) {
+                Border(BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.85f)), shape = SKIP_PILL_SHAPE)
+            }
         Surface(
             onClick = onSkip,
             shape = ClickableSurfaceDefaults.shape(shape = SKIP_PILL_SHAPE),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = colors.railSurface.copy(alpha = 0.92f),
-                contentColor = Color.White,
-                focusedContainerColor = colors.accent,
-                focusedContentColor = colors.onAccent,
-            ),
+            colors =
+                ClickableSurfaceDefaults.colors(
+                    containerColor = colors.railSurface.copy(alpha = 0.92f),
+                    contentColor = Color.White,
+                    focusedContainerColor = colors.accent,
+                    focusedContentColor = colors.onAccent,
+                ),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
-            border = ClickableSurfaceDefaults.border(
-                border = defaultBorder,
-                focusedBorder = SKIP_PILL_FOCUSED_BORDER,
-            ),
+            border =
+                ClickableSurfaceDefaults.border(
+                    border = defaultBorder,
+                    focusedBorder = SKIP_PILL_FOCUSED_BORDER,
+                ),
             glow = ClickableSurfaceDefaults.glow(),
             modifier = modifier,
         ) {
@@ -853,14 +908,15 @@ internal fun AutoSkippedSegmentNotice(
 ) {
     val colors = ButterfinTheme.colors
     Row(
-        modifier = modifier
-            .clip(SKIP_PILL_SHAPE)
-            .background(colors.railSurface.copy(alpha = 0.88f))
-            .border(1.dp, colors.accent.copy(alpha = 0.55f), SKIP_PILL_SHAPE)
-            .padding(
-                horizontal = if (isTv) 16.dp else 14.dp,
-                vertical = if (isTv) 9.dp else 8.dp,
-            ),
+        modifier =
+            modifier
+                .clip(SKIP_PILL_SHAPE)
+                .background(colors.railSurface.copy(alpha = 0.88f))
+                .border(1.dp, colors.accent.copy(alpha = 0.55f), SKIP_PILL_SHAPE)
+                .padding(
+                    horizontal = if (isTv) 16.dp else 14.dp,
+                    vertical = if (isTv) 9.dp else 8.dp,
+                ),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -890,31 +946,32 @@ internal fun UpNextCard(
     cancelModifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
-    val eyebrow = if (state.remainingSeconds != null) {
-        stringResource(R.string.player_up_next_countdown, state.remainingSeconds)
-    } else {
-        stringResource(R.string.player_up_next)
-    }
+    val eyebrow =
+        if (state.remainingSeconds != null) {
+            stringResource(R.string.player_up_next_countdown, state.remainingSeconds)
+        } else {
+            stringResource(R.string.player_up_next)
+        }
     val episodeCode = episodeCodeText(state.episode.seasonNumber, state.episode.episodeNumber)
 
     Column(
-        modifier = modifier
-            .widthIn(max = if (isTv) TV_UP_NEXT_CARD_WIDTH else MOBILE_UP_NEXT_CARD_WIDTH)
-            .clip(UP_NEXT_CARD_SHAPE)
-            .background(colors.railSurface.copy(alpha = 0.94f))
-            .border(1.dp, colors.subtleBorder.copy(alpha = 0.75f), UP_NEXT_CARD_SHAPE)
-            .then(
-                if (isTv) {
-                    Modifier.focusGroup()
-                } else {
-                    Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                },
-            )
-            .padding(if (isTv) 14.dp else 12.dp),
+        modifier =
+            modifier
+                .widthIn(max = if (isTv) TV_UP_NEXT_CARD_WIDTH else MOBILE_UP_NEXT_CARD_WIDTH)
+                .clip(UP_NEXT_CARD_SHAPE)
+                .background(colors.railSurface.copy(alpha = 0.94f))
+                .border(1.dp, colors.subtleBorder.copy(alpha = 0.75f), UP_NEXT_CARD_SHAPE)
+                .then(
+                    if (isTv) {
+                        Modifier.focusGroup()
+                    } else {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        )
+                    },
+                ).padding(if (isTv) 14.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 10.dp),
     ) {
         Row(
@@ -926,12 +983,12 @@ internal fun UpNextCard(
                 url = state.episode.imageUrl,
                 contentDescription = state.episode.title,
                 crossfadeMs = 0,
-                modifier = Modifier
-                    .size(
-                        width = if (isTv) TV_UP_NEXT_THUMB_WIDTH else MOBILE_UP_NEXT_THUMB_WIDTH,
-                        height = if (isTv) TV_UP_NEXT_THUMB_HEIGHT else MOBILE_UP_NEXT_THUMB_HEIGHT,
-                    )
-                    .clip(UP_NEXT_THUMB_SHAPE),
+                modifier =
+                    Modifier
+                        .size(
+                            width = if (isTv) TV_UP_NEXT_THUMB_WIDTH else MOBILE_UP_NEXT_THUMB_WIDTH,
+                            height = if (isTv) TV_UP_NEXT_THUMB_HEIGHT else MOBILE_UP_NEXT_THUMB_HEIGHT,
+                        ).clip(UP_NEXT_THUMB_SHAPE),
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -1000,39 +1057,43 @@ private fun UpNextActionButton(
 ) {
     val colors = ButterfinTheme.colors
     if (isTv) {
-        val secondaryBorder = remember(colors.subtleBorder) {
-            Border(BorderStroke(1.dp, colors.subtleBorder), shape = UP_NEXT_BUTTON_SHAPE)
-        }
+        val secondaryBorder =
+            remember(colors.subtleBorder) {
+                Border(BorderStroke(1.dp, colors.subtleBorder), shape = UP_NEXT_BUTTON_SHAPE)
+            }
         Surface(
             onClick = onClick,
             shape = ClickableSurfaceDefaults.shape(shape = UP_NEXT_BUTTON_SHAPE),
-            colors = if (primary) {
-                ClickableSurfaceDefaults.colors(
-                    containerColor = colors.accent,
-                    contentColor = colors.onAccent,
-                    focusedContainerColor = colors.accent,
-                    focusedContentColor = colors.onAccent,
-                )
-            } else {
-                ClickableSurfaceDefaults.colors(
-                    containerColor = Color.White.copy(alpha = 0.12f),
-                    contentColor = Color.White,
-                    focusedContainerColor = colors.accent,
-                    focusedContentColor = colors.onAccent,
-                )
-            },
+            colors =
+                if (primary) {
+                    ClickableSurfaceDefaults.colors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent,
+                        focusedContainerColor = colors.accent,
+                        focusedContentColor = colors.onAccent,
+                    )
+                } else {
+                    ClickableSurfaceDefaults.colors(
+                        containerColor = Color.White.copy(alpha = 0.12f),
+                        contentColor = Color.White,
+                        focusedContainerColor = colors.accent,
+                        focusedContentColor = colors.onAccent,
+                    )
+                },
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
-            border = ClickableSurfaceDefaults.border(
-                border = if (primary) Border.None else secondaryBorder,
-                focusedBorder = UP_NEXT_BUTTON_FOCUSED_BORDER,
-            ),
+            border =
+                ClickableSurfaceDefaults.border(
+                    border = if (primary) Border.None else secondaryBorder,
+                    focusedBorder = UP_NEXT_BUTTON_FOCUSED_BORDER,
+                ),
             glow = ClickableSurfaceDefaults.glow(),
             modifier = modifier,
         ) {
             Row(
-                modifier = Modifier
-                    .then(if (primary) Modifier.fillMaxWidth() else Modifier)
-                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                modifier =
+                    Modifier
+                        .then(if (primary) Modifier.fillMaxWidth() else Modifier)
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1061,9 +1122,10 @@ private fun UpNextActionButton(
             modifier = modifier,
         ) {
             Row(
-                modifier = Modifier
-                    .then(if (primary) Modifier.fillMaxWidth() else Modifier)
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                modifier =
+                    Modifier
+                        .then(if (primary) Modifier.fillMaxWidth() else Modifier)
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1099,16 +1161,18 @@ private fun buildPickerEntries(
 ): List<PickerEntry> {
     val separator = stringResource(R.string.metadata_separator)
     return when (picker) {
-        PlayerPicker.Chapters -> plan.chapters.mapIndexed { index, chapter ->
-            val startMs = chapter.startPositionMs.coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
-            PickerEntry(
-                key = "c-${chapter.index}",
-                title = chapterDisplayTitle(chapter, index + 1),
-                detail = formatTimestampMs(startMs),
-                imageUrl = chapter.imageUrl,
-                selected = index == activeChapterIndex,
-                onSelect = { onSelectChapter(chapter) },
-            )
+        PlayerPicker.Chapters -> {
+            plan.chapters.mapIndexed { index, chapter ->
+                val startMs = chapter.startPositionMs.coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
+                PickerEntry(
+                    key = "c-${chapter.index}",
+                    title = chapterDisplayTitle(chapter, index + 1),
+                    detail = formatTimestampMs(startMs),
+                    imageUrl = chapter.imageUrl,
+                    selected = index == activeChapterIndex,
+                    onSelect = { onSelectChapter(chapter) },
+                )
+            }
         }
 
         PlayerPicker.Quality -> {
@@ -1126,78 +1190,89 @@ private fun buildPickerEntries(
             }
         }
 
-        PlayerPicker.Audio -> plan.audioTracks.map { track ->
-            val primary = track.title
-                ?: track.language
-                ?: stringResource(R.string.player_audio_fallback, track.index.toInt())
-            val detailParts = buildList {
-                track.codec?.let { codec ->
-                    if (!primary.contains(codec, ignoreCase = true)) {
-                        add(codec)
-                    }
-                }
-                val ch = track.channelLayout ?: track.channels?.let {
-                    stringResource(R.string.player_stats_channels, it.toInt())
-                }
-                if (ch != null && !primary.contains(ch, ignoreCase = true)) {
-                    add(ch)
-                }
-            }
-            PickerEntry(
-                key = "a-${track.index}",
-                title = primary,
-                detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
-                selected = track.index == selectedAudioIndex,
-                onSelect = { onSelectAudio(track) },
-            )
-        }
-
-        PlayerPicker.Subtitles -> buildList {
-            add(
-                PickerEntry(
-                    key = "s-off",
-                    title = stringResource(R.string.player_subtitles_off),
-                    detail = null,
-                    selected = selectedSubtitle is SubtitleSelection.Off,
-                    onSelect = { onSelectSubtitle(SubtitleSelection.Off) },
-                ),
-            )
-            val forcedLabel = stringResource(R.string.player_subtitle_forced)
-            val burnInLabel = stringResource(R.string.player_subtitle_burn_in)
-            for (track in plan.subtitleTracks) {
-                val primary = track.title
-                    ?: track.language
-                    ?: stringResource(R.string.player_subtitle_fallback, track.index.toInt())
-                val detailParts = buildList {
-                    track.codec?.let { codec ->
-                        if (!primary.contains(codec, ignoreCase = true)) {
-                            add(codec)
+        PlayerPicker.Audio -> {
+            plan.audioTracks.map { track ->
+                val primary =
+                    track.title
+                        ?: track.language
+                        ?: stringResource(R.string.player_audio_fallback, track.index.toInt())
+                val detailParts =
+                    buildList {
+                        track.codec?.let { codec ->
+                            if (!primary.contains(codec, ignoreCase = true)) {
+                                add(codec)
+                            }
+                        }
+                        val ch =
+                            track.channelLayout ?: track.channels?.let {
+                                stringResource(R.string.player_stats_channels, it.toInt())
+                            }
+                        if (ch != null && !primary.contains(ch, ignoreCase = true)) {
+                            add(ch)
                         }
                     }
-                    if (track.isForced && !primary.contains(forcedLabel, ignoreCase = true)) {
-                        add(forcedLabel)
-                    }
-                    if (
-                        !track.directPlaySupported ||
-                        (plan.playMethod == PlayMethod.TRANSCODE && track.delivery == SubtitleDelivery.BURNED_IN)
-                    ) {
-                        add(burnInLabel)
-                    }
-                }
-                val selection = SubtitleSelection.Track(track.index)
-                add(
-                    PickerEntry(
-                        key = "s-${track.index}",
-                        title = primary,
-                        detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
-                        selected = selectedSubtitle == selection,
-                        onSelect = { onSelectSubtitle(selection) },
-                    ),
+                PickerEntry(
+                    key = "a-${track.index}",
+                    title = primary,
+                    detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
+                    selected = track.index == selectedAudioIndex,
+                    onSelect = { onSelectAudio(track) },
                 )
             }
         }
 
-        PlayerPicker.Options -> emptyList()
+        PlayerPicker.Subtitles -> {
+            buildList {
+                add(
+                    PickerEntry(
+                        key = "s-off",
+                        title = stringResource(R.string.player_subtitles_off),
+                        detail = null,
+                        selected = selectedSubtitle is SubtitleSelection.Off,
+                        onSelect = { onSelectSubtitle(SubtitleSelection.Off) },
+                    ),
+                )
+                val forcedLabel = stringResource(R.string.player_subtitle_forced)
+                val burnInLabel = stringResource(R.string.player_subtitle_burn_in)
+                for (track in plan.subtitleTracks) {
+                    val primary =
+                        track.title
+                            ?: track.language
+                            ?: stringResource(R.string.player_subtitle_fallback, track.index.toInt())
+                    val detailParts =
+                        buildList {
+                            track.codec?.let { codec ->
+                                if (!primary.contains(codec, ignoreCase = true)) {
+                                    add(codec)
+                                }
+                            }
+                            if (track.isForced && !primary.contains(forcedLabel, ignoreCase = true)) {
+                                add(forcedLabel)
+                            }
+                            if (
+                                !track.directPlaySupported ||
+                                (plan.playMethod == PlayMethod.TRANSCODE && track.delivery == SubtitleDelivery.BURNED_IN)
+                            ) {
+                                add(burnInLabel)
+                            }
+                        }
+                    val selection = SubtitleSelection.Track(track.index)
+                    add(
+                        PickerEntry(
+                            key = "s-${track.index}",
+                            title = primary,
+                            detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
+                            selected = selectedSubtitle == selection,
+                            onSelect = { onSelectSubtitle(selection) },
+                        ),
+                    )
+                }
+            }
+        }
+
+        PlayerPicker.Options -> {
+            emptyList()
+        }
     }
 }
 
@@ -1213,38 +1288,43 @@ private fun PickerOptionRow(
 ) {
     val colors = ButterfinTheme.colors
     if (isTv) {
-        val focusedBorder = remember(colors.accent) {
-            Border(BorderStroke(2.dp, colors.accent), shape = PICKER_ROW_SHAPE)
-        }
+        val focusedBorder =
+            remember(colors.accent) {
+                Border(BorderStroke(2.dp, colors.accent), shape = PICKER_ROW_SHAPE)
+            }
         Surface(
             selected = selected,
             onClick = onClick,
             shape = SelectableSurfaceDefaults.shape(shape = PICKER_ROW_SHAPE),
-            colors = SelectableSurfaceDefaults.colors(
-                containerColor = Color.Transparent,
-                contentColor = Color.White,
-                selectedContainerColor = colors.accent.copy(alpha = 0.16f),
-                selectedContentColor = colors.accent,
-                focusedContainerColor = colors.cardPlaceholder,
-                focusedContentColor = Color.White,
-                focusedSelectedContainerColor = colors.accent.copy(alpha = 0.28f),
-                focusedSelectedContentColor = Color.White,
-            ),
-            scale = SelectableSurfaceDefaults.scale(
-                focusedScale = 1.01f,
-                focusedSelectedScale = 1.01f,
-            ),
-            border = SelectableSurfaceDefaults.border(
-                focusedBorder = focusedBorder,
-                focusedSelectedBorder = focusedBorder,
-            ),
+            colors =
+                SelectableSurfaceDefaults.colors(
+                    containerColor = Color.Transparent,
+                    contentColor = Color.White,
+                    selectedContainerColor = colors.accent.copy(alpha = 0.16f),
+                    selectedContentColor = colors.accent,
+                    focusedContainerColor = colors.cardPlaceholder,
+                    focusedContentColor = Color.White,
+                    focusedSelectedContainerColor = colors.accent.copy(alpha = 0.28f),
+                    focusedSelectedContentColor = Color.White,
+                ),
+            scale =
+                SelectableSurfaceDefaults.scale(
+                    focusedScale = 1.01f,
+                    focusedSelectedScale = 1.01f,
+                ),
+            border =
+                SelectableSurfaceDefaults.border(
+                    focusedBorder = focusedBorder,
+                    focusedSelectedBorder = focusedBorder,
+                ),
             glow = SelectableSurfaceDefaults.glow(),
             modifier = modifier.fillMaxWidth(),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (imageUrl != null) {
@@ -1252,9 +1332,10 @@ private fun PickerOptionRow(
                         url = imageUrl,
                         contentDescription = title,
                         crossfadeMs = 0,
-                        modifier = Modifier
-                            .size(width = TV_CHAPTER_THUMB_WIDTH, height = TV_CHAPTER_THUMB_HEIGHT)
-                            .clip(CHAPTER_THUMB_SHAPE),
+                        modifier =
+                            Modifier
+                                .size(width = TV_CHAPTER_THUMB_WIDTH, height = TV_CHAPTER_THUMB_HEIGHT)
+                                .clip(CHAPTER_THUMB_SHAPE),
                     )
                     Spacer(Modifier.width(12.dp))
                 }
@@ -1300,9 +1381,10 @@ private fun PickerOptionRow(
             modifier = modifier.fillMaxWidth(),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (imageUrl != null) {
@@ -1310,9 +1392,10 @@ private fun PickerOptionRow(
                         url = imageUrl,
                         contentDescription = title,
                         crossfadeMs = 0,
-                        modifier = Modifier
-                            .size(width = MOBILE_CHAPTER_THUMB_WIDTH, height = MOBILE_CHAPTER_THUMB_HEIGHT)
-                            .clip(CHAPTER_THUMB_SHAPE),
+                        modifier =
+                            Modifier
+                                .size(width = MOBILE_CHAPTER_THUMB_WIDTH, height = MOBILE_CHAPTER_THUMB_HEIGHT)
+                                .clip(CHAPTER_THUMB_SHAPE),
                     )
                     Spacer(Modifier.width(12.dp))
                 }

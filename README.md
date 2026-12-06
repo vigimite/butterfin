@@ -29,11 +29,13 @@ Butterfin pairs a native Android / Android TV UI (Jetpack Compose + Media3) with
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
+just setup-hooks    # activate versioned .githooks/ (pre-commit & pre-push)
+just fmt            # format Rust and Kotlin/Gradle files
 just build          # build release APK (or: just build debug)
 just emu            # start TV emulator (or: just emu phone)
 just target         # select active ADB target (or: just target <serial|ip:port|emu>)
 just run            # install & launch on selected target (or set ANDROID_SERIAL)
-just check          # run tests, clippy, and Android lint
+just check          # run formatting, tests, clippy, ktlint, and Android lint
 ```
 
 ## License

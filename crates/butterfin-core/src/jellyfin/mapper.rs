@@ -152,16 +152,14 @@ pub(super) fn map_public_users(base_url: &str, raw_users: Vec<RawPublicUser>) ->
 pub(super) fn map_quick_connect_session(
     raw: RawQuickConnectResult,
 ) -> Result<QuickConnectSession, ButterfinError> {
-    let secret = non_empty_trimmed(Some(raw.secret.as_str())).ok_or_else(|| {
-        ButterfinError::Decode {
+    let secret =
+        non_empty_trimmed(Some(raw.secret.as_str())).ok_or_else(|| ButterfinError::Decode {
             reason: "quick connect response missing secret".into(),
-        }
-    })?;
-    let code = non_empty_trimmed(Some(raw.code.as_str())).ok_or_else(|| {
-        ButterfinError::Decode {
+        })?;
+    let code =
+        non_empty_trimmed(Some(raw.code.as_str())).ok_or_else(|| ButterfinError::Decode {
             reason: "quick connect response missing code".into(),
-        }
-    })?;
+        })?;
     Ok(QuickConnectSession { secret, code })
 }
 pub(super) fn parse_user_language_preferences(
@@ -471,11 +469,15 @@ pub(super) fn map_idle_backdrop(
         .backdrop_image_tags
         .iter()
         .enumerate()
-        .find_map(|(idx, tag)| {
-            non_empty_trimmed(Some(tag.as_str())).map(|clean| (idx, clean))
-        })?;
+        .find_map(|(idx, tag)| non_empty_trimmed(Some(tag.as_str())).map(|clean| (idx, clean)))?;
     let backdrop_path = format!("Backdrop/{backdrop_idx}");
-    let backdrop_url = image_url(base_url, &id, &backdrop_path, widths.backdrop_px, &backdrop_tag);
+    let backdrop_url = image_url(
+        base_url,
+        &id,
+        &backdrop_path,
+        widths.backdrop_px,
+        &backdrop_tag,
+    );
     let logo_url = item
         .image_tags
         .get("Logo")
@@ -572,9 +574,7 @@ pub(super) fn map_episode_item(
 
     let user_data = item.user_data.as_ref();
     let position_ticks = user_data.and_then(|u| u.playback_position_ticks);
-    let resume_position_ms = position_ticks
-        .map(presentation::ticks_to_ms)
-        .unwrap_or(0);
+    let resume_position_ms = position_ticks.map(presentation::ticks_to_ms).unwrap_or(0);
     let remaining_minutes = presentation::remaining_minutes(position_ticks, item.run_time_ticks);
     let progress_fraction = presentation::progress_fraction(
         user_data.and_then(|u| u.played_percentage),
@@ -669,9 +669,7 @@ pub(super) fn map_item_detail(
     let user_data = item.user_data.as_ref();
     let position_ticks = user_data.and_then(|u| u.playback_position_ticks);
     let played_percentage = user_data.and_then(|u| u.played_percentage);
-    let resume_position_ms = position_ticks
-        .map(presentation::ticks_to_ms)
-        .unwrap_or(0);
+    let resume_position_ms = position_ticks.map(presentation::ticks_to_ms).unwrap_or(0);
     let progress_fraction =
         presentation::progress_fraction(played_percentage, position_ticks, item.run_time_ticks);
     let is_played = user_data.is_some_and(|u| u.played);
@@ -849,7 +847,10 @@ fn map_media_badges(source: &RawMediaSource) -> MediaBadges {
     }
 }
 
-fn classify_video_resolution(width: Option<u32>, height: Option<u32>) -> Option<VideoResolutionTier> {
+fn classify_video_resolution(
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Option<VideoResolutionTier> {
     let w = width.unwrap_or(0);
     let h = height.unwrap_or(0);
     if w >= 3800 || h >= 2160 {
@@ -1081,10 +1082,12 @@ pub(super) fn map_playback_plan(
         })
         .unwrap_or(SubtitleSelection::Off);
 
-    let source_bitrate_bps = source
-        .bitrate
-        .filter(|&b| b > 0)
-        .or_else(|| video_stream.as_ref().and_then(|v| v.bit_rate).filter(|&b| b > 0));
+    let source_bitrate_bps = source.bitrate.filter(|&b| b > 0).or_else(|| {
+        video_stream
+            .as_ref()
+            .and_then(|v| v.bit_rate)
+            .filter(|&b| b > 0)
+    });
     let active_audio = selected_audio_index
         .and_then(|idx| audio_tracks.iter().find(|t| t.index == idx))
         .or_else(|| audio_tracks.first());
@@ -1096,7 +1099,10 @@ pub(super) fn map_playback_plan(
         video_codec: video_stream
             .as_ref()
             .and_then(|v| non_empty_uppercase(v.codec.as_deref())),
-        video_width: video_stream.as_ref().and_then(|v| v.width).filter(|&w| w > 0),
+        video_width: video_stream
+            .as_ref()
+            .and_then(|v| v.width)
+            .filter(|&w| w > 0),
         video_height: video_stream
             .as_ref()
             .and_then(|v| v.height)
@@ -1112,7 +1118,8 @@ pub(super) fn map_playback_plan(
         audio_language: active_audio.and_then(|a| a.language.clone()),
     };
 
-    let bitrate_options = presentation::bitrate_options_for(source_bitrate_bps, ctx.max_bitrate_bps);
+    let bitrate_options =
+        presentation::bitrate_options_for(source_bitrate_bps, ctx.max_bitrate_bps);
 
     let (title, subtitle) = map_item_titles(item);
     let resume_position_ms = item
@@ -1224,7 +1231,11 @@ fn map_trickplay(
         .iter()
         .filter(|(info, _)| info.width >= TRICKPLAY_TARGET_WIDTH)
         .min_by_key(|(info, _)| (info.width, Reverse(info.bandwidth)))
-        .or_else(|| valid.iter().max_by_key(|(info, _)| (info.width, info.bandwidth)))?;
+        .or_else(|| {
+            valid
+                .iter()
+                .max_by_key(|(info, _)| (info.width, info.bandwidth))
+        })?;
 
     let tile_count = selected
         .thumbnail_count
@@ -1254,11 +1265,7 @@ fn map_trickplay(
     })
 }
 
-fn map_adjacent_episode(
-    base_url: &str,
-    image_width: u32,
-    item: &RawBaseItem,
-) -> AdjacentEpisode {
+fn map_adjacent_episode(base_url: &str, image_width: u32, item: &RawBaseItem) -> AdjacentEpisode {
     AdjacentEpisode {
         id: item.id.clone(),
         season_number: item.parent_index_number,
@@ -1345,9 +1352,7 @@ fn map_item_metadata(item: &RawBaseItem) -> ItemMetadata {
     ItemMetadata {
         year: item.production_year.filter(|&y| y > 0),
         runtime_minutes: presentation::duration_minutes(item.run_time_ticks),
-        community_rating: item
-            .community_rating
-            .filter(|r| r.is_finite() && *r > 0.0),
+        community_rating: item.community_rating.filter(|r| r.is_finite() && *r > 0.0),
         official_rating: non_empty_trimmed(item.official_rating.as_deref()),
     }
 }
@@ -1385,41 +1390,212 @@ fn non_empty_uppercase(raw: Option<&str>) -> Option<String> {
 }
 
 const ISO_639_2_TO_1: &[(&str, &str)] = &[
-    ("aar", "aa"), ("abk", "ab"), ("afr", "af"), ("aka", "ak"), ("alb", "sq"), ("amh", "am"),
-    ("ara", "ar"), ("arg", "an"), ("arm", "hy"), ("asm", "as"), ("ava", "av"), ("ave", "ae"),
-    ("aym", "ay"), ("aze", "az"), ("bak", "ba"), ("bam", "bm"), ("baq", "eu"), ("bel", "be"),
-    ("ben", "bn"), ("bis", "bi"), ("bod", "bo"), ("bos", "bs"), ("bre", "br"), ("bul", "bg"),
-    ("bur", "my"), ("cat", "ca"), ("ces", "cs"), ("cha", "ch"), ("che", "ce"), ("chi", "zh"),
-    ("chu", "cu"), ("chv", "cv"), ("cor", "kw"), ("cos", "co"), ("cre", "cr"), ("cym", "cy"),
-    ("cze", "cs"), ("dan", "da"), ("deu", "de"), ("div", "dv"), ("dut", "nl"), ("dzo", "dz"),
-    ("ell", "el"), ("eng", "en"), ("epo", "eo"), ("est", "et"), ("eus", "eu"), ("ewe", "ee"),
-    ("fao", "fo"), ("fas", "fa"), ("fij", "fj"), ("fin", "fi"), ("fra", "fr"), ("fre", "fr"),
-    ("fry", "fy"), ("ful", "ff"), ("geo", "ka"), ("ger", "de"), ("gla", "gd"), ("gle", "ga"),
-    ("glg", "gl"), ("glv", "gv"), ("gre", "el"), ("grn", "gn"), ("guj", "gu"), ("hat", "ht"),
-    ("hau", "ha"), ("heb", "he"), ("her", "hz"), ("hin", "hi"), ("hmo", "ho"), ("hrv", "hr"),
-    ("hun", "hu"), ("hye", "hy"), ("ibo", "ig"), ("ice", "is"), ("ido", "io"), ("iii", "ii"),
-    ("iku", "iu"), ("ile", "ie"), ("ina", "ia"), ("ind", "id"), ("ipk", "ik"), ("isl", "is"),
-    ("ita", "it"), ("jav", "jv"), ("jpn", "ja"), ("kal", "kl"), ("kan", "kn"), ("kas", "ks"),
-    ("kat", "ka"), ("kau", "kr"), ("kaz", "kk"), ("khm", "km"), ("kik", "ki"), ("kin", "rw"),
-    ("kir", "ky"), ("kom", "kv"), ("kon", "kg"), ("kor", "ko"), ("kua", "kj"), ("kur", "ku"),
-    ("lao", "lo"), ("lat", "la"), ("lav", "lv"), ("lim", "li"), ("lin", "ln"), ("lit", "lt"),
-    ("ltz", "lb"), ("lub", "lu"), ("lug", "lg"), ("mac", "mk"), ("mah", "mh"), ("mal", "ml"),
-    ("mao", "mi"), ("mar", "mr"), ("may", "ms"), ("mkd", "mk"), ("mlg", "mg"), ("mlt", "mt"),
-    ("mol", "ro"), ("mon", "mn"), ("mri", "mi"), ("msa", "ms"), ("mya", "my"), ("nau", "na"),
-    ("nav", "nv"), ("nbl", "nr"), ("nde", "nd"), ("ndo", "ng"), ("nep", "ne"), ("nld", "nl"),
-    ("nno", "nn"), ("nob", "nb"), ("nor", "no"), ("nya", "ny"), ("oci", "oc"), ("oji", "oj"),
-    ("ori", "or"), ("orm", "om"), ("oss", "os"), ("pan", "pa"), ("per", "fa"), ("pli", "pi"),
-    ("pol", "pl"), ("por", "pt"), ("pus", "ps"), ("que", "qu"), ("roh", "rm"), ("ron", "ro"),
-    ("rum", "ro"), ("run", "rn"), ("rus", "ru"), ("sag", "sg"), ("san", "sa"), ("scc", "sr"),
-    ("scr", "hr"), ("sin", "si"), ("slk", "sk"), ("slo", "sk"), ("slv", "sl"), ("sme", "se"),
-    ("smo", "sm"), ("sna", "sn"), ("snd", "sd"), ("som", "so"), ("sot", "st"), ("spa", "es"),
-    ("sqi", "sq"), ("srd", "sc"), ("srp", "sr"), ("ssw", "ss"), ("sun", "su"), ("swa", "sw"),
-    ("swe", "sv"), ("tah", "ty"), ("tam", "ta"), ("tat", "tt"), ("tel", "te"), ("tgk", "tg"),
-    ("tgl", "tl"), ("tha", "th"), ("tib", "bo"), ("tir", "ti"), ("ton", "to"), ("tsn", "tn"),
-    ("tso", "ts"), ("tuk", "tk"), ("tur", "tr"), ("twi", "tw"), ("uig", "ug"), ("ukr", "uk"),
-    ("urd", "ur"), ("uzb", "uz"), ("ven", "ve"), ("vie", "vi"), ("vol", "vo"), ("wel", "cy"),
-    ("wln", "wa"), ("wol", "wo"), ("xho", "xh"), ("yid", "yi"), ("yor", "yo"), ("zha", "za"),
-    ("zho", "zh"), ("zul", "zu"),
+    ("aar", "aa"),
+    ("abk", "ab"),
+    ("afr", "af"),
+    ("aka", "ak"),
+    ("alb", "sq"),
+    ("amh", "am"),
+    ("ara", "ar"),
+    ("arg", "an"),
+    ("arm", "hy"),
+    ("asm", "as"),
+    ("ava", "av"),
+    ("ave", "ae"),
+    ("aym", "ay"),
+    ("aze", "az"),
+    ("bak", "ba"),
+    ("bam", "bm"),
+    ("baq", "eu"),
+    ("bel", "be"),
+    ("ben", "bn"),
+    ("bis", "bi"),
+    ("bod", "bo"),
+    ("bos", "bs"),
+    ("bre", "br"),
+    ("bul", "bg"),
+    ("bur", "my"),
+    ("cat", "ca"),
+    ("ces", "cs"),
+    ("cha", "ch"),
+    ("che", "ce"),
+    ("chi", "zh"),
+    ("chu", "cu"),
+    ("chv", "cv"),
+    ("cor", "kw"),
+    ("cos", "co"),
+    ("cre", "cr"),
+    ("cym", "cy"),
+    ("cze", "cs"),
+    ("dan", "da"),
+    ("deu", "de"),
+    ("div", "dv"),
+    ("dut", "nl"),
+    ("dzo", "dz"),
+    ("ell", "el"),
+    ("eng", "en"),
+    ("epo", "eo"),
+    ("est", "et"),
+    ("eus", "eu"),
+    ("ewe", "ee"),
+    ("fao", "fo"),
+    ("fas", "fa"),
+    ("fij", "fj"),
+    ("fin", "fi"),
+    ("fra", "fr"),
+    ("fre", "fr"),
+    ("fry", "fy"),
+    ("ful", "ff"),
+    ("geo", "ka"),
+    ("ger", "de"),
+    ("gla", "gd"),
+    ("gle", "ga"),
+    ("glg", "gl"),
+    ("glv", "gv"),
+    ("gre", "el"),
+    ("grn", "gn"),
+    ("guj", "gu"),
+    ("hat", "ht"),
+    ("hau", "ha"),
+    ("heb", "he"),
+    ("her", "hz"),
+    ("hin", "hi"),
+    ("hmo", "ho"),
+    ("hrv", "hr"),
+    ("hun", "hu"),
+    ("hye", "hy"),
+    ("ibo", "ig"),
+    ("ice", "is"),
+    ("ido", "io"),
+    ("iii", "ii"),
+    ("iku", "iu"),
+    ("ile", "ie"),
+    ("ina", "ia"),
+    ("ind", "id"),
+    ("ipk", "ik"),
+    ("isl", "is"),
+    ("ita", "it"),
+    ("jav", "jv"),
+    ("jpn", "ja"),
+    ("kal", "kl"),
+    ("kan", "kn"),
+    ("kas", "ks"),
+    ("kat", "ka"),
+    ("kau", "kr"),
+    ("kaz", "kk"),
+    ("khm", "km"),
+    ("kik", "ki"),
+    ("kin", "rw"),
+    ("kir", "ky"),
+    ("kom", "kv"),
+    ("kon", "kg"),
+    ("kor", "ko"),
+    ("kua", "kj"),
+    ("kur", "ku"),
+    ("lao", "lo"),
+    ("lat", "la"),
+    ("lav", "lv"),
+    ("lim", "li"),
+    ("lin", "ln"),
+    ("lit", "lt"),
+    ("ltz", "lb"),
+    ("lub", "lu"),
+    ("lug", "lg"),
+    ("mac", "mk"),
+    ("mah", "mh"),
+    ("mal", "ml"),
+    ("mao", "mi"),
+    ("mar", "mr"),
+    ("may", "ms"),
+    ("mkd", "mk"),
+    ("mlg", "mg"),
+    ("mlt", "mt"),
+    ("mol", "ro"),
+    ("mon", "mn"),
+    ("mri", "mi"),
+    ("msa", "ms"),
+    ("mya", "my"),
+    ("nau", "na"),
+    ("nav", "nv"),
+    ("nbl", "nr"),
+    ("nde", "nd"),
+    ("ndo", "ng"),
+    ("nep", "ne"),
+    ("nld", "nl"),
+    ("nno", "nn"),
+    ("nob", "nb"),
+    ("nor", "no"),
+    ("nya", "ny"),
+    ("oci", "oc"),
+    ("oji", "oj"),
+    ("ori", "or"),
+    ("orm", "om"),
+    ("oss", "os"),
+    ("pan", "pa"),
+    ("per", "fa"),
+    ("pli", "pi"),
+    ("pol", "pl"),
+    ("por", "pt"),
+    ("pus", "ps"),
+    ("que", "qu"),
+    ("roh", "rm"),
+    ("ron", "ro"),
+    ("rum", "ro"),
+    ("run", "rn"),
+    ("rus", "ru"),
+    ("sag", "sg"),
+    ("san", "sa"),
+    ("scc", "sr"),
+    ("scr", "hr"),
+    ("sin", "si"),
+    ("slk", "sk"),
+    ("slo", "sk"),
+    ("slv", "sl"),
+    ("sme", "se"),
+    ("smo", "sm"),
+    ("sna", "sn"),
+    ("snd", "sd"),
+    ("som", "so"),
+    ("sot", "st"),
+    ("spa", "es"),
+    ("sqi", "sq"),
+    ("srd", "sc"),
+    ("srp", "sr"),
+    ("ssw", "ss"),
+    ("sun", "su"),
+    ("swa", "sw"),
+    ("swe", "sv"),
+    ("tah", "ty"),
+    ("tam", "ta"),
+    ("tat", "tt"),
+    ("tel", "te"),
+    ("tgk", "tg"),
+    ("tgl", "tl"),
+    ("tha", "th"),
+    ("tib", "bo"),
+    ("tir", "ti"),
+    ("ton", "to"),
+    ("tsn", "tn"),
+    ("tso", "ts"),
+    ("tuk", "tk"),
+    ("tur", "tr"),
+    ("twi", "tw"),
+    ("uig", "ug"),
+    ("ukr", "uk"),
+    ("urd", "ur"),
+    ("uzb", "uz"),
+    ("ven", "ve"),
+    ("vie", "vi"),
+    ("vol", "vo"),
+    ("wel", "cy"),
+    ("wln", "wa"),
+    ("wol", "wo"),
+    ("xho", "xh"),
+    ("yid", "yi"),
+    ("yor", "yo"),
+    ("zha", "za"),
+    ("zho", "zh"),
+    ("zul", "zu"),
 ];
 
 fn normalize_language_code(raw: Option<&str>) -> Option<String> {
@@ -1602,14 +1778,7 @@ fn user_avatar_url(base_url: &str, user_id: &str, tag: &str) -> String {
 }
 
 fn image_url(base_url: &str, item_id: &str, path: &str, width: u32, tag: &str) -> String {
-    image_url_with_quality(
-        base_url,
-        item_id,
-        path,
-        width,
-        DEFAULT_IMAGE_QUALITY,
-        tag,
-    )
+    image_url_with_quality(base_url, item_id, path, width, DEFAULT_IMAGE_QUALITY, tag)
 }
 
 fn image_url_with_quality(
@@ -1791,7 +1960,10 @@ mod tests {
                 official_rating: Some("TV-MA".into()),
             }
         );
-        assert_eq!(card.badge, Some(CardBadge::RemainingMinutes { minutes: 24 }));
+        assert_eq!(
+            card.badge,
+            Some(CardBadge::RemainingMinutes { minutes: 24 })
+        );
         assert_eq!(card.kind, MediaKind::Episode);
         assert_eq!(card.click_action, CardClickAction::Play);
         assert_eq!(
@@ -1851,7 +2023,9 @@ mod tests {
         assert_eq!(card.click_action, CardClickAction::Play);
         assert_eq!(
             card.image_url.as_deref(),
-            Some("https://jf.local/Items/mov-1/Images/Primary?maxWidth=300&quality=85&format=webp&tag=ptag")
+            Some(
+                "https://jf.local/Items/mov-1/Images/Primary?maxWidth=300&quality=85&format=webp&tag=ptag"
+            )
         );
         assert_eq!(
             card.backdrop_url.as_deref(),
@@ -2202,7 +2376,9 @@ mod tests {
         assert_eq!(card.badge, Some(CardBadge::UnwatchedCount { count: 9 }));
         assert_eq!(
             card.image_url.as_deref(),
-            Some("https://jf.local/Items/ser-7/Images/Primary?maxWidth=260&quality=85&format=webp&tag=sp7")
+            Some(
+                "https://jf.local/Items/ser-7/Images/Primary?maxWidth=260&quality=85&format=webp&tag=sp7"
+            )
         );
         assert_eq!(
             card.backdrop_url.as_deref(),
@@ -2277,7 +2453,9 @@ mod tests {
         assert!((detail.progress_fraction.unwrap() - (12.0 / 98.4)).abs() < 0.001);
         assert_eq!(
             detail.poster_url.as_deref(),
-            Some("https://jf.local/Items/mov-42/Images/Primary?maxWidth=260&quality=85&format=webp&tag=p42")
+            Some(
+                "https://jf.local/Items/mov-42/Images/Primary?maxWidth=260&quality=85&format=webp&tag=p42"
+            )
         );
         assert_eq!(
             detail.backdrop_url.as_deref(),
@@ -2506,7 +2684,10 @@ mod tests {
             Some("HDR")
         );
         assert_eq!(normalize_video_range(Some("SDR"), Some("SDR")), None);
-        assert_eq!(normalize_video_range(Some("DOVIInvalid"), Some("HDR")), None);
+        assert_eq!(
+            normalize_video_range(Some("DOVIInvalid"), Some("HDR")),
+            None
+        );
     }
 
     #[test]
@@ -2721,7 +2902,10 @@ mod tests {
         assert_eq!(plan.resume_position_ms, 120_000);
         assert_eq!(plan.duration_ms, Some(9_800_000));
         assert_eq!(plan.selected_audio_index, Some(1));
-        assert_eq!(plan.selected_subtitle, SubtitleSelection::Track { index: 3 });
+        assert_eq!(
+            plan.selected_subtitle,
+            SubtitleSelection::Track { index: 3 }
+        );
         assert_eq!(plan.max_bitrate_bps, None);
 
         assert_eq!(plan.audio_tracks.len(), 2);
@@ -2741,7 +2925,10 @@ mod tests {
         );
         assert_eq!(plan.audio_tracks[1].title.as_deref(), Some("Commentary"));
         assert_eq!(plan.audio_tracks[1].language.as_deref(), Some("JPN"));
-        assert_eq!(plan.audio_tracks[1].normalized_language.as_deref(), Some("ja"));
+        assert_eq!(
+            plan.audio_tracks[1].normalized_language.as_deref(),
+            Some("ja")
+        );
         assert_eq!(plan.audio_tracks[1].codec.as_deref(), Some("AAC"));
         assert_eq!(plan.audio_tracks[1].codec_kind, Some(AudioCodec::Aac));
 
@@ -2764,9 +2951,15 @@ mod tests {
                 delivery: SubtitleDelivery::External,
             }
         );
-        assert_eq!(plan.subtitle_tracks[1].title.as_deref(), Some("Spanish ASS"));
+        assert_eq!(
+            plan.subtitle_tracks[1].title.as_deref(),
+            Some("Spanish ASS")
+        );
         assert_eq!(plan.subtitle_tracks[1].language.as_deref(), Some("SPA"));
-        assert_eq!(plan.subtitle_tracks[1].normalized_language.as_deref(), Some("es"));
+        assert_eq!(
+            plan.subtitle_tracks[1].normalized_language.as_deref(),
+            Some("es")
+        );
         assert_eq!(plan.subtitle_tracks[1].codec.as_deref(), Some("ASS"));
         assert_eq!(plan.subtitle_tracks[1].codec_kind, Some(SubtitleCodec::Ass));
         assert!(plan.subtitle_tracks[1].is_forced);
@@ -2781,8 +2974,14 @@ mod tests {
         assert!(!plan.subtitle_tracks[2].is_text);
         assert!(plan.subtitle_tracks[2].direct_play_supported);
         assert_eq!(plan.subtitle_tracks[2].delivery, SubtitleDelivery::BurnedIn);
-        assert_eq!(plan.subtitle_tracks[3].codec_kind, Some(SubtitleCodec::VobSub));
-        assert_eq!(plan.subtitle_tracks[3].normalized_language.as_deref(), Some("fr"));
+        assert_eq!(
+            plan.subtitle_tracks[3].codec_kind,
+            Some(SubtitleCodec::VobSub)
+        );
+        assert_eq!(
+            plan.subtitle_tracks[3].normalized_language.as_deref(),
+            Some("fr")
+        );
         assert!(!plan.subtitle_tracks[3].is_text);
         assert!(plan.subtitle_tracks[3].direct_play_supported);
         assert_eq!(plan.subtitle_tracks[3].delivery, SubtitleDelivery::BurnedIn);
@@ -2887,13 +3086,19 @@ mod tests {
         assert_eq!(fallback_plan.selected_audio_index, Some(2));
         assert_eq!(fallback_plan.selected_subtitle, SubtitleSelection::Off);
         assert_eq!(fallback_plan.media_info.container.as_deref(), Some("MP4"));
-        assert_eq!(fallback_plan.media_info.video_codec.as_deref(), Some("H264"));
+        assert_eq!(
+            fallback_plan.media_info.video_codec.as_deref(),
+            Some("H264")
+        );
         assert_eq!(fallback_plan.media_info.source_bitrate_bps, Some(8_500_000));
         assert_eq!(fallback_plan.media_info.video_fps, Some(24.0));
         assert_eq!(fallback_plan.media_info.video_range, None);
         assert_eq!(fallback_plan.media_info.audio_codec.as_deref(), Some("AC3"));
         assert_eq!(fallback_plan.media_info.audio_channels, Some(6));
-        assert_eq!(fallback_plan.media_info.audio_language.as_deref(), Some("DEU"));
+        assert_eq!(
+            fallback_plan.media_info.audio_language.as_deref(),
+            Some("DEU")
+        );
 
         let explicit_plan = map_playback_plan(
             PlaybackContext {
@@ -2913,7 +3118,10 @@ mod tests {
         );
         assert_eq!(explicit_plan.max_bitrate_bps, Some(6_000_000));
         assert_eq!(explicit_plan.media_info.audio_codec.as_deref(), Some("AAC"));
-        assert_eq!(explicit_plan.media_info.audio_language.as_deref(), Some("ENG"));
+        assert_eq!(
+            explicit_plan.media_info.audio_language.as_deref(),
+            Some("ENG")
+        );
         let caps: Vec<Option<u32>> = explicit_plan
             .bitrate_options
             .iter()
@@ -3143,7 +3351,9 @@ mod tests {
                 is_text_subtitle_codec(kind, Some(codec), None),
                 "expected text codec: {codec}"
             );
-            assert!(is_direct_play_subtitle_supported(false, true, None, None, kind));
+            assert!(is_direct_play_subtitle_supported(
+                false, true, None, None, kind
+            ));
         }
         for codec in [
             "pgssub",
@@ -3163,7 +3373,9 @@ mod tests {
                 !is_text_subtitle_codec(kind, Some(codec), None),
                 "expected bitmap codec: {codec}"
             );
-            assert!(is_direct_play_subtitle_supported(false, false, None, None, kind));
+            assert!(is_direct_play_subtitle_supported(
+                false, false, None, None, kind
+            ));
             assert!(!is_direct_play_subtitle_supported(
                 true,
                 false,
@@ -3175,7 +3387,9 @@ mod tests {
         for codec in ["dvbsub", "xsub"] {
             assert_eq!(parse_subtitle_codec(codec), None);
             assert!(!is_text_subtitle_codec(None, Some(codec), None));
-            assert!(!is_direct_play_subtitle_supported(false, false, None, None, None));
+            assert!(!is_direct_play_subtitle_supported(
+                false, false, None, None, None
+            ));
         }
         assert!(is_text_subtitle_codec(None, None, Some("text/vtt")));
         assert!(!is_text_subtitle_codec(None, None, None));
@@ -3213,14 +3427,23 @@ mod tests {
             );
         }
         assert_eq!(normalize_language_code(Some("eng")).as_deref(), Some("en"));
-        assert_eq!(normalize_language_code(Some("  GER  ")).as_deref(), Some("de"));
+        assert_eq!(
+            normalize_language_code(Some("  GER  ")).as_deref(),
+            Some("de")
+        );
         assert_eq!(normalize_language_code(Some("deu")).as_deref(), Some("de"));
         assert_eq!(normalize_language_code(Some("fre")).as_deref(), Some("fr"));
         assert_eq!(normalize_language_code(Some("fra")).as_deref(), Some("fr"));
         assert_eq!(normalize_language_code(Some("chi")).as_deref(), Some("zh"));
         assert_eq!(normalize_language_code(Some("zho")).as_deref(), Some("zh"));
-        assert_eq!(normalize_language_code(Some("en-US")).as_deref(), Some("en"));
-        assert_eq!(normalize_language_code(Some("pt_BR")).as_deref(), Some("pt"));
+        assert_eq!(
+            normalize_language_code(Some("en-US")).as_deref(),
+            Some("en")
+        );
+        assert_eq!(
+            normalize_language_code(Some("pt_BR")).as_deref(),
+            Some("pt")
+        );
         assert_eq!(normalize_language_code(Some("iw")).as_deref(), Some("he"));
         assert_eq!(normalize_language_code(Some("mo")).as_deref(), Some("ro"));
         assert_eq!(normalize_language_code(Some("mol")).as_deref(), Some("ro"));
@@ -3267,9 +3490,18 @@ mod tests {
         assert_eq!(classify_video_resolution(Some(0), Some(0)), None);
         assert_eq!(classify_video_resolution(None, None), None);
 
-        assert_eq!(classify_audio_channels(Some(8)), Some(AudioChannelLayout::Surround71));
-        assert_eq!(classify_audio_channels(Some(6)), Some(AudioChannelLayout::Surround51));
-        assert_eq!(classify_audio_channels(Some(2)), Some(AudioChannelLayout::Stereo));
+        assert_eq!(
+            classify_audio_channels(Some(8)),
+            Some(AudioChannelLayout::Surround71)
+        );
+        assert_eq!(
+            classify_audio_channels(Some(6)),
+            Some(AudioChannelLayout::Surround51)
+        );
+        assert_eq!(
+            classify_audio_channels(Some(2)),
+            Some(AudioChannelLayout::Stereo)
+        );
         assert_eq!(
             classify_audio_channels(Some(1)),
             Some(AudioChannelLayout::Other { channels: 1 })
@@ -3388,7 +3620,10 @@ mod tests {
             extract_adjacent_episodes("https://jf.local", "ep-1", mobile_width, &items[..2]);
         assert_eq!(first_prev, None);
         assert_eq!(first_next.as_ref().map(|e| e.id.as_str()), Some("ep-2"));
-        assert_eq!(first_next.as_ref().and_then(|e| e.image_url.as_deref()), None);
+        assert_eq!(
+            first_next.as_ref().and_then(|e| e.image_url.as_deref()),
+            None
+        );
 
         let (last_prev, last_next) =
             extract_adjacent_episodes("https://jf.local", "ep-3", mobile_width, &items[1..]);
@@ -3686,7 +3921,10 @@ mod tests {
             unique_track.tile_url_prefix,
             "https://jf.local/Videos/mov-uniq/Trickplay/480/"
         );
-        assert_eq!(unique_track.tile_url_suffix, ".jpg?mediaSourceId=active-src");
+        assert_eq!(
+            unique_track.tile_url_suffix,
+            ".jpg?mediaSourceId=active-src"
+        );
     }
 
     #[test]
@@ -3753,7 +3991,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            map_trickplay("https://jf.local", &invalid_item.id, "src-1", invalid_item.trickplay.as_ref()),
+            map_trickplay(
+                "https://jf.local",
+                &invalid_item.id,
+                "src-1",
+                invalid_item.trickplay.as_ref()
+            ),
             None
         );
 
@@ -3891,7 +4134,12 @@ mod tests {
         for raw in cases {
             let item: RawBaseItem = decode(&raw.to_string()).unwrap();
             assert_eq!(
-                map_trickplay("https://jf.local", &item.id, "src-1", item.trickplay.as_ref()),
+                map_trickplay(
+                    "https://jf.local",
+                    &item.id,
+                    "src-1",
+                    item.trickplay.as_ref()
+                ),
                 None
             );
         }
@@ -4021,7 +4269,14 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        assert!(map_chapters("https://jf.local", &null_chapters.id, &null_chapters.chapters).is_empty());
+        assert!(
+            map_chapters(
+                "https://jf.local",
+                &null_chapters.id,
+                &null_chapters.chapters
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -4220,7 +4475,8 @@ mod tests {
     fn maps_media_segments_tolerating_null_items_null_fields_and_negative_ticks() {
         use super::super::dto::RawMediaSegmentsResponse;
 
-        let null_items: RawMediaSegmentsResponse = decode(&json!({ "Items": null }).to_string()).unwrap();
+        let null_items: RawMediaSegmentsResponse =
+            decode(&json!({ "Items": null }).to_string()).unwrap();
         assert!(map_media_segments(null_items.items.unwrap_or_default()).is_empty());
 
         let mixed_json = json!({
@@ -4433,7 +4689,10 @@ mod tests {
         let (patched_selected, normalized_selected) =
             patch_user_configuration(&raw_user, &selected_prefs).unwrap();
         assert_eq!(normalized_selected.audio_language.as_deref(), Some("jpn"));
-        assert_eq!(normalized_selected.subtitle_language.as_deref(), Some("eng"));
+        assert_eq!(
+            normalized_selected.subtitle_language.as_deref(),
+            Some("eng")
+        );
         assert_eq!(patched_selected["AudioLanguagePreference"], "jpn");
         assert_eq!(patched_selected["PlayDefaultAudioTrack"], false);
         assert_eq!(patched_selected["SubtitleLanguagePreference"], "eng");
@@ -4441,7 +4700,10 @@ mod tests {
         assert_eq!(patched_selected["RememberAudioSelections"], true);
         assert_eq!(patched_selected["RememberSubtitleSelections"], false);
         assert_eq!(patched_selected["DisplayMissingEpisodes"], true);
-        assert_eq!(patched_selected["GroupedFolders"], json!(["lib-1", "lib-2"]));
+        assert_eq!(
+            patched_selected["GroupedFolders"],
+            json!(["lib-1", "lib-2"])
+        );
         assert_eq!(patched_selected["OrderedViews"], json!(["lib-2", "lib-1"]));
         assert_eq!(
             patched_selected["CustomPluginData"],
@@ -4670,25 +4932,55 @@ mod tests {
 
     #[test]
     fn parses_user_administrator_policy_with_safe_defaults() {
-        assert!(parse_user_is_administrator(&json!({
-            "Id": "usr-1",
-            "Policy": { "IsAdministrator": true }
-        }).to_string()).unwrap());
-        assert!(!parse_user_is_administrator(&json!({
-            "Id": "usr-2",
-            "Policy": { "IsAdministrator": false }
-        }).to_string()).unwrap());
-        assert!(!parse_user_is_administrator(&json!({
-            "Id": "usr-3",
-            "Policy": {}
-        }).to_string()).unwrap());
-        assert!(!parse_user_is_administrator(&json!({
-            "Id": "usr-4",
-            "Policy": null
-        }).to_string()).unwrap());
-        assert!(!parse_user_is_administrator(&json!({
-            "Id": "usr-5"
-        }).to_string()).unwrap());
+        assert!(
+            parse_user_is_administrator(
+                &json!({
+                    "Id": "usr-1",
+                    "Policy": { "IsAdministrator": true }
+                })
+                .to_string()
+            )
+            .unwrap()
+        );
+        assert!(
+            !parse_user_is_administrator(
+                &json!({
+                    "Id": "usr-2",
+                    "Policy": { "IsAdministrator": false }
+                })
+                .to_string()
+            )
+            .unwrap()
+        );
+        assert!(
+            !parse_user_is_administrator(
+                &json!({
+                    "Id": "usr-3",
+                    "Policy": {}
+                })
+                .to_string()
+            )
+            .unwrap()
+        );
+        assert!(
+            !parse_user_is_administrator(
+                &json!({
+                    "Id": "usr-4",
+                    "Policy": null
+                })
+                .to_string()
+            )
+            .unwrap()
+        );
+        assert!(
+            !parse_user_is_administrator(
+                &json!({
+                    "Id": "usr-5"
+                })
+                .to_string()
+            )
+            .unwrap()
+        );
         assert!(matches!(
             parse_user_is_administrator("not-json"),
             Err(ButterfinError::Decode { .. })
@@ -5047,7 +5339,9 @@ mod tests {
         assert!(card.is_favorite);
         assert_eq!(
             card.image_url.as_deref(),
-            Some("https://jf.local/Items/col-dune/Images/Primary?maxWidth=260&quality=85&format=webp&tag=p-col")
+            Some(
+                "https://jf.local/Items/col-dune/Images/Primary?maxWidth=260&quality=85&format=webp&tag=p-col"
+            )
         );
     }
 

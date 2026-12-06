@@ -20,15 +20,19 @@ internal class CrashLogHandler(
     private val previous: Thread.UncaughtExceptionHandler?,
     private val nowProvider: () -> String = { Instant.now().toString() },
 ) : Thread.UncaughtExceptionHandler {
-    override fun uncaughtException(thread: Thread, throwable: Throwable) {
+    override fun uncaughtException(
+        thread: Thread,
+        throwable: Throwable,
+    ) {
         try {
-            val report = formatCrashReport(
-                timestamp = nowProvider(),
-                versionName = versionName,
-                device = deviceSummary,
-                threadName = thread.name,
-                throwable = throwable,
-            )
+            val report =
+                formatCrashReport(
+                    timestamp = nowProvider(),
+                    versionName = versionName,
+                    device = deviceSummary,
+                    threadName = thread.name,
+                    throwable = throwable,
+                )
             writeCrashReport(file, report)
         } catch (_: Throwable) {
         } finally {
@@ -42,12 +46,13 @@ object CrashLog {
         val current = Thread.getDefaultUncaughtExceptionHandler()
         if (current is CrashLogHandler) return
         val appContext = context.applicationContext
-        val handler = CrashLogHandler(
-            file = crashLogFile(appContext),
-            versionName = resolveVersionName(appContext),
-            deviceSummary = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
-            previous = current,
-        )
+        val handler =
+            CrashLogHandler(
+                file = crashLogFile(appContext),
+                versionName = resolveVersionName(appContext),
+                deviceSummary = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
+                previous = current,
+            )
         Thread.setDefaultUncaughtExceptionHandler(handler)
     }
 
@@ -68,13 +73,14 @@ internal fun formatCrashReport(
     throwable: Throwable,
     maxChars: Int = MAX_CRASH_LOG_CHARS,
 ): String {
-    val header = buildString {
-        appendLine("Time: $timestamp")
-        appendLine("Version: $versionName")
-        appendLine("Device: $device")
-        appendLine("Thread: $threadName")
-        appendLine()
-    }
+    val header =
+        buildString {
+            appendLine("Time: $timestamp")
+            appendLine("Version: $versionName")
+            appendLine("Device: $device")
+            appendLine("Thread: $threadName")
+            appendLine()
+        }
     val full = header + throwable.stackTraceToString().trimEnd()
     return if (full.length <= maxChars) {
         full
@@ -83,7 +89,10 @@ internal fun formatCrashReport(
     }
 }
 
-internal fun writeCrashReport(file: File, report: String) {
+internal fun writeCrashReport(
+    file: File,
+    report: String,
+) {
     file.parentFile?.mkdirs()
     FileOutputStream(file).use { stream ->
         stream.write(report.toByteArray(Charsets.UTF_8))
@@ -98,7 +107,8 @@ internal fun writeCrashReport(file: File, report: String) {
 internal fun readCrashReport(file: File): String? {
     if (!file.isFile) return null
     return try {
-        file.readText(Charsets.UTF_8)
+        file
+            .readText(Charsets.UTF_8)
             .take(MAX_CRASH_LOG_CHARS)
             .trim()
             .takeIf { it.isNotEmpty() }
@@ -118,17 +128,19 @@ internal fun clearCrashReport(file: File) {
     }
 }
 
-private fun resolveVersionName(context: Context): String = try {
-    val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        context.packageManager.getPackageInfo(
-            context.packageName,
-            PackageManager.PackageInfoFlags.of(0),
-        )
-    } else {
-        @Suppress("DEPRECATION")
-        context.packageManager.getPackageInfo(context.packageName, 0)
+private fun resolveVersionName(context: Context): String =
+    try {
+        val info =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+        info.versionName?.takeIf { it.isNotBlank() } ?: "unknown"
+    } catch (_: Exception) {
+        "unknown"
     }
-    info.versionName?.takeIf { it.isNotBlank() } ?: "unknown"
-} catch (_: Exception) {
-    "unknown"
-}

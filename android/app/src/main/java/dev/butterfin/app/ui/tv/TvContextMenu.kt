@@ -1,6 +1,5 @@
 package dev.butterfin.app.ui.tv
 
-import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -50,6 +49,7 @@ import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.buildContextMenuActions
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import android.view.KeyEvent as AndroidKeyEvent
 
 private val MENU_SHEET_SHAPE = RoundedCornerShape(14.dp)
 private val MENU_ROW_SHAPE = RoundedCornerShape(10.dp)
@@ -83,19 +83,23 @@ private class ConfirmKeyGuard {
                 }
             }
 
-            else -> false
+            else -> {
+                false
+            }
         }
     }
 }
 
-private fun isConfirmKeyCode(keyCode: Int): Boolean = when (keyCode) {
-    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
-    AndroidKeyEvent.KEYCODE_ENTER,
-    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
-    AndroidKeyEvent.KEYCODE_BUTTON_A -> true
+private fun isConfirmKeyCode(keyCode: Int): Boolean =
+    when (keyCode) {
+        AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+        AndroidKeyEvent.KEYCODE_ENTER,
+        AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
+        AndroidKeyEvent.KEYCODE_BUTTON_A,
+        -> true
 
-    else -> false
-}
+        else -> false
+    }
 
 @Composable
 internal fun TvContextMenuOverlay(
@@ -109,16 +113,18 @@ internal fun TvContextMenuOverlay(
     val confirmKeyGuard = remember(menu.itemId) { ConfirmKeyGuard() }
 
     val rowShape = ClickableSurfaceDefaults.shape(shape = MENU_ROW_SHAPE)
-    val rowColors = ClickableSurfaceDefaults.colors(
-        containerColor = Color.Transparent,
-        contentColor = Color.White,
-        focusedContainerColor = colors.cardPlaceholder,
-        focusedContentColor = Color.White,
-    )
+    val rowColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+        )
     val rowScale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
-    val focusedBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent), shape = MENU_ROW_SHAPE)
-    }
+    val focusedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = MENU_ROW_SHAPE)
+        }
     val rowBorder = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder)
     val rowGlow = ClickableSurfaceDefaults.glow()
 
@@ -134,20 +140,22 @@ internal fun TvContextMenuOverlay(
         gap = MENU_ANCHOR_GAP,
         safeMargin = MENU_SAFE_MARGIN,
         preferVerticalPlacement = false,
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.36f))
-            .onPreviewKeyEvent(confirmKeyGuard::handle),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.36f))
+                .onPreviewKeyEvent(confirmKeyGuard::handle),
     ) {
         Column(
-            modifier = Modifier
-                .width(360.dp)
-                .heightIn(max = 460.dp)
-                .clip(MENU_SHEET_SHAPE)
-                .background(colors.railSurface.copy(alpha = 0.96f))
-                .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), MENU_SHEET_SHAPE)
-                .focusGroup()
-                .padding(16.dp),
+            modifier =
+                Modifier
+                    .width(360.dp)
+                    .heightIn(max = 460.dp)
+                    .clip(MENU_SHEET_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.96f))
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), MENU_SHEET_SHAPE)
+                    .focusGroup()
+                    .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -161,9 +169,10 @@ internal fun TvContextMenuOverlay(
                         url = imageUrl,
                         contentDescription = menu.title,
                         crossfadeMs = 0,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(MENU_THUMBNAIL_SHAPE),
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .clip(MENU_THUMBNAIL_SHAPE),
                     )
                 }
                 Column(
@@ -208,26 +217,27 @@ internal fun TvContextMenuOverlay(
                         scale = rowScale,
                         border = rowBorder,
                         glow = rowGlow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (isFirst) {
-                                    Modifier.focusRequester(firstOptionFocus)
-                                } else {
-                                    Modifier
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (isFirst) {
+                                        Modifier.focusRequester(firstOptionFocus)
+                                    } else {
+                                        Modifier
+                                    },
+                                ).focusProperties {
+                                    left = FocusRequester.Cancel
+                                    right = FocusRequester.Cancel
+                                    if (isFirst) up = FocusRequester.Cancel
+                                    if (isLast) down = FocusRequester.Cancel
                                 },
-                            )
-                            .focusProperties {
-                                left = FocusRequester.Cancel
-                                right = FocusRequester.Cancel
-                                if (isFirst) up = FocusRequester.Cancel
-                                if (isLast) down = FocusRequester.Cancel
-                            },
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

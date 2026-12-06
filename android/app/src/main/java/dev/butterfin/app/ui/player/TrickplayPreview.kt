@@ -45,13 +45,10 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.request.allowRgb565
-import coil3.size.Size as CoilSize
 import coil3.toBitmap
 import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.formatTimestampMs
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -60,6 +57,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.butterfin_core.TrickplayTrack
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import coil3.size.Size as CoilSize
 
 private const val TRICKPLAY_AUTH_HEADER = "Authorization"
 private const val MAX_CACHED_TILES = 3
@@ -111,8 +111,9 @@ internal fun resolveTrickplayFrame(
         return null
     }
 
-    val frameIndex = (positionMs.coerceAtLeast(0L) / intervalMs)
-        .coerceIn(0L, thumbnailCount - 1L)
+    val frameIndex =
+        (positionMs.coerceAtLeast(0L) / intervalMs)
+            .coerceIn(0L, thumbnailCount - 1L)
     val tileIndexLong = frameIndex / tilesPerSheetLong
     if (tileIndexLong >= tileCountLong || tileIndexLong > Int.MAX_VALUE.toLong()) {
         return null
@@ -138,15 +139,20 @@ internal fun resolveTrickplayFrame(
             null
         }
 
-    val nextTileUrl = when {
-        scrubDirection > 0 && offsetInSheet.toLong() >= tilesPerSheetLong / 2L ->
-            tileUrlAt(tileIndex + 1)
+    val nextTileUrl =
+        when {
+            scrubDirection > 0 && offsetInSheet.toLong() >= tilesPerSheetLong / 2L -> {
+                tileUrlAt(tileIndex + 1)
+            }
 
-        scrubDirection < 0 && offsetInSheet.toLong() < (tilesPerSheetLong + 1L) / 2L ->
-            tileUrlAt(tileIndex - 1)
+            scrubDirection < 0 && offsetInSheet.toLong() < (tilesPerSheetLong + 1L) / 2L -> {
+                tileUrlAt(tileIndex - 1)
+            }
 
-        else -> null
-    }
+            else -> {
+                null
+            }
+        }
 
     return TrickplayFrameSpec(
         tileIndex = tileIndex,
@@ -173,7 +179,10 @@ internal class TrickplayTileCache(
 
     fun hasFailed(tileUrl: String): Boolean = tileUrl in failedTiles
 
-    fun ensureLoaded(tileUrl: String, nextTileUrl: String?) {
+    fun ensureLoaded(
+        tileUrl: String,
+        nextTileUrl: String?,
+    ) {
         if (disposed) return
         activeTileUrl = tileUrl
 
@@ -215,32 +224,34 @@ internal class TrickplayTileCache(
             return
         }
 
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val bitmap = loadTile(tileUrl)
-                if (disposed) return@launch
-                if (bitmap == null) {
-                    failedTiles = failedTiles + tileUrl
-                    return@launch
-                }
-                lru[tileUrl] = bitmap
-                evictIfNeeded()
-                cachedTiles = lru.toMap()
-            } finally {
-                if (inFlight[tileUrl] === coroutineContext[Job]) {
-                    inFlight.remove(tileUrl)
+        val job =
+            scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val bitmap = loadTile(tileUrl)
+                    if (disposed) return@launch
+                    if (bitmap == null) {
+                        failedTiles = failedTiles + tileUrl
+                        return@launch
+                    }
+                    lru[tileUrl] = bitmap
+                    evictIfNeeded()
+                    cachedTiles = lru.toMap()
+                } finally {
+                    if (inFlight[tileUrl] === coroutineContext[Job]) {
+                        inFlight.remove(tileUrl)
+                    }
                 }
             }
-        }
         inFlight[tileUrl] = job
         job.start()
     }
 
     private fun evictIfNeeded() {
         while (lru.size > MAX_CACHED_TILES) {
-            val candidate = lru.keys.firstOrNull { it != activeTileUrl }
-                ?: lru.keys.firstOrNull()
-                ?: break
+            val candidate =
+                lru.keys.firstOrNull { it != activeTileUrl }
+                    ?: lru.keys.firstOrNull()
+                    ?: break
             lru.remove(candidate)
         }
     }
@@ -250,25 +261,28 @@ private suspend fun fetchTrickplayTile(
     appContext: Context,
     tileUrl: String,
     headers: NetworkHeaders?,
-): ImageBitmap? = withContext(Dispatchers.IO) {
-    try {
-        var builder = ImageRequest.Builder(appContext)
-            .data(tileUrl)
-            .size(CoilSize.ORIGINAL)
-            .allowHardware(false)
-            .allowRgb565(true)
-            .memoryCachePolicy(CachePolicy.DISABLED)
-        if (headers != null) {
-            builder = builder.httpHeaders(headers)
+): ImageBitmap? =
+    withContext(Dispatchers.IO) {
+        try {
+            var builder =
+                ImageRequest
+                    .Builder(appContext)
+                    .data(tileUrl)
+                    .size(CoilSize.ORIGINAL)
+                    .allowHardware(false)
+                    .allowRgb565(true)
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+            if (headers != null) {
+                builder = builder.httpHeaders(headers)
+            }
+            val result = SingletonImageLoader.get(appContext).execute(builder.build())
+            (result as? SuccessResult)?.image?.toBitmap()?.asImageBitmap()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
         }
-        val result = SingletonImageLoader.get(appContext).execute(builder.build())
-        (result as? SuccessResult)?.image?.toBitmap()?.asImageBitmap()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Throwable) {
-        null
     }
-}
 
 @Composable
 internal fun rememberTrickplayTileCache(
@@ -278,22 +292,25 @@ internal fun rememberTrickplayTileCache(
 ): TrickplayTileCache? {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val cache = remember(context, scope, sessionKey, track, authHeader) {
-        if (track != null) {
-            val appContext = context.applicationContext
-            val headers = authHeader.takeIf { it.isNotBlank() }?.let {
-                NetworkHeaders.Builder()
-                    .set(TRICKPLAY_AUTH_HEADER, it)
-                    .build()
+    val cache =
+        remember(context, scope, sessionKey, track, authHeader) {
+            if (track != null) {
+                val appContext = context.applicationContext
+                val headers =
+                    authHeader.takeIf { it.isNotBlank() }?.let {
+                        NetworkHeaders
+                            .Builder()
+                            .set(TRICKPLAY_AUTH_HEADER, it)
+                            .build()
+                    }
+                TrickplayTileCache(
+                    scope = scope,
+                    loadTile = { tileUrl -> fetchTrickplayTile(appContext, tileUrl, headers) },
+                )
+            } else {
+                null
             }
-            TrickplayTileCache(
-                scope = scope,
-                loadTile = { tileUrl -> fetchTrickplayTile(appContext, tileUrl, headers) },
-            )
-        } else {
-            null
         }
-    }
     DisposableEffect(cache) {
         onDispose {
             cache?.clear()
@@ -317,12 +334,13 @@ internal fun TrickplayScrubPreview(
     val colors = ButterfinTheme.colors
     val sign = if (deltaMs >= 0L) "+" else "-"
     val deltaText = formatTimestampMs(abs(deltaMs))
-    val previewLabel = stringResource(
-        R.string.player_scrub_preview,
-        formatTimestampMs(previewMs),
-        sign,
-        deltaText,
-    )
+    val previewLabel =
+        stringResource(
+            R.string.player_scrub_preview,
+            formatTimestampMs(previewMs),
+            sign,
+            deltaText,
+        )
     val alignment = BiasAlignment((playedFraction * 2f - 1f).coerceIn(-1f, 1f), 0f)
     val spec = track?.let { resolveTrickplayFrame(it, previewMs, scrubDirection) }
     val normalizedChapter = chapterTitle?.takeIf { it.isNotBlank() }
@@ -331,13 +349,14 @@ internal fun TrickplayScrubPreview(
         val pillShape = if (normalizedChapter != null) PREVIEW_CARD_SHAPE else SCRUB_PILL_SHAPE
         Box(modifier = modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier
-                    .align(alignment)
-                    .widthIn(max = if (isTv) 280.dp else 220.dp)
-                    .clip(pillShape)
-                    .background(colors.railSurface.copy(alpha = 0.94f))
-                    .border(1.dp, colors.accent, pillShape)
-                    .padding(horizontal = 12.dp, vertical = if (normalizedChapter != null) 6.dp else 4.dp),
+                modifier =
+                    Modifier
+                        .align(alignment)
+                        .widthIn(max = if (isTv) 280.dp else 220.dp)
+                        .clip(pillShape)
+                        .background(colors.railSurface.copy(alpha = 0.94f))
+                        .border(1.dp, colors.accent, pillShape)
+                        .padding(horizontal = 12.dp, vertical = if (normalizedChapter != null) 6.dp else 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -366,8 +385,9 @@ internal fun TrickplayScrubPreview(
         tileCache.ensureLoaded(spec.tileUrl, spec.nextTileUrl)
     }
 
-    val aspectRatio = (track.width.toFloat() / track.height.toFloat())
-        .coerceIn(MIN_ASPECT_RATIO, MAX_ASPECT_RATIO)
+    val aspectRatio =
+        (track.width.toFloat() / track.height.toFloat())
+            .coerceIn(MIN_ASPECT_RATIO, MAX_ASPECT_RATIO)
     val maxWidth = if (isTv) TV_PREVIEW_MAX_WIDTH else MOBILE_PREVIEW_MAX_WIDTH
     val maxHeight = if (isTv) TV_PREVIEW_MAX_HEIGHT else MOBILE_PREVIEW_MAX_HEIGHT
     val thumbHeight = (maxWidth / aspectRatio).coerceAtMost(maxHeight)
@@ -377,20 +397,22 @@ internal fun TrickplayScrubPreview(
 
     Box(modifier = modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier
-                .align(alignment)
-                .clip(PREVIEW_CARD_SHAPE)
-                .background(colors.railSurface.copy(alpha = 0.94f))
-                .border(1.dp, colors.accent.copy(alpha = 0.72f), PREVIEW_CARD_SHAPE)
-                .padding(cardPadding),
+            modifier =
+                Modifier
+                    .align(alignment)
+                    .clip(PREVIEW_CARD_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.94f))
+                    .border(1.dp, colors.accent.copy(alpha = 0.72f), PREVIEW_CARD_SHAPE)
+                    .padding(cardPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (isTv) 6.dp else 4.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .size(width = thumbWidth, height = thumbHeight)
-                    .clip(PREVIEW_IMAGE_SHAPE)
-                    .background(colors.cardPlaceholder),
+                modifier =
+                    Modifier
+                        .size(width = thumbWidth, height = thumbHeight)
+                        .clip(PREVIEW_IMAGE_SHAPE)
+                        .background(colors.cardPlaceholder),
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val sheetBitmap = tileCache.bitmapFor(spec.tileUrl) ?: return@Canvas
@@ -402,10 +424,11 @@ internal fun TrickplayScrubPreview(
                         spec.srcOffset.x in 0 until sheetBitmap.width &&
                         spec.srcOffset.y in 0 until sheetBitmap.height
                     ) {
-                        val clampedSrcSize = IntSize(
-                            width = minOf(spec.srcSize.width, sheetBitmap.width - spec.srcOffset.x),
-                            height = minOf(spec.srcSize.height, sheetBitmap.height - spec.srcOffset.y),
-                        )
+                        val clampedSrcSize =
+                            IntSize(
+                                width = minOf(spec.srcSize.width, sheetBitmap.width - spec.srcOffset.x),
+                                height = minOf(spec.srcSize.height, sheetBitmap.height - spec.srcOffset.y),
+                            )
                         drawImage(
                             image = sheetBitmap,
                             srcOffset = spec.srcOffset,

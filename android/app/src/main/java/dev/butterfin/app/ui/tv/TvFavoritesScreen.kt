@@ -71,31 +71,36 @@ internal fun TvFavoritesScreen(
 ) {
     val colors = ButterfinTheme.colors
     val effectiveTab = favorites.effectiveTab
-    val visibleCount = if (effectiveTab == FavoritesSection.All) {
-        favorites.totalCount
-    } else {
-        favorites.itemsFor(effectiveTab).size
-    }
-    val railLeftModifier = remember(railFocus) {
-        Modifier.focusProperties { left = railFocus }
-    }
+    val visibleCount =
+        if (effectiveTab == FavoritesSection.All) {
+            favorites.totalCount
+        } else {
+            favorites.itemsFor(effectiveTab).size
+        }
+    val railLeftModifier =
+        remember(railFocus) {
+            Modifier.focusProperties { left = railFocus }
+        }
     val allChipFocus = remember { FocusRequester() }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
-    val onCardClick = remember(dispatch) {
-        { card: MediaCard -> dispatch(AppEvent.CardClick(card)) }
-    }
-    val onCardLongClick = remember(dispatch) {
-        { card: MediaCard, anchorBounds: AnchorBounds? ->
-            dispatch(AppEvent.CardLongPress(card, anchorBounds))
+    val onCardClick =
+        remember(dispatch) {
+            { card: MediaCard -> dispatch(AppEvent.CardClick(card)) }
         }
-    }
-    val onCardFocused = remember(browseMemory, onContentFocused) {
-        { section: FavoritesSection, card: MediaCard ->
-            browseMemory.favoritesFocusedSection = section
-            browseMemory.favoritesFocusedItemId = card.id
-            onContentFocused()
+    val onCardLongClick =
+        remember(dispatch) {
+            { card: MediaCard, anchorBounds: AnchorBounds? ->
+                dispatch(AppEvent.CardLongPress(card, anchorBounds))
+            }
         }
-    }
+    val onCardFocused =
+        remember(browseMemory, onContentFocused) {
+            { section: FavoritesSection, card: MediaCard ->
+                browseMemory.favoritesFocusedSection = section
+                browseMemory.favoritesFocusedItemId = card.id
+                onContentFocused()
+            }
+        }
     val horizontalBringIntoView = LocalBringIntoViewSpec.current
 
     LaunchedEffect(favorites.isEmpty, favorites.isLoading, effectiveTab, autoFocusContent) {
@@ -109,16 +114,18 @@ internal fun TvFavoritesScreen(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .butterfinAmbientBackground(colors)
-            .padding(top = 18.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .butterfinAmbientBackground(colors)
+                .padding(top = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 28.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -135,11 +142,12 @@ internal fun TvFavoritesScreen(
                 )
                 if (!favorites.isEmpty) {
                     Text(
-                        text = pluralStringResource(
-                            R.plurals.library_item_count,
-                            visibleCount,
-                            visibleCount,
-                        ),
+                        text =
+                            pluralStringResource(
+                                R.plurals.library_item_count,
+                                visibleCount,
+                                visibleCount,
+                            ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.mutedText,
                         maxLines = 1,
@@ -170,26 +178,28 @@ internal fun TvFavoritesScreen(
                             label = favoritesSectionLabel(section),
                             selected = effectiveTab == section,
                             onClick = { dispatch(AppEvent.FavoritesSelectSection(section)) },
-                            modifier = Modifier
-                                .then(if (index == 0) Modifier.focusRequester(allChipFocus) else Modifier)
-                                .then(if (index == 0) railLeftModifier else Modifier)
-                                .then(
-                                    if (index == 0 && favorites.isEmpty) {
-                                        Modifier.focusRequester(initialFocus)
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
+                            modifier =
+                                Modifier
+                                    .then(if (index == 0) Modifier.focusRequester(allChipFocus) else Modifier)
+                                    .then(if (index == 0) railLeftModifier else Modifier)
+                                    .then(
+                                        if (index == 0 && favorites.isEmpty) {
+                                            Modifier.focusRequester(initialFocus)
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
                         )
                     }
                 }
 
                 Box(
-                    modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .width(1.dp)
-                        .height(20.dp)
-                        .background(colors.subtleBorder.copy(alpha = 0.6f)),
+                    modifier =
+                        Modifier
+                            .padding(horizontal = 4.dp)
+                            .width(1.dp)
+                            .height(20.dp)
+                            .background(colors.subtleBorder.copy(alpha = 0.6f)),
                 )
 
                 TvFilterChip(
@@ -216,9 +226,10 @@ internal fun TvFavoritesScreen(
         }
 
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
         ) {
             when {
                 favorites.isLoading && favorites.isEmpty -> {
@@ -236,9 +247,10 @@ internal fun TvFavoritesScreen(
 
                 error != null && favorites.isEmpty -> {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 28.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
                     ) {
@@ -261,20 +273,22 @@ internal fun TvFavoritesScreen(
 
                 favorites.isEmpty -> {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 28.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
                     ) {
                         Text(
-                            text = stringResource(
-                                if (favorites.unwatchedOnly) {
-                                    R.string.favorites_empty_unwatched
-                                } else {
-                                    R.string.favorites_empty
-                                },
-                            ),
+                            text =
+                                stringResource(
+                                    if (favorites.unwatchedOnly) {
+                                        R.string.favorites_empty_unwatched
+                                    } else {
+                                        R.string.favorites_empty
+                                    },
+                                ),
                             style = MaterialTheme.typography.bodyLarge,
                             color = colors.mutedText,
                         )
@@ -292,112 +306,130 @@ internal fun TvFavoritesScreen(
                     }
                 }
 
-                else -> when (effectiveTab) {
-                    FavoritesSection.All -> {
-                        val sections = favorites.nonEmptySections
-                        val rememberedRailTarget = remember(sections, browseMemory) {
-                            val targetSection = browseMemory.favoritesFocusedSection
-                            val targetId = browseMemory.favoritesFocusedItemId
-                            if (targetSection != null && targetId != null) {
-                                val secIdx = sections.indexOfFirst { it.first == targetSection }
-                                val cards = sections.getOrNull(secIdx)?.second
-                                val cardIdx = cards?.indexOfFirst { it.id == targetId } ?: -1
-                                if (secIdx >= 0 && cardIdx >= 0) secIdx to cardIdx else null
-                            } else {
-                                null
-                            }
-                        }
-                        ProvideTvPivotScroll(parentFraction = 0.16f) {
-                            LazyColumn(
-                                state = browseMemory.favoritesColumnState,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .focusRestorer(),
-                                contentPadding = PaddingValues(top = 8.dp, bottom = 64.dp),
-                                verticalArrangement = Arrangement.spacedBy(20.dp),
-                            ) {
-                                itemsIndexed(
-                                    items = sections,
-                                    key = { _, (section, _) -> section.name },
-                                    contentType = { _, (section, _) -> section },
-                                ) { sectionIndex, (section, cards) ->
-                                    val targetCardIndex = when {
-                                        rememberedRailTarget != null && rememberedRailTarget.first == sectionIndex ->
-                                            rememberedRailTarget.second
-
-                                        rememberedRailTarget == null && sectionIndex == 0 -> 0
-                                        else -> -1
+                else -> {
+                    when (effectiveTab) {
+                        FavoritesSection.All -> {
+                            val sections = favorites.nonEmptySections
+                            val rememberedRailTarget =
+                                remember(sections, browseMemory) {
+                                    val targetSection = browseMemory.favoritesFocusedSection
+                                    val targetId = browseMemory.favoritesFocusedItemId
+                                    if (targetSection != null && targetId != null) {
+                                        val secIdx = sections.indexOfFirst { it.first == targetSection }
+                                        val cards = sections.getOrNull(secIdx)?.second
+                                        val cardIdx = cards?.indexOfFirst { it.id == targetId } ?: -1
+                                        if (secIdx >= 0 && cardIdx >= 0) secIdx to cardIdx else null
+                                    } else {
+                                        null
                                     }
-                                    TvFavoritesRail(
-                                        section = section,
-                                        cards = cards,
-                                        rowState = browseMemory.favoritesRowState(section),
-                                        selectedItemId = selectedItemId,
-                                        onCardClick = onCardClick,
-                                        onCardLongClick = onCardLongClick,
-                                        onCardFocused = onCardFocused,
-                                        horizontalBringIntoView = horizontalBringIntoView,
-                                        railFocus = railFocus,
-                                        initialCardIndex = targetCardIndex,
-                                        initialCardFocus = if (targetCardIndex >= 0) initialFocus else null,
-                                    )
+                                }
+                            ProvideTvPivotScroll(parentFraction = 0.16f) {
+                                LazyColumn(
+                                    state = browseMemory.favoritesColumnState,
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .focusRestorer(),
+                                    contentPadding = PaddingValues(top = 8.dp, bottom = 64.dp),
+                                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                                ) {
+                                    itemsIndexed(
+                                        items = sections,
+                                        key = { _, (section, _) -> section.name },
+                                        contentType = { _, (section, _) -> section },
+                                    ) { sectionIndex, (section, cards) ->
+                                        val targetCardIndex =
+                                            when {
+                                                rememberedRailTarget != null && rememberedRailTarget.first == sectionIndex -> {
+                                                    rememberedRailTarget.second
+                                                }
+
+                                                rememberedRailTarget == null && sectionIndex == 0 -> {
+                                                    0
+                                                }
+
+                                                else -> {
+                                                    -1
+                                                }
+                                            }
+                                        TvFavoritesRail(
+                                            section = section,
+                                            cards = cards,
+                                            rowState = browseMemory.favoritesRowState(section),
+                                            selectedItemId = selectedItemId,
+                                            onCardClick = onCardClick,
+                                            onCardLongClick = onCardLongClick,
+                                            onCardFocused = onCardFocused,
+                                            horizontalBringIntoView = horizontalBringIntoView,
+                                            railFocus = railFocus,
+                                            initialCardIndex = targetCardIndex,
+                                            initialCardFocus = if (targetCardIndex >= 0) initialFocus else null,
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    FavoritesSection.Movies,
-                    FavoritesSection.Series,
-                    FavoritesSection.Episodes -> {
-                        val cards = favorites.itemsFor(effectiveTab)
-                        val targetIndex = remember(cards, browseMemory) {
-                            val rememberedId = browseMemory.favoritesFocusedItemId
-                            if (rememberedId != null) {
-                                cards.indexOfFirst { it.id == rememberedId }.takeIf { it >= 0 } ?: 0
-                            } else {
-                                0
-                            }
-                        }
-                        val columns = when (effectiveTab) {
-                            FavoritesSection.Episodes -> EPISODE_GRID_COLUMNS
-                            FavoritesSection.All,
-                            FavoritesSection.Movies,
-                            FavoritesSection.Series -> POSTER_GRID_COLUMNS
-                        }
-                        val forcePoster = effectiveTab != FavoritesSection.Episodes
-                        key(effectiveTab) {
-                            ProvideTvPivotScroll(parentFraction = 0.22f) {
-                                LazyVerticalGrid(
-                                    columns = GridCells.Fixed(columns),
-                                    state = browseMemory.favoritesGridState(effectiveTab),
-                                    contentPadding = PaddingValues(
-                                        start = 28.dp,
-                                        end = 28.dp,
-                                        top = 8.dp,
-                                        bottom = 64.dp,
-                                    ),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .focusRestorer(),
-                                ) {
-                                    itemsIndexed(
-                                        items = cards,
-                                        key = { _, card -> card.id },
-                                        contentType = { _, card -> card.aspect },
-                                    ) { index, card ->
-                                        Box(contentAlignment = Alignment.TopStart) {
-                                            TvMediaCard(
-                                                card = card,
-                                                highlighted = selectedItemId == card.id,
-                                                onClick = { onCardClick(card) },
-                                                onLongClick = { anchor -> onCardLongClick(card, anchor) },
-                                                onFocused = { onCardFocused(effectiveTab, card) },
-                                                forcePoster = forcePoster,
-                                                modifier = if (index % columns == 0) railLeftModifier else Modifier,
-                                                focusRequester = if (index == targetIndex) initialFocus else null,
-                                            )
+                        FavoritesSection.Movies,
+                        FavoritesSection.Series,
+                        FavoritesSection.Episodes,
+                        -> {
+                            val cards = favorites.itemsFor(effectiveTab)
+                            val targetIndex =
+                                remember(cards, browseMemory) {
+                                    val rememberedId = browseMemory.favoritesFocusedItemId
+                                    if (rememberedId != null) {
+                                        cards.indexOfFirst { it.id == rememberedId }.takeIf { it >= 0 } ?: 0
+                                    } else {
+                                        0
+                                    }
+                                }
+                            val columns =
+                                when (effectiveTab) {
+                                    FavoritesSection.Episodes -> EPISODE_GRID_COLUMNS
+
+                                    FavoritesSection.All,
+                                    FavoritesSection.Movies,
+                                    FavoritesSection.Series,
+                                    -> POSTER_GRID_COLUMNS
+                                }
+                            val forcePoster = effectiveTab != FavoritesSection.Episodes
+                            key(effectiveTab) {
+                                ProvideTvPivotScroll(parentFraction = 0.22f) {
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Fixed(columns),
+                                        state = browseMemory.favoritesGridState(effectiveTab),
+                                        contentPadding =
+                                            PaddingValues(
+                                                start = 28.dp,
+                                                end = 28.dp,
+                                                top = 8.dp,
+                                                bottom = 64.dp,
+                                            ),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .focusRestorer(),
+                                    ) {
+                                        itemsIndexed(
+                                            items = cards,
+                                            key = { _, card -> card.id },
+                                            contentType = { _, card -> card.aspect },
+                                        ) { index, card ->
+                                            Box(contentAlignment = Alignment.TopStart) {
+                                                TvMediaCard(
+                                                    card = card,
+                                                    highlighted = selectedItemId == card.id,
+                                                    onClick = { onCardClick(card) },
+                                                    onLongClick = { anchor -> onCardLongClick(card, anchor) },
+                                                    onFocused = { onCardFocused(effectiveTab, card) },
+                                                    forcePoster = forcePoster,
+                                                    modifier = if (index % columns == 0) railLeftModifier else Modifier,
+                                                    focusRequester = if (index == targetIndex) initialFocus else null,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -425,9 +457,10 @@ private fun TvFavoritesRail(
     initialCardIndex: Int,
     initialCardFocus: FocusRequester?,
 ) {
-    val railLeftModifier = remember(railFocus) {
-        Modifier.focusProperties { left = railFocus }
-    }
+    val railLeftModifier =
+        remember(railFocus) {
+            Modifier.focusProperties { left = railFocus }
+        }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = favoritesSectionLabel(section),

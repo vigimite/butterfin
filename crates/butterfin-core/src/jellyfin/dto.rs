@@ -117,11 +117,9 @@ pub(super) enum RawCollectionType {
 impl RawCollectionType {
     pub(super) const fn is_video(self) -> bool {
         match self {
-            Self::Movies
-            | Self::TvShows
-            | Self::HomeVideos
-            | Self::MusicVideos
-            | Self::BoxSets => true,
+            Self::Movies | Self::TvShows | Self::HomeVideos | Self::MusicVideos | Self::BoxSets => {
+                true
+            }
             Self::Other => false,
         }
     }

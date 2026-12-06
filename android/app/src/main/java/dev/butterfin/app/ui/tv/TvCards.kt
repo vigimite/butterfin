@@ -67,19 +67,21 @@ internal fun ProvideTvPivotScroll(
     parentFraction: Float = 0.16f,
     content: @Composable () -> Unit,
 ) {
-    val spec = remember(parentFraction) {
-        object : BringIntoViewSpec {
-            override fun calculateScrollDistance(
-                offset: Float,
-                size: Float,
-                containerSize: Float,
-            ): Float {
-                val target = (containerSize * parentFraction)
-                    .coerceAtMost((containerSize - size).coerceAtLeast(0f))
-                return offset - target
+    val spec =
+        remember(parentFraction) {
+            object : BringIntoViewSpec {
+                override fun calculateScrollDistance(
+                    offset: Float,
+                    size: Float,
+                    containerSize: Float,
+                ): Float {
+                    val target =
+                        (containerSize * parentFraction)
+                            .coerceAtMost((containerSize - size).coerceAtLeast(0f))
+                    return offset - target
+                }
             }
         }
-    }
     CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
 }
 
@@ -97,17 +99,21 @@ internal fun TvMediaCard(
     val colors = ButterfinTheme.colors
     val typography = MaterialTheme.typography
     val titleStyle = remember(typography) { typography.labelLarge.copy(color = Color.White) }
-    val subtitleStyle = remember(typography, colors.mutedText) {
-        typography.labelSmall.copy(color = colors.mutedText)
-    }
+    val subtitleStyle =
+        remember(typography, colors.mutedText) {
+            typography.labelSmall.copy(color = colors.mutedText)
+        }
     val anchorRef = remember { AnchorBoundsRef() }
-    val accentBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent))
-    }
-    val usePoster = forcePoster || when (card.aspect) {
-        CardAspect.POSTER -> true
-        CardAspect.BACKDROP -> false
-    }
+    val accentBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent))
+        }
+    val usePoster =
+        forcePoster ||
+            when (card.aspect) {
+                CardAspect.POSTER -> true
+                CardAspect.BACKDROP -> false
+            }
     val cardWidth = if (usePoster) 118.dp else 216.dp
     val imageHeight = if (usePoster) 177.dp else 122.dp
 
@@ -116,34 +122,35 @@ internal fun TvMediaCard(
             onClick = onClick,
             onLongClick = { onLongClick(anchorRef.snapshot()) },
             scale = CardDefaults.scale(focusedScale = 1.04f),
-            border = CardDefaults.border(
-                border = if (highlighted) accentBorder else Border.None,
-                focusedBorder = accentBorder,
-            ),
-            glow = CardDefaults.glow(),
-            modifier = Modifier
-                .width(cardWidth)
-                .height(imageHeight)
-                .captureAnchorBounds(anchorRef)
-                .semantics { contentDescription = card.title }
-                .then(
-                    if (focusRequester != null) {
-                        Modifier.focusRequester(focusRequester)
-                    } else {
-                        Modifier
-                    },
-                )
-                .then(
-                    if (onFocused != null) {
-                        Modifier.onFocusChanged { focusState ->
-                            if (focusState.isFocused) {
-                                onFocused()
-                            }
-                        }
-                    } else {
-                        Modifier
-                    },
+            border =
+                CardDefaults.border(
+                    border = if (highlighted) accentBorder else Border.None,
+                    focusedBorder = accentBorder,
                 ),
+            glow = CardDefaults.glow(),
+            modifier =
+                Modifier
+                    .width(cardWidth)
+                    .height(imageHeight)
+                    .captureAnchorBounds(anchorRef)
+                    .semantics { contentDescription = card.title }
+                    .then(
+                        if (focusRequester != null) {
+                            Modifier.focusRequester(focusRequester)
+                        } else {
+                            Modifier
+                        },
+                    ).then(
+                        if (onFocused != null) {
+                            Modifier.onFocusChanged { focusState ->
+                                if (focusState.isFocused) {
+                                    onFocused()
+                                }
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
         ) {
             MediaThumbnailBox(
                 imageUrl = card.imageUrl,
@@ -185,31 +192,33 @@ internal fun TvActionButton(
 ) {
     val colors = ButterfinTheme.colors
     val shape = PILL_SHAPE
-    val buttonColors = if (primary) {
-        ButtonDefaults.colors(
-            containerColor = colors.accent,
-            contentColor = colors.onAccent,
-            focusedContainerColor = colors.accent,
-            focusedContentColor = colors.onAccent,
-        )
-    } else {
-        ButtonDefaults.colors(
-            containerColor = colors.railSurface,
-            contentColor = Color.White,
-            focusedContainerColor = colors.accent,
-            focusedContentColor = colors.onAccent,
-        )
-    }
-    val buttonBorder = if (primary) {
-        ButtonDefaults.border(
-            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
-        )
-    } else {
-        ButtonDefaults.border(
-            border = Border(BorderStroke(1.dp, colors.subtleBorder), shape = shape),
-            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
-        )
-    }
+    val buttonColors =
+        if (primary) {
+            ButtonDefaults.colors(
+                containerColor = colors.accent,
+                contentColor = colors.onAccent,
+                focusedContainerColor = colors.accent,
+                focusedContentColor = colors.onAccent,
+            )
+        } else {
+            ButtonDefaults.colors(
+                containerColor = colors.railSurface,
+                contentColor = Color.White,
+                focusedContainerColor = colors.accent,
+                focusedContentColor = colors.onAccent,
+            )
+        }
+    val buttonBorder =
+        if (primary) {
+            ButtonDefaults.border(
+                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
+            )
+        } else {
+            ButtonDefaults.border(
+                border = Border(BorderStroke(1.dp, colors.subtleBorder), shape = shape),
+                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
+            )
+        }
 
     Button(
         onClick = onClick,
@@ -248,32 +257,34 @@ internal fun TvIconActionButton(
 ) {
     val colors = ButterfinTheme.colors
     val activeColor = activeTint ?: colors.accent
-    val surfaceColors = if (active) {
-        ClickableSurfaceDefaults.colors(
-            containerColor = activeColor.copy(alpha = 0.24f),
-            contentColor = activeColor,
-            focusedContainerColor = activeColor,
-            focusedContentColor = colors.onAccent,
-        )
-    } else {
-        ClickableSurfaceDefaults.colors(
-            containerColor = colors.railSurface.copy(alpha = 0.90f),
-            contentColor = Color.White.copy(alpha = 0.88f),
-            focusedContainerColor = colors.accent,
-            focusedContentColor = colors.onAccent,
-        )
-    }
-    val surfaceBorder = if (active) {
-        ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.5.dp, activeColor), shape = CircleShape),
-            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
-        )
-    } else {
-        ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, colors.subtleBorder), shape = CircleShape),
-            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
-        )
-    }
+    val surfaceColors =
+        if (active) {
+            ClickableSurfaceDefaults.colors(
+                containerColor = activeColor.copy(alpha = 0.24f),
+                contentColor = activeColor,
+                focusedContainerColor = activeColor,
+                focusedContentColor = colors.onAccent,
+            )
+        } else {
+            ClickableSurfaceDefaults.colors(
+                containerColor = colors.railSurface.copy(alpha = 0.90f),
+                contentColor = Color.White.copy(alpha = 0.88f),
+                focusedContainerColor = colors.accent,
+                focusedContentColor = colors.onAccent,
+            )
+        }
+    val surfaceBorder =
+        if (active) {
+            ClickableSurfaceDefaults.border(
+                border = Border(BorderStroke(1.5.dp, activeColor), shape = CircleShape),
+                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
+            )
+        } else {
+            ClickableSurfaceDefaults.border(
+                border = Border(BorderStroke(1.dp, colors.subtleBorder), shape = CircleShape),
+                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
+            )
+        }
 
     Surface(
         onClick = { if (enabled) onClick() },
@@ -285,9 +296,10 @@ internal fun TvIconActionButton(
         modifier = modifier.size(44.dp),
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = if (enabled) 1f else 0.55f },
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = if (enabled) 1f else 0.55f },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -313,26 +325,29 @@ internal fun TvFilterChip(
         selected = selected,
         onClick = onClick,
         shape = SelectableSurfaceDefaults.shape(shape = shape),
-        colors = SelectableSurfaceDefaults.colors(
-            containerColor = colors.railSurface,
-            contentColor = colors.mutedText,
-            focusedContainerColor = colors.cardPlaceholder,
-            focusedContentColor = Color.White,
-            selectedContainerColor = colors.accent.copy(alpha = 0.22f),
-            selectedContentColor = colors.accent,
-            focusedSelectedContainerColor = colors.accent,
-            focusedSelectedContentColor = colors.onAccent,
-        ),
-        scale = SelectableSurfaceDefaults.scale(
-            focusedScale = 1.03f,
-            focusedSelectedScale = 1.03f,
-        ),
-        border = SelectableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, colors.subtleBorder), shape = shape),
-            selectedBorder = Border(BorderStroke(1.dp, colors.accent), shape = shape),
-            focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
-            focusedSelectedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
-        ),
+        colors =
+            SelectableSurfaceDefaults.colors(
+                containerColor = colors.railSurface,
+                contentColor = colors.mutedText,
+                focusedContainerColor = colors.cardPlaceholder,
+                focusedContentColor = Color.White,
+                selectedContainerColor = colors.accent.copy(alpha = 0.22f),
+                selectedContentColor = colors.accent,
+                focusedSelectedContainerColor = colors.accent,
+                focusedSelectedContentColor = colors.onAccent,
+            ),
+        scale =
+            SelectableSurfaceDefaults.scale(
+                focusedScale = 1.03f,
+                focusedSelectedScale = 1.03f,
+            ),
+        border =
+            SelectableSurfaceDefaults.border(
+                border = Border(BorderStroke(1.dp, colors.subtleBorder), shape = shape),
+                selectedBorder = Border(BorderStroke(1.dp, colors.accent), shape = shape),
+                focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
+                focusedSelectedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
+            ),
         glow = SelectableSurfaceDefaults.glow(),
         modifier = modifier,
     ) {
@@ -377,24 +392,27 @@ internal fun TvSearchTrigger(
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape = shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = colors.railSurface.copy(alpha = 0.86f),
-            contentColor = colors.mutedText,
-            focusedContainerColor = colors.cardPlaceholder,
-            focusedContentColor = Color.White,
-        ),
+        colors =
+            ClickableSurfaceDefaults.colors(
+                containerColor = colors.railSurface.copy(alpha = 0.86f),
+                contentColor = colors.mutedText,
+                focusedContainerColor = colors.cardPlaceholder,
+                focusedContentColor = Color.White,
+            ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.85f)), shape = shape),
-            focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
-        ),
+        border =
+            ClickableSurfaceDefaults.border(
+                border = Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.85f)), shape = shape),
+                focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
+            ),
         glow = ClickableSurfaceDefaults.glow(),
         modifier = modifier.height(40.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxHeight()
-                .padding(horizontal = 16.dp),
+            modifier =
+                Modifier
+                    .fillMaxHeight()
+                    .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -430,25 +448,28 @@ internal fun TvBackdropScrim(
                 crossfadeMs = crossfadeMs,
             )
             Spacer(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithCache {
-                        val horizontal = Brush.horizontalGradient(
-                            0.0f to background,
-                            0.36f to background.copy(alpha = 0.94f),
-                            0.68f to background.copy(alpha = 0.52f),
-                            1.0f to background.copy(alpha = 0.20f),
-                        )
-                        val vertical = Brush.verticalGradient(
-                            0.0f to background.copy(alpha = 0.18f),
-                            0.55f to background.copy(alpha = 0.32f),
-                            1.0f to background,
-                        )
-                        onDrawBehind {
-                            drawRect(brush = horizontal)
-                            drawRect(brush = vertical)
-                        }
-                    },
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val horizontal =
+                                Brush.horizontalGradient(
+                                    0.0f to background,
+                                    0.36f to background.copy(alpha = 0.94f),
+                                    0.68f to background.copy(alpha = 0.52f),
+                                    1.0f to background.copy(alpha = 0.20f),
+                                )
+                            val vertical =
+                                Brush.verticalGradient(
+                                    0.0f to background.copy(alpha = 0.18f),
+                                    0.55f to background.copy(alpha = 0.32f),
+                                    1.0f to background,
+                                )
+                            onDrawBehind {
+                                drawRect(brush = horizontal)
+                                drawRect(brush = vertical)
+                            }
+                        },
             )
         }
     }

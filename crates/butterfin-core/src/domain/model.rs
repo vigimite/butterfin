@@ -19,11 +19,12 @@ impl ServerUrl {
             });
         }
 
-        let (scheme, rest) = trimmed
-            .split_once("://")
-            .ok_or_else(|| ButterfinError::InvalidUrl {
-                reason: "expected http:// or https:// scheme".into(),
-            })?;
+        let (scheme, rest) =
+            trimmed
+                .split_once("://")
+                .ok_or_else(|| ButterfinError::InvalidUrl {
+                    reason: "expected http:// or https:// scheme".into(),
+                })?;
 
         let scheme = scheme.to_ascii_lowercase();
         if !matches!(scheme.as_str(), "http" | "https")
@@ -849,7 +850,9 @@ fn normalize_starts_with(raw: Option<String>) -> Result<Option<String>, Butterfi
     }
     let mut chars = trimmed.chars();
     match (chars.next(), chars.next()) {
-        (Some(ch), None) if ch.is_ascii_alphabetic() => Ok(Some(ch.to_ascii_uppercase().to_string())),
+        (Some(ch), None) if ch.is_ascii_alphabetic() => {
+            Ok(Some(ch.to_ascii_uppercase().to_string()))
+        }
         _ => Err(ButterfinError::InvalidInput {
             reason: format!(
                 "starts_with filter must be '#' or a single ASCII letter, got '{trimmed}'"

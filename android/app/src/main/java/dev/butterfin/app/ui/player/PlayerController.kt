@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.SystemClock
 import android.util.Log
-import android.view.KeyEvent as AndroidKeyEvent
 import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
@@ -52,9 +51,6 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.ui.shared.modeFor
-import java.util.Locale
-import kotlin.math.pow
-import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AdjacentEpisode
 import uniffi.butterfin_core.AudioCodec
@@ -73,6 +69,10 @@ import uniffi.butterfin_core.SubtitleCodec
 import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleTrack
+import java.util.Locale
+import kotlin.math.pow
+import kotlin.math.roundToLong
+import android.view.KeyEvent as AndroidKeyEvent
 
 private const val TAG = "PlayerController"
 private const val AUTH_HEADER_NAME = "Authorization"
@@ -114,19 +114,20 @@ internal fun resolveActiveChapterIndex(
 }
 
 internal object ScrubAccelerator {
-    private val STEP_LADDER_MS = longArrayOf(
-        10_000L,
-        15_000L,
-        20_000L,
-        30_000L,
-        45_000L,
-        60_000L,
-        90_000L,
-        120_000L,
-        180_000L,
-        240_000L,
-        300_000L,
-    )
+    private val STEP_LADDER_MS =
+        longArrayOf(
+            10_000L,
+            15_000L,
+            20_000L,
+            30_000L,
+            45_000L,
+            60_000L,
+            90_000L,
+            120_000L,
+            180_000L,
+            240_000L,
+            300_000L,
+        )
     private const val CONTENT_CAP_DIVISOR = 25L
     private const val UNKNOWN_DURATION_CAP_MS = 60_000L
     private const val RAMP_ELAPSED_MS = 6_000.0
@@ -134,17 +135,22 @@ internal object ScrubAccelerator {
     private const val TIME_WEIGHT = 0.65
     private const val REPEAT_WEIGHT = 0.35
 
-    fun stepMs(elapsedHoldMs: Long, streakCount: Int, durationMs: Long): Long {
+    fun stepMs(
+        elapsedHoldMs: Long,
+        streakCount: Int,
+        durationMs: Long,
+    ): Long {
         val minStep = STEP_LADDER_MS.first()
         if (streakCount <= 1 || elapsedHoldMs <= 0L) {
             return minStep
         }
         val maxStep = STEP_LADDER_MS.last()
-        val capMs = if (durationMs <= 0L) {
-            UNKNOWN_DURATION_CAP_MS
-        } else {
-            (durationMs / CONTENT_CAP_DIVISOR).coerceIn(minStep, maxStep)
-        }
+        val capMs =
+            if (durationMs <= 0L) {
+                UNKNOWN_DURATION_CAP_MS
+            } else {
+                (durationMs / CONTENT_CAP_DIVISOR).coerceIn(minStep, maxStep)
+            }
         val timeProgress = (elapsedHoldMs.toDouble() / RAMP_ELAPSED_MS).coerceIn(0.0, 1.0)
         val repeatProgress = ((streakCount - 1).toDouble() / RAMP_REPEATS).coerceIn(0.0, 1.0)
         val progress = timeProgress * TIME_WEIGHT + repeatProgress * REPEAT_WEIGHT
@@ -166,14 +172,17 @@ internal object ScrubAccelerator {
     }
 }
 
-internal enum class PlaybackSpeed(val multiplier: Float) {
+internal enum class PlaybackSpeed(
+    val multiplier: Float,
+) {
     X0_5(0.5f),
     X0_75(0.75f),
     X1_0(1.0f),
     X1_25(1.25f),
     X1_5(1.5f),
     X1_75(1.75f),
-    X2_0(2.0f);
+    X2_0(2.0f),
+    ;
 
     companion object {
         val Default: PlaybackSpeed = X1_0
@@ -184,13 +193,15 @@ internal enum class PlaybackSpeed(val multiplier: Float) {
 internal enum class VideoAspectMode {
     Fit,
     Crop,
-    Stretch;
+    Stretch,
+    ;
 
-    fun toContentScale(): ContentScale = when (this) {
-        Fit -> ContentScale.Fit
-        Crop -> ContentScale.Crop
-        Stretch -> ContentScale.FillBounds
-    }
+    fun toContentScale(): ContentScale =
+        when (this) {
+            Fit -> ContentScale.Fit
+            Crop -> ContentScale.Crop
+            Stretch -> ContentScale.FillBounds
+        }
 }
 
 @Immutable
@@ -263,9 +274,11 @@ internal class PlayerController(
     private val onPlaybackActiveChanged: (Boolean) -> Unit = {},
 ) {
     private val appContext: Context = context.applicationContext
-    private val httpFactory: DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory()
-        .setDefaultRequestProperties(mapOf(AUTH_HEADER_NAME to initialPlan.authHeader))
-        .setAllowCrossProtocolRedirects(true)
+    private val httpFactory: DefaultHttpDataSource.Factory =
+        DefaultHttpDataSource
+            .Factory()
+            .setDefaultRequestProperties(mapOf(AUTH_HEADER_NAME to initialPlan.authHeader))
+            .setAllowCrossProtocolRedirects(true)
 
     val player: ExoPlayer = buildExoPlayer(appContext, httpFactory)
 
@@ -355,20 +368,23 @@ internal class PlayerController(
             return
         }
         val isSameItem = plan.itemId == activePlan.itemId
-        val isEpisodeSwitch = !isSameItem && (
-            plan.itemId == activePlan.nextEpisode?.id ||
-                plan.itemId == activePlan.previousEpisode?.id
-        )
-        val nextPlaybackSpeed = if (isSameItem || isEpisodeSwitch) {
-            hudState.playbackSpeed
-        } else {
-            PlaybackSpeed.Default
-        }
-        val nextAspectMode = if (isSameItem || isEpisodeSwitch) {
-            hudState.aspectMode
-        } else {
-            VideoAspectMode.Fit
-        }
+        val isEpisodeSwitch =
+            !isSameItem && (
+                plan.itemId == activePlan.nextEpisode?.id ||
+                    plan.itemId == activePlan.previousEpisode?.id
+            )
+        val nextPlaybackSpeed =
+            if (isSameItem || isEpisodeSwitch) {
+                hudState.playbackSpeed
+            } else {
+                PlaybackSpeed.Default
+            }
+        val nextAspectMode =
+            if (isSameItem || isEpisodeSwitch) {
+                hudState.aspectMode
+            } else {
+                VideoAspectMode.Fit
+            }
         if (!isSameItem) {
             safeAudioFallbackAttemptedForKey = null
             subtitleFallbackAttemptedForKey = null
@@ -391,26 +407,27 @@ internal class PlayerController(
         subtitleCues.cues = emptyList()
         subtitleCues.videoAspectRatio = plan.mediaInfo.aspectRatioOrNull()
         videoSize = plan.mediaInfo.toVideoSize()
-        hudState = hudState.copy(
-            isPlaying = false,
-            isBuffering = true,
-            positionMs = plan.resumePositionMs.toLong(),
-            bufferedPositionMs = plan.resumePositionMs.toLong(),
-            durationMs = plan.durationMs?.toLong() ?: 0L,
-            scrubPreviewMs = null,
-            scrubDeltaMs = 0L,
-            scrubDirection = 0,
-            playbackError = null,
-            activePicker = null,
-            selectedAudioIndex = plan.selectedAudioIndex,
-            selectedSubtitle = plan.selectedSubtitle,
-            playbackSpeed = nextPlaybackSpeed,
-            aspectMode = nextAspectMode,
-            telemetry = PlayerTelemetry(),
-            activeSegment = null,
-            autoSkippedNotice = null,
-            upNextState = null,
-        )
+        hudState =
+            hudState.copy(
+                isPlaying = false,
+                isBuffering = true,
+                positionMs = plan.resumePositionMs.toLong(),
+                bufferedPositionMs = plan.resumePositionMs.toLong(),
+                durationMs = plan.durationMs?.toLong() ?: 0L,
+                scrubPreviewMs = null,
+                scrubDeltaMs = 0L,
+                scrubDirection = 0,
+                playbackError = null,
+                activePicker = null,
+                selectedAudioIndex = plan.selectedAudioIndex,
+                selectedSubtitle = plan.selectedSubtitle,
+                playbackSpeed = nextPlaybackSpeed,
+                aspectMode = nextAspectMode,
+                telemetry = PlayerTelemetry(),
+                activeSegment = null,
+                autoSkippedNotice = null,
+                upNextState = null,
+            )
         hudGeneration += 1
         loadPlanIntoPlayer(plan)
     }
@@ -448,13 +465,15 @@ internal class PlayerController(
 
     fun retryPlayback() {
         if (closed) return
-        val preferTranscode = transcodeFallbackAttemptedForItem == activePlan.itemId ||
-            activePlan.playMethod == PlayMethod.TRANSCODE
+        val preferTranscode =
+            transcodeFallbackAttemptedForItem == activePlan.itemId ||
+                activePlan.playMethod == PlayMethod.TRANSCODE
         val audioFallbackKey = "${activePlan.itemId}:${hudState.selectedAudioIndex ?: "any"}"
         val preferSafeAudio = safeAudioFallbackAttemptedForKey == audioFallbackKey || preferTranscode
         val selectedSub = hudState.selectedSubtitle as? SubtitleSelection.Track
-        val preferBurnIn = selectedSub != null &&
-            subtitleFallbackAttemptedForKey == "${activePlan.itemId}:${selectedSub.index}"
+        val preferBurnIn =
+            selectedSub != null &&
+                subtitleFallbackAttemptedForKey == "${activePlan.itemId}:${selectedSub.index}"
         reloadCurrent(
             maxBitrateBps = activePlan.maxBitrateBps,
             audioStreamIndex = hudState.selectedAudioIndex,
@@ -481,8 +500,7 @@ internal class PlayerController(
         applyEffectivePlaybackSpeed()
     }
 
-    internal fun effectivePlaybackSpeed(): PlaybackSpeed =
-        if (isSpeedBoostActive) PlaybackSpeed.HoldBoost else hudState.playbackSpeed
+    internal fun effectivePlaybackSpeed(): PlaybackSpeed = if (isSpeedBoostActive) PlaybackSpeed.HoldBoost else hudState.playbackSpeed
 
     internal fun onLifecycleStop(suppressAutoPause: Boolean) {
         isLifecycleStarted = false
@@ -490,7 +508,11 @@ internal class PlayerController(
             pauseIfPlaying()
         }
     }
-    fun updateSeekIntervals(seekBackSeconds: Int, seekForwardSeconds: Int) {
+
+    fun updateSeekIntervals(
+        seekBackSeconds: Int,
+        seekForwardSeconds: Int,
+    ) {
         seekBackMs = seekBackSeconds.coerceAtLeast(1) * MS_PER_SECOND
         seekForwardMs = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
     }
@@ -506,19 +528,21 @@ internal class PlayerController(
         autoPlayNextEpisode = enabled
         val current = hudState.upNextState
         if (current != null) {
-            val nextSeconds = if (enabled) {
-                if (current.isPlaybackEnded) {
-                    UP_NEXT_ENDED_COUNTDOWN_SECONDS
+            val nextSeconds =
+                if (enabled) {
+                    if (current.isPlaybackEnded) {
+                        UP_NEXT_ENDED_COUNTDOWN_SECONDS
+                    } else {
+                        val remainingMs = (effectiveDurationMs() - currentPositionMs()).coerceAtLeast(0L)
+                        upNextInitialCountdownSeconds(remainingMs)
+                    }
                 } else {
-                    val remainingMs = (effectiveDurationMs() - currentPositionMs()).coerceAtLeast(0L)
-                    upNextInitialCountdownSeconds(remainingMs)
+                    null
                 }
-            } else {
-                null
-            }
-            hudState = hudState.copy(
-                upNextState = current.copy(remainingSeconds = nextSeconds),
-            )
+            hudState =
+                hudState.copy(
+                    upNextState = current.copy(remainingSeconds = nextSeconds),
+                )
         } else {
             evaluateSegments()
         }
@@ -567,9 +591,10 @@ internal class PlayerController(
         val remaining = current.remainingSeconds ?: return
         if (dismissedUpNextForSession == activePlan.playSessionId) return
         if (remaining > 1) {
-            hudState = hudState.copy(
-                upNextState = current.copy(remainingSeconds = remaining - 1),
-            )
+            hudState =
+                hudState.copy(
+                    upNextState = current.copy(remainingSeconds = remaining - 1),
+                )
         } else {
             advanceToNextEpisode(current.episode, current.isPlaybackEnded)
         }
@@ -583,11 +608,12 @@ internal class PlayerController(
         val willBePlaying = player.playWhenReady || player.isPlaying
         report(target, if (willBePlaying) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
         if (hudState.showHud) {
-            hudState = hudState.copy(
-                positionMs = target,
-                bufferedPositionMs = player.bufferedPosition.coerceAtLeast(target),
-                activeSegment = null,
-            )
+            hudState =
+                hudState.copy(
+                    positionMs = target,
+                    bufferedPositionMs = player.bufferedPosition.coerceAtLeast(target),
+                    activeSegment = null,
+                )
             hudGeneration += 1
         } else {
             hudState = hudState.copy(activeSegment = null)
@@ -634,24 +660,27 @@ internal class PlayerController(
                 dismissedUpNextForSession != activePlan.playSessionId &&
                 autoAdvanceDispatchedForSession != activePlan.playSessionId
             ) {
-                hudState = hudState.copy(
-                    autoSkippedNotice = null,
-                    upNextState = UpNextState(
-                        episode = next,
-                        remainingSeconds = if (autoPlayNextEpisode) UP_NEXT_ENDED_COUNTDOWN_SECONDS else null,
-                        isPlaybackEnded = true,
-                    ),
-                )
+                hudState =
+                    hudState.copy(
+                        autoSkippedNotice = null,
+                        upNextState =
+                            UpNextState(
+                                episode = next,
+                                remainingSeconds = if (autoPlayNextEpisode) UP_NEXT_ENDED_COUNTDOWN_SECONDS else null,
+                                isPlaybackEnded = true,
+                            ),
+                    )
             }
             return false
         }
         val durationMs = effectiveDurationMs()
-        val match = findActiveSegment(
-            segments = activePlan.segments,
-            positionMs = positionMs,
-            handledSegmentIds = handledSegmentIds,
-            preferences = segmentSkipPreferences,
-        )
+        val match =
+            findActiveSegment(
+                segments = activePlan.segments,
+                positionMs = positionMs,
+                handledSegmentIds = handledSegmentIds,
+                preferences = segmentSkipPreferences,
+            )
         if (match != null && segmentSkipPreferences.modeFor(match.kind) == SegmentSkipMode.AUTO_SKIP) {
             if (playbackActive) {
                 performAutoSkip(match)
@@ -678,7 +707,10 @@ internal class PlayerController(
         seekBy(seekForwardMs, showHud = showHud)
     }
 
-    fun seekBy(deltaMs: Long, showHud: Boolean = true) {
+    fun seekBy(
+        deltaMs: Long,
+        showHud: Boolean = true,
+    ) {
         seekToPosition(currentPositionMs() + deltaMs, showHud = showHud)
     }
 
@@ -688,7 +720,10 @@ internal class PlayerController(
         seekToPosition(target, showHud = true)
     }
 
-    private fun seekToPosition(rawTargetMs: Long, showHud: Boolean = true) {
+    private fun seekToPosition(
+        rawTargetMs: Long,
+        showHud: Boolean = true,
+    ) {
         val shouldResume = resumeAfterScrub
         resumeAfterScrub = false
         clearScrubState()
@@ -736,24 +771,26 @@ internal class PlayerController(
         lastScrubStepTimeMs = now
 
         val elapsed = now - scrubStreakStartMs
-        val stepMs = ScrubAccelerator.stepMs(
-            elapsedHoldMs = elapsed,
-            streakCount = scrubStreakCount,
-            durationMs = duration,
-        )
+        val stepMs =
+            ScrubAccelerator.stepMs(
+                elapsedHoldMs = elapsed,
+                streakCount = scrubStreakCount,
+                durationMs = duration,
+            )
         val base = existingPreview ?: currentPos
         val nextPreview = clampPosition(base + stepDirection * stepMs, duration)
         isTouchScrubbing = false
-        hudState = hudState.copy(
-            positionMs = currentPos,
-            durationMs = duration,
-            scrubPreviewMs = nextPreview,
-            scrubDeltaMs = nextPreview - scrubAnchorMs,
-            scrubDirection = stepDirection,
-            showHud = true,
-            activeSegment = null,
-            upNextState = null,
-        )
+        hudState =
+            hudState.copy(
+                positionMs = currentPos,
+                durationMs = duration,
+                scrubPreviewMs = nextPreview,
+                scrubDeltaMs = nextPreview - scrubAnchorMs,
+                scrubDirection = stepDirection,
+                showHud = true,
+                activeSegment = null,
+                upNextState = null,
+            )
         scrubGeneration += 1
         hudGeneration += 1
         if (pauseForScrub) {
@@ -776,16 +813,17 @@ internal class PlayerController(
         val clamped = clampPosition(targetMs, duration)
         val referencePos = hudState.scrubPreviewMs ?: currentPos
         val direction = clamped.compareTo(referencePos)
-        hudState = hudState.copy(
-            positionMs = currentPos,
-            durationMs = duration,
-            scrubPreviewMs = clamped,
-            scrubDeltaMs = clamped - scrubAnchorMs,
-            scrubDirection = direction,
-            showHud = true,
-            activeSegment = null,
-            upNextState = null,
-        )
+        hudState =
+            hudState.copy(
+                positionMs = currentPos,
+                durationMs = duration,
+                scrubPreviewMs = clamped,
+                scrubDeltaMs = clamped - scrubAnchorMs,
+                scrubDirection = direction,
+                showHud = true,
+                activeSegment = null,
+                upNextState = null,
+            )
         hudGeneration += 1
         if (pauseForScrub) {
             player.pause()
@@ -797,18 +835,20 @@ internal class PlayerController(
         val duration = effectiveDurationMs()
         val clamped = clampPosition(targetMs, duration)
         val prev = hudState.scrubPreviewMs ?: hudState.positionMs
-        val direction = when {
-            clamped > prev -> 1
-            clamped < prev -> -1
-            else -> hudState.scrubDirection
-        }
-        hudState = hudState.copy(
-            durationMs = duration,
-            scrubPreviewMs = clamped,
-            scrubDeltaMs = clamped - scrubAnchorMs,
-            scrubDirection = direction,
-            showHud = true,
-        )
+        val direction =
+            when {
+                clamped > prev -> 1
+                clamped < prev -> -1
+                else -> hudState.scrubDirection
+            }
+        hudState =
+            hudState.copy(
+                durationMs = duration,
+                scrubPreviewMs = clamped,
+                scrubDeltaMs = clamped - scrubAnchorMs,
+                scrubDirection = direction,
+                showHud = true,
+            )
         hudGeneration += 1
     }
 
@@ -825,13 +865,14 @@ internal class PlayerController(
         isTouchScrubbing = false
         resetScrubStreak()
         val clamped = clampPosition(target, effectiveDurationMs())
-        hudState = hudState.copy(
-            positionMs = clamped,
-            scrubPreviewMs = null,
-            scrubDeltaMs = 0L,
-            scrubDirection = 0,
-            upNextState = null,
-        )
+        hudState =
+            hudState.copy(
+                positionMs = clamped,
+                scrubPreviewMs = null,
+                scrubDeltaMs = 0L,
+                scrubDirection = 0,
+                upNextState = null,
+            )
         suppressNextUnpausedReport = shouldResume
         player.seekTo(clamped)
         if (shouldResume) {
@@ -862,13 +903,15 @@ internal class PlayerController(
         val current = currentPositionMs()
         val bufferedAhead = (player.bufferedPosition - current).coerceAtLeast(0L)
         val dropped = player.videoDecoderCounters?.droppedBufferCount ?: hudState.telemetry.droppedFrames
-        hudState = hudState.copy(
-            showStatsForNerds = nextShow,
-            telemetry = hudState.telemetry.copy(
-                bufferedAheadMs = bufferedAhead,
-                droppedFrames = dropped,
-            ),
-        )
+        hudState =
+            hudState.copy(
+                showStatsForNerds = nextShow,
+                telemetry =
+                    hudState.telemetry.copy(
+                        bufferedAheadMs = bufferedAhead,
+                        droppedFrames = dropped,
+                    ),
+            )
         bumpHud()
     }
 
@@ -876,12 +919,13 @@ internal class PlayerController(
         swallowKeyCodeUntilUp = null
         clearSpeedHoldBoost()
         commitPendingScrub()
-        hudState = hudState.copy(
-            activePicker = picker,
-            showHud = true,
-            activeSegment = null,
-            upNextState = null,
-        )
+        hudState =
+            hudState.copy(
+                activePicker = picker,
+                showHud = true,
+                activeSegment = null,
+                upNextState = null,
+            )
         hudGeneration += 1
     }
 
@@ -908,7 +952,10 @@ internal class PlayerController(
         selectAudioTrackWithTracks(track, player.currentTracks)
     }
 
-    internal fun selectAudioTrackWithTracks(track: AudioTrack, tracks: Tracks) {
+    internal fun selectAudioTrackWithTracks(
+        track: AudioTrack,
+        tracks: Tracks,
+    ) {
         closePicker()
         if (track.index == hudState.selectedAudioIndex) return
         when (activePlan.playMethod) {
@@ -946,9 +993,10 @@ internal class PlayerController(
     fun selectSubtitleTrack(selection: SubtitleSelection) {
         closePicker()
         if (selection == hudState.selectedSubtitle) return
-        val currentTrack = (hudState.selectedSubtitle as? SubtitleSelection.Track)?.let { current ->
-            activePlan.subtitleTracks.firstOrNull { it.index == current.index }
-        }
+        val currentTrack =
+            (hudState.selectedSubtitle as? SubtitleSelection.Track)?.let { current ->
+                activePlan.subtitleTracks.firstOrNull { it.index == current.index }
+            }
         val currentIsExternalOrOff = currentTrack == null || currentTrack.delivery == SubtitleDelivery.EXTERNAL
         when (selection) {
             SubtitleSelection.Off -> {
@@ -1018,9 +1066,10 @@ internal class PlayerController(
                             bumpHud()
                             reportCurrentTrackSelection()
                         } else {
-                            val shouldForceBurnIn = currentIsExternalOrOff &&
-                                track.delivery == SubtitleDelivery.EXTERNAL &&
-                                (!track.directPlaySupported || currentTracks.groups.isNotEmpty())
+                            val shouldForceBurnIn =
+                                currentIsExternalOrOff &&
+                                    track.delivery == SubtitleDelivery.EXTERNAL &&
+                                    (!track.directPlaySupported || currentTracks.groups.isNotEmpty())
                             if (shouldForceBurnIn) {
                                 subtitleFallbackAttemptedForKey = "${activePlan.itemId}:${selection.index}"
                             }
@@ -1064,12 +1113,13 @@ internal class PlayerController(
     fun bumpHud(positionOverrideMs: Long? = null) {
         val current = positionOverrideMs ?: currentPositionMs()
         val knownDuration = effectiveDurationMs()
-        hudState = hudState.copy(
-            positionMs = current,
-            bufferedPositionMs = player.bufferedPosition.coerceAtLeast(current),
-            durationMs = knownDuration,
-            showHud = true,
-        )
+        hudState =
+            hudState.copy(
+                positionMs = current,
+                bufferedPositionMs = player.bufferedPosition.coerceAtLeast(current),
+                durationMs = knownDuration,
+                showHud = true,
+            )
         hudGeneration += 1
     }
 
@@ -1099,10 +1149,12 @@ internal class PlayerController(
         val swallowedCode = swallowKeyCodeUntilUp
         if (swallowedCode != null && code == swallowedCode) {
             when (keyEvent.type) {
-                KeyEventType.KeyDown -> if (keyEvent.nativeKeyEvent.repeatCount > 0) {
-                    return true
-                } else {
-                    swallowKeyCodeUntilUp = null
+                KeyEventType.KeyDown -> {
+                    if (keyEvent.nativeKeyEvent.repeatCount > 0) {
+                        return true
+                    } else {
+                        swallowKeyCodeUntilUp = null
+                    }
                 }
 
                 KeyEventType.KeyUp -> {
@@ -1110,7 +1162,9 @@ internal class PlayerController(
                     return true
                 }
 
-                else -> return false
+                else -> {
+                    return false
+                }
             }
         }
 
@@ -1195,135 +1249,145 @@ internal class PlayerController(
     }
 
     internal fun attach(): () -> Unit {
-        val playerListener = object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                val buffering = playbackState == Player.STATE_BUFFERING
-                val knownDuration = if (playbackState == Player.STATE_READY && player.duration > 0L) {
-                    player.duration
-                } else {
-                    hudState.durationMs
-                }
-                hudState = hudState.copy(
-                    isBuffering = buffering,
-                    durationMs = knownDuration,
-                    playbackError = if (playbackState == Player.STATE_READY) null else hudState.playbackError,
-                )
-                when (playbackState) {
-                    Player.STATE_READY -> {
-                        if (!reportedStart) {
-                            reportedStart = true
-                            report(currentPositionMs(), PlaybackEvent.STARTED)
+        val playerListener =
+            object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    val buffering = playbackState == Player.STATE_BUFFERING
+                    val knownDuration =
+                        if (playbackState == Player.STATE_READY && player.duration > 0L) {
+                            player.duration
+                        } else {
+                            hudState.durationMs
                         }
-                        evaluateSegments()
+                    hudState =
+                        hudState.copy(
+                            isBuffering = buffering,
+                            durationMs = knownDuration,
+                            playbackError = if (playbackState == Player.STATE_READY) null else hudState.playbackError,
+                        )
+                    when (playbackState) {
+                        Player.STATE_READY -> {
+                            if (!reportedStart) {
+                                reportedStart = true
+                                report(currentPositionMs(), PlaybackEvent.STARTED)
+                            }
+                            evaluateSegments()
+                        }
+
+                        Player.STATE_ENDED -> {
+                            handlePlaybackEnded()
+                        }
+
+                        Player.STATE_IDLE,
+                        Player.STATE_BUFFERING,
+                        -> Unit
                     }
+                }
 
-                    Player.STATE_ENDED -> handlePlaybackEnded()
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    hudState = hudState.copy(isPlaying = playing)
+                    notifyPlaybackActive(playing)
+                    if (!playing && !player.playWhenReady) {
+                        clearSpeedHoldBoost()
+                    }
+                    if (hudState.scrubPreviewMs != null) return
+                    if (
+                        !playing &&
+                        player.playWhenReady &&
+                        (player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_ENDED)
+                    ) {
+                        suppressNextUnpausedReport = true
+                        return
+                    }
+                    if (playing && suppressNextUnpausedReport) {
+                        suppressNextUnpausedReport = false
+                        evaluateSegments(playbackActive = true)
+                        return
+                    }
+                    if (!playing) {
+                        suppressNextUnpausedReport = false
+                    }
+                    if (reportedStart && !closed) {
+                        val event = if (playing) PlaybackEvent.UNPAUSED else PlaybackEvent.PAUSED
+                        report(currentPositionMs(), event)
+                    }
+                    if (!playing && !closed) {
+                        bumpHud()
+                    }
+                    if (playing) {
+                        evaluateSegments(playbackActive = true)
+                    }
+                }
 
-                    Player.STATE_IDLE,
-                    Player.STATE_BUFFERING -> Unit
+                override fun onTracksChanged(tracks: Tracks) {
+                    applyInitialTracksIfNeeded(tracks)
+                }
+
+                override fun onCues(cueGroup: CueGroup) {
+                    if (C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes) {
+                        subtitleCues.cues = emptyList()
+                        return
+                    }
+                    subtitleCues.cues = cueGroup.cues
+                }
+
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        this@PlayerController.videoSize = videoSize
+                        val ratio =
+                            (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
+                                videoSize.height.toFloat()
+                        if (ratio.isFinite() && ratio > 0f) {
+                            subtitleCues.videoAspectRatio = ratio
+                        }
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    handlePlayerError(error)
                 }
             }
 
-            override fun onIsPlayingChanged(playing: Boolean) {
-                hudState = hudState.copy(isPlaying = playing)
-                notifyPlaybackActive(playing)
-                if (!playing && !player.playWhenReady) {
-                    clearSpeedHoldBoost()
-                }
-                if (hudState.scrubPreviewMs != null) return
-                if (
-                    !playing &&
-                    player.playWhenReady &&
-                    (player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_ENDED)
+        val analyticsListener =
+            object : AnalyticsListener {
+                override fun onVideoDecoderInitialized(
+                    eventTime: AnalyticsListener.EventTime,
+                    decoderName: String,
+                    initializedTimestampMs: Long,
+                    initializationDurationMs: Long,
                 ) {
-                    suppressNextUnpausedReport = true
-                    return
+                    hudState =
+                        hudState.copy(
+                            telemetry = hudState.telemetry.copy(videoDecoderName = decoderName),
+                        )
                 }
-                if (playing && suppressNextUnpausedReport) {
-                    suppressNextUnpausedReport = false
-                    evaluateSegments(playbackActive = true)
-                    return
-                }
-                if (!playing) {
-                    suppressNextUnpausedReport = false
-                }
-                if (reportedStart && !closed) {
-                    val event = if (playing) PlaybackEvent.UNPAUSED else PlaybackEvent.PAUSED
-                    report(currentPositionMs(), event)
-                }
-                if (!playing && !closed) {
-                    bumpHud()
-                }
-                if (playing) {
-                    evaluateSegments(playbackActive = true)
-                }
-            }
 
-            override fun onTracksChanged(tracks: Tracks) {
-                applyInitialTracksIfNeeded(tracks)
-            }
-
-            override fun onCues(cueGroup: CueGroup) {
-                if (C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes) {
-                    subtitleCues.cues = emptyList()
-                    return
+                override fun onAudioDecoderInitialized(
+                    eventTime: AnalyticsListener.EventTime,
+                    decoderName: String,
+                    initializedTimestampMs: Long,
+                    initializationDurationMs: Long,
+                ) {
+                    hudState =
+                        hudState.copy(
+                            telemetry = hudState.telemetry.copy(audioDecoderName = decoderName),
+                        )
                 }
-                subtitleCues.cues = cueGroup.cues
-            }
 
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0) {
-                    this@PlayerController.videoSize = videoSize
-                    val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
-                        videoSize.height.toFloat()
-                    if (ratio.isFinite() && ratio > 0f) {
-                        subtitleCues.videoAspectRatio = ratio
-                    }
+                override fun onVideoCodecError(
+                    eventTime: AnalyticsListener.EventTime,
+                    videoCodecError: Exception,
+                ) {
+                    Log.w(TAG, "Video codec error for ${activePlan.itemId}", videoCodecError)
+                }
+
+                override fun onAudioSinkError(
+                    eventTime: AnalyticsListener.EventTime,
+                    audioSinkError: Exception,
+                ) {
+                    Log.w(TAG, "Audio sink error for ${activePlan.itemId}", audioSinkError)
                 }
             }
-
-            override fun onPlayerError(error: PlaybackException) {
-                handlePlayerError(error)
-            }
-        }
-
-        val analyticsListener = object : AnalyticsListener {
-            override fun onVideoDecoderInitialized(
-                eventTime: AnalyticsListener.EventTime,
-                decoderName: String,
-                initializedTimestampMs: Long,
-                initializationDurationMs: Long,
-            ) {
-                hudState = hudState.copy(
-                    telemetry = hudState.telemetry.copy(videoDecoderName = decoderName),
-                )
-            }
-
-            override fun onAudioDecoderInitialized(
-                eventTime: AnalyticsListener.EventTime,
-                decoderName: String,
-                initializedTimestampMs: Long,
-                initializationDurationMs: Long,
-            ) {
-                hudState = hudState.copy(
-                    telemetry = hudState.telemetry.copy(audioDecoderName = decoderName),
-                )
-            }
-
-            override fun onVideoCodecError(
-                eventTime: AnalyticsListener.EventTime,
-                videoCodecError: Exception,
-            ) {
-                Log.w(TAG, "Video codec error for ${activePlan.itemId}", videoCodecError)
-            }
-
-            override fun onAudioSinkError(
-                eventTime: AnalyticsListener.EventTime,
-                audioSinkError: Exception,
-            ) {
-                Log.w(TAG, "Audio sink error for ${activePlan.itemId}", audioSinkError)
-            }
-        }
 
         player.addListener(playerListener)
         player.addAnalyticsListener(analyticsListener)
@@ -1379,9 +1443,10 @@ internal class PlayerController(
         suppressNextUnpausedReport = false
         clearSpeedHoldBoost()
         clearScrubState()
-        val fallbackToTranscode = activePlan.playMethod == PlayMethod.DIRECT_PLAY &&
-            transcodeFallbackAttemptedForItem != activePlan.itemId &&
-            shouldFallbackToTranscode(error)
+        val fallbackToTranscode =
+            activePlan.playMethod == PlayMethod.DIRECT_PLAY &&
+                transcodeFallbackAttemptedForItem != activePlan.itemId &&
+                shouldFallbackToTranscode(error)
         if (fallbackToTranscode) {
             Log.w(
                 TAG,
@@ -1396,14 +1461,15 @@ internal class PlayerController(
                 error,
             )
         }
-        hudState = hudState.copy(
-            isBuffering = fallbackToTranscode,
-            playbackError = error.localizedMessage ?: error.errorCodeName,
-            showHud = true,
-            activeSegment = null,
-            autoSkippedNotice = null,
-            upNextState = null,
-        )
+        hudState =
+            hudState.copy(
+                isBuffering = fallbackToTranscode,
+                playbackError = error.localizedMessage ?: error.errorCodeName,
+                showHud = true,
+                activeSegment = null,
+                autoSkippedNotice = null,
+                upNextState = null,
+            )
         if (fallbackToTranscode) {
             reloadCurrent(
                 maxBitrateBps = activePlan.maxBitrateBps,
@@ -1420,40 +1486,49 @@ internal class PlayerController(
     private fun loadPlanIntoPlayer(plan: PlaybackPlan) {
         initialPlanLoaded = true
         httpFactory.setDefaultRequestProperties(mapOf(AUTH_HEADER_NAME to plan.authHeader))
-        val selectedSubTrack = when (val selection = plan.selectedSubtitle) {
-            SubtitleSelection.Off -> null
-            is SubtitleSelection.Track -> plan.subtitleTracks.firstOrNull { it.index == selection.index }
-        }
-        val disableText = selectedSubTrack == null ||
-            selectedSubTrack.delivery == SubtitleDelivery.BURNED_IN
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disableText)
-            .build()
-
-        val subtitles = plan.subtitleTracks.mapNotNull { sub ->
-            if (sub.delivery != SubtitleDelivery.EXTERNAL) return@mapNotNull null
-            val url = sub.url ?: return@mapNotNull null
-            val mimeType = sub.mimeType ?: return@mapNotNull null
-            val label = sub.title
-                ?: sub.language
-                ?: appContext.getString(R.string.player_subtitle_fallback, sub.index.toInt())
-            val selectionFlags = (if (sub.isDefault) C.SELECTION_FLAG_DEFAULT else 0) or
-                (if (sub.isForced) C.SELECTION_FLAG_FORCED else 0)
-            MediaItem.SubtitleConfiguration.Builder(url.toUri())
-                .setId("$EXTERNAL_SUBTITLE_ID_PREFIX${sub.index}")
-                .setMimeType(mimeType)
-                .setLanguage(sub.normalizedLanguage ?: sub.language)
-                .setLabel(label)
-                .setSelectionFlags(selectionFlags)
+        val selectedSubTrack =
+            when (val selection = plan.selectedSubtitle) {
+                SubtitleSelection.Off -> null
+                is SubtitleSelection.Track -> plan.subtitleTracks.firstOrNull { it.index == selection.index }
+            }
+        val disableText =
+            selectedSubTrack == null ||
+                selectedSubTrack.delivery == SubtitleDelivery.BURNED_IN
+        player.trackSelectionParameters =
+            player.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disableText)
                 .build()
-        }
 
-        val itemBuilder = MediaItem.Builder()
-            .setUri(plan.streamUrl)
-            .setSubtitleConfigurations(subtitles)
+        val subtitles =
+            plan.subtitleTracks.mapNotNull { sub ->
+                if (sub.delivery != SubtitleDelivery.EXTERNAL) return@mapNotNull null
+                val url = sub.url ?: return@mapNotNull null
+                val mimeType = sub.mimeType ?: return@mapNotNull null
+                val label =
+                    sub.title
+                        ?: sub.language
+                        ?: appContext.getString(R.string.player_subtitle_fallback, sub.index.toInt())
+                val selectionFlags =
+                    (if (sub.isDefault) C.SELECTION_FLAG_DEFAULT else 0) or
+                        (if (sub.isForced) C.SELECTION_FLAG_FORCED else 0)
+                MediaItem.SubtitleConfiguration
+                    .Builder(url.toUri())
+                    .setId("$EXTERNAL_SUBTITLE_ID_PREFIX${sub.index}")
+                    .setMimeType(mimeType)
+                    .setLanguage(sub.normalizedLanguage ?: sub.language)
+                    .setLabel(label)
+                    .setSelectionFlags(selectionFlags)
+                    .build()
+            }
+
+        val itemBuilder =
+            MediaItem
+                .Builder()
+                .setUri(plan.streamUrl)
+                .setSubtitleConfigurations(subtitles)
         if (plan.isHls) {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
@@ -1484,9 +1559,10 @@ internal class PlayerController(
                 appliedInitialTracksForSession = activePlan.playSessionId
                 val audioCandidates = collectTrackCandidates(tracks, C.TRACK_TYPE_AUDIO)
                 val initialAudio = hudState.selectedAudioIndex
-                val selectedAudioTrack = initialAudio?.let { idx ->
-                    activePlan.audioTracks.firstOrNull { it.index == idx }
-                }
+                val selectedAudioTrack =
+                    initialAudio?.let { idx ->
+                        activePlan.audioTracks.firstOrNull { it.index == idx }
+                    }
                 if (audioCandidates.isNotEmpty() && audioCandidates.none { it.isSupported }) {
                     val fallbackKey = "${activePlan.itemId}:${initialAudio ?: "any"}"
                     if (safeAudioFallbackAttemptedForKey != fallbackKey) {
@@ -1530,21 +1606,23 @@ internal class PlayerController(
                 if (selectedSub is SubtitleSelection.Track) {
                     val subTrack = activePlan.subtitleTracks.firstOrNull { it.index == selectedSub.index }
                     if (subTrack != null && subTrack.delivery != SubtitleDelivery.BURNED_IN) {
-                        val hasMatchingCandidate = findMatchingSubtitleCandidate(
-                            tracks = tracks,
-                            planTracks = activePlan.subtitleTracks,
-                            target = subTrack,
-                        ) != null
-                        val externalArrivedOrUnrenderable = subTrack.delivery == SubtitleDelivery.EXTERNAL && (
-                            !subTrack.directPlaySupported ||
-                                subTrack.url == null ||
-                                subTrack.mimeType == null ||
-                                hasTrackWithId(
-                                    tracks = tracks,
-                                    trackType = C.TRACK_TYPE_TEXT,
-                                    id = "$EXTERNAL_SUBTITLE_ID_PREFIX${subTrack.index}",
-                                )
-                        )
+                        val hasMatchingCandidate =
+                            findMatchingSubtitleCandidate(
+                                tracks = tracks,
+                                planTracks = activePlan.subtitleTracks,
+                                target = subTrack,
+                            ) != null
+                        val externalArrivedOrUnrenderable =
+                            subTrack.delivery == SubtitleDelivery.EXTERNAL && (
+                                !subTrack.directPlaySupported ||
+                                    subTrack.url == null ||
+                                    subTrack.mimeType == null ||
+                                    hasTrackWithId(
+                                        tracks = tracks,
+                                        trackType = C.TRACK_TYPE_TEXT,
+                                        id = "$EXTERNAL_SUBTITLE_ID_PREFIX${subTrack.index}",
+                                    )
+                            )
                         if (!hasMatchingCandidate && !externalArrivedOrUnrenderable) {
                             return
                         }
@@ -1558,7 +1636,10 @@ internal class PlayerController(
 
     private fun applyInitialSubtitleSelection(tracks: Tracks) {
         when (val selectedSub = hudState.selectedSubtitle) {
-            SubtitleSelection.Off -> disableTextTracks()
+            SubtitleSelection.Off -> {
+                disableTextTracks()
+            }
+
             is SubtitleSelection.Track -> {
                 val subTrack = activePlan.subtitleTracks.firstOrNull { it.index == selectedSub.index }
                 if (subTrack == null) {
@@ -1577,11 +1658,13 @@ internal class PlayerController(
 
                     SubtitleDelivery.EXTERNAL,
                     SubtitleDelivery.HLS,
-                    SubtitleDelivery.EMBEDDED -> {
-                        val canApplyDirectly = (
-                            activePlan.playMethod == PlayMethod.TRANSCODE &&
-                                subTrack.delivery == SubtitleDelivery.HLS
-                        ) || subTrack.directPlaySupported
+                    SubtitleDelivery.EMBEDDED,
+                    -> {
+                        val canApplyDirectly =
+                            (
+                                activePlan.playMethod == PlayMethod.TRANSCODE &&
+                                    subTrack.delivery == SubtitleDelivery.HLS
+                            ) || subTrack.directPlaySupported
                         val applied = canApplyDirectly && applySubtitleTrack(tracks, subTrack)
                         if (!applied) {
                             fallbackToBurnInSubtitle(selectedSub)
@@ -1616,32 +1699,38 @@ internal class PlayerController(
     ): Boolean {
         val match = findMatchingAudioCandidate(tracks, activePlan.audioTracks, target) ?: return false
         if (requireUnselected && match.isSelected) return false
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-            .setOverrideForType(TrackSelectionOverride(match.group.mediaTrackGroup, match.trackIndex))
-            .build()
+        player.trackSelectionParameters =
+            player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .setOverrideForType(TrackSelectionOverride(match.group.mediaTrackGroup, match.trackIndex))
+                .build()
         return true
     }
 
-    private fun applySubtitleTrack(tracks: Tracks, target: SubtitleTrack): Boolean {
+    private fun applySubtitleTrack(
+        tracks: Tracks,
+        target: SubtitleTrack,
+    ): Boolean {
         val match = findMatchingSubtitleCandidate(tracks, activePlan.subtitleTracks, target) ?: return false
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .addOverride(TrackSelectionOverride(match.group.mediaTrackGroup, match.trackIndex))
-            .build()
+        player.trackSelectionParameters =
+            player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .addOverride(TrackSelectionOverride(match.group.mediaTrackGroup, match.trackIndex))
+                .build()
         return true
     }
 
     private fun disableTextTracks() {
         subtitleCues.cues = emptyList()
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            .build()
+        player.trackSelectionParameters =
+            player.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
     }
 
     private fun reloadCurrent(
@@ -1674,15 +1763,19 @@ internal class PlayerController(
         )
     }
 
-    private fun switchEpisode(targetEpisodeId: String, positionMs: Long) {
+    private fun switchEpisode(
+        targetEpisodeId: String,
+        positionMs: Long,
+    ) {
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
         clearScrubState()
         if (hudState.activePicker != null || hudState.upNextState != null) {
-            hudState = hudState.copy(
-                activePicker = null,
-                upNextState = null,
-            )
+            hudState =
+                hudState.copy(
+                    activePicker = null,
+                    upNextState = null,
+                )
             hudGeneration += 1
         }
         dispatch(
@@ -1707,11 +1800,12 @@ internal class PlayerController(
                 nextState.bufferedPositionMs != bufferedPos ||
                 nextState.durationMs != knownDuration
             ) {
-                nextState = nextState.copy(
-                    positionMs = currentPosition,
-                    bufferedPositionMs = bufferedPos,
-                    durationMs = knownDuration,
-                )
+                nextState =
+                    nextState.copy(
+                        positionMs = currentPosition,
+                        bufferedPositionMs = bufferedPos,
+                        durationMs = knownDuration,
+                    )
             }
         }
 
@@ -1722,12 +1816,14 @@ internal class PlayerController(
                 nextState.telemetry.bufferedAheadMs != bufferedAhead ||
                 nextState.telemetry.droppedFrames != dropped
             ) {
-                nextState = nextState.copy(
-                    telemetry = nextState.telemetry.copy(
-                        bufferedAheadMs = bufferedAhead,
-                        droppedFrames = dropped,
-                    ),
-                )
+                nextState =
+                    nextState.copy(
+                        telemetry =
+                            nextState.telemetry.copy(
+                                bufferedAheadMs = bufferedAhead,
+                                droppedFrames = dropped,
+                            ),
+                    )
             }
         }
 
@@ -1740,11 +1836,12 @@ internal class PlayerController(
         isTouchScrubbing = false
         resetScrubStreak()
         if (hudState.scrubPreviewMs != null || hudState.scrubDeltaMs != 0L || hudState.scrubDirection != 0) {
-            hudState = hudState.copy(
-                scrubPreviewMs = null,
-                scrubDeltaMs = 0L,
-                scrubDirection = 0,
-            )
+            hudState =
+                hudState.copy(
+                    scrubPreviewMs = null,
+                    scrubDeltaMs = 0L,
+                    scrubDirection = 0,
+                )
         }
     }
 
@@ -1767,7 +1864,10 @@ internal class PlayerController(
         }
     }
 
-    private fun updatePlaybackUpNext(positionMs: Long, durationMs: Long): Boolean {
+    private fun updatePlaybackUpNext(
+        positionMs: Long,
+        durationMs: Long,
+    ): Boolean {
         val nextEpisode = activePlan.nextEpisode
         val isDismissed = dismissedUpNextForSession == activePlan.playSessionId
         val alreadyDispatched = autoAdvanceDispatchedForSession == activePlan.playSessionId
@@ -1794,21 +1894,24 @@ internal class PlayerController(
             return false
         }
 
-        val remainingSeconds = if (autoPlayNextEpisode) {
-            currentUpNext?.remainingSeconds ?: upNextInitialCountdownSeconds(remainingMs)
-        } else {
-            null
-        }
-        val nextState = UpNextState(
-            episode = nextEpisode,
-            remainingSeconds = remainingSeconds,
-            isPlaybackEnded = false,
-        )
-        if (currentUpNext != nextState || hudState.autoSkippedNotice != null) {
-            hudState = hudState.copy(
-                upNextState = nextState,
-                autoSkippedNotice = null,
+        val remainingSeconds =
+            if (autoPlayNextEpisode) {
+                currentUpNext?.remainingSeconds ?: upNextInitialCountdownSeconds(remainingMs)
+            } else {
+                null
+            }
+        val nextState =
+            UpNextState(
+                episode = nextEpisode,
+                remainingSeconds = remainingSeconds,
+                isPlaybackEnded = false,
             )
+        if (currentUpNext != nextState || hudState.autoSkippedNotice != null) {
+            hudState =
+                hudState.copy(
+                    upNextState = nextState,
+                    autoSkippedNotice = null,
+                )
         }
         return true
     }
@@ -1827,33 +1930,40 @@ internal class PlayerController(
             return
         }
         val currentUpNext = hudState.upNextState
-        val endedRemainingSeconds: Int? = if (autoPlayNextEpisode) {
-            val carried = currentUpNext
-                ?.takeIf { !it.isPlaybackEnded }
-                ?.remainingSeconds
-                ?: UP_NEXT_ENDED_COUNTDOWN_SECONDS
-            if (carried <= 0) {
-                advanceToNextEpisode(next, isPlaybackEnded = true)
-                return
+        val endedRemainingSeconds: Int? =
+            if (autoPlayNextEpisode) {
+                val carried =
+                    currentUpNext
+                        ?.takeIf { !it.isPlaybackEnded }
+                        ?.remainingSeconds
+                        ?: UP_NEXT_ENDED_COUNTDOWN_SECONDS
+                if (carried <= 0) {
+                    advanceToNextEpisode(next, isPlaybackEnded = true)
+                    return
+                }
+                carried
+            } else {
+                null
             }
-            carried
-        } else {
-            null
-        }
-        hudState = hudState.copy(
-            showHud = false,
-            activePicker = null,
-            activeSegment = null,
-            autoSkippedNotice = null,
-            upNextState = UpNextState(
-                episode = next,
-                remainingSeconds = endedRemainingSeconds,
-                isPlaybackEnded = true,
-            ),
-        )
+        hudState =
+            hudState.copy(
+                showHud = false,
+                activePicker = null,
+                activeSegment = null,
+                autoSkippedNotice = null,
+                upNextState =
+                    UpNextState(
+                        episode = next,
+                        remainingSeconds = endedRemainingSeconds,
+                        isPlaybackEnded = true,
+                    ),
+            )
     }
 
-    private fun advanceToNextEpisode(next: AdjacentEpisode, isPlaybackEnded: Boolean) {
+    private fun advanceToNextEpisode(
+        next: AdjacentEpisode,
+        isPlaybackEnded: Boolean,
+    ) {
         if (autoAdvanceDispatchedForSession == activePlan.playSessionId) return
         autoAdvanceDispatchedForSession = activePlan.playSessionId
         switchEpisode(next.id, upNextAdvancePositionMs(isPlaybackEnded))
@@ -1871,8 +1981,7 @@ internal class PlayerController(
         }
     }
 
-    private fun endedPositionMs(): Long =
-        effectiveDurationMs().takeIf { it > 0L } ?: currentPositionMs()
+    private fun endedPositionMs(): Long = effectiveDurationMs().takeIf { it > 0L } ?: currentPositionMs()
 
     private fun performAutoSkip(segment: MediaSegment) {
         val target = clampPosition(segment.endPositionMs.toLong(), effectiveDurationMs())
@@ -1880,30 +1989,32 @@ internal class PlayerController(
         player.seekTo(target)
         report(target, PlaybackEvent.PROGRESS)
         autoSkippedNoticeGeneration += 1
-        hudState = if (hudState.showHud) {
-            hudState.copy(
-                positionMs = target,
-                bufferedPositionMs = player.bufferedPosition.coerceAtLeast(target),
-                activeSegment = null,
-                autoSkippedNotice = segment.kind,
-                upNextState = null,
-            )
-        } else {
-            hudState.copy(
-                activeSegment = null,
-                autoSkippedNotice = segment.kind,
-                upNextState = null,
-            )
-        }
+        hudState =
+            if (hudState.showHud) {
+                hudState.copy(
+                    positionMs = target,
+                    bufferedPositionMs = player.bufferedPosition.coerceAtLeast(target),
+                    activeSegment = null,
+                    autoSkippedNotice = segment.kind,
+                    upNextState = null,
+                )
+            } else {
+                hudState.copy(
+                    activeSegment = null,
+                    autoSkippedNotice = segment.kind,
+                    upNextState = null,
+                )
+            }
     }
 
-    private fun isPlaybackActiveForAutoSkip(): Boolean =
-        player.isPlaying
+    private fun isPlaybackActiveForAutoSkip(): Boolean = player.isPlaying
 
-    private fun effectiveDurationMs(): Long =
-        player.duration.takeIf { it > 0L } ?: hudState.durationMs
+    private fun effectiveDurationMs(): Long = player.duration.takeIf { it > 0L } ?: hudState.durationMs
 
-    private fun clampPosition(positionMs: Long, durationMs: Long): Long {
+    private fun clampPosition(
+        positionMs: Long,
+        durationMs: Long,
+    ): Long {
         val nonNegative = positionMs.coerceAtLeast(0L)
         return if (durationMs > 0L) nonNegative.coerceAtMost(durationMs) else nonNegative
     }
@@ -1925,7 +2036,10 @@ internal class PlayerController(
         report(currentPositionMs(), if (playing) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
     }
 
-    private fun report(positionMs: Long, event: PlaybackEvent) {
+    private fun report(
+        positionMs: Long,
+        event: PlaybackEvent,
+    ) {
         dispatch(
             AppEvent.ReportPlayback(
                 plan = activePlan,
@@ -1938,21 +2052,23 @@ internal class PlayerController(
     }
 }
 
-internal fun shouldFallbackToTranscode(error: PlaybackException): Boolean = when (error.errorCode) {
-    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
-    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
-    PlaybackException.ERROR_CODE_DECODING_FAILED,
-    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
-    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-    PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
-    PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
-    PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED,
-    PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED -> true
+internal fun shouldFallbackToTranscode(error: PlaybackException): Boolean =
+    when (error.errorCode) {
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED,
+        -> true
 
-    else -> false
-}
+        else -> false
+    }
 
 internal fun findActiveSegment(
     segments: List<MediaSegment>,
@@ -1999,12 +2115,13 @@ internal fun findEndOfEpisodeOutro(
     return null
 }
 
-internal fun upNextFallbackWindowMs(durationMs: Long): Long = when {
-    durationMs >= UP_NEXT_FALLBACK_LONG_DURATION_MS -> UP_NEXT_FALLBACK_LONG_WINDOW_MS
-    durationMs >= UP_NEXT_FALLBACK_MEDIUM_DURATION_MS -> UP_NEXT_FALLBACK_MEDIUM_WINDOW_MS
-    durationMs >= UP_NEXT_FALLBACK_STANDARD_DURATION_MS -> UP_NEXT_FALLBACK_STANDARD_WINDOW_MS
-    else -> UP_NEXT_FALLBACK_SHORT_WINDOW_MS
-}
+internal fun upNextFallbackWindowMs(durationMs: Long): Long =
+    when {
+        durationMs >= UP_NEXT_FALLBACK_LONG_DURATION_MS -> UP_NEXT_FALLBACK_LONG_WINDOW_MS
+        durationMs >= UP_NEXT_FALLBACK_MEDIUM_DURATION_MS -> UP_NEXT_FALLBACK_MEDIUM_WINDOW_MS
+        durationMs >= UP_NEXT_FALLBACK_STANDARD_DURATION_MS -> UP_NEXT_FALLBACK_STANDARD_WINDOW_MS
+        else -> UP_NEXT_FALLBACK_SHORT_WINDOW_MS
+    }
 
 internal fun shouldShowUpNextDuringPlayback(
     nextEpisode: AdjacentEpisode?,
@@ -2050,18 +2167,19 @@ internal fun rememberPlayerController(
     val currentOnPlaybackActiveChanged = rememberUpdatedState(onPlaybackActiveChanged)
     val currentShouldSuppressAutoPauseOnStop = rememberUpdatedState(shouldSuppressAutoPauseOnStop)
 
-    val controller = remember {
-        PlayerController(
-            context = context,
-            initialPlan = plan,
-            dispatch = { event -> currentDispatch.value(event) },
-            seekBackSeconds = seekBackSeconds,
-            seekForwardSeconds = seekForwardSeconds,
-            segmentSkipPreferences = segmentSkipPreferences,
-            autoPlayNextEpisode = autoPlayNextEpisode,
-            onPlaybackActiveChanged = { playing -> currentOnPlaybackActiveChanged.value(playing) },
-        )
-    }
+    val controller =
+        remember {
+            PlayerController(
+                context = context,
+                initialPlan = plan,
+                dispatch = { event -> currentDispatch.value(event) },
+                seekBackSeconds = seekBackSeconds,
+                seekForwardSeconds = seekForwardSeconds,
+                segmentSkipPreferences = segmentSkipPreferences,
+                autoPlayNextEpisode = autoPlayNextEpisode,
+                onPlaybackActiveChanged = { playing -> currentOnPlaybackActiveChanged.value(playing) },
+            )
+        }
 
     LaunchedEffect(controller, seekBackSeconds, seekForwardSeconds) {
         controller.updateSeekIntervals(seekBackSeconds, seekForwardSeconds)
@@ -2095,19 +2213,27 @@ internal fun rememberPlayerController(
         controller.setLifecycleStarted(
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
         )
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> controller.setLifecycleStarted(true)
-                Lifecycle.Event.ON_STOP -> controller.onLifecycleStop(
-                    suppressAutoPause = currentShouldSuppressAutoPauseOnStop.value(),
-                )
-                Lifecycle.Event.ON_CREATE,
-                Lifecycle.Event.ON_RESUME,
-                Lifecycle.Event.ON_PAUSE,
-                Lifecycle.Event.ON_DESTROY,
-                Lifecycle.Event.ON_ANY -> Unit
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> {
+                        controller.setLifecycleStarted(true)
+                    }
+
+                    Lifecycle.Event.ON_STOP -> {
+                        controller.onLifecycleStop(
+                            suppressAutoPause = currentShouldSuppressAutoPauseOnStop.value(),
+                        )
+                    }
+
+                    Lifecycle.Event.ON_CREATE,
+                    Lifecycle.Event.ON_RESUME,
+                    Lifecycle.Event.ON_PAUSE,
+                    Lifecycle.Event.ON_DESTROY,
+                    Lifecycle.Event.ON_ANY,
+                    -> Unit
+                }
             }
-        }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -2200,24 +2326,31 @@ private fun buildExoPlayer(
     context: Context,
     httpFactory: DefaultHttpDataSource.Factory,
 ): ExoPlayer {
-    val mediaSourceFactory = DefaultMediaSourceFactory(context)
-        .setDataSourceFactory(httpFactory)
+    val mediaSourceFactory =
+        DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(httpFactory)
 
-    val renderersFactory = DefaultRenderersFactory(context)
-        .setEnableDecoderFallback(true)
+    val renderersFactory =
+        DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
 
-    val trackSelector = DefaultTrackSelector(context).apply {
-        parameters = buildUponParameters()
-            .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
+    val trackSelector =
+        DefaultTrackSelector(context).apply {
+            parameters =
+                buildUponParameters()
+                    .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
+                    .build()
+        }
+
+    val audioAttributes =
+        AudioAttributes
+            .Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-    }
 
-    val audioAttributes = AudioAttributes.Builder()
-        .setUsage(C.USAGE_MEDIA)
-        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-        .build()
-
-    return ExoPlayer.Builder(context)
+    return ExoPlayer
+        .Builder(context)
         .setRenderersFactory(renderersFactory)
         .setTrackSelector(trackSelector)
         .setMediaSourceFactory(mediaSourceFactory)
@@ -2235,7 +2368,11 @@ internal fun findMatchingAudioCandidate(
 
     val targetOrdinal = planTracks.indexOfFirst { it.index == target.index }
     val targetLang = target.normalizedLanguage
-    val targetTitle = target.title?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+    val targetTitle =
+        target.title
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() }
     val targetCodec = target.codecKind
     val sameCount = candidates.size == planTracks.size
 
@@ -2255,7 +2392,11 @@ internal fun findMatchingAudioCandidate(
             score += 4
         }
 
-        val formatLabel = format.label?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        val formatLabel =
+            format.label
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                ?.takeIf { it.isNotEmpty() }
         if (targetTitle != null && formatLabel != null && (formatLabel == targetTitle || targetTitle.contains(formatLabel))) {
             score += 4
         }
@@ -2282,19 +2423,26 @@ internal fun findMatchingAudioCandidate(
         }
     }
 
-    val matched = when {
-        best != null && bestScore > 0 -> best
-        sameCount && targetOrdinal in candidates.indices -> {
-            val byOrdinal = candidates[targetOrdinal]
-            val byOrdinalLang = normalizeFormatLanguage(byOrdinal.format.language)
-            if (targetLang != null && byOrdinalLang != null && targetLang != byOrdinalLang) {
+    val matched =
+        when {
+            best != null && bestScore > 0 -> {
+                best
+            }
+
+            sameCount && targetOrdinal in candidates.indices -> {
+                val byOrdinal = candidates[targetOrdinal]
+                val byOrdinalLang = normalizeFormatLanguage(byOrdinal.format.language)
+                if (targetLang != null && byOrdinalLang != null && targetLang != byOrdinalLang) {
+                    null
+                } else {
+                    byOrdinal
+                }
+            }
+
+            else -> {
                 null
-            } else {
-                byOrdinal
             }
         }
-        else -> null
-    }
     return matched?.takeIf { it.isSupported }
 }
 
@@ -2311,27 +2459,32 @@ private fun findMatchingSubtitleCandidate(
         return candidates.firstOrNull { it.format.id == expectedId }
     }
 
-    val embeddedCandidates = candidates
-        .filter { candidate ->
-            if (candidate.format.id?.startsWith(EXTERNAL_SUBTITLE_ID_PREFIX) == true) {
-                return@filter false
-            }
-            val mime = candidate.format.sampleMimeType?.lowercase(Locale.ROOT)
-            if (target.codecKind != null && (mime == MimeTypes.APPLICATION_CEA608 || mime == MimeTypes.APPLICATION_CEA708)) {
-                return@filter false
-            }
-            true
-        }
-        .mapIndexed { idx, candidate -> candidate.copy(ordinal = idx) }
+    val embeddedCandidates =
+        candidates
+            .filter { candidate ->
+                if (candidate.format.id?.startsWith(EXTERNAL_SUBTITLE_ID_PREFIX) == true) {
+                    return@filter false
+                }
+                val mime = candidate.format.sampleMimeType?.lowercase(Locale.ROOT)
+                if (target.codecKind != null && (mime == MimeTypes.APPLICATION_CEA608 || mime == MimeTypes.APPLICATION_CEA708)) {
+                    return@filter false
+                }
+                true
+            }.mapIndexed { idx, candidate -> candidate.copy(ordinal = idx) }
     if (embeddedCandidates.isEmpty()) return null
 
-    val embeddedPlanTracks = planTracks.filter {
-        it.delivery == SubtitleDelivery.HLS ||
-            (it.delivery == SubtitleDelivery.EMBEDDED && it.directPlaySupported)
-    }
+    val embeddedPlanTracks =
+        planTracks.filter {
+            it.delivery == SubtitleDelivery.HLS ||
+                (it.delivery == SubtitleDelivery.EMBEDDED && it.directPlaySupported)
+        }
     val targetOrdinal = embeddedPlanTracks.indexOfFirst { it.index == target.index }
     val targetLang = target.normalizedLanguage
-    val targetTitle = target.title?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+    val targetTitle =
+        target.title
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() }
     val targetCodec = target.codecKind
     val sameCount = embeddedCandidates.size == embeddedPlanTracks.size
 
@@ -2347,7 +2500,11 @@ private fun findMatchingSubtitleCandidate(
             score += if (targetLang == formatLang) 4 else -3
         }
 
-        val formatLabel = format.label?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        val formatLabel =
+            format.label
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                ?.takeIf { it.isNotEmpty() }
         if (targetTitle != null && formatLabel != null && (formatLabel == targetTitle || targetTitle.contains(formatLabel))) {
             score += 4
         }
@@ -2385,7 +2542,11 @@ private fun findMatchingSubtitleCandidate(
     }
 }
 
-private fun hasTrackWithId(tracks: Tracks, trackType: Int, id: String): Boolean {
+private fun hasTrackWithId(
+    tracks: Tracks,
+    trackType: Int,
+    id: String,
+): Boolean {
     for (group in tracks.groups) {
         if (group.type != trackType) continue
         for (i in 0 until group.length) {
@@ -2397,7 +2558,10 @@ private fun hasTrackWithId(tracks: Tracks, trackType: Int, id: String): Boolean 
     return false
 }
 
-private fun collectTrackCandidates(tracks: Tracks, trackType: Int): List<TrackCandidate> {
+private fun collectTrackCandidates(
+    tracks: Tracks,
+    trackType: Int,
+): List<TrackCandidate> {
     val result = mutableListOf<TrackCandidate>()
     var ordinal = 0
     for (group in tracks.groups) {
@@ -2419,21 +2583,27 @@ private fun collectTrackCandidates(tracks: Tracks, trackType: Int): List<TrackCa
     return result
 }
 
-private fun AudioCodec?.isSafeFallbackCodec(): Boolean = when (this) {
-    AudioCodec.AAC,
-    AudioCodec.MP3 -> true
+private fun AudioCodec?.isSafeFallbackCodec(): Boolean =
+    when (this) {
+        AudioCodec.AAC,
+        AudioCodec.MP3,
+        -> true
 
-    AudioCodec.AC3,
-    AudioCodec.EAC3,
-    AudioCodec.OPUS,
-    AudioCodec.FLAC,
-    AudioCodec.VORBIS,
-    AudioCodec.DTS,
-    AudioCodec.TRUE_HD,
-    null -> false
-}
+        AudioCodec.AC3,
+        AudioCodec.EAC3,
+        AudioCodec.OPUS,
+        AudioCodec.FLAC,
+        AudioCodec.VORBIS,
+        AudioCodec.DTS,
+        AudioCodec.TRUE_HD,
+        null,
+        -> false
+    }
 
-internal fun audioCodecMatches(format: Format, targetCodec: AudioCodec): Boolean? {
+internal fun audioCodecMatches(
+    format: Format,
+    targetCodec: AudioCodec,
+): Boolean? {
     val mime = format.sampleMimeType?.lowercase(Locale.ROOT) ?: return null
     return when (targetCodec) {
         AudioCodec.AAC -> mime == MimeTypes.AUDIO_AAC
@@ -2449,13 +2619,21 @@ internal fun audioCodecMatches(format: Format, targetCodec: AudioCodec): Boolean
 }
 
 @OptIn(UnstableApi::class)
-internal fun subtitleCodecMatches(format: Format, targetCodec: SubtitleCodec): Boolean? {
+internal fun subtitleCodecMatches(
+    format: Format,
+    targetCodec: SubtitleCodec,
+): Boolean? {
     val sampleMime = format.sampleMimeType?.lowercase(Locale.ROOT)
-    val effectiveMime = if (sampleMime == MimeTypes.APPLICATION_MEDIA3_CUES) {
-        format.codecs?.trim()?.lowercase(Locale.ROOT)?.substringBefore(' ')?.takeIf { it.isNotEmpty() }
-    } else {
-        sampleMime
-    } ?: return null
+    val effectiveMime =
+        if (sampleMime == MimeTypes.APPLICATION_MEDIA3_CUES) {
+            format.codecs
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                ?.substringBefore(' ')
+                ?.takeIf { it.isNotEmpty() }
+        } else {
+            sampleMime
+        } ?: return null
     return when (targetCodec) {
         SubtitleCodec.SRT -> effectiveMime == MimeTypes.APPLICATION_SUBRIP
         SubtitleCodec.VTT -> effectiveMime == MimeTypes.TEXT_VTT || effectiveMime == MimeTypes.APPLICATION_MP4VTT
@@ -2480,98 +2658,108 @@ private fun MediaStreamInfo.toVideoSize(): VideoSize {
     return if (w > 0 && h > 0) VideoSize(w, h) else VideoSize.UNKNOWN
 }
 
-private val MEDIA3_MACROLANGUAGE_PREFIXES = setOf(
-    "ak",
-    "ar",
-    "hbs",
-    "ms",
-    "no",
-    "zh",
-)
+private val MEDIA3_MACROLANGUAGE_PREFIXES =
+    setOf(
+        "ak",
+        "ar",
+        "hbs",
+        "ms",
+        "no",
+        "zh",
+    )
 
-private val ISO_639_2_FALLBACK_TO_1 = mapOf(
-    "alb" to "sq",
-    "arm" to "hy",
-    "baq" to "eu",
-    "bos" to "bs",
-    "bur" to "my",
-    "chi" to "zh",
-    "cze" to "cs",
-    "dut" to "nl",
-    "fre" to "fr",
-    "geo" to "ka",
-    "ger" to "de",
-    "gre" to "el",
-    "hrv" to "hr",
-    "ice" to "is",
-    "in" to "id",
-    "ind" to "id",
-    "iw" to "he",
-    "ji" to "yi",
-    "mac" to "mk",
-    "mao" to "mi",
-    "may" to "ms",
-    "mo" to "ro",
-    "mol" to "ro",
-    "nno" to "nn",
-    "nob" to "nb",
-    "per" to "fa",
-    "rum" to "ro",
-    "scc" to "sr",
-    "scr" to "hr",
-    "slo" to "sk",
-    "srp" to "sr",
-    "tib" to "bo",
-    "twi" to "tw",
-    "wel" to "cy",
-)
+private val ISO_639_2_FALLBACK_TO_1 =
+    mapOf(
+        "alb" to "sq",
+        "arm" to "hy",
+        "baq" to "eu",
+        "bos" to "bs",
+        "bur" to "my",
+        "chi" to "zh",
+        "cze" to "cs",
+        "dut" to "nl",
+        "fre" to "fr",
+        "geo" to "ka",
+        "ger" to "de",
+        "gre" to "el",
+        "hrv" to "hr",
+        "ice" to "is",
+        "in" to "id",
+        "ind" to "id",
+        "iw" to "he",
+        "ji" to "yi",
+        "mac" to "mk",
+        "mao" to "mi",
+        "may" to "ms",
+        "mo" to "ro",
+        "mol" to "ro",
+        "nno" to "nn",
+        "nob" to "nb",
+        "per" to "fa",
+        "rum" to "ro",
+        "scc" to "sr",
+        "scr" to "hr",
+        "slo" to "sk",
+        "srp" to "sr",
+        "tib" to "bo",
+        "twi" to "tw",
+        "wel" to "cy",
+    )
 
 @OptIn(UnstableApi::class)
 internal fun normalizeFormatLanguage(raw: String?): String? {
     val cleaned = raw?.trim()?.replace('_', '-')?.takeIf { it.isNotEmpty() } ?: return null
-    val normalizedTag = Util.normalizeLanguageCode(cleaned)
-        .trim()
-        .lowercase(Locale.ROOT)
-        .takeIf { it.isNotEmpty() }
-        ?: return null
+    val normalizedTag =
+        Util
+            .normalizeLanguageCode(cleaned)
+            .trim()
+            .lowercase(Locale.ROOT)
+            .takeIf { it.isNotEmpty() }
+            ?: return null
     val parts = normalizedTag.split('-')
-    val code = if (
-        parts.size >= 2 &&
-        parts[0] in MEDIA3_MACROLANGUAGE_PREFIXES &&
-        parts[1].length == 3 &&
-        parts[1].all { it in 'a'..'z' }
-    ) {
-        parts[1]
-    } else {
-        parts[0]
-    }
+    val code =
+        if (
+            parts.size >= 2 &&
+            parts[0] in MEDIA3_MACROLANGUAGE_PREFIXES &&
+            parts[1].length == 3 &&
+            parts[1].all { it in 'a'..'z' }
+        ) {
+            parts[1]
+        } else {
+            parts[0]
+        }
     if (code.isEmpty() || code == "und" || code == "unknown") return null
     return ISO_639_2_FALLBACK_TO_1[code] ?: code
 }
 
-private fun isConfirmKeyCode(keyCode: Int): Boolean = when (keyCode) {
-    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
-    AndroidKeyEvent.KEYCODE_ENTER,
-    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
-    AndroidKeyEvent.KEYCODE_BUTTON_A -> true
+private fun isConfirmKeyCode(keyCode: Int): Boolean =
+    when (keyCode) {
+        AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+        AndroidKeyEvent.KEYCODE_ENTER,
+        AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
+        AndroidKeyEvent.KEYCODE_BUTTON_A,
+        -> true
 
-    else -> false
-}
+        else -> false
+    }
 
-private fun isDpadDirectionKeyCode(keyCode: Int): Boolean = when (keyCode) {
-    AndroidKeyEvent.KEYCODE_DPAD_LEFT,
-    AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
-    AndroidKeyEvent.KEYCODE_DPAD_UP,
-    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> true
+private fun isDpadDirectionKeyCode(keyCode: Int): Boolean =
+    when (keyCode) {
+        AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+        AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+        AndroidKeyEvent.KEYCODE_DPAD_UP,
+        AndroidKeyEvent.KEYCODE_DPAD_DOWN,
+        -> true
 
-    else -> false
-}
+        else -> false
+    }
 
 private fun isHorizontalDpadKeyCode(keyCode: Int): Boolean =
     keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT || keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
+private tailrec fun Context.findActivity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }

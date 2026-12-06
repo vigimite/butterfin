@@ -1,10 +1,20 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# Run Rust tests, clippy, and Android lint + unit tests
+# Format Rust and non-generated Kotlin/Gradle files
+fmt:
+    cargo fmt --all
+    nix develop -c ktlint --format "android/**/*.kt" "android/**/*.kts" "!android/app/src/main/java/uniffi/**" "!android/**/build/**"
+
+# Configure git to use versioned hooks in .githooks/
+setup-hooks:
+    git config core.hooksPath .githooks
+
+# Run formatting, linting, Rust tests, and Android lint + unit tests
 check:
+    cargo fmt --all -- --check
     cargo test
     cargo clippy --all-targets -- -D warnings
-    nix develop -c gradle -p android lintDebug testDebugUnitTest
+    nix develop -c bash -euo pipefail -c 'ktlint --relative "android/**/*.kt" "android/**/*.kts" "!android/app/src/main/java/uniffi/**" "!android/**/build/**" && gradle -p android lintDebug testDebugUnitTest'
 
 # Build Rust core, UniFFI Kotlin bindings, and Android APK (release|debug)
 build profile="release":

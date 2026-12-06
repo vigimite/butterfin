@@ -1080,21 +1080,25 @@ object ButterfinIcons {
         }
     }
 
-    fun forLibrary(kind: LibraryKind): ImageVector = when (kind) {
-        LibraryKind.MOVIES -> Movie
-        LibraryKind.TV_SHOWS -> TvShows
-        LibraryKind.COLLECTIONS -> Collections
-        LibraryKind.OTHER -> Library
-    }
+    fun forLibrary(kind: LibraryKind): ImageVector =
+        when (kind) {
+            LibraryKind.MOVIES -> Movie
+            LibraryKind.TV_SHOWS -> TvShows
+            LibraryKind.COLLECTIONS -> Collections
+            LibraryKind.OTHER -> Library
+        }
 
     private fun vector(
         name: String,
         block: ImageVector.Builder.() -> Unit,
-    ): ImageVector = ImageVector.Builder(
-        name = name,
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply(block).build()
+    ): ImageVector =
+        ImageVector
+            .Builder(
+                name = name,
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f,
+            ).apply(block)
+            .build()
 }

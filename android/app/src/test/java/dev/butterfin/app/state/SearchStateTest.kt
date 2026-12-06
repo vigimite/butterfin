@@ -16,19 +16,22 @@ import uniffi.butterfin_core.SessionSummary
 class SearchStateTest {
     @Test
     fun searchByPersonPushesSearchAndScopeChangePreservesPersonId() {
-        val initial = ReadyState(
-            session = SessionSummary(
-                serverUrl = "https://jf.local",
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-            ),
-            backStack = listOf(
-                AppDestination.Home,
-                AppDestination.Detail(itemId = "mov-1", titleHint = "Arrival"),
-            ),
-            transientError = "stale error",
-        )
+        val initial =
+            ReadyState(
+                session =
+                    SessionSummary(
+                        serverUrl = "https://jf.local",
+                        serverName = "Jellyfin",
+                        userId = "usr-1",
+                        username = "alice",
+                    ),
+                backStack =
+                    listOf(
+                        AppDestination.Home,
+                        AppDestination.Detail(itemId = "mov-1", titleHint = "Arrival"),
+                    ),
+                transientError = "stale error",
+            )
 
         val opened = initial.openPersonSearch(personId = "act-1", personName = "Amy Adams")
         assertEquals(
@@ -48,11 +51,12 @@ class SearchStateTest {
         assertFalse(opened.search.hasSearched)
         assertTrue(opened.search.results.isEmpty())
 
-        val loaded = opened.search.copy(
-            results = listOf(sampleCard("mov-1", "Arrival")),
-            isSearching = false,
-            hasSearched = true,
-        )
+        val loaded =
+            opened.search.copy(
+                results = listOf(sampleCard("mov-1", "Arrival")),
+                isSearching = false,
+                hasSearched = true,
+            )
 
         val sameScope = loaded.withScope(SearchScope.ALL)
         assertEquals(loaded, sameScope)
@@ -73,15 +77,16 @@ class SearchStateTest {
 
     @Test
     fun editingOrSubmittingSearchQueryClearsPersonIdAndTransitionsToFreeText() {
-        val loadedPersonSearch = SearchState(
-            scope = SearchScope.MOVIES,
-            query = "Amy Adams",
-            personId = "act-1",
-            results = listOf(sampleCard("mov-1", "Arrival")),
-            isSearching = false,
-            hasSearched = true,
-            error = "network",
-        )
+        val loadedPersonSearch =
+            SearchState(
+                scope = SearchScope.MOVIES,
+                query = "Amy Adams",
+                personId = "act-1",
+                results = listOf(sampleCard("mov-1", "Arrival")),
+                isSearching = false,
+                hasSearched = true,
+                error = "network",
+            )
 
         val edited = loadedPersonSearch.withEditedQuery("Amy")
         assertEquals(SearchScope.MOVIES, edited.scope)
@@ -124,27 +129,32 @@ class SearchStateTest {
     }
 }
 
-private fun sampleCard(id: String, title: String): MediaCard = MediaCard(
-    id = id,
-    title = title,
-    subtitle = null,
-    metadata = ItemMetadata(
-        year = 2016u,
-        runtimeMinutes = 116u,
-        communityRating = null,
-        officialRating = null,
-    ),
-    overview = null,
-    badge = null,
-    kind = MediaKind.MOVIE,
-    aspect = CardAspect.POSTER,
-    clickAction = CardClickAction.PLAY,
-    seriesId = null,
-    seriesName = null,
-    imageUrl = null,
-    backdropUrl = null,
-    progressFraction = null,
-    canResume = false,
-    isPlayed = false,
-    isFavorite = false,
-)
+private fun sampleCard(
+    id: String,
+    title: String,
+): MediaCard =
+    MediaCard(
+        id = id,
+        title = title,
+        subtitle = null,
+        metadata =
+            ItemMetadata(
+                year = 2016u,
+                runtimeMinutes = 116u,
+                communityRating = null,
+                officialRating = null,
+            ),
+        overview = null,
+        badge = null,
+        kind = MediaKind.MOVIE,
+        aspect = CardAspect.POSTER,
+        clickAction = CardClickAction.PLAY,
+        seriesId = null,
+        seriesName = null,
+        imageUrl = null,
+        backdropUrl = null,
+        progressFraction = null,
+        canResume = false,
+        isPlayed = false,
+        isFavorite = false,
+    )

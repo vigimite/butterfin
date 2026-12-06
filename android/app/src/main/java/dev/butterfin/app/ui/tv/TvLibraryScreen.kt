@@ -93,9 +93,10 @@ internal fun TvLibraryScreen(
     val filterTriggerFocus = remember(library.libraryId) { FocusRequester() }
     var activeOverlay by remember(library.libraryId) { mutableStateOf<TvLibraryOverlay?>(null) }
     var hasRequestedInitialFocus by remember(library.libraryId) { mutableStateOf(false) }
-    val railLeftModifier = remember(railFocus) {
-        Modifier.focusProperties { left = railFocus }
-    }
+    val railLeftModifier =
+        remember(railFocus) {
+            Modifier.focusProperties { left = railFocus }
+        }
 
     val dismissOverlay = {
         when (activeOverlay) {
@@ -106,14 +107,15 @@ internal fun TvLibraryScreen(
         activeOverlay = null
     }
 
-    val initialItemIndex = remember(library.items, scrollMemory) {
-        val rememberedId = scrollMemory.focusedItemId
-        if (rememberedId != null) {
-            library.items.indexOfFirst { it.id == rememberedId }.takeIf { it >= 0 } ?: 0
-        } else {
-            0
+    val initialItemIndex =
+        remember(library.items, scrollMemory) {
+            val rememberedId = scrollMemory.focusedItemId
+            if (rememberedId != null) {
+                library.items.indexOfFirst { it.id == rememberedId }.takeIf { it >= 0 } ?: 0
+            } else {
+                0
+            }
         }
-    }
 
     LaunchedEffect(library.libraryId, library.sortBy, library.sortOrder, library.filters) {
         val nextQuery = Triple(library.sortBy, library.sortOrder, library.filters)
@@ -145,39 +147,43 @@ internal fun TvLibraryScreen(
         onLoadMore = { dispatch(AppEvent.LibraryLoadMore) },
     )
 
-    val activePills = if (library.activeFilterCount > 0) {
-        buildActiveFilterPills(
-            filters = library.filters,
-            onUpdateFilters = { nextFilters ->
-                dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
-            },
-        )
-    } else {
-        emptyList()
-    }
+    val activePills =
+        if (library.activeFilterCount > 0) {
+            buildActiveFilterPills(
+                filters = library.filters,
+                onUpdateFilters = { nextFilters ->
+                    dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
+                },
+            )
+        } else {
+            emptyList()
+        }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .butterfinAmbientBackground(colors),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .butterfinAmbientBackground(colors),
         ) {
             ProvideTvPivotScroll(parentFraction = 0.22f) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(LIBRARY_GRID_COLUMNS),
                     state = gridState,
-                    contentPadding = PaddingValues(
-                        start = 20.dp,
-                        end = 12.dp,
-                        top = 16.dp,
-                        bottom = 64.dp,
-                    ),
+                    contentPadding =
+                        PaddingValues(
+                            start = 20.dp,
+                            end = 12.dp,
+                            top = 16.dp,
+                            bottom = 64.dp,
+                        ),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .focusRestorer(),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .focusRestorer(),
                 ) {
                     item(
                         key = "library-header",
@@ -186,15 +192,17 @@ internal fun TvLibraryScreen(
                     ) {
                         val attachInitialToHeader = activeOverlay == null && library.items.isEmpty()
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusGroup(),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .focusGroup(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 12.dp),
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.Bottom,
                             ) {
@@ -208,39 +216,48 @@ internal fun TvLibraryScreen(
                                 )
                                 val totalCount = library.totalCount.toInt()
                                 Text(
-                                    text = pluralStringResource(
-                                        R.plurals.library_item_count,
-                                        totalCount,
-                                        totalCount,
-                                    ),
+                                    text =
+                                        pluralStringResource(
+                                            R.plurals.library_item_count,
+                                            totalCount,
+                                            totalCount,
+                                        ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colors.mutedText,
                                     maxLines = 1,
                                 )
                             }
 
-                            val triggerPlaceholder = when (searchScope) {
-                                SearchScope.ALL -> stringResource(R.string.search_trigger_all)
-                                SearchScope.MOVIES,
-                                SearchScope.SHOWS,
-                                SearchScope.EPISODES -> stringResource(
-                                    R.string.search_trigger_scope,
-                                    searchScopeLabel(searchScope),
-                                )
-                            }
+                            val triggerPlaceholder =
+                                when (searchScope) {
+                                    SearchScope.ALL -> {
+                                        stringResource(R.string.search_trigger_all)
+                                    }
+
+                                    SearchScope.MOVIES,
+                                    SearchScope.SHOWS,
+                                    SearchScope.EPISODES,
+                                    -> {
+                                        stringResource(
+                                            R.string.search_trigger_scope,
+                                            searchScopeLabel(searchScope),
+                                        )
+                                    }
+                                }
                             TvSearchTrigger(
                                 placeholder = triggerPlaceholder,
                                 onClick = { dispatch(AppEvent.OpenSearch(searchScope)) },
-                                modifier = Modifier
-                                    .width(220.dp)
-                                    .then(railLeftModifier)
-                                    .then(
-                                        if (attachInitialToHeader) {
-                                            Modifier.focusRequester(initialFocus)
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
+                                modifier =
+                                    Modifier
+                                        .width(220.dp)
+                                        .then(railLeftModifier)
+                                        .then(
+                                            if (attachInitialToHeader) {
+                                                Modifier.focusRequester(initialFocus)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
                             )
 
                             Row(
@@ -248,8 +265,9 @@ internal fun TvLibraryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                val sortActive = library.sortBy != LibrarySortBy.TITLE ||
-                                    library.sortOrder != SortOrder.ASCENDING
+                                val sortActive =
+                                    library.sortBy != LibrarySortBy.TITLE ||
+                                        library.sortOrder != SortOrder.ASCENDING
                                 TvFilterChip(
                                     label = librarySortTriggerLabel(library.sortBy, library.sortOrder),
                                     selected = sortActive,
@@ -258,11 +276,12 @@ internal fun TvLibraryScreen(
                                     modifier = Modifier.focusRequester(sortTriggerFocus),
                                 )
                                 val filterCount = library.activeFilterCount
-                                val filterLabel = if (filterCount > 0) {
-                                    stringResource(R.string.library_filter_button_count, filterCount)
-                                } else {
-                                    stringResource(R.string.library_filter_button)
-                                }
+                                val filterLabel =
+                                    if (filterCount > 0) {
+                                        stringResource(R.string.library_filter_button_count, filterCount)
+                                    } else {
+                                        stringResource(R.string.library_filter_button)
+                                    }
                                 TvFilterChip(
                                     label = filterLabel,
                                     selected = filterCount > 0,
@@ -286,10 +305,11 @@ internal fun TvLibraryScreen(
                             span = { GridItemSpan(maxLineSpan) },
                         ) {
                             LazyRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRestorer()
-                                    .focusGroup(),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .focusRestorer()
+                                        .focusGroup(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -350,9 +370,10 @@ internal fun TvLibraryScreen(
                                 span = { GridItemSpan(maxLineSpan) },
                             ) {
                                 Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 120.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 120.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -371,23 +392,28 @@ internal fun TvLibraryScreen(
                                 span = { GridItemSpan(maxLineSpan) },
                             ) {
                                 Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 100.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 100.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
                                     val startsWith = library.filters.startsWith
-                                    val emptyMessage = when {
-                                        library.activeFilterCount == 1 && startsWith != null ->
-                                            stringResource(R.string.library_empty_starts_with, startsWith)
+                                    val emptyMessage =
+                                        when {
+                                            library.activeFilterCount == 1 && startsWith != null -> {
+                                                stringResource(R.string.library_empty_starts_with, startsWith)
+                                            }
 
-                                        library.activeFilterCount > 0 ->
-                                            stringResource(R.string.library_empty_filtered)
+                                            library.activeFilterCount > 0 -> {
+                                                stringResource(R.string.library_empty_filtered)
+                                            }
 
-                                        else ->
-                                            stringResource(R.string.library_empty_in, library.name)
-                                    }
+                                            else -> {
+                                                stringResource(R.string.library_empty_in, library.name)
+                                            }
+                                        }
                                     Text(
                                         text = emptyMessage,
                                         style = MaterialTheme.typography.bodyLarge,
@@ -425,11 +451,12 @@ internal fun TvLibraryScreen(
                                     },
                                     forcePoster = true,
                                     modifier = if (index % LIBRARY_GRID_COLUMNS == 0) railLeftModifier else Modifier,
-                                    focusRequester = if (activeOverlay == null && index == initialItemIndex) {
-                                        initialFocus
-                                    } else {
-                                        null
-                                    },
+                                    focusRequester =
+                                        if (activeOverlay == null && index == initialItemIndex) {
+                                            initialFocus
+                                        } else {
+                                            null
+                                        },
                                 )
                             }
 
@@ -440,9 +467,10 @@ internal fun TvLibraryScreen(
                                     span = { GridItemSpan(maxLineSpan) },
                                 ) {
                                     Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 16.dp),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 16.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
@@ -465,32 +493,36 @@ internal fun TvLibraryScreen(
         }
 
         when (activeOverlay) {
-            TvLibraryOverlay.Sort -> TvLibrarySortOverlay(
-                sortBy = library.sortBy,
-                sortOrder = library.sortOrder,
-                onSelect = { nextSortBy, nextSortOrder ->
-                    dispatch(AppEvent.LibraryUpdateQuery(nextSortBy, nextSortOrder, library.filters))
-                    dismissOverlay()
-                },
-                onDismiss = dismissOverlay,
-                sheetFocus = initialFocus,
-            )
+            TvLibraryOverlay.Sort -> {
+                TvLibrarySortOverlay(
+                    sortBy = library.sortBy,
+                    sortOrder = library.sortOrder,
+                    onSelect = { nextSortBy, nextSortOrder ->
+                        dispatch(AppEvent.LibraryUpdateQuery(nextSortBy, nextSortOrder, library.filters))
+                        dismissOverlay()
+                    },
+                    onDismiss = dismissOverlay,
+                    sheetFocus = initialFocus,
+                )
+            }
 
-            TvLibraryOverlay.Filter -> TvLibraryFilterOverlay(
-                filters = library.filters,
-                filterOptions = library.filterOptions,
-                isLoadingFilterOptions = library.isLoadingFilterOptions,
-                onApply = { nextFilters ->
-                    dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
-                    dismissOverlay()
-                },
-                onReset = {
-                    dispatch(AppEvent.LibraryResetFilters)
-                    dismissOverlay()
-                },
-                onDismiss = dismissOverlay,
-                sheetFocus = initialFocus,
-            )
+            TvLibraryOverlay.Filter -> {
+                TvLibraryFilterOverlay(
+                    filters = library.filters,
+                    filterOptions = library.filterOptions,
+                    isLoadingFilterOptions = library.isLoadingFilterOptions,
+                    onApply = { nextFilters ->
+                        dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
+                        dismissOverlay()
+                    },
+                    onReset = {
+                        dispatch(AppEvent.LibraryResetFilters)
+                        dismissOverlay()
+                    },
+                    onDismiss = dismissOverlay,
+                    sheetFocus = initialFocus,
+                )
+            }
 
             null -> Unit
         }
@@ -504,32 +536,36 @@ private fun TvAlphabetJumpBar(
 ) {
     val colors = ButterfinTheme.colors
     val itemShape = SelectableSurfaceDefaults.shape(shape = ALPHABET_ITEM_SHAPE)
-    val itemColors = SelectableSurfaceDefaults.colors(
-        containerColor = Color.Transparent,
-        contentColor = colors.mutedText,
-        focusedContainerColor = colors.accent,
-        focusedContentColor = colors.onAccent,
-        selectedContainerColor = colors.accent.copy(alpha = 0.25f),
-        selectedContentColor = colors.accent,
-        focusedSelectedContainerColor = colors.accent,
-        focusedSelectedContentColor = colors.onAccent,
-    )
-    val itemScale = SelectableSurfaceDefaults.scale(
-        focusedScale = 1.08f,
-        focusedSelectedScale = 1.08f,
-    )
-    val itemBorder = SelectableSurfaceDefaults.border(
-        focusedBorder = ALPHABET_FOCUSED_BORDER,
-        focusedSelectedBorder = ALPHABET_FOCUSED_BORDER,
-    )
+    val itemColors =
+        SelectableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = colors.mutedText,
+            focusedContainerColor = colors.accent,
+            focusedContentColor = colors.onAccent,
+            selectedContainerColor = colors.accent.copy(alpha = 0.25f),
+            selectedContentColor = colors.accent,
+            focusedSelectedContainerColor = colors.accent,
+            focusedSelectedContentColor = colors.onAccent,
+        )
+    val itemScale =
+        SelectableSurfaceDefaults.scale(
+            focusedScale = 1.08f,
+            focusedSelectedScale = 1.08f,
+        )
+    val itemBorder =
+        SelectableSurfaceDefaults.border(
+            focusedBorder = ALPHABET_FOCUSED_BORDER,
+            focusedSelectedBorder = ALPHABET_FOCUSED_BORDER,
+        )
     val itemGlow = SelectableSurfaceDefaults.glow()
     ProvideTvPivotScroll(parentFraction = 0.35f) {
         LazyColumn(
-            modifier = Modifier
-                .width(44.dp)
-                .fillMaxHeight()
-                .padding(end = 6.dp)
-                .focusRestorer(),
+            modifier =
+                Modifier
+                    .width(44.dp)
+                    .fillMaxHeight()
+                    .padding(end = 6.dp)
+                    .focusRestorer(),
             contentPadding = PaddingValues(top = 8.dp, bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -547,9 +583,10 @@ private fun TvAlphabetJumpBar(
                     scale = itemScale,
                     border = itemBorder,
                     glow = itemGlow,
-                    modifier = Modifier
-                        .width(32.dp)
-                        .height(24.dp),
+                    modifier =
+                        Modifier
+                            .width(32.dp)
+                            .height(24.dp),
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
@@ -570,8 +607,9 @@ internal fun TvCollectionScreen(
     dispatch: (AppEvent) -> Unit,
     selectedItemId: String? = null,
 ) {
-    val title = state.titleHint?.takeIf { it.isNotBlank() }
-        ?: stringResource(R.string.collection_fallback_title)
+    val title =
+        state.titleHint?.takeIf { it.isNotBlank() }
+            ?: stringResource(R.string.collection_fallback_title)
     TvBrowseGridScreen(
         screenKey = "collection-${state.collectionId}",
         title = title,
@@ -623,9 +661,10 @@ private fun TvBrowseGridScreen(
     val firstItemFocus = remember(screenKey) { FocusRequester() }
     val gridState = remember(screenKey) { LazyGridState() }
     var hasFocusedInitial by remember(screenKey) { mutableStateOf(false) }
-    val topRowUpModifier = remember {
-        Modifier.focusProperties { up = FocusRequester.Cancel }
-    }
+    val topRowUpModifier =
+        remember {
+            Modifier.focusProperties { up = FocusRequester.Cancel }
+        }
 
     LaunchedEffect(screenKey, items.isNotEmpty()) {
         if (hasFocusedInitial || items.isEmpty()) return@LaunchedEffect
@@ -635,16 +674,18 @@ private fun TvBrowseGridScreen(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .butterfinAmbientBackground(colors)
-            .padding(top = 20.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .butterfinAmbientBackground(colors)
+                .padding(top = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 44.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 44.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -658,11 +699,12 @@ private fun TvBrowseGridScreen(
             )
             if (items.isNotEmpty()) {
                 Text(
-                    text = pluralStringResource(
-                        R.plurals.library_item_count,
-                        items.size,
-                        items.size,
-                    ),
+                    text =
+                        pluralStringResource(
+                            R.plurals.library_item_count,
+                            items.size,
+                            items.size,
+                        ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.mutedText,
                     maxLines = 1,
@@ -682,9 +724,10 @@ private fun TvBrowseGridScreen(
         }
 
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
         ) {
             when {
                 isLoading && items.isEmpty() -> {
@@ -707,9 +750,10 @@ private fun TvBrowseGridScreen(
                         text = error.ifBlank { fallbackErrorMessage },
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = 44.dp),
+                        modifier =
+                            Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 44.dp),
                     )
                 }
 
@@ -718,9 +762,10 @@ private fun TvBrowseGridScreen(
                         text = emptyMessage,
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.mutedText,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = 44.dp),
+                        modifier =
+                            Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 44.dp),
                     )
                 }
 
@@ -729,16 +774,18 @@ private fun TvBrowseGridScreen(
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(LIBRARY_GRID_COLUMNS),
                             state = gridState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .focusRestorer(firstItemFocus)
-                                .focusGroup(),
-                            contentPadding = PaddingValues(
-                                start = 44.dp,
-                                end = 44.dp,
-                                top = 8.dp,
-                                bottom = 64.dp,
-                            ),
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .focusRestorer(firstItemFocus)
+                                    .focusGroup(),
+                            contentPadding =
+                                PaddingValues(
+                                    start = 44.dp,
+                                    end = 44.dp,
+                                    top = 8.dp,
+                                    bottom = 64.dp,
+                                ),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
@@ -755,11 +802,12 @@ private fun TvBrowseGridScreen(
                                         dispatch(AppEvent.CardLongPress(card, anchor))
                                     },
                                     forcePoster = true,
-                                    modifier = if (index < LIBRARY_GRID_COLUMNS) {
-                                        topRowUpModifier
-                                    } else {
-                                        Modifier
-                                    },
+                                    modifier =
+                                        if (index < LIBRARY_GRID_COLUMNS) {
+                                            topRowUpModifier
+                                        } else {
+                                            Modifier
+                                        },
                                     focusRequester = if (index == 0) firstItemFocus else null,
                                 )
                             }

@@ -21,17 +21,20 @@ class FavoritesStateTest {
         val series = sampleFavoriteCard("ser-1", "Andor", MediaKind.SERIES, CardAspect.POSTER)
         val episode = sampleFavoriteCard("ep-1", "One Way Out", MediaKind.EPISODE, CardAspect.BACKDROP)
 
-        val initial = sampleFavoritesReadyState(
-            favorites = FavoritesState(
-                feed = FavoritesFeed(
-                    movies = listOf(movie),
-                    series = listOf(series),
-                    episodes = listOf(episode),
-                ),
-                selectedTab = FavoritesSection.Movies,
-                hasLoaded = true,
-            ),
-        )
+        val initial =
+            sampleFavoritesReadyState(
+                favorites =
+                    FavoritesState(
+                        feed =
+                            FavoritesFeed(
+                                movies = listOf(movie),
+                                series = listOf(series),
+                                episodes = listOf(episode),
+                            ),
+                        selectedTab = FavoritesSection.Movies,
+                        hasLoaded = true,
+                    ),
+            )
         assertEquals(
             listOf(
                 FavoritesSection.All,
@@ -45,7 +48,10 @@ class FavoritesStateTest {
         val removedSnapshot = requireNotNull(initial.favorites.findCard("mov-1"))
         val afterUnfavorite = initial.withItemFavorite("mov-1", favorite = false)
 
-        assertTrue(afterUnfavorite.favorites.feed.movies.isEmpty())
+        assertTrue(
+            afterUnfavorite.favorites.feed.movies
+                .isEmpty(),
+        )
         assertEquals(listOf(series), afterUnfavorite.favorites.feed.series)
         assertEquals(listOf(episode), afterUnfavorite.favorites.feed.episodes)
         assertEquals(FavoritesSection.All, afterUnfavorite.favorites.selectedTab)
@@ -61,17 +67,20 @@ class FavoritesStateTest {
     @Test
     fun favoritingElsewhereMarksFavoritesStaleForNextVisit() {
         val movie = sampleFavoriteCard("mov-1", "Arrival", MediaKind.MOVIE, CardAspect.POSTER)
-        val initial = sampleFavoritesReadyState(
-            favorites = FavoritesState(
-                feed = FavoritesFeed(
-                    movies = listOf(movie),
-                    series = emptyList(),
-                    episodes = emptyList(),
-                ),
-                hasLoaded = true,
-                isStale = false,
-            ),
-        )
+        val initial =
+            sampleFavoritesReadyState(
+                favorites =
+                    FavoritesState(
+                        feed =
+                            FavoritesFeed(
+                                movies = listOf(movie),
+                                series = emptyList(),
+                                episodes = emptyList(),
+                            ),
+                        hasLoaded = true,
+                        isStale = false,
+                    ),
+            )
 
         val updated = initial.withItemFavorite("mov-99", favorite = true)
         assertTrue(updated.favorites.isStale)
@@ -80,56 +89,69 @@ class FavoritesStateTest {
 
     @Test
     fun markingWatchedRemovesInUnwatchedWatchlistAndUpdatesInPlaceWhenUnfiltered() {
-        val inProgressMovie = sampleFavoriteCard(
-            id = "mov-1",
-            title = "Dune",
-            kind = MediaKind.MOVIE,
-            aspect = CardAspect.POSTER,
-            canResume = true,
-            progressFraction = 0.45f,
-            badge = CardBadge.RemainingMinutes(minutes = 75u),
-        )
-        val episode = sampleFavoriteCard(
-            id = "ep-1",
-            title = "Andor",
-            kind = MediaKind.EPISODE,
-            aspect = CardAspect.BACKDROP,
-        )
+        val inProgressMovie =
+            sampleFavoriteCard(
+                id = "mov-1",
+                title = "Dune",
+                kind = MediaKind.MOVIE,
+                aspect = CardAspect.POSTER,
+                canResume = true,
+                progressFraction = 0.45f,
+                badge = CardBadge.RemainingMinutes(minutes = 75u),
+            )
+        val episode =
+            sampleFavoriteCard(
+                id = "ep-1",
+                title = "Andor",
+                kind = MediaKind.EPISODE,
+                aspect = CardAspect.BACKDROP,
+            )
 
-        val unfiltered = sampleFavoritesReadyState(
-            favorites = FavoritesState(
-                feed = FavoritesFeed(
-                    movies = listOf(inProgressMovie),
-                    series = emptyList(),
-                    episodes = listOf(episode),
-                ),
-                unwatchedOnly = false,
-                hasLoaded = true,
-            ),
-        )
+        val unfiltered =
+            sampleFavoritesReadyState(
+                favorites =
+                    FavoritesState(
+                        feed =
+                            FavoritesFeed(
+                                movies = listOf(inProgressMovie),
+                                series = emptyList(),
+                                episodes = listOf(episode),
+                            ),
+                        unwatchedOnly = false,
+                        hasLoaded = true,
+                    ),
+            )
         val watchedUnfiltered = unfiltered.withItemPlayed("mov-1", played = true)
         assertEquals(1, watchedUnfiltered.favorites.feed.movies.size)
-        val updatedMovie = watchedUnfiltered.favorites.feed.movies.single()
+        val updatedMovie =
+            watchedUnfiltered.favorites.feed.movies
+                .single()
         assertTrue(updatedMovie.isPlayed)
         assertFalse(updatedMovie.canResume)
         assertNull(updatedMovie.progressFraction)
         assertNull(updatedMovie.badge)
         assertFalse(watchedUnfiltered.favorites.isStale)
 
-        val watchlist = sampleFavoritesReadyState(
-            favorites = FavoritesState(
-                feed = FavoritesFeed(
-                    movies = listOf(inProgressMovie),
-                    series = emptyList(),
-                    episodes = listOf(episode),
-                ),
-                unwatchedOnly = true,
-                selectedTab = FavoritesSection.Movies,
-                hasLoaded = true,
-            ),
-        )
+        val watchlist =
+            sampleFavoritesReadyState(
+                favorites =
+                    FavoritesState(
+                        feed =
+                            FavoritesFeed(
+                                movies = listOf(inProgressMovie),
+                                series = emptyList(),
+                                episodes = listOf(episode),
+                            ),
+                        unwatchedOnly = true,
+                        selectedTab = FavoritesSection.Movies,
+                        hasLoaded = true,
+                    ),
+            )
         val watchedInWatchlist = watchlist.withItemPlayed("mov-1", played = true)
-        assertTrue(watchedInWatchlist.favorites.feed.movies.isEmpty())
+        assertTrue(
+            watchedInWatchlist.favorites.feed.movies
+                .isEmpty(),
+        )
         assertEquals(listOf(episode), watchedInWatchlist.favorites.feed.episodes)
         assertEquals(FavoritesSection.All, watchedInWatchlist.favorites.selectedTab)
 
@@ -142,46 +164,54 @@ class FavoritesStateTest {
         val series = sampleFavoriteCard("ser-1", "Andor", MediaKind.SERIES, CardAspect.POSTER)
         val episode = sampleFavoriteCard("ep-1", "One Way Out", MediaKind.EPISODE, CardAspect.BACKDROP)
 
-        val withEpisode = sampleFavoritesReadyState(
-            favorites = FavoritesState(
-                feed = FavoritesFeed(
-                    movies = emptyList(),
-                    series = emptyList(),
-                    episodes = listOf(episode),
-                ),
-                hasLoaded = true,
-            ),
-        )
+        val withEpisode =
+            sampleFavoritesReadyState(
+                favorites =
+                    FavoritesState(
+                        feed =
+                            FavoritesFeed(
+                                movies = emptyList(),
+                                series = emptyList(),
+                                episodes = listOf(episode),
+                            ),
+                        hasLoaded = true,
+                    ),
+            )
         assertEquals(
             listOf(FavoritesSection.Episodes to listOf(episode)),
             withEpisode.favorites.nonEmptySections,
         )
         assertTrue(withEpisode.withItemPlayed("ser-1", played = true).favorites.isStale)
 
-        val withSeries = sampleFavoritesReadyState(
-            favorites = FavoritesState(
-                feed = FavoritesFeed(
-                    movies = emptyList(),
-                    series = listOf(series),
-                    episodes = emptyList(),
-                ),
-                hasLoaded = true,
-            ),
-        )
+        val withSeries =
+            sampleFavoritesReadyState(
+                favorites =
+                    FavoritesState(
+                        feed =
+                            FavoritesFeed(
+                                movies = emptyList(),
+                                series = listOf(series),
+                                episodes = emptyList(),
+                            ),
+                        hasLoaded = true,
+                    ),
+            )
         assertTrue(withSeries.withItemPlayed("ep-99", played = true).favorites.isStale)
     }
 }
 
-private fun sampleFavoritesReadyState(favorites: FavoritesState): ReadyState = ReadyState(
-    session = SessionSummary(
-        serverUrl = "https://jf.local",
-        serverName = "Jellyfin",
-        userId = "usr-1",
-        username = "alice",
-    ),
-    backStack = listOf(AppDestination.Favorites),
-    favorites = favorites,
-)
+private fun sampleFavoritesReadyState(favorites: FavoritesState): ReadyState =
+    ReadyState(
+        session =
+            SessionSummary(
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+            ),
+        backStack = listOf(AppDestination.Favorites),
+        favorites = favorites,
+    )
 
 private fun sampleFavoriteCard(
     id: String,
@@ -191,27 +221,29 @@ private fun sampleFavoriteCard(
     canResume: Boolean = false,
     progressFraction: Float? = null,
     badge: CardBadge? = null,
-): MediaCard = MediaCard(
-    id = id,
-    title = title,
-    subtitle = null,
-    metadata = ItemMetadata(
-        year = 2021u,
-        runtimeMinutes = 120u,
-        communityRating = null,
-        officialRating = null,
-    ),
-    overview = null,
-    badge = badge,
-    kind = kind,
-    aspect = aspect,
-    clickAction = if (kind == MediaKind.SERIES) CardClickAction.OPEN_SERIES else CardClickAction.PLAY,
-    seriesId = if (kind == MediaKind.EPISODE) "ser-1" else null,
-    seriesName = if (kind == MediaKind.EPISODE) "Andor" else null,
-    imageUrl = null,
-    backdropUrl = null,
-    progressFraction = progressFraction,
-    canResume = canResume,
-    isPlayed = false,
-    isFavorite = true,
-)
+): MediaCard =
+    MediaCard(
+        id = id,
+        title = title,
+        subtitle = null,
+        metadata =
+            ItemMetadata(
+                year = 2021u,
+                runtimeMinutes = 120u,
+                communityRating = null,
+                officialRating = null,
+            ),
+        overview = null,
+        badge = badge,
+        kind = kind,
+        aspect = aspect,
+        clickAction = if (kind == MediaKind.SERIES) CardClickAction.OPEN_SERIES else CardClickAction.PLAY,
+        seriesId = if (kind == MediaKind.EPISODE) "ser-1" else null,
+        seriesName = if (kind == MediaKind.EPISODE) "Andor" else null,
+        imageUrl = null,
+        backdropUrl = null,
+        progressFraction = progressFraction,
+        canResume = canResume,
+        isPlayed = false,
+        isFavorite = true,
+    )

@@ -271,10 +271,14 @@ impl ButterfinClient {
         library_id: String,
         prefs: LibraryViewPreferences,
     ) -> Result<LibraryViewPreferences, ButterfinError> {
-        self.catalog.save_library_view_preferences(library_id, prefs)
+        self.catalog
+            .save_library_view_preferences(library_id, prefs)
     }
 
-    pub async fn series_overview(&self, series_id: String) -> Result<SeriesOverview, ButterfinError> {
+    pub async fn series_overview(
+        &self,
+        series_id: String,
+    ) -> Result<SeriesOverview, ButterfinError> {
         self.catalog.series_overview(series_id).await
     }
 
@@ -317,9 +321,7 @@ impl ButterfinClient {
         scope: SearchScope,
         limit: u32,
     ) -> Result<Vec<MediaCard>, ButterfinError> {
-        self.catalog
-            .search_by_person(person_id, scope, limit)
-            .await
+        self.catalog.search_by_person(person_id, scope, limit).await
     }
 
     pub async fn resolve_playback(
@@ -409,10 +411,8 @@ mod tests {
         assert_eq!(client.cached_home().unwrap(), None);
         assert!(client.library_view_preferences().unwrap().is_empty());
         assert_eq!(
-            client.save_library_view_preferences(
-                "lib-1".into(),
-                LibraryViewPreferences::default(),
-            ),
+            client
+                .save_library_view_preferences("lib-1".into(), LibraryViewPreferences::default(),),
             Err(ButterfinError::NotSignedIn)
         );
         assert_eq!(client.settings().unwrap(), AppSettings::default());

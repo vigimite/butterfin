@@ -66,7 +66,10 @@ where
         self.update(|settings| settings.max_bitrate_bps = max_bitrate_bps)
     }
 
-    pub(crate) fn set_seek_back_seconds(&self, seconds: u32) -> Result<AppSettings, ButterfinError> {
+    pub(crate) fn set_seek_back_seconds(
+        &self,
+        seconds: u32,
+    ) -> Result<AppSettings, ButterfinError> {
         validate_seek_interval(seconds)?;
         self.update(|settings| settings.seek_back_seconds = seconds)
     }

@@ -67,9 +67,10 @@ internal fun MobileHomeScreen(
 
         if (home.isRefreshing) {
             LinearProgressIndicator(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth(),
                 color = colors.accent,
                 trackColor = colors.railSurface,
             )

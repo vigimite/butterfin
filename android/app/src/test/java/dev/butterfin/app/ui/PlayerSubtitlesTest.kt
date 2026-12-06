@@ -2,7 +2,6 @@ package dev.butterfin.app.ui
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.text.SpannableString
 import android.text.Spanned
@@ -48,6 +47,7 @@ import uniffi.butterfin_core.SubtitleCodec
 import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleTrack
+import android.graphics.Color as AndroidColor
 
 @OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -63,14 +63,15 @@ class PlayerSubtitlesTest {
         assertEquals("Simple subtitle line", plain.text)
         assertTrue(plain.spanStyles.isEmpty())
 
-        val spanned = SpannableString("Bold Italic Both Under Strike Color").apply {
-            setSpan(StyleSpan(Typeface.BOLD), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            setSpan(StyleSpan(Typeface.ITALIC), 5, 11, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            setSpan(StyleSpan(Typeface.BOLD_ITALIC), 12, 16, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            setSpan(UnderlineSpan(), 17, 22, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            setSpan(StrikethroughSpan(), 23, 29, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            setSpan(ForegroundColorSpan(AndroidColor.YELLOW), 30, 35, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
+        val spanned =
+            SpannableString("Bold Italic Both Under Strike Color").apply {
+                setSpan(StyleSpan(Typeface.BOLD), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(StyleSpan(Typeface.ITALIC), 5, 11, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(StyleSpan(Typeface.BOLD_ITALIC), 12, 16, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(UnderlineSpan(), 17, 22, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(StrikethroughSpan(), 23, 29, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ForegroundColorSpan(AndroidColor.YELLOW), 30, 35, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
 
         val annotated = cueTextToAnnotatedString(spanned)
         assertEquals(spanned.toString(), annotated.text)
@@ -110,22 +111,30 @@ class PlayerSubtitlesTest {
         val mp4VttFormat = Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_MP4VTT).build()
         val ttmlFormat = Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_TTML).build()
         val tx3gFormat = Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_TX3G).build()
-        val transcodedPgs = Format.Builder()
-            .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
-            .setCodecs(MimeTypes.APPLICATION_PGS)
-            .build()
-        val transcodedVobsub = Format.Builder()
-            .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
-            .setCodecs(MimeTypes.APPLICATION_VOBSUB)
-            .build()
-        val transcodedAss = Format.Builder()
-            .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
-            .setCodecs(MimeTypes.TEXT_SSA)
-            .build()
-        val transcodedBlank = Format.Builder()
-            .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
-            .setCodecs("   ")
-            .build()
+        val transcodedPgs =
+            Format
+                .Builder()
+                .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
+                .setCodecs(MimeTypes.APPLICATION_PGS)
+                .build()
+        val transcodedVobsub =
+            Format
+                .Builder()
+                .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
+                .setCodecs(MimeTypes.APPLICATION_VOBSUB)
+                .build()
+        val transcodedAss =
+            Format
+                .Builder()
+                .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
+                .setCodecs(MimeTypes.TEXT_SSA)
+                .build()
+        val transcodedBlank =
+            Format
+                .Builder()
+                .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
+                .setCodecs("   ")
+                .build()
 
         assertEquals(true, subtitleCodecMatches(pgsFormat, SubtitleCodec.PGS))
         assertEquals(false, subtitleCodecMatches(pgsFormat, SubtitleCodec.VOB_SUB))
@@ -173,10 +182,30 @@ class PlayerSubtitlesTest {
     @Test
     fun cuePlacementDistinguishesTopAnchoredTextAndPositionsBitmapsWithinVideoFrame() {
         val defaultCue = Cue.Builder().setText("Bottom default").build()
-        val topFractionCue = Cue.Builder().setText("Top sign").setLine(0.12f, Cue.LINE_TYPE_FRACTION).build()
-        val bottomFractionCue = Cue.Builder().setText("Bottom line").setLine(0.85f, Cue.LINE_TYPE_FRACTION).build()
-        val topLineCue = Cue.Builder().setText("Line zero").setLine(0f, Cue.LINE_TYPE_NUMBER).build()
-        val bottomLineCue = Cue.Builder().setText("Last line").setLine(-1f, Cue.LINE_TYPE_NUMBER).build()
+        val topFractionCue =
+            Cue
+                .Builder()
+                .setText("Top sign")
+                .setLine(0.12f, Cue.LINE_TYPE_FRACTION)
+                .build()
+        val bottomFractionCue =
+            Cue
+                .Builder()
+                .setText("Bottom line")
+                .setLine(0.85f, Cue.LINE_TYPE_FRACTION)
+                .build()
+        val topLineCue =
+            Cue
+                .Builder()
+                .setText("Line zero")
+                .setLine(0f, Cue.LINE_TYPE_NUMBER)
+                .build()
+        val bottomLineCue =
+            Cue
+                .Builder()
+                .setText("Last line")
+                .setLine(-1f, Cue.LINE_TYPE_NUMBER)
+                .build()
 
         assertFalse(isTopAnchoredCue(defaultCue))
         assertTrue(isTopAnchoredCue(topFractionCue))
@@ -197,29 +226,33 @@ class PlayerSubtitlesTest {
         assertEquals(1080f, pillarboxed.height, 0.01f)
 
         val bitmap = Bitmap.createBitmap(400, 100, Bitmap.Config.ARGB_8888)
-        val pgsCue = Cue.Builder()
-            .setBitmap(bitmap)
-            .setPosition(0.25f)
-            .setPositionAnchor(Cue.ANCHOR_TYPE_START)
-            .setLine(0.80f, Cue.LINE_TYPE_FRACTION)
-            .setLineAnchor(Cue.ANCHOR_TYPE_START)
-            .setSize(0.50f)
-            .setBitmapHeight(0.10f)
-            .build()
+        val pgsCue =
+            Cue
+                .Builder()
+                .setBitmap(bitmap)
+                .setPosition(0.25f)
+                .setPositionAnchor(Cue.ANCHOR_TYPE_START)
+                .setLine(0.80f, Cue.LINE_TYPE_FRACTION)
+                .setLineAnchor(Cue.ANCHOR_TYPE_START)
+                .setSize(0.50f)
+                .setBitmapHeight(0.10f)
+                .build()
         val rect = computeBitmapCueRect(pgsCue, letterboxed)
         assertEquals(480f, rect.left, 0.01f)
         assertEquals(780f, rect.top, 0.01f)
         assertEquals(960f, rect.width, 0.01f)
         assertEquals(80f, rect.height, 0.01f)
 
-        val autoHeightCue = Cue.Builder()
-            .setBitmap(bitmap)
-            .setPosition(0.50f)
-            .setPositionAnchor(Cue.ANCHOR_TYPE_MIDDLE)
-            .setLine(0.50f, Cue.LINE_TYPE_FRACTION)
-            .setLineAnchor(Cue.ANCHOR_TYPE_MIDDLE)
-            .setSize(0.50f)
-            .build()
+        val autoHeightCue =
+            Cue
+                .Builder()
+                .setBitmap(bitmap)
+                .setPosition(0.50f)
+                .setPositionAnchor(Cue.ANCHOR_TYPE_MIDDLE)
+                .setLine(0.50f, Cue.LINE_TYPE_FRACTION)
+                .setLineAnchor(Cue.ANCHOR_TYPE_MIDDLE)
+                .setSize(0.50f)
+                .build()
         val autoHeightRect = computeBitmapCueRect(autoHeightCue, letterboxed)
         assertEquals(960f, autoHeightRect.width, 0.01f)
         assertEquals(240f, autoHeightRect.height, 0.01f)
@@ -227,60 +260,70 @@ class PlayerSubtitlesTest {
         assertEquals(420f, autoHeightRect.top, 0.01f)
 
         val tallBitmap = Bitmap.createBitmap(100, 400, Bitmap.Config.ARGB_8888)
-        val tallCue = Cue.Builder()
-            .setBitmap(tallBitmap)
-            .setSize(0.50f)
-            .build()
+        val tallCue =
+            Cue
+                .Builder()
+                .setBitmap(tallBitmap)
+                .setSize(0.50f)
+                .build()
         val tallRect = computeBitmapCueRect(tallCue, letterboxed)
         assertEquals(200f, tallRect.width, 0.01f)
         assertEquals(800f, tallRect.height, 0.01f)
 
-        val endAnchoredCue = Cue.Builder()
-            .setBitmap(bitmap)
-            .setPosition(0.90f)
-            .setPositionAnchor(Cue.ANCHOR_TYPE_END)
-            .setLine(0.90f, Cue.LINE_TYPE_FRACTION)
-            .setLineAnchor(Cue.ANCHOR_TYPE_END)
-            .setSize(0.25f)
-            .setBitmapHeight(0.10f)
-            .build()
+        val endAnchoredCue =
+            Cue
+                .Builder()
+                .setBitmap(bitmap)
+                .setPosition(0.90f)
+                .setPositionAnchor(Cue.ANCHOR_TYPE_END)
+                .setLine(0.90f, Cue.LINE_TYPE_FRACTION)
+                .setLineAnchor(Cue.ANCHOR_TYPE_END)
+                .setSize(0.25f)
+                .setBitmapHeight(0.10f)
+                .build()
         val endRect = computeBitmapCueRect(endAnchoredCue, letterboxed)
         assertEquals(480f, endRect.width, 0.01f)
         assertEquals(80f, endRect.height, 0.01f)
         assertEquals(1248f, endRect.left, 0.01f)
         assertEquals(780f, endRect.top, 0.01f)
 
-        val fallbackPositionCue = Cue.Builder()
-            .setBitmap(bitmap)
-            .build()
+        val fallbackPositionCue =
+            Cue
+                .Builder()
+                .setBitmap(bitmap)
+                .build()
         val fallbackRect = computeBitmapCueRect(fallbackPositionCue, letterboxed)
         assertEquals(400f, fallbackRect.width, 0.01f)
         assertEquals(100f, fallbackRect.height, 0.01f)
         assertEquals(760f, fallbackRect.left, 0.01f)
         assertEquals(776f, fallbackRect.top, 0.01f)
 
-        val clampedLowCue = Cue.Builder()
-            .setBitmap(bitmap)
-            .setPosition(-0.25f)
-            .setPositionAnchor(Cue.ANCHOR_TYPE_START)
-            .setLine(-0.10f, Cue.LINE_TYPE_FRACTION)
-            .setLineAnchor(Cue.ANCHOR_TYPE_START)
-            .setSize(0.25f)
-            .setBitmapHeight(0.10f)
-            .build()
+        val clampedLowCue =
+            Cue
+                .Builder()
+                .setBitmap(bitmap)
+                .setPosition(-0.25f)
+                .setPositionAnchor(Cue.ANCHOR_TYPE_START)
+                .setLine(-0.10f, Cue.LINE_TYPE_FRACTION)
+                .setLineAnchor(Cue.ANCHOR_TYPE_START)
+                .setSize(0.25f)
+                .setBitmapHeight(0.10f)
+                .build()
         val clampedLowRect = computeBitmapCueRect(clampedLowCue, letterboxed)
         assertEquals(0f, clampedLowRect.left, 0.01f)
         assertEquals(140f, clampedLowRect.top, 0.01f)
 
-        val clampedHighCue = Cue.Builder()
-            .setBitmap(bitmap)
-            .setPosition(0.99f)
-            .setPositionAnchor(Cue.ANCHOR_TYPE_START)
-            .setLine(0.99f, Cue.LINE_TYPE_FRACTION)
-            .setLineAnchor(Cue.ANCHOR_TYPE_START)
-            .setSize(0.25f)
-            .setBitmapHeight(0.10f)
-            .build()
+        val clampedHighCue =
+            Cue
+                .Builder()
+                .setBitmap(bitmap)
+                .setPosition(0.99f)
+                .setPositionAnchor(Cue.ANCHOR_TYPE_START)
+                .setLine(0.99f, Cue.LINE_TYPE_FRACTION)
+                .setLineAnchor(Cue.ANCHOR_TYPE_START)
+                .setSize(0.25f)
+                .setBitmapHeight(0.10f)
+                .build()
         val clampedHighRect = computeBitmapCueRect(clampedHighCue, letterboxed)
         assertEquals(1440f, clampedHighRect.left, 0.01f)
         assertEquals(860f, clampedHighRect.top, 0.01f)
@@ -290,15 +333,17 @@ class PlayerSubtitlesTest {
     fun playerControllerClearsCuesOnSubtitleDisableAndPlanChangeWithoutMutatingHudOnCueUpdate() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val events = mutableListOf<AppEvent>()
-        val initialPlan = subtitleTestPlan(
-            sessionId = "session-1",
-            selectedSubtitle = SubtitleSelection.Track(2u),
-        )
-        val controller = PlayerController(
-            context = context,
-            initialPlan = initialPlan,
-            dispatch = { events.add(it) },
-        )
+        val initialPlan =
+            subtitleTestPlan(
+                sessionId = "session-1",
+                selectedSubtitle = SubtitleSelection.Track(2u),
+            )
+        val controller =
+            PlayerController(
+                context = context,
+                initialPlan = initialPlan,
+                dispatch = { events.add(it) },
+            )
         val detach = controller.attach()
         try {
             val hudBefore = controller.hudState
@@ -340,72 +385,88 @@ class PlayerSubtitlesTest {
     fun transcodeExternalSubripAppliesTrackSelectionOverrideAndHandlesBurnedInWithoutReloadingExternalOff() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val events = mutableListOf<AppEvent>()
-        val transcodePlan = transcodeSubtitleTestPlan(
-            sessionId = "transcode-1",
-            selectedSubtitle = SubtitleSelection.Track(3u),
-        )
-        val controller = PlayerController(
-            context = context,
-            initialPlan = transcodePlan,
-            dispatch = { events.add(it) },
-        )
+        val transcodePlan =
+            transcodeSubtitleTestPlan(
+                sessionId = "transcode-1",
+                selectedSubtitle = SubtitleSelection.Track(3u),
+            )
+        val controller =
+            PlayerController(
+                context = context,
+                initialPlan = transcodePlan,
+                dispatch = { events.add(it) },
+            )
         val detach = controller.attach()
         try {
-            val videoGroup = TrackGroup(
-                "video-0",
-                Format.Builder().setId("0").setSampleMimeType(MimeTypes.VIDEO_H264).build(),
-            )
-            val subGroup3 = TrackGroup(
-                "sub-3",
-                Format.Builder()
-                    .setId("jf-sub-3")
-                    .setSampleMimeType(MimeTypes.APPLICATION_SUBRIP)
-                    .setLanguage("en")
-                    .build(),
-            )
-            val subGroup4 = TrackGroup(
-                "sub-4",
-                Format.Builder()
-                    .setId("jf-sub-4")
-                    .setSampleMimeType(MimeTypes.APPLICATION_SUBRIP)
-                    .setLanguage("de")
-                    .build(),
-            )
-            val videoOnlyTracks = Tracks(
-                listOf(
-                    Tracks.Group(
-                        videoGroup,
-                        false,
-                        intArrayOf(C.FORMAT_HANDLED),
-                        booleanArrayOf(true),
+            val videoGroup =
+                TrackGroup(
+                    "video-0",
+                    Format
+                        .Builder()
+                        .setId("0")
+                        .setSampleMimeType(MimeTypes.VIDEO_H264)
+                        .build(),
+                )
+            val subGroup3 =
+                TrackGroup(
+                    "sub-3",
+                    Format
+                        .Builder()
+                        .setId("jf-sub-3")
+                        .setSampleMimeType(MimeTypes.APPLICATION_SUBRIP)
+                        .setLanguage("en")
+                        .build(),
+                )
+            val subGroup4 =
+                TrackGroup(
+                    "sub-4",
+                    Format
+                        .Builder()
+                        .setId("jf-sub-4")
+                        .setSampleMimeType(MimeTypes.APPLICATION_SUBRIP)
+                        .setLanguage("de")
+                        .build(),
+                )
+            val videoOnlyTracks =
+                Tracks(
+                    listOf(
+                        Tracks.Group(
+                            videoGroup,
+                            false,
+                            intArrayOf(C.FORMAT_HANDLED),
+                            booleanArrayOf(true),
+                        ),
                     ),
-                ),
-            )
-            val fullTracks = Tracks(
-                listOf(
-                    Tracks.Group(
-                        videoGroup,
-                        false,
-                        intArrayOf(C.FORMAT_HANDLED),
-                        booleanArrayOf(true),
+                )
+            val fullTracks =
+                Tracks(
+                    listOf(
+                        Tracks.Group(
+                            videoGroup,
+                            false,
+                            intArrayOf(C.FORMAT_HANDLED),
+                            booleanArrayOf(true),
+                        ),
+                        Tracks.Group(
+                            subGroup3,
+                            false,
+                            intArrayOf(C.FORMAT_HANDLED),
+                            booleanArrayOf(false),
+                        ),
+                        Tracks.Group(
+                            subGroup4,
+                            false,
+                            intArrayOf(C.FORMAT_HANDLED),
+                            booleanArrayOf(false),
+                        ),
                     ),
-                    Tracks.Group(
-                        subGroup3,
-                        false,
-                        intArrayOf(C.FORMAT_HANDLED),
-                        booleanArrayOf(false),
-                    ),
-                    Tracks.Group(
-                        subGroup4,
-                        false,
-                        intArrayOf(C.FORMAT_HANDLED),
-                        booleanArrayOf(false),
-                    ),
-                ),
-            )
+                )
 
             controller.applyInitialTracksIfNeeded(videoOnlyTracks)
-            assertTrue(controller.player.trackSelectionParameters.overrides.isEmpty())
+            assertTrue(
+                controller.player.trackSelectionParameters.overrides
+                    .isEmpty(),
+            )
 
             controller.applyInitialTracksIfNeeded(fullTracks)
             val params = controller.player.trackSelectionParameters
@@ -440,7 +501,10 @@ class PlayerSubtitlesTest {
             assertTrue(C.TRACK_TYPE_TEXT in controller.player.trackSelectionParameters.disabledTrackTypes)
             controller.applyInitialTracksIfNeeded(fullTracks)
             assertTrue(C.TRACK_TYPE_TEXT in controller.player.trackSelectionParameters.disabledTrackTypes)
-            assertTrue(controller.player.trackSelectionParameters.overrides.isEmpty())
+            assertTrue(
+                controller.player.trackSelectionParameters.overrides
+                    .isEmpty(),
+            )
 
             controller.selectSubtitleTrack(SubtitleSelection.Off)
             val disableBurnInReload = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
@@ -455,65 +519,86 @@ class PlayerSubtitlesTest {
     @Test
     fun transcodeWaitsPastEarlyCea608TextGroupRespectsEarlyOffAndFallsBackOnUnrenderableExternal() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val videoGroup = TrackGroup(
-            "video-0",
-            Format.Builder().setId("0").setSampleMimeType(MimeTypes.VIDEO_H264).build(),
-        )
-        val cea608Group = TrackGroup(
-            "cc-0",
-            Format.Builder().setId("cc1").setSampleMimeType(MimeTypes.APPLICATION_CEA608).build(),
-        )
-        val subGroup3 = TrackGroup(
-            "sub-3",
-            Format.Builder()
-                .setId("jf-sub-3")
-                .setSampleMimeType(MimeTypes.APPLICATION_SUBRIP)
-                .setLanguage("en")
-                .build(),
-        )
-        val videoOnlyTracks = Tracks(
-            listOf(
-                Tracks.Group(videoGroup, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true)),
-            ),
-        )
-        val cea608Tracks = Tracks(
-            listOf(
-                Tracks.Group(videoGroup, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true)),
-                Tracks.Group(cea608Group, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false)),
-            ),
-        )
-        val fullTracks = Tracks(
-            listOf(
-                Tracks.Group(videoGroup, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true)),
-                Tracks.Group(cea608Group, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false)),
-                Tracks.Group(subGroup3, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false)),
-            ),
-        )
-        val unsupportedSub3Tracks = Tracks(
-            listOf(
-                Tracks.Group(videoGroup, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true)),
-                Tracks.Group(
-                    subGroup3,
-                    false,
-                    intArrayOf(C.FORMAT_UNSUPPORTED_SUBTYPE),
-                    booleanArrayOf(false),
+        val videoGroup =
+            TrackGroup(
+                "video-0",
+                Format
+                    .Builder()
+                    .setId("0")
+                    .setSampleMimeType(MimeTypes.VIDEO_H264)
+                    .build(),
+            )
+        val cea608Group =
+            TrackGroup(
+                "cc-0",
+                Format
+                    .Builder()
+                    .setId("cc1")
+                    .setSampleMimeType(MimeTypes.APPLICATION_CEA608)
+                    .build(),
+            )
+        val subGroup3 =
+            TrackGroup(
+                "sub-3",
+                Format
+                    .Builder()
+                    .setId("jf-sub-3")
+                    .setSampleMimeType(MimeTypes.APPLICATION_SUBRIP)
+                    .setLanguage("en")
+                    .build(),
+            )
+        val videoOnlyTracks =
+            Tracks(
+                listOf(
+                    Tracks.Group(videoGroup, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true)),
                 ),
-            ),
-        )
+            )
+        val cea608Tracks =
+            Tracks(
+                listOf(
+                    Tracks.Group(videoGroup, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true)),
+                    Tracks.Group(cea608Group, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false)),
+                ),
+            )
+        val fullTracks =
+            Tracks(
+                listOf(
+                    Tracks.Group(videoGroup, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true)),
+                    Tracks.Group(cea608Group, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false)),
+                    Tracks.Group(subGroup3, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false)),
+                ),
+            )
+        val unsupportedSub3Tracks =
+            Tracks(
+                listOf(
+                    Tracks.Group(videoGroup, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true)),
+                    Tracks.Group(
+                        subGroup3,
+                        false,
+                        intArrayOf(C.FORMAT_UNSUPPORTED_SUBTYPE),
+                        booleanArrayOf(false),
+                    ),
+                ),
+            )
 
         val ceaEvents = mutableListOf<AppEvent>()
-        val ceaController = PlayerController(
-            context = context,
-            initialPlan = transcodeSubtitleTestPlan(
-                sessionId = "transcode-cea608",
-                selectedSubtitle = SubtitleSelection.Track(3u),
-            ),
-            dispatch = { ceaEvents.add(it) },
-        )
+        val ceaController =
+            PlayerController(
+                context = context,
+                initialPlan =
+                    transcodeSubtitleTestPlan(
+                        sessionId = "transcode-cea608",
+                        selectedSubtitle = SubtitleSelection.Track(3u),
+                    ),
+                dispatch = { ceaEvents.add(it) },
+            )
         val detachCea = ceaController.attach()
         try {
             ceaController.applyInitialTracksIfNeeded(cea608Tracks)
-            assertTrue(ceaController.player.trackSelectionParameters.overrides.isEmpty())
+            assertTrue(
+                ceaController.player.trackSelectionParameters.overrides
+                    .isEmpty(),
+            )
             assertTrue(ceaEvents.filterIsInstance<AppEvent.ReloadPlayback>().isEmpty())
             assertEquals(SubtitleSelection.Track(3u), ceaController.hudState.selectedSubtitle)
 
@@ -528,14 +613,16 @@ class PlayerSubtitlesTest {
         }
 
         val earlyOffEvents = mutableListOf<AppEvent>()
-        val earlyOffController = PlayerController(
-            context = context,
-            initialPlan = transcodeSubtitleTestPlan(
-                sessionId = "transcode-early-off",
-                selectedSubtitle = SubtitleSelection.Track(3u),
-            ),
-            dispatch = { earlyOffEvents.add(it) },
-        )
+        val earlyOffController =
+            PlayerController(
+                context = context,
+                initialPlan =
+                    transcodeSubtitleTestPlan(
+                        sessionId = "transcode-early-off",
+                        selectedSubtitle = SubtitleSelection.Track(3u),
+                    ),
+                dispatch = { earlyOffEvents.add(it) },
+            )
         val detachEarlyOff = earlyOffController.attach()
         try {
             earlyOffController.applyInitialTracksIfNeeded(videoOnlyTracks)
@@ -546,21 +633,26 @@ class PlayerSubtitlesTest {
             earlyOffController.applyInitialTracksIfNeeded(fullTracks)
             assertEquals(SubtitleSelection.Off, earlyOffController.hudState.selectedSubtitle)
             assertTrue(C.TRACK_TYPE_TEXT in earlyOffController.player.trackSelectionParameters.disabledTrackTypes)
-            assertTrue(earlyOffController.player.trackSelectionParameters.overrides.isEmpty())
+            assertTrue(
+                earlyOffController.player.trackSelectionParameters.overrides
+                    .isEmpty(),
+            )
             assertTrue(earlyOffEvents.filterIsInstance<AppEvent.ReloadPlayback>().isEmpty())
         } finally {
             detachEarlyOff()
         }
 
         val fallbackEvents = mutableListOf<AppEvent>()
-        val fallbackController = PlayerController(
-            context = context,
-            initialPlan = transcodeSubtitleTestPlan(
-                sessionId = "transcode-fallback",
-                selectedSubtitle = SubtitleSelection.Track(3u),
-            ),
-            dispatch = { fallbackEvents.add(it) },
-        )
+        val fallbackController =
+            PlayerController(
+                context = context,
+                initialPlan =
+                    transcodeSubtitleTestPlan(
+                        sessionId = "transcode-fallback",
+                        selectedSubtitle = SubtitleSelection.Track(3u),
+                    ),
+                dispatch = { fallbackEvents.add(it) },
+            )
         val detachFallback = fallbackController.attach()
         try {
             fallbackController.applyInitialTracksIfNeeded(unsupportedSub3Tracks)
@@ -594,129 +686,135 @@ private fun sampleSubtitleTrack(
     url: String? = if (delivery == SubtitleDelivery.EXTERNAL) "http://127.0.0.1:1/sub.$codec" else null,
     language: String = "ENG",
     normalizedLanguage: String = "en",
-): SubtitleTrack = SubtitleTrack(
-    index = index,
-    title = "English",
-    language = language,
-    normalizedLanguage = normalizedLanguage,
-    codec = codec,
-    codecKind = codecKind,
-    mimeType = mimeType,
-    url = url,
-    isDefault = false,
-    isForced = false,
-    isText = isText,
-    directPlaySupported = directPlaySupported,
-    delivery = delivery,
-)
+): SubtitleTrack =
+    SubtitleTrack(
+        index = index,
+        title = "English",
+        language = language,
+        normalizedLanguage = normalizedLanguage,
+        codec = codec,
+        codecKind = codecKind,
+        mimeType = mimeType,
+        url = url,
+        isDefault = false,
+        isForced = false,
+        isText = isText,
+        directPlaySupported = directPlaySupported,
+        delivery = delivery,
+    )
 
 private fun transcodeSubtitleTestPlan(
     sessionId: String,
     selectedSubtitle: SubtitleSelection,
-): PlaybackPlan = subtitleTestPlan(
-    sessionId = sessionId,
-    selectedSubtitle = selectedSubtitle,
-).copy(
-    streamUrl = "http://127.0.0.1:1/master.m3u8",
-    playMethod = PlayMethod.TRANSCODE,
-    isHls = true,
-    selectedAudioIndex = 1u,
-    subtitleTracks = listOf(
-        sampleSubtitleTrack(
-            index = 3u,
-            codec = "SUBRIP",
-            codecKind = SubtitleCodec.SRT,
-            isText = true,
-            directPlaySupported = true,
-            delivery = SubtitleDelivery.EXTERNAL,
-            mimeType = MimeTypes.APPLICATION_SUBRIP,
-            language = "ENG",
-            normalizedLanguage = "en",
-        ),
-        sampleSubtitleTrack(
-            index = 4u,
-            codec = "SUBRIP",
-            codecKind = SubtitleCodec.SRT,
-            isText = true,
-            directPlaySupported = true,
-            delivery = SubtitleDelivery.EXTERNAL,
-            mimeType = MimeTypes.APPLICATION_SUBRIP,
-            language = "GER",
-            normalizedLanguage = "de",
-        ),
-        sampleSubtitleTrack(
-            index = 5u,
-            codec = "PGSSUB",
-            codecKind = SubtitleCodec.PGS,
-            isText = false,
-            directPlaySupported = true,
-            delivery = SubtitleDelivery.BURNED_IN,
-            mimeType = null,
-        ),
-        sampleSubtitleTrack(
-            index = 6u,
-            codec = "DVBSUB",
-            codecKind = null,
-            isText = false,
-            directPlaySupported = false,
-            delivery = SubtitleDelivery.EXTERNAL,
-            mimeType = null,
-            url = null,
-        ),
-    ),
-)
+): PlaybackPlan =
+    subtitleTestPlan(
+        sessionId = sessionId,
+        selectedSubtitle = selectedSubtitle,
+    ).copy(
+        streamUrl = "http://127.0.0.1:1/master.m3u8",
+        playMethod = PlayMethod.TRANSCODE,
+        isHls = true,
+        selectedAudioIndex = 1u,
+        subtitleTracks =
+            listOf(
+                sampleSubtitleTrack(
+                    index = 3u,
+                    codec = "SUBRIP",
+                    codecKind = SubtitleCodec.SRT,
+                    isText = true,
+                    directPlaySupported = true,
+                    delivery = SubtitleDelivery.EXTERNAL,
+                    mimeType = MimeTypes.APPLICATION_SUBRIP,
+                    language = "ENG",
+                    normalizedLanguage = "en",
+                ),
+                sampleSubtitleTrack(
+                    index = 4u,
+                    codec = "SUBRIP",
+                    codecKind = SubtitleCodec.SRT,
+                    isText = true,
+                    directPlaySupported = true,
+                    delivery = SubtitleDelivery.EXTERNAL,
+                    mimeType = MimeTypes.APPLICATION_SUBRIP,
+                    language = "GER",
+                    normalizedLanguage = "de",
+                ),
+                sampleSubtitleTrack(
+                    index = 5u,
+                    codec = "PGSSUB",
+                    codecKind = SubtitleCodec.PGS,
+                    isText = false,
+                    directPlaySupported = true,
+                    delivery = SubtitleDelivery.BURNED_IN,
+                    mimeType = null,
+                ),
+                sampleSubtitleTrack(
+                    index = 6u,
+                    codec = "DVBSUB",
+                    codecKind = null,
+                    isText = false,
+                    directPlaySupported = false,
+                    delivery = SubtitleDelivery.EXTERNAL,
+                    mimeType = null,
+                    url = null,
+                ),
+            ),
+    )
 
 private fun subtitleTestPlan(
     sessionId: String,
     selectedSubtitle: SubtitleSelection,
-): PlaybackPlan = PlaybackPlan(
-    itemId = "mov-sub",
-    mediaSourceId = "src-sub",
-    playSessionId = sessionId,
-    title = "Subtitle Test",
-    subtitle = null,
-    streamUrl = "http://127.0.0.1:1/video.mkv",
-    authHeader = "MediaBrowser Token=\"test\"",
-    playMethod = PlayMethod.DIRECT_PLAY,
-    isHls = false,
-    resumePositionMs = 0UL,
-    durationMs = 600_000UL,
-    audioTracks = emptyList(),
-    subtitleTracks = listOf(
-        sampleSubtitleTrack(
-            index = 2u,
-            codec = "PGSSUB",
-            codecKind = SubtitleCodec.PGS,
-            isText = false,
-            directPlaySupported = true,
-        ),
-        sampleSubtitleTrack(
-            index = 3u,
-            codec = "DVBSUB",
-            codecKind = null,
-            isText = false,
-            directPlaySupported = false,
-        ),
-    ),
-    previousEpisode = null,
-    nextEpisode = null,
-    selectedAudioIndex = null,
-    selectedSubtitle = selectedSubtitle,
-    maxBitrateBps = null,
-    bitrateOptions = emptyList(),
-    mediaInfo = MediaStreamInfo(
-        container = "MKV",
-        sourceBitrateBps = 8_000_000u,
-        videoCodec = "HEVC",
-        videoWidth = 3840u,
-        videoHeight = 1600u,
-        videoFps = 24f,
-        videoRange = "HDR10",
-        audioCodec = "EAC3",
-        audioChannels = 6u,
-        audioLanguage = "ENG",
-    ),
-    trickplay = null,
-    chapters = emptyList(),
-    segments = emptyList(),
-)
+): PlaybackPlan =
+    PlaybackPlan(
+        itemId = "mov-sub",
+        mediaSourceId = "src-sub",
+        playSessionId = sessionId,
+        title = "Subtitle Test",
+        subtitle = null,
+        streamUrl = "http://127.0.0.1:1/video.mkv",
+        authHeader = "MediaBrowser Token=\"test\"",
+        playMethod = PlayMethod.DIRECT_PLAY,
+        isHls = false,
+        resumePositionMs = 0UL,
+        durationMs = 600_000UL,
+        audioTracks = emptyList(),
+        subtitleTracks =
+            listOf(
+                sampleSubtitleTrack(
+                    index = 2u,
+                    codec = "PGSSUB",
+                    codecKind = SubtitleCodec.PGS,
+                    isText = false,
+                    directPlaySupported = true,
+                ),
+                sampleSubtitleTrack(
+                    index = 3u,
+                    codec = "DVBSUB",
+                    codecKind = null,
+                    isText = false,
+                    directPlaySupported = false,
+                ),
+            ),
+        previousEpisode = null,
+        nextEpisode = null,
+        selectedAudioIndex = null,
+        selectedSubtitle = selectedSubtitle,
+        maxBitrateBps = null,
+        bitrateOptions = emptyList(),
+        mediaInfo =
+            MediaStreamInfo(
+                container = "MKV",
+                sourceBitrateBps = 8_000_000u,
+                videoCodec = "HEVC",
+                videoWidth = 3840u,
+                videoHeight = 1600u,
+                videoFps = 24f,
+                videoRange = "HDR10",
+                audioCodec = "EAC3",
+                audioChannels = 6u,
+                audioLanguage = "ENG",
+            ),
+        trickplay = null,
+        chapters = emptyList(),
+        segments = emptyList(),
+    )

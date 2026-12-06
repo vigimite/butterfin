@@ -14,7 +14,9 @@ private const val LOW_RAM_MEMORY_CACHE_PERCENT = 0.14
 private const val STANDARD_MEMORY_CACHE_PERCENT = 0.22
 private const val DISK_CACHE_MAX_BYTES = 128L * 1024L * 1024L
 
-class ButterfinApplication : Application(), SingletonImageLoader.Factory {
+class ButterfinApplication :
+    Application(),
+    SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         CrashLog.install(this)
@@ -23,24 +25,26 @@ class ButterfinApplication : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         val activityManager = getSystemService(ActivityManager::class.java)
         val isLowRam = activityManager?.isLowRamDevice == true
-        val memPercent = if (isLowRam) {
-            LOW_RAM_MEMORY_CACHE_PERCENT
-        } else {
-            STANDARD_MEMORY_CACHE_PERCENT
-        }
-        return ImageLoader.Builder(context)
+        val memPercent =
+            if (isLowRam) {
+                LOW_RAM_MEMORY_CACHE_PERCENT
+            } else {
+                STANDARD_MEMORY_CACHE_PERCENT
+            }
+        return ImageLoader
+            .Builder(context)
             .allowHardware(true)
             .memoryCache {
-                MemoryCache.Builder()
+                MemoryCache
+                    .Builder()
                     .maxSizePercent(context, memPercent)
                     .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
+            }.diskCache {
+                DiskCache
+                    .Builder()
                     .directory(cacheDir.resolve("coil_images"))
                     .maxSizeBytes(DISK_CACHE_MAX_BYTES)
                     .build()
-            }
-            .build()
+            }.build()
     }
 }

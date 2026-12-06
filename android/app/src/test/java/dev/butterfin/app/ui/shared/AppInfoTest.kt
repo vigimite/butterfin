@@ -7,18 +7,19 @@ import org.junit.Test
 import uniffi.butterfin_core.HdrCapabilities
 
 class AppInfoTest {
-    private val labels = DebugDiagnosticsLabels(
-        appVersion = "App version",
-        coreVersion = "Core version",
-        serverVersion = "Server version",
-        device = "Device",
-        android = "Android",
-        abi = "ABI",
-        hdr = "HDR",
-        debugTag = "Debug",
-        unavailable = "Unavailable",
-        sdr = "SDR",
-    )
+    private val labels =
+        DebugDiagnosticsLabels(
+            appVersion = "App version",
+            coreVersion = "Core version",
+            serverVersion = "Server version",
+            device = "Device",
+            android = "Android",
+            abi = "ABI",
+            hdr = "HDR",
+            debugTag = "Debug",
+            unavailable = "Unavailable",
+            sdr = "SDR",
+        )
 
     @Test
     fun formatDeviceModelDeduplicatesManufacturerPrefix() {
@@ -68,28 +69,31 @@ class AppInfoTest {
 
     @Test
     fun formatHdrSummaryListsSupportedFormatsOrFallsBackToSdr() {
-        val allHdr = HdrCapabilities(
-            hdr10 = true,
-            hdr10Plus = true,
-            hlg = true,
-            dolbyVision = true,
-        )
+        val allHdr =
+            HdrCapabilities(
+                hdr10 = true,
+                hdr10Plus = true,
+                hlg = true,
+                dolbyVision = true,
+            )
         assertEquals("HDR10, HDR10+, HLG, Dolby Vision", formatHdrSummary(allHdr, "SDR"))
 
-        val partialHdr = HdrCapabilities(
-            hdr10 = true,
-            hdr10Plus = false,
-            hlg = true,
-            dolbyVision = false,
-        )
+        val partialHdr =
+            HdrCapabilities(
+                hdr10 = true,
+                hdr10Plus = false,
+                hlg = true,
+                dolbyVision = false,
+            )
         assertEquals("HDR10, HLG", formatHdrSummary(partialHdr, "SDR"))
 
-        val sdrOnly = HdrCapabilities(
-            hdr10 = false,
-            hdr10Plus = false,
-            hlg = false,
-            dolbyVision = false,
-        )
+        val sdrOnly =
+            HdrCapabilities(
+                hdr10 = false,
+                hdr10Plus = false,
+                hlg = false,
+                dolbyVision = false,
+            )
         assertEquals("SDR", formatHdrSummary(sdrOnly, "SDR"))
     }
 
@@ -114,22 +118,24 @@ class AppInfoTest {
         assertFalse(online.contains("username", ignoreCase = true))
         assertFalse(online.contains("userId", ignoreCase = true))
 
-        val offline = formatDebugDiagnostics(
-            sampleAboutInfo(
-                isDebug = false,
-                serverProductName = null,
-                serverVersion = null,
-                primaryAbi = null,
-                androidVersion = "",
-                hdrCapabilities = HdrCapabilities(
-                    hdr10 = false,
-                    hdr10Plus = false,
-                    hlg = false,
-                    dolbyVision = false,
+        val offline =
+            formatDebugDiagnostics(
+                sampleAboutInfo(
+                    isDebug = false,
+                    serverProductName = null,
+                    serverVersion = null,
+                    primaryAbi = null,
+                    androidVersion = "",
+                    hdrCapabilities =
+                        HdrCapabilities(
+                            hdr10 = false,
+                            hdr10Plus = false,
+                            hlg = false,
+                            dolbyVision = false,
+                        ),
                 ),
-            ),
-            labels,
-        )
+                labels,
+            )
         assertEquals(
             listOf(
                 "App version: 0.1.0 (1) • abc1234",
@@ -187,24 +193,26 @@ class AppInfoTest {
         serverVersion: String? = "10.10.7",
         androidVersion: String = "11",
         primaryAbi: String? = "arm64-v8a",
-        hdrCapabilities: HdrCapabilities = HdrCapabilities(
-            hdr10 = true,
-            hdr10Plus = false,
-            hlg = false,
-            dolbyVision = true,
-        ),
-    ): AppAboutInfo = AppAboutInfo(
-        appVersionName = "0.1.0",
-        appVersionCode = 1,
-        gitSha = gitSha,
-        isDebug = isDebug,
-        coreVersion = "0.1.0",
-        serverProductName = serverProductName,
-        serverVersion = serverVersion,
-        deviceModel = "NVIDIA SHIELD Android TV",
-        androidVersion = androidVersion,
-        apiLevel = 30,
-        primaryAbi = primaryAbi,
-        hdrCapabilities = hdrCapabilities,
-    )
+        hdrCapabilities: HdrCapabilities =
+            HdrCapabilities(
+                hdr10 = true,
+                hdr10Plus = false,
+                hlg = false,
+                dolbyVision = true,
+            ),
+    ): AppAboutInfo =
+        AppAboutInfo(
+            appVersionName = "0.1.0",
+            appVersionCode = 1,
+            gitSha = gitSha,
+            isDebug = isDebug,
+            coreVersion = "0.1.0",
+            serverProductName = serverProductName,
+            serverVersion = serverVersion,
+            deviceModel = "NVIDIA SHIELD Android TV",
+            androidVersion = androidVersion,
+            apiLevel = 30,
+            primaryAbi = primaryAbi,
+            hdrCapabilities = hdrCapabilities,
+        )
 }

@@ -68,19 +68,23 @@ internal fun TvSeriesScreen(
     val colors = ButterfinTheme.colors
     val overview = state.overview
     val heroTitle = overview?.title ?: state.titleHint ?: stringResource(R.string.series_fallback_title)
-    val selectedSeasonIndex = overview?.let { ov ->
-        ov.seasons.indexOfFirst { it.id == ov.selectedSeasonId }.takeIf { it >= 0 } ?: 0
-    } ?: 0
-    val targetEpisodeIndex = overview?.let { ov ->
-        ov.episodes.indexOfFirst { it.id == ov.focusEpisodeId }.takeIf { it >= 0 } ?: 0
-    } ?: 0
+    val selectedSeasonIndex =
+        overview?.let { ov ->
+            ov.seasons.indexOfFirst { it.id == ov.selectedSeasonId }.takeIf { it >= 0 } ?: 0
+        } ?: 0
+    val targetEpisodeIndex =
+        overview?.let { ov ->
+            ov.episodes.indexOfFirst { it.id == ov.focusEpisodeId }.takeIf { it >= 0 } ?: 0
+        } ?: 0
     val errorHeaderOffset = if (overview != null && state.error != null) 1 else 0
-    val seasonListState = remember(state.seriesId, overview?.id) {
-        LazyListState(firstVisibleItemIndex = selectedSeasonIndex)
-    }
-    val episodeListState = remember(state.seriesId, overview?.id, overview?.selectedSeasonId) {
-        LazyListState(firstVisibleItemIndex = targetEpisodeIndex + errorHeaderOffset)
-    }
+    val seasonListState =
+        remember(state.seriesId, overview?.id) {
+            LazyListState(firstVisibleItemIndex = selectedSeasonIndex)
+        }
+    val episodeListState =
+        remember(state.seriesId, overview?.id, overview?.selectedSeasonId) {
+            LazyListState(firstVisibleItemIndex = targetEpisodeIndex + errorHeaderOffset)
+        }
     val initialEpisodeFocus = remember(state.seriesId) { FocusRequester() }
     val selectedSeasonFocus = remember(state.seriesId) { FocusRequester() }
     var hasFocusedInitial by remember(state.seriesId) { mutableStateOf(false) }
@@ -112,11 +116,12 @@ internal fun TvSeriesScreen(
         ) {
             episodeListState.scrollToItem(episodeListIndex)
         }
-        val target = when {
-            loaded.episodes.isNotEmpty() -> initialEpisodeFocus
-            loaded.seasons.isNotEmpty() -> selectedSeasonFocus
-            else -> null
-        } ?: return@LaunchedEffect
+        val target =
+            when {
+                loaded.episodes.isNotEmpty() -> initialEpisodeFocus
+                loaded.seasons.isNotEmpty() -> selectedSeasonFocus
+                else -> null
+            } ?: return@LaunchedEffect
         if (!target.requestFocusSafely()) {
             withFrameNanos {}
             if (!target.requestFocusSafely()) {
@@ -127,14 +132,16 @@ internal fun TvSeriesScreen(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(colors.background),
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.30f),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.30f),
         ) {
             TvBackdropScrim(
                 backdropUrl = overview?.backdropUrl,
@@ -142,9 +149,10 @@ internal fun TvSeriesScreen(
                 modifier = Modifier.fillMaxSize(),
             )
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 56.dp, end = 56.dp, top = 24.dp, bottom = 18.dp),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(start = 56.dp, end = 56.dp, top = 24.dp, bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
@@ -178,14 +186,16 @@ internal fun TvSeriesScreen(
         }
 
         if (overview != null && overview.seasons.isNotEmpty()) {
-            val seasonChipModifier = remember {
-                Modifier.focusProperties { up = FocusRequester.Cancel }
-            }
-            val selectedSeasonModifier = remember(selectedSeasonFocus) {
-                Modifier
-                    .focusRequester(selectedSeasonFocus)
-                    .focusProperties { up = FocusRequester.Cancel }
-            }
+            val seasonChipModifier =
+                remember {
+                    Modifier.focusProperties { up = FocusRequester.Cancel }
+                }
+            val selectedSeasonModifier =
+                remember(selectedSeasonFocus) {
+                    Modifier
+                        .focusRequester(selectedSeasonFocus)
+                        .focusProperties { up = FocusRequester.Cancel }
+                }
             LazyRow(
                 state = seasonListState,
                 modifier = Modifier.focusRestorer(selectedSeasonFocus),
@@ -208,9 +218,10 @@ internal fun TvSeriesScreen(
         }
 
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
         ) {
             when {
                 (state.isLoading && overview == null) || state.isLoadingSeason -> {
@@ -221,9 +232,10 @@ internal fun TvSeriesScreen(
 
                 overview == null && state.error != null -> {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 56.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 56.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -236,9 +248,10 @@ internal fun TvSeriesScreen(
 
                 overview != null && overview.episodes.isEmpty() -> {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 56.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 56.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -250,21 +263,24 @@ internal fun TvSeriesScreen(
                 }
 
                 overview != null -> {
-                    val initialEpisodeModifier = remember(initialEpisodeFocus) {
-                        Modifier.focusRequester(initialEpisodeFocus)
-                    }
+                    val initialEpisodeModifier =
+                        remember(initialEpisodeFocus) {
+                            Modifier.focusRequester(initialEpisodeFocus)
+                        }
                     ProvideTvPivotScroll(parentFraction = 0.22f) {
                         LazyColumn(
                             state = episodeListState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .focusRestorer(),
-                            contentPadding = PaddingValues(
-                                start = 56.dp,
-                                end = 56.dp,
-                                top = 8.dp,
-                                bottom = 48.dp,
-                            ),
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .focusRestorer(),
+                            contentPadding =
+                                PaddingValues(
+                                    start = 56.dp,
+                                    end = 56.dp,
+                                    top = 8.dp,
+                                    bottom = 48.dp,
+                                ),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             if (state.error != null) {
@@ -288,11 +304,12 @@ internal fun TvSeriesScreen(
                                     onLongClick = { anchor ->
                                         dispatch(AppEvent.EpisodeLongPress(overview.id, ep, anchor))
                                     },
-                                    modifier = if (index == targetEpisodeIndex) {
-                                        initialEpisodeModifier
-                                    } else {
-                                        Modifier
-                                    },
+                                    modifier =
+                                        if (index == targetEpisodeIndex) {
+                                            initialEpisodeModifier
+                                        } else {
+                                            Modifier
+                                        },
                                 )
                             }
                         }
@@ -313,27 +330,31 @@ private fun TvEpisodeRow(
 ) {
     val colors = ButterfinTheme.colors
     val anchorRef = remember { AnchorBoundsRef() }
-    val accentBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent))
-    }
+    val accentBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent))
+        }
     Card(
         onClick = onClick,
         onLongClick = { onLongClick(anchorRef.snapshot()) },
         colors = CardDefaults.colors(containerColor = colors.railSurface),
         scale = CardDefaults.scale(focusedScale = 1.02f),
-        border = CardDefaults.border(
-            border = if (highlighted) accentBorder else Border.None,
-            focusedBorder = accentBorder,
-        ),
+        border =
+            CardDefaults.border(
+                border = if (highlighted) accentBorder else Border.None,
+                focusedBorder = accentBorder,
+            ),
         glow = CardDefaults.glow(),
-        modifier = modifier
-            .fillMaxWidth()
-            .captureAnchorBounds(anchorRef),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .captureAnchorBounds(anchorRef),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -345,10 +366,11 @@ private fun TvEpisodeRow(
                 remainingBadge = remainingMinutesBadgeText(episode.remainingMinutes),
                 progressFraction = episode.progressFraction,
                 progressBarHeight = 5.dp,
-                modifier = Modifier
-                    .width(216.dp)
-                    .height(122.dp)
-                    .clip(EPISODE_THUMBNAIL_SHAPE),
+                modifier =
+                    Modifier
+                        .width(216.dp)
+                        .height(122.dp)
+                        .clip(EPISODE_THUMBNAIL_SHAPE),
             )
 
             Column(

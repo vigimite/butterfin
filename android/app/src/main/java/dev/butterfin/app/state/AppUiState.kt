@@ -44,50 +44,56 @@ import uniffi.butterfin_core.WatchStatusFilter
 
 internal const val DEFAULT_SERVER_URL = "https://"
 private const val MAX_CACHED_LIBRARIES = 4
-internal val DEFAULT_SUBTITLE_STYLE = SubtitleStyle(
-    size = SubtitleSize.MEDIUM,
-    color = SubtitleColor.WHITE,
-    background = SubtitleBackground.SEMI_TRANSPARENT,
-    edge = SubtitleEdge.DROP_SHADOW,
-    position = SubtitlePosition.DEFAULT,
-)
-internal val DEFAULT_SEGMENT_SKIP_PREFERENCES = SegmentSkipPreferences(
-    intro = SegmentSkipMode.ASK,
-    recap = SegmentSkipMode.ASK,
-    outro = SegmentSkipMode.ASK,
-    preview = SegmentSkipMode.ASK,
-    commercial = SegmentSkipMode.ASK,
-)
+internal val DEFAULT_SUBTITLE_STYLE =
+    SubtitleStyle(
+        size = SubtitleSize.MEDIUM,
+        color = SubtitleColor.WHITE,
+        background = SubtitleBackground.SEMI_TRANSPARENT,
+        edge = SubtitleEdge.DROP_SHADOW,
+        position = SubtitlePosition.DEFAULT,
+    )
+internal val DEFAULT_SEGMENT_SKIP_PREFERENCES =
+    SegmentSkipPreferences(
+        intro = SegmentSkipMode.ASK,
+        recap = SegmentSkipMode.ASK,
+        outro = SegmentSkipMode.ASK,
+        preview = SegmentSkipMode.ASK,
+        commercial = SegmentSkipMode.ASK,
+    )
 internal const val DEFAULT_IDLE_TIMEOUT_MINUTES: UInt = 5u
-internal val DEFAULT_APP_SETTINGS = AppSettings(
-    accent = AccentPalette.LAVENDER,
-    maxBitrateBps = null,
-    seekBackSeconds = 10u,
-    seekForwardSeconds = 30u,
-    subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-    segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-    autoPlayNextEpisode = true,
-    idleTimeoutMinutes = DEFAULT_IDLE_TIMEOUT_MINUTES,
-)
-internal val DEFAULT_LIBRARY_FILTERS = LibraryFilters(
-    watchStatus = WatchStatusFilter.ALL,
-    favoritesOnly = false,
-    genres = emptyList(),
-    years = emptyList(),
-    officialRatings = emptyList(),
-    tags = emptyList(),
-    startsWith = null,
-)
-internal val DEFAULT_LIBRARY_VIEW_PREFERENCES = LibraryViewPreferences(
-    sortBy = LibrarySortBy.TITLE,
-    sortOrder = SortOrder.ASCENDING,
-    filters = DEFAULT_LIBRARY_FILTERS,
-)
-internal val DEFAULT_FAVORITES_FEED = FavoritesFeed(
-    movies = emptyList(),
-    series = emptyList(),
-    episodes = emptyList(),
-)
+internal val DEFAULT_APP_SETTINGS =
+    AppSettings(
+        accent = AccentPalette.LAVENDER,
+        maxBitrateBps = null,
+        seekBackSeconds = 10u,
+        seekForwardSeconds = 30u,
+        subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+        segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+        autoPlayNextEpisode = true,
+        idleTimeoutMinutes = DEFAULT_IDLE_TIMEOUT_MINUTES,
+    )
+internal val DEFAULT_LIBRARY_FILTERS =
+    LibraryFilters(
+        watchStatus = WatchStatusFilter.ALL,
+        favoritesOnly = false,
+        genres = emptyList(),
+        years = emptyList(),
+        officialRatings = emptyList(),
+        tags = emptyList(),
+        startsWith = null,
+    )
+internal val DEFAULT_LIBRARY_VIEW_PREFERENCES =
+    LibraryViewPreferences(
+        sortBy = LibrarySortBy.TITLE,
+        sortOrder = SortOrder.ASCENDING,
+        filters = DEFAULT_LIBRARY_FILTERS,
+    )
+internal val DEFAULT_FAVORITES_FEED =
+    FavoritesFeed(
+        movies = emptyList(),
+        series = emptyList(),
+        episodes = emptyList(),
+    )
 
 enum class FavoritesSection {
     All,
@@ -119,38 +125,42 @@ data class FavoritesState(
         get() = totalCount == 0
 
     val availableSections: List<FavoritesSection>
-        get() = buildList {
-            add(FavoritesSection.All)
-            if (feed.movies.isNotEmpty()) add(FavoritesSection.Movies)
-            if (feed.series.isNotEmpty()) add(FavoritesSection.Series)
-            if (feed.episodes.isNotEmpty()) add(FavoritesSection.Episodes)
-        }
+        get() =
+            buildList {
+                add(FavoritesSection.All)
+                if (feed.movies.isNotEmpty()) add(FavoritesSection.Movies)
+                if (feed.series.isNotEmpty()) add(FavoritesSection.Series)
+                if (feed.episodes.isNotEmpty()) add(FavoritesSection.Episodes)
+            }
 
     val nonEmptySections: List<Pair<FavoritesSection, List<MediaCard>>>
-        get() = buildList {
-            if (feed.movies.isNotEmpty()) add(FavoritesSection.Movies to feed.movies)
-            if (feed.series.isNotEmpty()) add(FavoritesSection.Series to feed.series)
-            if (feed.episodes.isNotEmpty()) add(FavoritesSection.Episodes to feed.episodes)
-        }
+        get() =
+            buildList {
+                if (feed.movies.isNotEmpty()) add(FavoritesSection.Movies to feed.movies)
+                if (feed.series.isNotEmpty()) add(FavoritesSection.Series to feed.series)
+                if (feed.episodes.isNotEmpty()) add(FavoritesSection.Episodes to feed.episodes)
+            }
 
     val effectiveTab: FavoritesSection
         get() = if (selectedTab in availableSections) selectedTab else FavoritesSection.All
 
-    fun itemsFor(section: FavoritesSection): List<MediaCard> = when (section) {
-        FavoritesSection.All -> feed.movies + feed.series + feed.episodes
-        FavoritesSection.Movies -> feed.movies
-        FavoritesSection.Series -> feed.series
-        FavoritesSection.Episodes -> feed.episodes
-    }
+    fun itemsFor(section: FavoritesSection): List<MediaCard> =
+        when (section) {
+            FavoritesSection.All -> feed.movies + feed.series + feed.episodes
+            FavoritesSection.Movies -> feed.movies
+            FavoritesSection.Series -> feed.series
+            FavoritesSection.Episodes -> feed.episodes
+        }
 
     fun withFeed(nextFeed: FavoritesFeed): FavoritesState {
-        val updated = copy(
-            feed = nextFeed,
-            isLoading = false,
-            error = null,
-            hasLoaded = true,
-            isStale = false,
-        )
+        val updated =
+            copy(
+                feed = nextFeed,
+                isLoading = false,
+                error = null,
+                hasLoaded = true,
+                isStale = false,
+            )
         return updated.copy(selectedTab = updated.effectiveTab)
     }
 
@@ -159,11 +169,12 @@ data class FavoritesState(
         val hasSeries = feed.series.any { it.id == itemId }
         val hasEpisode = feed.episodes.any { it.id == itemId }
         if (!hasMovie && !hasSeries && !hasEpisode) return this
-        val nextFeed = FavoritesFeed(
-            movies = if (hasMovie) feed.movies.filterNot { it.id == itemId } else feed.movies,
-            series = if (hasSeries) feed.series.filterNot { it.id == itemId } else feed.series,
-            episodes = if (hasEpisode) feed.episodes.filterNot { it.id == itemId } else feed.episodes,
-        )
+        val nextFeed =
+            FavoritesFeed(
+                movies = if (hasMovie) feed.movies.filterNot { it.id == itemId } else feed.movies,
+                series = if (hasSeries) feed.series.filterNot { it.id == itemId } else feed.series,
+                episodes = if (hasEpisode) feed.episodes.filterNot { it.id == itemId } else feed.episodes,
+            )
         val updated = copy(feed = nextFeed)
         return updated.copy(selectedTab = updated.effectiveTab)
     }
@@ -177,11 +188,12 @@ data class FavoritesState(
         val hasEpisode = feed.episodes.any { it.id == itemId }
         if (!hasMovie && !hasSeries && !hasEpisode) return this
         return copy(
-            feed = FavoritesFeed(
-                movies = if (hasMovie) feed.movies.map { if (it.id == itemId) updateCard(it) else it } else feed.movies,
-                series = if (hasSeries) feed.series.map { if (it.id == itemId) updateCard(it) else it } else feed.series,
-                episodes = if (hasEpisode) feed.episodes.map { if (it.id == itemId) updateCard(it) else it } else feed.episodes,
-            ),
+            feed =
+                FavoritesFeed(
+                    movies = if (hasMovie) feed.movies.map { if (it.id == itemId) updateCard(it) else it } else feed.movies,
+                    series = if (hasSeries) feed.series.map { if (it.id == itemId) updateCard(it) else it } else feed.series,
+                    episodes = if (hasEpisode) feed.episodes.map { if (it.id == itemId) updateCard(it) else it } else feed.episodes,
+                ),
         )
     }
 
@@ -203,16 +215,19 @@ data class FavoritesState(
 
     internal fun restoreCard(removed: RemovedFavoriteCard): FavoritesState {
         if (findCard(removed.card.id) != null) return this
-        fun insertAt(list: List<MediaCard>): List<MediaCard> = buildList(list.size + 1) {
-            addAll(list)
-            add(removed.index.coerceIn(0, list.size), removed.card)
-        }
-        val nextFeed = when (removed.section) {
-            FavoritesSection.Movies -> feed.copy(movies = insertAt(feed.movies))
-            FavoritesSection.Series -> feed.copy(series = insertAt(feed.series))
-            FavoritesSection.Episodes -> feed.copy(episodes = insertAt(feed.episodes))
-            FavoritesSection.All -> feed
-        }
+
+        fun insertAt(list: List<MediaCard>): List<MediaCard> =
+            buildList(list.size + 1) {
+                addAll(list)
+                add(removed.index.coerceIn(0, list.size), removed.card)
+            }
+        val nextFeed =
+            when (removed.section) {
+                FavoritesSection.Movies -> feed.copy(movies = insertAt(feed.movies))
+                FavoritesSection.Series -> feed.copy(series = insertAt(feed.series))
+                FavoritesSection.Episodes -> feed.copy(episodes = insertAt(feed.episodes))
+                FavoritesSection.All -> feed
+            }
         return copy(feed = nextFeed)
     }
 }
@@ -243,30 +258,33 @@ data class LibraryState(
     val error: String? = null,
 ) {
     val activeFilterCount: Int
-        get() = (if (filters.watchStatus != WatchStatusFilter.ALL) 1 else 0) +
-            (if (filters.favoritesOnly) 1 else 0) +
-            filters.genres.size +
-            filters.years.size +
-            filters.officialRatings.size +
-            filters.tags.size +
-            (if (filters.startsWith != null) 1 else 0)
+        get() =
+            (if (filters.watchStatus != WatchStatusFilter.ALL) 1 else 0) +
+                (if (filters.favoritesOnly) 1 else 0) +
+                filters.genres.size +
+                filters.years.size +
+                filters.officialRatings.size +
+                filters.tags.size +
+                (if (filters.startsWith != null) 1 else 0)
 
     val viewPreferences: LibraryViewPreferences
-        get() = LibraryViewPreferences(
-            sortBy = sortBy,
-            sortOrder = sortOrder,
-            filters = filters,
-        )
+        get() =
+            LibraryViewPreferences(
+                sortBy = sortBy,
+                sortOrder = sortOrder,
+                filters = filters,
+            )
 
     fun matchesQuery(
         libraryId: String,
         sortBy: LibrarySortBy,
         sortOrder: SortOrder,
         filters: LibraryFilters,
-    ): Boolean = this.libraryId == libraryId &&
-        this.sortBy == sortBy &&
-        this.sortOrder == sortOrder &&
-        this.filters == filters
+    ): Boolean =
+        this.libraryId == libraryId &&
+            this.sortBy == sortBy &&
+            this.sortOrder == sortOrder &&
+            this.filters == filters
 
     fun nextLetterJump(letter: String?): LibraryViewPreferences {
         val nextLetter = if (filters.startsWith == letter) null else letter
@@ -363,27 +381,29 @@ data class SearchState(
         )
     }
 
-    fun withEditedQuery(nextQuery: String): SearchState = if (nextQuery.isBlank()) {
-        SearchState(scope = scope, query = nextQuery)
-    } else {
-        copy(
-            query = nextQuery,
-            personId = null,
-            isSearching = false,
-            error = null,
-        )
-    }
+    fun withEditedQuery(nextQuery: String): SearchState =
+        if (nextQuery.isBlank()) {
+            SearchState(scope = scope, query = nextQuery)
+        } else {
+            copy(
+                query = nextQuery,
+                personId = null,
+                isSearching = false,
+                error = null,
+            )
+        }
 
-    fun withSubmittedQuery(nextQuery: String): SearchState = if (nextQuery.isBlank()) {
-        SearchState(scope = scope, query = nextQuery)
-    } else {
-        copy(
-            query = nextQuery,
-            personId = null,
-            isSearching = true,
-            error = null,
-        )
-    }
+    fun withSubmittedQuery(nextQuery: String): SearchState =
+        if (nextQuery.isBlank()) {
+            SearchState(scope = scope, query = nextQuery)
+        } else {
+            copy(
+                query = nextQuery,
+                personId = null,
+                isSearching = true,
+                error = null,
+            )
+        }
 }
 
 @Immutable
@@ -438,36 +458,51 @@ data class ReadyState(
         get() = backStack.lastOrNull() ?: AppDestination.Home
 
     val activeNav: NavDestination
-        get() = backStack.asReversed().firstNotNullOfOrNull { dest ->
-            when (dest) {
-                AppDestination.Home -> NavDestination.Home
-                AppDestination.Favorites -> NavDestination.Favorites
-                is AppDestination.Library -> NavDestination.Library(dest.libraryId, dest.name)
-                AppDestination.Settings -> NavDestination.Settings
-                AppDestination.Search,
-                is AppDestination.Series,
-                is AppDestination.Detail,
-                is AppDestination.Collection,
-                is AppDestination.Genre,
-                is AppDestination.Player -> null
-            }
-        } ?: NavDestination.Home
+        get() =
+            backStack.asReversed().firstNotNullOfOrNull { dest ->
+                when (dest) {
+                    AppDestination.Home -> NavDestination.Home
 
-    fun seriesState(seriesId: String, titleHint: String? = null): SeriesState =
+                    AppDestination.Favorites -> NavDestination.Favorites
+
+                    is AppDestination.Library -> NavDestination.Library(dest.libraryId, dest.name)
+
+                    AppDestination.Settings -> NavDestination.Settings
+
+                    AppDestination.Search,
+                    is AppDestination.Series,
+                    is AppDestination.Detail,
+                    is AppDestination.Collection,
+                    is AppDestination.Genre,
+                    is AppDestination.Player,
+                    -> null
+                }
+            } ?: NavDestination.Home
+
+    fun seriesState(
+        seriesId: String,
+        titleHint: String? = null,
+    ): SeriesState =
         seriesById[seriesId] ?: SeriesState(
             seriesId = seriesId,
             titleHint = titleHint,
             isLoading = true,
         )
 
-    fun detailState(itemId: String, titleHint: String? = null): DetailState =
+    fun detailState(
+        itemId: String,
+        titleHint: String? = null,
+    ): DetailState =
         detailById[itemId] ?: DetailState(
             itemId = itemId,
             titleHint = titleHint,
             isLoading = true,
         )
 
-    fun collectionState(collectionId: String, titleHint: String? = null): CollectionState =
+    fun collectionState(
+        collectionId: String,
+        titleHint: String? = null,
+    ): CollectionState =
         collectionById[collectionId] ?: CollectionState(
             collectionId = collectionId,
             titleHint = titleHint,
@@ -480,10 +515,12 @@ data class ReadyState(
             isLoading = true,
         )
 
-    fun libraryKind(libraryId: String): LibraryKind =
-        home.libraries.firstOrNull { it.id == libraryId }?.kind ?: LibraryKind.OTHER
+    fun libraryKind(libraryId: String): LibraryKind = home.libraries.firstOrNull { it.id == libraryId }?.kind ?: LibraryKind.OTHER
 
-    fun libraryState(libraryId: String, name: String): LibraryState {
+    fun libraryState(
+        libraryId: String,
+        name: String,
+    ): LibraryState {
         val kind = libraryKind(libraryId)
         library?.takeIf { it.libraryId == libraryId }?.let { return it.copy(name = name, kind = kind) }
         val saved = libraryPrefsById[libraryId] ?: DEFAULT_LIBRARY_VIEW_PREFERENCES
@@ -524,17 +561,20 @@ data class ReadyState(
     fun withLibraryPreferences(
         libraryId: String,
         preferences: LibraryViewPreferences,
-    ): ReadyState = copy(
-        libraryPrefsById = if (preferences == DEFAULT_LIBRARY_VIEW_PREFERENCES) {
-            libraryPrefsById - libraryId
-        } else {
-            libraryPrefsById + (libraryId to preferences)
-        },
-        cachedLibrariesById = cachedLibrariesById[libraryId]
-            ?.takeIf { it.viewPreferences != preferences }
-            ?.let { cachedLibrariesById - libraryId }
-            ?: cachedLibrariesById,
-    )
+    ): ReadyState =
+        copy(
+            libraryPrefsById =
+                if (preferences == DEFAULT_LIBRARY_VIEW_PREFERENCES) {
+                    libraryPrefsById - libraryId
+                } else {
+                    libraryPrefsById + (libraryId to preferences)
+                },
+            cachedLibrariesById =
+                cachedLibrariesById[libraryId]
+                    ?.takeIf { it.viewPreferences != preferences }
+                    ?.let { cachedLibrariesById - libraryId }
+                    ?: cachedLibrariesById,
+        )
 
     fun openLibrary(
         libraryId: String,
@@ -549,11 +589,12 @@ data class ReadyState(
     }
 
     fun openSearch(scope: SearchScope): ReadyState {
-        val nextBackStack = if (backStack.lastOrNull() == AppDestination.Search) {
-            backStack
-        } else {
-            backStack + AppDestination.Search
-        }
+        val nextBackStack =
+            if (backStack.lastOrNull() == AppDestination.Search) {
+                backStack
+            } else {
+                backStack + AppDestination.Search
+            }
         return copy(
             backStack = nextBackStack,
             search = SearchState(scope = scope),
@@ -562,20 +603,25 @@ data class ReadyState(
         )
     }
 
-    fun openPersonSearch(personId: String, personName: String): ReadyState {
-        val nextBackStack = if (backStack.lastOrNull() == AppDestination.Search) {
-            backStack
-        } else {
-            backStack + AppDestination.Search
-        }
+    fun openPersonSearch(
+        personId: String,
+        personName: String,
+    ): ReadyState {
+        val nextBackStack =
+            if (backStack.lastOrNull() == AppDestination.Search) {
+                backStack
+            } else {
+                backStack + AppDestination.Search
+            }
         return copy(
             backStack = nextBackStack,
-            search = SearchState(
-                scope = SearchScope.ALL,
-                query = personName,
-                personId = personId,
-                isSearching = true,
-            ),
+            search =
+                SearchState(
+                    scope = SearchScope.ALL,
+                    query = personName,
+                    personId = personId,
+                    isSearching = true,
+                ),
             contextMenu = null,
             transientError = null,
         )
@@ -584,10 +630,13 @@ data class ReadyState(
     fun defaultSearchScope(libraryId: String): SearchScope =
         when (home.libraries.firstOrNull { it.id == libraryId }?.kind) {
             LibraryKind.MOVIES -> SearchScope.MOVIES
+
             LibraryKind.TV_SHOWS -> SearchScope.SHOWS
+
             LibraryKind.COLLECTIONS,
             LibraryKind.OTHER,
-            null -> SearchScope.ALL
+            null,
+            -> SearchScope.ALL
         }
 }
 
@@ -633,12 +682,15 @@ sealed interface AppUiState {
         override val settings: AppSettings = DEFAULT_APP_SETTINGS,
     ) : AppUiState {
         val hasAccountChoices: Boolean
-            get() = connection != null &&
-                (connection.publicUsers.isNotEmpty() || connection.quickConnectEnabled)
+            get() =
+                connection != null &&
+                    (connection.publicUsers.isNotEmpty() || connection.quickConnectEnabled)
     }
 
     @Immutable
-    data class Ready(val ready: ReadyState) : AppUiState {
+    data class Ready(
+        val ready: ReadyState,
+    ) : AppUiState {
         override val settings: AppSettings
             get() = ready.settings
     }
@@ -647,64 +699,190 @@ sealed interface AppUiState {
 @Immutable
 sealed interface AppEvent {
     data object DiscoverServers : AppEvent
-    data class ConnectServer(val serverUrl: String) : AppEvent
+
+    data class ConnectServer(
+        val serverUrl: String,
+    ) : AppEvent
+
     data object SignInBack : AppEvent
+
     data object SignInChangeServer : AppEvent
-    data class SignInSelectUser(val user: PublicUser) : AppEvent
+
+    data class SignInSelectUser(
+        val user: PublicUser,
+    ) : AppEvent
+
     data object SignInUsePassword : AppEvent
+
     data object SignInBackToPicker : AppEvent
+
     data object StartQuickConnect : AppEvent
+
     data object CancelQuickConnect : AppEvent
-    data class SignIn(val serverUrl: String, val username: String, val password: String) : AppEvent
+
+    data class SignIn(
+        val serverUrl: String,
+        val username: String,
+        val password: String,
+    ) : AppEvent
+
     data object SignOut : AppEvent
-    data class SetAccent(val accent: AccentPalette) : AppEvent
-    data class SetMaxBitrate(val maxBitrateBps: UInt?) : AppEvent
-    data class SetSeekBackSeconds(val seconds: UInt) : AppEvent
-    data class SetSeekForwardSeconds(val seconds: UInt) : AppEvent
-    data class SetSubtitleStyle(val style: SubtitleStyle) : AppEvent
-    data class SetSegmentSkipPreferences(val preferences: SegmentSkipPreferences) : AppEvent
+
+    data class SetAccent(
+        val accent: AccentPalette,
+    ) : AppEvent
+
+    data class SetMaxBitrate(
+        val maxBitrateBps: UInt?,
+    ) : AppEvent
+
+    data class SetSeekBackSeconds(
+        val seconds: UInt,
+    ) : AppEvent
+
+    data class SetSeekForwardSeconds(
+        val seconds: UInt,
+    ) : AppEvent
+
+    data class SetSubtitleStyle(
+        val style: SubtitleStyle,
+    ) : AppEvent
+
+    data class SetSegmentSkipPreferences(
+        val preferences: SegmentSkipPreferences,
+    ) : AppEvent
+
     data object LoadLanguageSettings : AppEvent
-    data class UpdateLanguagePreferences(val preferences: LanguagePreferences) : AppEvent
-    data class TriggerLibraryScan(val libraryId: String?) : AppEvent
+
+    data class UpdateLanguagePreferences(
+        val preferences: LanguagePreferences,
+    ) : AppEvent
+
+    data class TriggerLibraryScan(
+        val libraryId: String?,
+    ) : AppEvent
+
     data object ClearCrashLog : AppEvent
-    data class SetAutoPlayNextEpisode(val enabled: Boolean) : AppEvent
-    data class SetIdleTimeoutMinutes(val minutes: UInt?) : AppEvent
-    data class SelectNav(val nav: NavDestination) : AppEvent
+
+    data class SetAutoPlayNextEpisode(
+        val enabled: Boolean,
+    ) : AppEvent
+
+    data class SetIdleTimeoutMinutes(
+        val minutes: UInt?,
+    ) : AppEvent
+
+    data class SelectNav(
+        val nav: NavDestination,
+    ) : AppEvent
+
     data object NavigateBack : AppEvent
+
     data object RefreshHome : AppEvent
-    data class FavoritesSelectSection(val section: FavoritesSection) : AppEvent
-    data class FavoritesSetUnwatchedOnly(val unwatchedOnly: Boolean) : AppEvent
+
+    data class FavoritesSelectSection(
+        val section: FavoritesSection,
+    ) : AppEvent
+
+    data class FavoritesSetUnwatchedOnly(
+        val unwatchedOnly: Boolean,
+    ) : AppEvent
+
     data object RefreshFavorites : AppEvent
-    data class CardClick(val card: MediaCard) : AppEvent
-    data class CardLongPress(val card: MediaCard, val anchorBounds: AnchorBounds? = null) : AppEvent
+
+    data class CardClick(
+        val card: MediaCard,
+    ) : AppEvent
+
+    data class CardLongPress(
+        val card: MediaCard,
+        val anchorBounds: AnchorBounds? = null,
+    ) : AppEvent
+
     data class EpisodeLongPress(
         val seriesId: String,
         val episode: EpisodeItem,
         val anchorBounds: AnchorBounds? = null,
     ) : AppEvent
+
     data object DismissContextMenu : AppEvent
+
     data class LibraryUpdateQuery(
         val sortBy: LibrarySortBy,
         val sortOrder: SortOrder,
         val filters: LibraryFilters,
     ) : AppEvent
+
     data object LibraryResetFilters : AppEvent
+
     data object LibraryLoadFilterOptions : AppEvent
-    data class LibraryJumpLetter(val letter: String?) : AppEvent
+
+    data class LibraryJumpLetter(
+        val letter: String?,
+    ) : AppEvent
+
     data object LibraryLoadMore : AppEvent
-    data class SelectSeason(val seriesId: String, val seasonId: String) : AppEvent
-    data class PlayItem(val itemId: String, val resume: Boolean) : AppEvent
-    data class OpenSeries(val seriesId: String, val titleHint: String?) : AppEvent
-    data class OpenDetail(val itemId: String, val titleHint: String?) : AppEvent
-    data class OpenCollection(val collectionId: String, val titleHint: String?) : AppEvent
-    data class OpenGenre(val genre: String) : AppEvent
-    data class TogglePlayed(val itemId: String, val played: Boolean) : AppEvent
-    data class ToggleFavorite(val itemId: String, val favorite: Boolean) : AppEvent
-    data class OpenSearch(val scope: SearchScope) : AppEvent
-    data class SearchByPerson(val personId: String, val personName: String) : AppEvent
-    data class SearchScopeChange(val scope: SearchScope) : AppEvent
-    data class SearchQueryChange(val query: String) : AppEvent
-    data class SubmitSearch(val query: String) : AppEvent
+
+    data class SelectSeason(
+        val seriesId: String,
+        val seasonId: String,
+    ) : AppEvent
+
+    data class PlayItem(
+        val itemId: String,
+        val resume: Boolean,
+    ) : AppEvent
+
+    data class OpenSeries(
+        val seriesId: String,
+        val titleHint: String?,
+    ) : AppEvent
+
+    data class OpenDetail(
+        val itemId: String,
+        val titleHint: String?,
+    ) : AppEvent
+
+    data class OpenCollection(
+        val collectionId: String,
+        val titleHint: String?,
+    ) : AppEvent
+
+    data class OpenGenre(
+        val genre: String,
+    ) : AppEvent
+
+    data class TogglePlayed(
+        val itemId: String,
+        val played: Boolean,
+    ) : AppEvent
+
+    data class ToggleFavorite(
+        val itemId: String,
+        val favorite: Boolean,
+    ) : AppEvent
+
+    data class OpenSearch(
+        val scope: SearchScope,
+    ) : AppEvent
+
+    data class SearchByPerson(
+        val personId: String,
+        val personName: String,
+    ) : AppEvent
+
+    data class SearchScopeChange(
+        val scope: SearchScope,
+    ) : AppEvent
+
+    data class SearchQueryChange(
+        val query: String,
+    ) : AppEvent
+
+    data class SubmitSearch(
+        val query: String,
+    ) : AppEvent
+
     data class ReportPlayback(
         val plan: PlaybackPlan,
         val positionMs: Long,
@@ -712,6 +890,7 @@ sealed interface AppEvent {
         val subtitleSelection: SubtitleSelection,
         val event: PlaybackEvent,
     ) : AppEvent
+
     data class ReloadPlayback(
         val currentPlan: PlaybackPlan,
         val positionMs: Long,
@@ -725,6 +904,7 @@ sealed interface AppEvent {
         val previousAudioStreamIndex: UInt? = currentPlan.selectedAudioIndex,
         val previousSubtitleSelection: SubtitleSelection = currentPlan.selectedSubtitle,
     ) : AppEvent
+
     data class SwitchEpisode(
         val currentPlan: PlaybackPlan,
         val currentPositionMs: Long,
@@ -732,6 +912,7 @@ sealed interface AppEvent {
         val audioStreamIndex: UInt? = currentPlan.selectedAudioIndex,
         val subtitleSelection: SubtitleSelection = currentPlan.selectedSubtitle,
     ) : AppEvent
+
     data class ClosePlayback(
         val plan: PlaybackPlan,
         val finalPositionMs: Long,

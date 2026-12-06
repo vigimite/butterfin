@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+zero_sha="0000000000000000000000000000000000000000"
+
+has_rust=0
+has_android=0
+
+classify_file() {
+    local file="$1"
+    case "$file" in
+        crates/*|Cargo.toml|Cargo.lock)
+            has_rust=1
+            ;;
+        android/app/src/main/java/uniffi/*|*/build/*)
+            ;;
+        android/*)
+            has_android=1
+            ;;
+    esac
+}
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -n "${local_ref:-}" ] || continue
+    if [ "$local_sha" = "$zero_sha" ]; then
+        continue
+    fi
+
+    if [ "$remote_sha" = "$zero_sha" ]; then
+        while IFS= read -r -d '' file; do
+            [ -n "$file" ] || continue
+            classify_file "$file"
+        done < <(git log --format= --name-only -z "$local_sha" --not --remotes)
+    else
+        while IFS= read -r -d '' file; do
+            classify_file "$file"
+        done < <(git diff --name-only -z "$remote_sha..$local_sha")
+    fi
+done
+
+if [ "$has_rust" -eq 0 ] && [ "$has_android" -eq 0 ]; then
+    exit 0
+fi
+
+if [ "$has_rust" -eq 1 ]; then
+    if ! cargo fmt --all -- --check; then
+        echo "Run 'just fmt' to fix Rust formatting." >&2
+        exit 1
+    fi
+    cargo test
+    cargo clippy --all-targets -- -D warnings
+fi
+
+if [ "$has_android" -eq 1 ]; then
+    if [ -n "${ANDROID_HOME:-}" ] && command -v ktlint >/dev/null 2>&1 && command -v gradle >/dev/null 2>&1; then
+        if ! ktlint --relative "android/**/*.kt" "android/**/*.kts" "!android/app/src/main/java/uniffi/**" "!android/**/build/**"; then
+            echo "Run 'just fmt' to fix Kotlin formatting." >&2
+            exit 1
+        fi
+        gradle -p android lintDebug testDebugUnitTest
+    else
+        nix develop -c bash -euo pipefail -c '
+            if ! ktlint --relative "android/**/*.kt" "android/**/*.kts" "!android/app/src/main/java/uniffi/**" "!android/**/build/**"; then
+                echo "Run '\''just fmt'\'' to fix Kotlin formatting." >&2
+                exit 1
+            fi
+            gradle -p android lintDebug testDebugUnitTest
+        '
+    fi
+fi

@@ -13,13 +13,7 @@ pub(crate) const MAX_IDLE_BACKDROPS: u32 = 50;
 const SEEK_INTERVAL_PRESETS: [u32; 7] = [5, 10, 15, 20, 30, 45, 60];
 const IDLE_TIMEOUT_PRESETS: [Option<u32>; 5] = [None, Some(2), Some(5), Some(10), Some(15)];
 const BITRATE_PRESETS_BPS: [u32; 7] = [
-    20_000_000,
-    10_000_000,
-    6_000_000,
-    4_000_000,
-    3_000_000,
-    2_000_000,
-    1_000_000,
+    20_000_000, 10_000_000, 6_000_000, 4_000_000, 3_000_000, 2_000_000, 1_000_000,
 ];
 
 pub(crate) fn is_valid_seek_interval(seconds: u32) -> bool {
@@ -177,18 +171,21 @@ mod tests {
             progress_fraction(Some(0.0), Some(14_000_000_000), Some(28_000_000_000)),
             Some(0.5)
         );
-        assert_eq!(
-            progress_fraction(None, Some(0), Some(28_000_000_000)),
-            None
-        );
+        assert_eq!(progress_fraction(None, Some(0), Some(28_000_000_000)), None);
         assert_eq!(progress_fraction(None, Some(100), Some(0)), None);
         assert_eq!(progress_fraction(None, None, None), None);
     }
 
     #[test]
     fn maps_click_actions() {
-        assert_eq!(click_action_for(MediaKind::Series), CardClickAction::OpenSeries);
-        assert_eq!(click_action_for(MediaKind::Season), CardClickAction::OpenSeries);
+        assert_eq!(
+            click_action_for(MediaKind::Series),
+            CardClickAction::OpenSeries
+        );
+        assert_eq!(
+            click_action_for(MediaKind::Season),
+            CardClickAction::OpenSeries
+        );
         assert_eq!(
             click_action_for(MediaKind::Collection),
             CardClickAction::OpenCollection

@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme as M3MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,6 +63,7 @@ import dev.butterfin.app.ui.shared.userMonogram
 import uniffi.butterfin_core.DiscoveredServer
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.ServerConnectionInfo
+import androidx.compose.material3.MaterialTheme as M3MaterialTheme
 
 private val SERVER_TILE_SHAPE = RoundedCornerShape(12.dp)
 private val USER_TILE_SHAPE = RoundedCornerShape(14.dp)
@@ -77,10 +77,11 @@ internal fun TvSignInScreen(
 ) {
     val connection = state.connection
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .butterfinAmbientBackground(ButterfinTheme.colors)
-            .padding(horizontal = 58.dp, vertical = 38.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .butterfinAmbientBackground(ButterfinTheme.colors)
+                .padding(horizontal = 58.dp, vertical = 38.dp),
     ) {
         if (connection == null) {
             TvServerConnectStep(
@@ -110,23 +111,27 @@ private fun TvServerConnectStep(
     val firstServerFocus = remember { FocusRequester() }
     var wasConnecting by remember { mutableStateOf(false) }
     val serverTileShape = ClickableSurfaceDefaults.shape(shape = SERVER_TILE_SHAPE)
-    val serverTileColors = ClickableSurfaceDefaults.colors(
-        containerColor = colors.railSurface.copy(alpha = 0.90f),
-        contentColor = Color.White,
-        focusedContainerColor = colors.accent.copy(alpha = 0.22f),
-        focusedContentColor = Color.White,
-    )
+    val serverTileColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = colors.railSurface.copy(alpha = 0.90f),
+            contentColor = Color.White,
+            focusedContainerColor = colors.accent.copy(alpha = 0.22f),
+            focusedContentColor = Color.White,
+        )
     val serverTileScale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
-    val restingServerBorder = remember(colors.subtleBorder) {
-        Border(BorderStroke(1.dp, colors.subtleBorder), shape = SERVER_TILE_SHAPE)
-    }
-    val focusedServerBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent), shape = SERVER_TILE_SHAPE)
-    }
-    val serverTileBorder = ClickableSurfaceDefaults.border(
-        border = restingServerBorder,
-        focusedBorder = focusedServerBorder,
-    )
+    val restingServerBorder =
+        remember(colors.subtleBorder) {
+            Border(BorderStroke(1.dp, colors.subtleBorder), shape = SERVER_TILE_SHAPE)
+        }
+    val focusedServerBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = SERVER_TILE_SHAPE)
+        }
+    val serverTileBorder =
+        ClickableSurfaceDefaults.border(
+            border = restingServerBorder,
+            focusedBorder = focusedServerBorder,
+        )
     val serverTileGlow = ClickableSurfaceDefaults.glow()
 
     LaunchedEffect(Unit) {
@@ -174,9 +179,10 @@ private fun TvServerConnectStep(
         }
 
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
             horizontalArrangement = Arrangement.spacedBy(42.dp),
             verticalAlignment = Alignment.Top,
         ) {
@@ -187,24 +193,27 @@ private fun TvServerConnectStep(
                 onConnect = { url -> dispatch(AppEvent.ConnectServer(url)) },
                 connectButton = { enabled, onClick ->
                     TvActionButton(
-                        label = stringResource(
-                            if (state.isConnecting) R.string.sign_in_connecting else R.string.sign_in_connect,
-                        ),
+                        label =
+                            stringResource(
+                                if (state.isConnecting) R.string.sign_in_connecting else R.string.sign_in_connect,
+                            ),
                         onClick = onClick,
                         primary = true,
                         enabled = enabled,
                         modifier = Modifier.focusRequester(connectButtonFocus),
                     )
                 },
-                modifier = Modifier
-                    .weight(1f)
-                    .widthIn(max = 460.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .widthIn(max = 460.dp),
             )
 
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .widthIn(max = 460.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .widthIn(max = 460.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -247,12 +256,13 @@ private fun TvServerConnectStep(
                     ProvideTvPivotScroll {
                         LazyColumn(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(
-                                start = 6.dp,
-                                top = 6.dp,
-                                end = 6.dp,
-                                bottom = 24.dp,
-                            ),
+                            contentPadding =
+                                PaddingValues(
+                                    start = 6.dp,
+                                    top = 6.dp,
+                                    end = 6.dp,
+                                    bottom = 24.dp,
+                                ),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             itemsIndexed(
@@ -271,15 +281,16 @@ private fun TvServerConnectStep(
                                     scale = serverTileScale,
                                     border = serverTileBorder,
                                     glow = serverTileGlow,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .then(
-                                            if (index == 0) {
-                                                Modifier.focusRequester(firstServerFocus)
-                                            } else {
-                                                Modifier
-                                            },
-                                        ),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (index == 0) {
+                                                    Modifier.focusRequester(firstServerFocus)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                 ) {
                                     TvDiscoveredServerTileContent(server = server)
                                 }
@@ -296,9 +307,10 @@ private fun TvServerConnectStep(
 private fun TvDiscoveredServerTileContent(server: DiscoveredServer) {
     val palette = ButterfinTheme.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -391,32 +403,40 @@ private fun TvAccountSignInStep(
         }
 
         when (val mode = state.authMode) {
-            SignInAuthMode.Picker -> TvAccountPickerContent(
-                connection = connection,
-                error = state.error,
-                dispatch = dispatch,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            )
+            SignInAuthMode.Picker -> {
+                TvAccountPickerContent(
+                    connection = connection,
+                    error = state.error,
+                    dispatch = dispatch,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                )
+            }
 
-            is SignInAuthMode.QuickConnect -> TvQuickConnectContent(
-                mode = mode,
-                error = state.error,
-                dispatch = dispatch,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            is SignInAuthMode.QuickConnect -> {
+                TvQuickConnectContent(
+                    mode = mode,
+                    error = state.error,
+                    dispatch = dispatch,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
-            is SignInAuthMode.Password -> TvPasswordSignInContent(
-                serverUrl = connection.serverUrl,
-                mode = mode,
-                isSubmitting = state.isSubmitting,
-                error = state.error,
-                dispatch = dispatch,
-                modifier = Modifier
-                    .widthIn(max = 460.dp)
-                    .fillMaxWidth(),
-            )
+            is SignInAuthMode.Password -> {
+                TvPasswordSignInContent(
+                    serverUrl = connection.serverUrl,
+                    mode = mode,
+                    isSubmitting = state.isSubmitting,
+                    error = state.error,
+                    dispatch = dispatch,
+                    modifier =
+                        Modifier
+                            .widthIn(max = 460.dp)
+                            .fillMaxWidth(),
+                )
+            }
         }
     }
 }
@@ -433,23 +453,27 @@ private fun TvAccountPickerContent(
     val firstUserFocus = remember { FocusRequester() }
     val passwordOptionFocus = remember { FocusRequester() }
     val userTileShape = ClickableSurfaceDefaults.shape(shape = USER_TILE_SHAPE)
-    val userTileColors = ClickableSurfaceDefaults.colors(
-        containerColor = colors.railSurface.copy(alpha = 0.88f),
-        contentColor = Color.White,
-        focusedContainerColor = colors.accent.copy(alpha = 0.22f),
-        focusedContentColor = Color.White,
-    )
+    val userTileColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = colors.railSurface.copy(alpha = 0.88f),
+            contentColor = Color.White,
+            focusedContainerColor = colors.accent.copy(alpha = 0.22f),
+            focusedContentColor = Color.White,
+        )
     val userTileScale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
-    val restingUserBorder = remember(colors.subtleBorder) {
-        Border(BorderStroke(1.dp, colors.subtleBorder), shape = USER_TILE_SHAPE)
-    }
-    val focusedUserBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent), shape = USER_TILE_SHAPE)
-    }
-    val userTileBorder = ClickableSurfaceDefaults.border(
-        border = restingUserBorder,
-        focusedBorder = focusedUserBorder,
-    )
+    val restingUserBorder =
+        remember(colors.subtleBorder) {
+            Border(BorderStroke(1.dp, colors.subtleBorder), shape = USER_TILE_SHAPE)
+        }
+    val focusedUserBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = USER_TILE_SHAPE)
+        }
+    val userTileBorder =
+        ClickableSurfaceDefaults.border(
+            border = restingUserBorder,
+            focusedBorder = focusedUserBorder,
+        )
     val userTileGlow = ClickableSurfaceDefaults.glow()
 
     LaunchedEffect(
@@ -509,15 +533,17 @@ private fun TvAccountPickerContent(
                     columns = GridCells.Adaptive(minSize = 148.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(
-                        start = 6.dp,
-                        top = 6.dp,
-                        end = 6.dp,
-                        bottom = 36.dp,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
+                    contentPadding =
+                        PaddingValues(
+                            start = 6.dp,
+                            top = 6.dp,
+                            end = 6.dp,
+                            bottom = 36.dp,
+                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
                 ) {
                     itemsIndexed(
                         items = connection.publicUsers,
@@ -531,11 +557,12 @@ private fun TvAccountPickerContent(
                             scale = userTileScale,
                             border = userTileBorder,
                             glow = userTileGlow,
-                            modifier = if (index == 0) {
-                                Modifier.focusRequester(firstUserFocus)
-                            } else {
-                                Modifier
-                            },
+                            modifier =
+                                if (index == 0) {
+                                    Modifier.focusRequester(firstUserFocus)
+                                } else {
+                                    Modifier
+                                },
                         ) {
                             TvPublicUserTileContent(user = user)
                         }
@@ -550,9 +577,10 @@ private fun TvAccountPickerContent(
 private fun TvPublicUserTileContent(user: PublicUser) {
     val initials = remember(user.name) { userMonogram(user.name) }
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 16.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -598,13 +626,14 @@ private fun TvQuickConnectContent(
         contentAlignment = Alignment.TopStart,
     ) {
         Column(
-            modifier = Modifier
-                .widthIn(max = 560.dp)
-                .fillMaxWidth()
-                .clip(QUICK_CONNECT_PANEL_SHAPE)
-                .background(colors.railSurface.copy(alpha = 0.92f))
-                .border(1.dp, colors.subtleBorder, QUICK_CONNECT_PANEL_SHAPE)
-                .padding(28.dp),
+            modifier =
+                Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .clip(QUICK_CONNECT_PANEL_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.92f))
+                    .border(1.dp, colors.subtleBorder, QUICK_CONNECT_PANEL_SHAPE)
+                    .padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Row(
@@ -632,12 +661,13 @@ private fun TvQuickConnectContent(
                 )
             } else if (mode.session != null) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(QUICK_CONNECT_CODE_SHAPE)
-                        .background(colors.background)
-                        .border(1.5.dp, colors.accent.copy(alpha = 0.65f), QUICK_CONNECT_CODE_SHAPE)
-                        .padding(vertical = 20.dp, horizontal = 24.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(QUICK_CONNECT_CODE_SHAPE)
+                            .background(colors.background)
+                            .border(1.5.dp, colors.accent.copy(alpha = 0.65f), QUICK_CONNECT_CODE_SHAPE)
+                            .padding(vertical = 20.dp, horizontal = 24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -656,13 +686,14 @@ private fun TvQuickConnectContent(
                     color = Color.White.copy(alpha = 0.90f),
                 )
                 Text(
-                    text = stringResource(
-                        when {
-                            mode.isCompleting -> R.string.sign_in_submitting
-                            mode.isExpired -> R.string.sign_in_quick_connect_expired
-                            else -> R.string.sign_in_quick_connect_waiting
-                        },
-                    ),
+                    text =
+                        stringResource(
+                            when {
+                                mode.isCompleting -> R.string.sign_in_submitting
+                                mode.isExpired -> R.string.sign_in_quick_connect_expired
+                                else -> R.string.sign_in_quick_connect_waiting
+                            },
+                        ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (mode.isExpired) M3MaterialTheme.colorScheme.error else colors.accent,
                 )
@@ -777,9 +808,10 @@ private fun TvPasswordSignInContent(
             },
             submitButton = { enabled, onClick ->
                 TvActionButton(
-                    label = stringResource(
-                        if (isSubmitting) R.string.sign_in_submitting else R.string.sign_in_submit,
-                    ),
+                    label =
+                        stringResource(
+                            if (isSubmitting) R.string.sign_in_submitting else R.string.sign_in_submit,
+                        ),
                     onClick = onClick,
                     primary = true,
                     enabled = enabled,

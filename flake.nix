@@ -46,6 +46,7 @@
                 gradle_9
                 jdk21
                 just
+                ktlint
                 pkg-config
               ] ++ pkgs.lib.optionals withEmulator [
                 libglvnd

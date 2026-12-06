@@ -5,7 +5,6 @@ import androidx.test.core.app.ApplicationProvider
 import dev.butterfin.app.state.asCoreErrorOrRethrow
 import dev.butterfin.app.state.detectHdrCapabilities
 import dev.butterfin.app.state.detectSupportedAudioCodecs
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -21,6 +20,7 @@ import uniffi.butterfin_core.AudioCodecPreference
 import uniffi.butterfin_core.ButterfinException
 import uniffi.butterfin_core.HdrCapabilities
 import uniffi.butterfin_core.InternalException
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -33,17 +33,19 @@ class CrashAndBoundaryGuardTest {
         val logFile = File(tempFolder.root, "nested/last_crash.txt")
         var delegatedThread: Thread? = null
         var delegatedThrowable: Throwable? = null
-        val previous = Thread.UncaughtExceptionHandler { thread, throwable ->
-            delegatedThread = thread
-            delegatedThrowable = throwable
-        }
-        val handler = CrashLogHandler(
-            file = logFile,
-            versionName = "0.1.0",
-            deviceSummary = "Test TV (Android 14, API 34)",
-            previous = previous,
-            nowProvider = { "2026-12-06T19:45:00Z" },
-        )
+        val previous =
+            Thread.UncaughtExceptionHandler { thread, throwable ->
+                delegatedThread = thread
+                delegatedThrowable = throwable
+            }
+        val handler =
+            CrashLogHandler(
+                file = logFile,
+                versionName = "0.1.0",
+                deviceSummary = "Test TV (Android 14, API 34)",
+                previous = previous,
+                nowProvider = { "2026-12-06T19:45:00Z" },
+            )
         val boom = IllegalStateException("boom on playback")
         handler.uncaughtException(Thread.currentThread(), boom)
 
@@ -56,14 +58,15 @@ class CrashAndBoundaryGuardTest {
         assertTrue(persisted.contains("Version: 0.1.0"))
         assertTrue(persisted.contains("IllegalStateException: boom on playback"))
 
-        val truncated = formatCrashReport(
-            timestamp = "2026-12-06T19:45:00Z",
-            versionName = "0.1.0",
-            device = "Test TV",
-            threadName = "main",
-            throwable = RuntimeException("x".repeat(500)),
-            maxChars = 128,
-        )
+        val truncated =
+            formatCrashReport(
+                timestamp = "2026-12-06T19:45:00Z",
+                versionName = "0.1.0",
+                device = "Test TV",
+                threadName = "main",
+                throwable = RuntimeException("x".repeat(500)),
+                maxChars = 128,
+            )
         assertEquals(128, truncated.length)
 
         clearCrashReport(logFile)
@@ -74,13 +77,14 @@ class CrashAndBoundaryGuardTest {
     fun crashLogHandlerStillDelegatesWhenWriteFails() {
         val unwritableTarget = tempFolder.newFolder("directory-as-file")
         var delegated = false
-        val handler = CrashLogHandler(
-            file = unwritableTarget,
-            versionName = "0.1.0",
-            deviceSummary = "Test TV",
-            previous = Thread.UncaughtExceptionHandler { _, _ -> delegated = true },
-            nowProvider = { "2026-12-06T19:45:00Z" },
-        )
+        val handler =
+            CrashLogHandler(
+                file = unwritableTarget,
+                versionName = "0.1.0",
+                deviceSummary = "Test TV",
+                previous = Thread.UncaughtExceptionHandler { _, _ -> delegated = true },
+                nowProvider = { "2026-12-06T19:45:00Z" },
+            )
         handler.uncaughtException(Thread.currentThread(), RuntimeException("fatal"))
         assertTrue(delegated)
     }
@@ -120,9 +124,10 @@ class CrashAndBoundaryGuardTest {
     fun deviceCapabilityQueriesFallBackSafelyOnOemRuntimeExceptions() {
         val app = ApplicationProvider.getApplicationContext<Application>()
 
-        val hdr = detectHdrCapabilities(app) {
-            throw RuntimeException("binder died")
-        }
+        val hdr =
+            detectHdrCapabilities(app) {
+                throw RuntimeException("binder died")
+            }
         assertEquals(
             HdrCapabilities(
                 hdr10 = false,
@@ -133,9 +138,10 @@ class CrashAndBoundaryGuardTest {
             hdr,
         )
 
-        val audio = detectSupportedAudioCodecs(app) {
-            throw IllegalStateException("codec service unavailable")
-        }
+        val audio =
+            detectSupportedAudioCodecs(app) {
+                throw IllegalStateException("codec service unavailable")
+            }
         assertEquals(AudioCodecPreference.SafeFallback, audio)
     }
 }

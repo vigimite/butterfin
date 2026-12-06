@@ -65,58 +65,61 @@ data class OpenSourceAttribution(
     val license: String,
 )
 
-internal val BUTTERFIN_PROJECT_LINKS: List<ProjectLink> = listOf(
-    ProjectLink(
-        kind = ProjectLinkKind.Website,
-        url = BUTTERFIN_WEBSITE_URL,
-        displayHost = "butterfin.dev",
-    ),
-    ProjectLink(
-        kind = ProjectLinkKind.SourceCode,
-        url = BUTTERFIN_SOURCE_URL,
-        displayHost = "github.com/vigimite/butterfin",
-    ),
-    ProjectLink(
-        kind = ProjectLinkKind.PrivacyPolicy,
-        url = BUTTERFIN_PRIVACY_URL,
-        displayHost = "butterfin.dev/privacy",
-    ),
-    ProjectLink(
-        kind = ProjectLinkKind.Support,
-        url = BUTTERFIN_SUPPORT_URL,
-        displayHost = "butterfin.dev/support",
-    ),
-)
+internal val BUTTERFIN_PROJECT_LINKS: List<ProjectLink> =
+    listOf(
+        ProjectLink(
+            kind = ProjectLinkKind.Website,
+            url = BUTTERFIN_WEBSITE_URL,
+            displayHost = "butterfin.dev",
+        ),
+        ProjectLink(
+            kind = ProjectLinkKind.SourceCode,
+            url = BUTTERFIN_SOURCE_URL,
+            displayHost = "github.com/vigimite/butterfin",
+        ),
+        ProjectLink(
+            kind = ProjectLinkKind.PrivacyPolicy,
+            url = BUTTERFIN_PRIVACY_URL,
+            displayHost = "butterfin.dev/privacy",
+        ),
+        ProjectLink(
+            kind = ProjectLinkKind.Support,
+            url = BUTTERFIN_SUPPORT_URL,
+            displayHost = "butterfin.dev/support",
+        ),
+    )
 
-internal val OPEN_SOURCE_ATTRIBUTIONS: List<OpenSourceAttribution> = listOf(
-    OpenSourceAttribution(id = "rust", name = "Rust", license = "MIT / Apache-2.0"),
-    OpenSourceAttribution(id = "uniffi", name = "UniFFI", license = "MPL-2.0"),
-    OpenSourceAttribution(id = "rusqlite", name = "Rusqlite", license = "MIT"),
-    OpenSourceAttribution(id = "reqwest", name = "Reqwest", license = "MIT / Apache-2.0"),
-    OpenSourceAttribution(id = "androidx", name = "AndroidX / Jetpack Compose", license = "Apache-2.0"),
-    OpenSourceAttribution(id = "media3", name = "Media3 / ExoPlayer", license = "Apache-2.0"),
-    OpenSourceAttribution(id = "coil", name = "Coil", license = "Apache-2.0"),
-)
+internal val OPEN_SOURCE_ATTRIBUTIONS: List<OpenSourceAttribution> =
+    listOf(
+        OpenSourceAttribution(id = "rust", name = "Rust", license = "MIT / Apache-2.0"),
+        OpenSourceAttribution(id = "uniffi", name = "UniFFI", license = "MPL-2.0"),
+        OpenSourceAttribution(id = "rusqlite", name = "Rusqlite", license = "MIT"),
+        OpenSourceAttribution(id = "reqwest", name = "Reqwest", license = "MIT / Apache-2.0"),
+        OpenSourceAttribution(id = "androidx", name = "AndroidX / Jetpack Compose", license = "Apache-2.0"),
+        OpenSourceAttribution(id = "media3", name = "Media3 / ExoPlayer", license = "Apache-2.0"),
+        OpenSourceAttribution(id = "coil", name = "Coil", license = "Apache-2.0"),
+    )
 
 internal fun currentAppAboutInfo(
     coreVersion: String,
     hdrCapabilities: HdrCapabilities,
     serverProductName: String? = null,
     serverVersion: String? = null,
-): AppAboutInfo = AppAboutInfo(
-    appVersionName = BuildConfig.VERSION_NAME,
-    appVersionCode = BuildConfig.VERSION_CODE,
-    gitSha = BuildConfig.GIT_SHA,
-    isDebug = BuildConfig.DEBUG,
-    coreVersion = coreVersion,
-    serverProductName = serverProductName,
-    serverVersion = serverVersion,
-    deviceModel = formatDeviceModel(Build.MANUFACTURER, Build.MODEL),
-    androidVersion = Build.VERSION.RELEASE.orEmpty(),
-    apiLevel = Build.VERSION.SDK_INT,
-    primaryAbi = Build.SUPPORTED_ABIS.firstOrNull()?.takeIf { it.isNotBlank() },
-    hdrCapabilities = hdrCapabilities,
-)
+): AppAboutInfo =
+    AppAboutInfo(
+        appVersionName = BuildConfig.VERSION_NAME,
+        appVersionCode = BuildConfig.VERSION_CODE,
+        gitSha = BuildConfig.GIT_SHA,
+        isDebug = BuildConfig.DEBUG,
+        coreVersion = coreVersion,
+        serverProductName = serverProductName,
+        serverVersion = serverVersion,
+        deviceModel = formatDeviceModel(Build.MANUFACTURER, Build.MODEL),
+        androidVersion = Build.VERSION.RELEASE.orEmpty(),
+        apiLevel = Build.VERSION.SDK_INT,
+        primaryAbi = Build.SUPPORTED_ABIS.firstOrNull()?.takeIf { it.isNotBlank() },
+        hdrCapabilities = hdrCapabilities,
+    )
 
 internal fun formatDeviceModel(
     manufacturer: String?,
@@ -136,12 +139,13 @@ internal fun formatAppVersion(
     info: AppAboutInfo,
     debugSuffix: String,
 ): String {
-    val parts = buildList {
-        add("${info.appVersionName} (${info.appVersionCode})")
-        val sha = info.gitSha.trim()
-        if (sha.isNotEmpty()) add(sha)
-        if (info.isDebug && debugSuffix.isNotBlank()) add(debugSuffix)
-    }
+    val parts =
+        buildList {
+            add("${info.appVersionName} (${info.appVersionCode})")
+            val sha = info.gitSha.trim()
+            if (sha.isNotEmpty()) add(sha)
+            if (info.isDebug && debugSuffix.isNotBlank()) add(debugSuffix)
+        }
     return parts.joinToString(" • ")
 }
 
@@ -175,34 +179,37 @@ internal fun formatHdrSummary(
     hdr: HdrCapabilities,
     sdrLabel: String,
 ): String {
-    val formats = buildList {
-        if (hdr.hdr10) add("HDR10")
-        if (hdr.hdr10Plus) add("HDR10+")
-        if (hdr.hlg) add("HLG")
-        if (hdr.dolbyVision) add("Dolby Vision")
-    }
+    val formats =
+        buildList {
+            if (hdr.hdr10) add("HDR10")
+            if (hdr.hdr10Plus) add("HDR10+")
+            if (hdr.hlg) add("HLG")
+            if (hdr.dolbyVision) add("Dolby Vision")
+        }
     return if (formats.isEmpty()) sdrLabel else formats.joinToString(", ")
 }
 
 internal fun formatDebugDiagnostics(
     info: AppAboutInfo,
     labels: DebugDiagnosticsLabels,
-): String = listOf(
-    "${labels.appVersion}: ${formatAppVersion(info, labels.debugTag)}",
-    "${labels.coreVersion}: ${info.coreVersion.trim().ifEmpty { labels.unavailable }}",
-    "${labels.serverVersion}: ${formatServerVersion(info, labels.unavailable)}",
-    "${labels.device}: ${info.deviceModel.trim().ifEmpty { labels.unavailable }}",
-    "${labels.android}: ${formatAndroidVersion(info.androidVersion, info.apiLevel)}",
-    "${labels.abi}: ${info.primaryAbi?.trim().orEmpty().ifEmpty { labels.unavailable }}",
-    "${labels.hdr}: ${formatHdrSummary(info.hdrCapabilities, labels.sdr)}",
-).joinToString("\n")
+): String =
+    listOf(
+        "${labels.appVersion}: ${formatAppVersion(info, labels.debugTag)}",
+        "${labels.coreVersion}: ${info.coreVersion.trim().ifEmpty { labels.unavailable }}",
+        "${labels.serverVersion}: ${formatServerVersion(info, labels.unavailable)}",
+        "${labels.device}: ${info.deviceModel.trim().ifEmpty { labels.unavailable }}",
+        "${labels.android}: ${formatAndroidVersion(info.androidVersion, info.apiLevel)}",
+        "${labels.abi}: ${info.primaryAbi?.trim().orEmpty().ifEmpty { labels.unavailable }}",
+        "${labels.hdr}: ${formatHdrSummary(info.hdrCapabilities, labels.sdr)}",
+    ).joinToString("\n")
 
 @Composable
-internal fun projectLinkLabel(kind: ProjectLinkKind): String = stringResource(
-    when (kind) {
-        ProjectLinkKind.Website -> R.string.settings_about_link_website
-        ProjectLinkKind.SourceCode -> R.string.settings_about_link_source
-        ProjectLinkKind.PrivacyPolicy -> R.string.settings_about_link_privacy
-        ProjectLinkKind.Support -> R.string.settings_about_link_support
-    },
-)
+internal fun projectLinkLabel(kind: ProjectLinkKind): String =
+    stringResource(
+        when (kind) {
+            ProjectLinkKind.Website -> R.string.settings_about_link_website
+            ProjectLinkKind.SourceCode -> R.string.settings_about_link_source
+            ProjectLinkKind.PrivacyPolicy -> R.string.settings_about_link_privacy
+            ProjectLinkKind.Support -> R.string.settings_about_link_support
+        },
+    )

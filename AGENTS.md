@@ -4,7 +4,9 @@ Butterfin (`butterfin.dev`, `dev.butterfin.app`) — native Jellyfin client with
 
 ## Commands
 
-- Verify at the end of a task: `just check` (`cargo test`, `cargo clippy --all-targets -- -D warnings`, Android lint + JVM unit tests)
+- Verify at the end of a task: `just check` (`cargo fmt --check`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, `ktlint`, Android lint + JVM unit tests)
+- Format Rust and Kotlin/Gradle files: `just fmt`
+- Activate versioned git hooks: `just setup-hooks`
 - Fast Rust check during work: `cargo test`
 - Build APK (only when asked): `just build [release|debug]`
 - Install & launch on target emulator (only when asked): `just run [release|debug]`

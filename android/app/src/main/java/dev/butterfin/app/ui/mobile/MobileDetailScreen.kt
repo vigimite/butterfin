@@ -79,9 +79,10 @@ internal fun MobileDetailScreen(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    val barTitle = detailState.detail?.title
-        ?: detailState.titleHint
-        ?: stringResource(R.string.detail_fallback_title)
+    val barTitle =
+        detailState.detail?.title
+            ?: detailState.titleHint
+            ?: stringResource(R.string.detail_fallback_title)
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -101,9 +102,10 @@ internal fun MobileDetailScreen(
         },
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
         ) {
             val detail = detailState.detail
             when {
@@ -119,9 +121,10 @@ internal fun MobileDetailScreen(
                         text = detailState.error ?: stringResource(R.string.detail_load_error),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(24.dp),
+                        modifier =
+                            Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
                     )
                 }
 
@@ -148,9 +151,10 @@ internal fun MobileDetailScreen(
                                 MobileDetailCastSection(
                                     actors = detail.cast,
                                     dispatch = dispatch,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 12.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 12.dp),
                                 )
                             }
                         }
@@ -163,9 +167,10 @@ internal fun MobileDetailScreen(
                                     forcePoster = false,
                                     onCardClick = { card -> dispatch(AppEvent.CardClick(card)) },
                                     onCardLongClick = { card -> dispatch(AppEvent.CardLongPress(card)) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 20.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 20.dp),
                                 )
                             }
                         }
@@ -183,15 +188,17 @@ internal fun MobileDetailScreen(
                                             }
 
                                             CardClickAction.PLAY,
-                                            CardClickAction.OPEN_SERIES -> {
+                                            CardClickAction.OPEN_SERIES,
+                                            -> {
                                                 dispatch(AppEvent.OpenDetail(card.id, card.title))
                                             }
                                         }
                                     },
                                     onCardLongClick = { card -> dispatch(AppEvent.CardLongPress(card)) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 20.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 20.dp),
                                 )
                             }
                         }
@@ -201,9 +208,10 @@ internal fun MobileDetailScreen(
 
             if (isOpeningPlayback || detailState.isUpdatingPlayed || detailState.isUpdatingFavorite) {
                 LinearProgressIndicator(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth(),
                     color = colors.accent,
                     trackColor = colors.railSurface,
                 )
@@ -226,9 +234,10 @@ private fun MobileDetailHeader(
     Column(modifier = Modifier.fillMaxWidth()) {
         if (detail.backdropUrl != null) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f),
             ) {
                 MediaArtwork(
                     url = detail.backdropUrl,
@@ -237,17 +246,19 @@ private fun MobileDetailHeader(
                     modifier = Modifier.fillMaxSize(),
                 )
                 Spacer(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawWithCache {
-                            val scrim = Brush.verticalGradient(
-                                0.45f to Color.Transparent,
-                                1.0f to colors.background,
-                            )
-                            onDrawBehind {
-                                drawRect(brush = scrim)
-                            }
-                        },
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .drawWithCache {
+                                val scrim =
+                                    Brush.verticalGradient(
+                                        0.45f to Color.Transparent,
+                                        1.0f to colors.background,
+                                    )
+                                onDrawBehind {
+                                    drawRect(brush = scrim)
+                                }
+                            },
                 )
                 if (detail.posterUrl == null) {
                     MediaStatusOverlay(
@@ -261,9 +272,10 @@ private fun MobileDetailHeader(
         }
 
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -278,10 +290,11 @@ private fun MobileDetailHeader(
                         isFavorite = detail.isFavorite,
                         progressFraction = detail.progressFraction,
                         crossfadeMs = 200,
-                        modifier = Modifier
-                            .width(96.dp)
-                            .aspectRatio(2f / 3f)
-                            .clip(DETAIL_POSTER_SHAPE),
+                        modifier =
+                            Modifier
+                                .width(96.dp)
+                                .aspectRatio(2f / 3f)
+                                .clip(DETAIL_POSTER_SHAPE),
                     )
                 }
 
@@ -389,29 +402,41 @@ private fun MobileDetailActionBar(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    val watchedDescription = stringResource(
-        if (detail.isPlayed) R.string.action_mark_unwatched else R.string.action_mark_watched,
-    )
-    val favoriteDescription = stringResource(
-        if (detail.isFavorite) R.string.action_remove_favorite else R.string.action_add_favorite,
-    )
-
-    val seriesAction: Pair<String, AppEvent>? = when (detail.kind) {
-        MediaKind.SERIES,
-        MediaKind.SEASON -> stringResource(R.string.action_episodes) to AppEvent.OpenSeries(
-            detail.seriesId ?: detail.id,
-            detail.title,
+    val watchedDescription =
+        stringResource(
+            if (detail.isPlayed) R.string.action_mark_unwatched else R.string.action_mark_watched,
+        )
+    val favoriteDescription =
+        stringResource(
+            if (detail.isFavorite) R.string.action_remove_favorite else R.string.action_add_favorite,
         )
 
-        MediaKind.EPISODE -> detail.seriesId?.let { seriesId ->
-            val seriesName = detail.seriesName ?: stringResource(R.string.series_fallback_title)
-            stringResource(R.string.action_go_to_series, seriesName) to AppEvent.OpenSeries(seriesId, detail.seriesName)
-        }
+    val seriesAction: Pair<String, AppEvent>? =
+        when (detail.kind) {
+            MediaKind.SERIES,
+            MediaKind.SEASON,
+            -> {
+                stringResource(R.string.action_episodes) to
+                    AppEvent.OpenSeries(
+                        detail.seriesId ?: detail.id,
+                        detail.title,
+                    )
+            }
 
-        MediaKind.MOVIE,
-        MediaKind.COLLECTION,
-        MediaKind.OTHER -> null
-    }
+            MediaKind.EPISODE -> {
+                detail.seriesId?.let { seriesId ->
+                    val seriesName = detail.seriesName ?: stringResource(R.string.series_fallback_title)
+                    stringResource(R.string.action_go_to_series, seriesName) to AppEvent.OpenSeries(seriesId, detail.seriesName)
+                }
+            }
+
+            MediaKind.MOVIE,
+            MediaKind.COLLECTION,
+            MediaKind.OTHER,
+            -> {
+                null
+            }
+        }
     val trailerId = detail.localTrailerId
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -444,7 +469,8 @@ private fun MobileDetailActionBar(
                 MediaKind.SERIES,
                 MediaKind.SEASON,
                 MediaKind.EPISODE,
-                MediaKind.OTHER -> {
+                MediaKind.OTHER,
+                -> {
                     Button(
                         onClick = { dispatch(AppEvent.PlayItem(detail.id, true)) },
                         enabled = !isOpeningPlayback,
@@ -469,12 +495,13 @@ private fun MobileDetailActionBar(
                 checked = detail.isPlayed,
                 onCheckedChange = { dispatch(AppEvent.TogglePlayed(detail.id, !detail.isPlayed)) },
                 enabled = !isUpdatingPlayed,
-                colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-                    containerColor = colors.railSurface,
-                    contentColor = Color.White.copy(alpha = 0.88f),
-                    checkedContainerColor = colors.accent.copy(alpha = 0.24f),
-                    checkedContentColor = colors.accent,
-                ),
+                colors =
+                    IconButtonDefaults.filledTonalIconToggleButtonColors(
+                        containerColor = colors.railSurface,
+                        contentColor = Color.White.copy(alpha = 0.88f),
+                        checkedContainerColor = colors.accent.copy(alpha = 0.24f),
+                        checkedContentColor = colors.accent,
+                    ),
             ) {
                 Icon(
                     imageVector = ButterfinIcons.Check,
@@ -487,12 +514,13 @@ private fun MobileDetailActionBar(
                 checked = detail.isFavorite,
                 onCheckedChange = { dispatch(AppEvent.ToggleFavorite(detail.id, !detail.isFavorite)) },
                 enabled = !isUpdatingFavorite,
-                colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-                    containerColor = colors.railSurface,
-                    contentColor = Color.White.copy(alpha = 0.88f),
-                    checkedContainerColor = FAVORITE_BADGE_TINT.copy(alpha = 0.24f),
-                    checkedContentColor = FAVORITE_BADGE_TINT,
-                ),
+                colors =
+                    IconButtonDefaults.filledTonalIconToggleButtonColors(
+                        containerColor = colors.railSurface,
+                        contentColor = Color.White.copy(alpha = 0.88f),
+                        checkedContainerColor = FAVORITE_BADGE_TINT.copy(alpha = 0.24f),
+                        checkedContentColor = FAVORITE_BADGE_TINT,
+                    ),
             ) {
                 Icon(
                     imageVector = if (detail.isFavorite) ButterfinIcons.Favorite else ButterfinIcons.FavoriteBorder,
@@ -502,14 +530,18 @@ private fun MobileDetailActionBar(
             }
         }
 
-        val showStartOver = detail.canStartOver && when (detail.kind) {
-            MediaKind.COLLECTION -> false
-            MediaKind.MOVIE,
-            MediaKind.SERIES,
-            MediaKind.SEASON,
-            MediaKind.EPISODE,
-            MediaKind.OTHER -> true
-        }
+        val showStartOver =
+            detail.canStartOver &&
+                when (detail.kind) {
+                    MediaKind.COLLECTION -> false
+
+                    MediaKind.MOVIE,
+                    MediaKind.SERIES,
+                    MediaKind.SEASON,
+                    MediaKind.EPISODE,
+                    MediaKind.OTHER,
+                    -> true
+                }
         if (showStartOver || trailerId != null || seriesAction != null) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -603,18 +635,18 @@ private fun MobileDetailCastSection(
                 contentType = { "cast-card" },
             ) { person ->
                 Column(
-                    modifier = Modifier
-                        .width(84.dp)
-                        .clip(CAST_CARD_SHAPE)
-                        .clickable {
-                            dispatch(
-                                AppEvent.SearchByPerson(
-                                    personId = person.id,
-                                    personName = person.name,
-                                ),
-                            )
-                        }
-                        .padding(vertical = 4.dp),
+                    modifier =
+                        Modifier
+                            .width(84.dp)
+                            .clip(CAST_CARD_SHAPE)
+                            .clickable {
+                                dispatch(
+                                    AppEvent.SearchByPerson(
+                                        personId = person.id,
+                                        personName = person.name,
+                                    ),
+                                )
+                            }.padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {

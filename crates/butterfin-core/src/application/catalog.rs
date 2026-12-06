@@ -114,7 +114,12 @@ where
         let session = self.store.require_session()?;
         let query = LibraryQuery::new(request)?;
         self.media_server
-            .library_page(&session, &self.identity, &query, self.profile.image_widths())
+            .library_page(
+                &session,
+                &self.identity,
+                &query,
+                self.profile.image_widths(),
+            )
             .await
     }
 
@@ -175,7 +180,12 @@ where
         let session = self.store.require_session()?;
         let query = GenreQuery::new(genre, limit)?;
         self.media_server
-            .genre_items(&session, &self.identity, &query, self.profile.image_widths())
+            .genre_items(
+                &session,
+                &self.identity,
+                &query,
+                self.profile.image_widths(),
+            )
             .await
     }
 

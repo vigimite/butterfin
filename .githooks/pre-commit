@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+has_rust=0
+kotlin_files=()
+
+while IFS= read -r -d '' file; do
+    case "$file" in
+        *.rs)
+            has_rust=1
+            ;;
+        android/app/src/main/java/uniffi/*|*/build/*)
+            ;;
+        *.kt|*.kts)
+            if [ -f "$file" ]; then
+                kotlin_files+=("$file")
+            fi
+            ;;
+    esac
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+if [ "$has_rust" -eq 0 ] && [ "${#kotlin_files[@]}" -eq 0 ]; then
+    exit 0
+fi
+
+if [ "$has_rust" -eq 1 ]; then
+    if ! cargo fmt --all -- --check; then
+        echo "Run 'just fmt' to fix Rust formatting." >&2
+        exit 1
+    fi
+    cargo clippy --all-targets -- -D warnings
+fi
+
+if [ "${#kotlin_files[@]}" -gt 0 ]; then
+    if command -v ktlint >/dev/null 2>&1; then
+        ktlint_cmd=(ktlint)
+    else
+        ktlint_cmd=(nix develop -c ktlint)
+    fi
+    if ! "${ktlint_cmd[@]}" --relative "${kotlin_files[@]}"; then
+        echo "Run 'just fmt' to fix Kotlin formatting." >&2
+        exit 1
+    fi
+fi

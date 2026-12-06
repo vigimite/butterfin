@@ -53,9 +53,6 @@ import coil3.request.crossfade
 import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinMark
 import dev.butterfin.app.ui.shared.ButterfinTheme
-import java.util.Date
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -63,6 +60,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import uniffi.butterfin_core.IdleBackdropItem
 import uniffi.butterfin_core.MediaRail
+import java.util.Date
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 internal const val IDLE_SCREEN_TEST_TAG = "tv-idle-screen"
 internal const val IDLE_CLOCK_TEST_TAG = "tv-idle-clock"
@@ -109,11 +109,9 @@ internal class IdleTracker(
         }
     }
 
-    fun elapsedSinceInteractionMs(): Long =
-        (clockMs() - lastInteractionElapsedMs.get()).coerceAtLeast(0L)
+    fun elapsedSinceInteractionMs(): Long = (clockMs() - lastInteractionElapsedMs.get()).coerceAtLeast(0L)
 
-    fun remainingUntilIdleMs(timeoutMs: Long): Long =
-        (timeoutMs - elapsedSinceInteractionMs()).coerceAtLeast(0L)
+    fun remainingUntilIdleMs(timeoutMs: Long): Long = (timeoutMs - elapsedSinceInteractionMs()).coerceAtLeast(0L)
 
     fun evaluateIdle(timeoutMs: Long): Long? {
         if (timeoutMs <= 0L || playbackActiveFlow.value) {
@@ -156,10 +154,11 @@ internal class IdleTracker(
         lastInteractionElapsedMs.set(clockMs())
         if (idleActive.get()) {
             setIdleState(false)
-            wakeConsumedKeyCode = when (event.action) {
-                KeyEvent.ACTION_DOWN -> event.keyCode
-                else -> null
-            }
+            wakeConsumedKeyCode =
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN -> event.keyCode
+                    else -> null
+                }
             return true
         }
         val consumedKeyCode = wakeConsumedKeyCode
@@ -277,18 +276,22 @@ internal fun TvIdleScreen(
         if (slides.size <= 1) return@LaunchedEffect
         val nextSlide = slides[(slideStep + 1) % slides.size]
         val imageLoader = SingletonImageLoader.get(context)
-        val backdropPrefetch = imageLoader.enqueue(
-            ImageRequest.Builder(context)
-                .data(nextSlide.backdropUrl)
-                .build(),
-        )
-        val logoPrefetch = nextSlide.logoUrl?.let { logoUrl ->
+        val backdropPrefetch =
             imageLoader.enqueue(
-                ImageRequest.Builder(context)
-                    .data(logoUrl)
+                ImageRequest
+                    .Builder(context)
+                    .data(nextSlide.backdropUrl)
                     .build(),
             )
-        }
+        val logoPrefetch =
+            nextSlide.logoUrl?.let { logoUrl ->
+                imageLoader.enqueue(
+                    ImageRequest
+                        .Builder(context)
+                        .data(logoUrl)
+                        .build(),
+                )
+            }
         try {
             delay(slideDurationMs)
             slideStep += 1
@@ -299,20 +302,22 @@ internal fun TvIdleScreen(
     }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .clipToBounds()
-            .testTag(IDLE_SCREEN_TEST_TAG),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clipToBounds()
+                .testTag(IDLE_SCREEN_TEST_TAG),
     ) {
-        val currentFrame = if (slides.isNotEmpty()) {
-            IdleSlideFrame(
-                step = slideStep,
-                item = slides[slideStep % slides.size],
-            )
-        } else {
-            null
-        }
+        val currentFrame =
+            if (slides.isNotEmpty()) {
+                IdleSlideFrame(
+                    step = slideStep,
+                    item = slides[slideStep % slides.size],
+                )
+            } else {
+                null
+            }
 
         if (currentFrame != null) {
             Crossfade(
@@ -329,27 +334,31 @@ internal fun TvIdleScreen(
             }
 
             Spacer(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithCache {
-                        val scrim = Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Transparent,
-                                0.50f to Color.Transparent,
-                                0.78f to Color.Black.copy(alpha = 0.54f),
-                                1.0f to Color.Black.copy(alpha = 0.88f),
-                            ),
-                        )
-                        onDrawBehind {
-                            drawRect(brush = scrim)
-                        }
-                    },
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val scrim =
+                                Brush.verticalGradient(
+                                    colorStops =
+                                        arrayOf(
+                                            0.0f to Color.Transparent,
+                                            0.50f to Color.Transparent,
+                                            0.78f to Color.Black.copy(alpha = 0.54f),
+                                            1.0f to Color.Black.copy(alpha = 0.88f),
+                                        ),
+                                )
+                            onDrawBehind {
+                                drawRect(brush = scrim)
+                            }
+                        },
             )
         } else if (loaded) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(IDLE_FALLBACK_BACKGROUND),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(IDLE_FALLBACK_BACKGROUND),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
@@ -368,17 +377,19 @@ internal fun TvIdleScreen(
         }
 
         Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 56.dp, vertical = 44.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 56.dp, vertical = 44.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Bottom,
         ) {
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 32.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(end = 32.dp),
                 contentAlignment = Alignment.BottomStart,
             ) {
                 if (currentFrame != null) {
@@ -403,21 +414,24 @@ private fun TvIdleBackdropSlide(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val request = remember(context, frame.item.backdropUrl) {
-        ImageRequest.Builder(context)
-            .data(frame.item.backdropUrl)
-            .crossfade(0)
-            .build()
-    }
+    val request =
+        remember(context, frame.item.backdropUrl) {
+            ImageRequest
+                .Builder(context)
+                .data(frame.item.backdropUrl)
+                .crossfade(0)
+                .build()
+        }
     val motionProgress = remember(frame.step) { Animatable(0f) }
 
     LaunchedEffect(frame.step, slideDurationMs) {
         motionProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(
-                durationMillis = (slideDurationMs + SLIDE_CROSSFADE_MS).toInt(),
-                easing = LinearEasing,
-            ),
+            animationSpec =
+                tween(
+                    durationMillis = (slideDurationMs + SLIDE_CROSSFADE_MS).toInt(),
+                    easing = LinearEasing,
+                ),
         )
     }
 
@@ -428,16 +442,17 @@ private fun TvIdleBackdropSlide(
         model = request,
         contentDescription = frame.item.title,
         contentScale = ContentScale.Crop,
-        modifier = modifier.graphicsLayer {
-            val progress = motionProgress.value
-            val scale = 1.0f + (KEN_BURNS_END_SCALE - 1.0f) * progress
-            scaleX = scale
-            scaleY = scale
-            val maxHalfOverflowX = size.width * (scale - 1.0f) * 0.5f
-            val maxHalfOverflowY = size.height * (scale - 1.0f) * 0.5f
-            translationX = maxHalfOverflowX * KEN_BURNS_PAN_MARGIN_RATIO * panXSign
-            translationY = maxHalfOverflowY * KEN_BURNS_PAN_MARGIN_RATIO * panYSign
-        },
+        modifier =
+            modifier.graphicsLayer {
+                val progress = motionProgress.value
+                val scale = 1.0f + (KEN_BURNS_END_SCALE - 1.0f) * progress
+                scaleX = scale
+                scaleY = scale
+                val maxHalfOverflowX = size.width * (scale - 1.0f) * 0.5f
+                val maxHalfOverflowY = size.height * (scale - 1.0f) * 0.5f
+                translationX = maxHalfOverflowX * KEN_BURNS_PAN_MARGIN_RATIO * panXSign
+                translationY = maxHalfOverflowY * KEN_BURNS_PAN_MARGIN_RATIO * panYSign
+            },
     )
 }
 
@@ -453,21 +468,24 @@ private fun TvIdleTitleBadge(
 
     Box(modifier = modifier) {
         if (logoUrl != null && !logoFailed) {
-            val logoRequest = remember(context, logoUrl) {
-                ImageRequest.Builder(context)
-                    .data(logoUrl)
-                    .crossfade(0)
-                    .build()
-            }
+            val logoRequest =
+                remember(context, logoUrl) {
+                    ImageRequest
+                        .Builder(context)
+                        .data(logoUrl)
+                        .crossfade(0)
+                        .build()
+                }
             AsyncImage(
                 model = logoRequest,
                 contentDescription = item.title,
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.BottomStart,
                 onError = { logoFailed = true },
-                modifier = Modifier
-                    .heightIn(max = 64.dp)
-                    .widthIn(max = 320.dp),
+                modifier =
+                    Modifier
+                        .heightIn(max = 64.dp)
+                        .widthIn(max = 320.dp),
             )
         } else {
             Column(
@@ -496,9 +514,7 @@ private fun TvIdleTitleBadge(
 }
 
 @Composable
-private fun TvIdleClock(
-    modifier: Modifier = Modifier,
-) {
+private fun TvIdleClock(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var formattedTime by remember(context) {
         mutableStateOf(formatLocalClock(context, System.currentTimeMillis()))
@@ -508,8 +524,9 @@ private fun TvIdleClock(
         while (true) {
             val nowMs = System.currentTimeMillis()
             formattedTime = formatLocalClock(context, nowMs)
-            val delayMs = (IDLE_MS_PER_MINUTE - (nowMs % IDLE_MS_PER_MINUTE))
-                .coerceAtLeast(MIN_CLOCK_DELAY_MS)
+            val delayMs =
+                (IDLE_MS_PER_MINUTE - (nowMs % IDLE_MS_PER_MINUTE))
+                    .coerceAtLeast(MIN_CLOCK_DELAY_MS)
             delay(delayMs)
         }
     }
@@ -524,5 +541,7 @@ private fun TvIdleClock(
     )
 }
 
-private fun formatLocalClock(context: Context, epochMs: Long): String =
-    DateFormat.getTimeFormat(context).format(Date(epochMs))
+private fun formatLocalClock(
+    context: Context,
+    epochMs: Long,
+): String = DateFormat.getTimeFormat(context).format(Date(epochMs))

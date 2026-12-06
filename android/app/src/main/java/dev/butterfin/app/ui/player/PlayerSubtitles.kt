@@ -1,7 +1,6 @@
 package dev.butterfin.app.ui.player
 
 import android.graphics.Typeface
-import android.text.Layout as AndroidTextLayout
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StrikethroughSpan
@@ -61,14 +60,15 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.text.Cue
 import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinTheme
-import kotlin.math.min
-import kotlin.math.roundToInt
 import uniffi.butterfin_core.SubtitleBackground
 import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSize
 import uniffi.butterfin_core.SubtitleStyle
+import kotlin.math.min
+import kotlin.math.roundToInt
+import android.text.Layout as AndroidTextLayout
 
 private val SUBTITLE_PILL_SHAPE = RoundedCornerShape(6.dp)
 private val SUBTITLE_PREVIEW_SHAPE = RoundedCornerShape(12.dp)
@@ -116,49 +116,55 @@ internal fun PlayerSubtitleOverlay(
     val cues = cueHolder.cues
     if (cues.isEmpty()) return
 
-    val bitmapCues = remember(cues) {
-        cues.mapNotNull { cue ->
-            val bmp = cue.bitmap
-            if (bmp != null && bmp.width > 0 && bmp.height > 0) {
-                PreparedBitmapCue(cue = cue, imageBitmap = bmp.asImageBitmap())
-            } else {
-                null
+    val bitmapCues =
+        remember(cues) {
+            cues.mapNotNull { cue ->
+                val bmp = cue.bitmap
+                if (bmp != null && bmp.width > 0 && bmp.height > 0) {
+                    PreparedBitmapCue(cue = cue, imageBitmap = bmp.asImageBitmap())
+                } else {
+                    null
+                }
             }
         }
-    }
-    val textCues = remember(cues) {
-        cues.mapNotNull { cue ->
-            if (cue.bitmap != null) return@mapNotNull null
-            val raw = cue.text ?: return@mapNotNull null
-            if (raw.isBlank()) return@mapNotNull null
-            PreparedTextCue(
-                text = cueTextToAnnotatedString(raw),
-                textAlign = cueTextAlign(cue.textAlignment),
-                topAnchored = isTopAnchoredCue(cue),
-            )
+    val textCues =
+        remember(cues) {
+            cues.mapNotNull { cue ->
+                if (cue.bitmap != null) return@mapNotNull null
+                val raw = cue.text ?: return@mapNotNull null
+                if (raw.isBlank()) return@mapNotNull null
+                PreparedTextCue(
+                    text = cueTextToAnnotatedString(raw),
+                    textAlign = cueTextAlign(cue.textAlignment),
+                    topAnchored = isTopAnchoredCue(cue),
+                )
+            }
         }
-    }
     if (bitmapCues.isEmpty() && textCues.isEmpty()) return
 
     val density = LocalDensity.current
     val baseBottomMargin = if (compact) 8.dp else subtitleBottomMargin(style.position, isTv)
     val hudBottomClearance = if (isTv) 152.dp else 136.dp
-    val targetBottomLiftPx = with(density) {
-        (hudBottomClearance - baseBottomMargin).coerceAtLeast(0.dp).toPx()
-    }
-    val targetTopShiftPx = with(density) {
-        (if (isTv) 64.dp else 56.dp).toPx()
-    }
-    val bottomLiftPx = animateFloatAsState(
-        targetValue = if (hudVisible) targetBottomLiftPx else 0f,
-        animationSpec = tween(durationMillis = HUD_LIFT_DURATION_MS),
-        label = "subtitleBottomHudLift",
-    )
-    val topShiftPx = animateFloatAsState(
-        targetValue = if (hudVisible) targetTopShiftPx else 0f,
-        animationSpec = tween(durationMillis = HUD_LIFT_DURATION_MS),
-        label = "subtitleTopHudShift",
-    )
+    val targetBottomLiftPx =
+        with(density) {
+            (hudBottomClearance - baseBottomMargin).coerceAtLeast(0.dp).toPx()
+        }
+    val targetTopShiftPx =
+        with(density) {
+            (if (isTv) 64.dp else 56.dp).toPx()
+        }
+    val bottomLiftPx =
+        animateFloatAsState(
+            targetValue = if (hudVisible) targetBottomLiftPx else 0f,
+            animationSpec = tween(durationMillis = HUD_LIFT_DURATION_MS),
+            label = "subtitleBottomHudLift",
+        )
+    val topShiftPx =
+        animateFloatAsState(
+            targetValue = if (hudVisible) targetTopShiftPx else 0f,
+            animationSpec = tween(durationMillis = HUD_LIFT_DURATION_MS),
+            label = "subtitleTopHudShift",
+        )
 
     Box(modifier = modifier) {
         if (bitmapCues.isNotEmpty()) {
@@ -172,29 +178,31 @@ internal fun PlayerSubtitleOverlay(
         if (textCues.isNotEmpty()) {
             val topCues = remember(textCues) { textCues.filter { it.topAnchored } }
             val bottomCues = remember(textCues) { textCues.filter { !it.topAnchored } }
-            val horizontalMargin = when {
-                compact -> 8.dp
-                isTv -> 64.dp
-                else -> 20.dp
-            }
+            val horizontalMargin =
+                when {
+                    compact -> 8.dp
+                    isTv -> 64.dp
+                    else -> 20.dp
+                }
             val maxCueWidth = if (isTv) 780.dp else 560.dp
 
             if (topCues.isNotEmpty()) {
                 Column(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .then(if (isTv || compact) Modifier else Modifier.statusBarsPadding())
-                        .padding(
-                            start = horizontalMargin,
-                            end = horizontalMargin,
-                            top = when {
-                                compact -> 6.dp
-                                isTv -> 28.dp
-                                else -> 14.dp
-                            },
-                        )
-                        .graphicsLayer { translationY = topShiftPx.value },
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .then(if (isTv || compact) Modifier else Modifier.statusBarsPadding())
+                            .padding(
+                                start = horizontalMargin,
+                                end = horizontalMargin,
+                                top =
+                                    when {
+                                        compact -> 6.dp
+                                        isTv -> 28.dp
+                                        else -> 14.dp
+                                    },
+                            ).graphicsLayer { translationY = topShiftPx.value },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
                 ) {
@@ -213,16 +221,16 @@ internal fun PlayerSubtitleOverlay(
 
             if (bottomCues.isNotEmpty()) {
                 Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .then(if (isTv || compact) Modifier else Modifier.navigationBarsPadding())
-                        .padding(
-                            start = horizontalMargin,
-                            end = horizontalMargin,
-                            bottom = baseBottomMargin,
-                        )
-                        .graphicsLayer { translationY = -bottomLiftPx.value },
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .then(if (isTv || compact) Modifier else Modifier.navigationBarsPadding())
+                            .padding(
+                                start = horizontalMargin,
+                                end = horizontalMargin,
+                                bottom = baseBottomMargin,
+                            ).graphicsLayer { translationY = -bottomLiftPx.value },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
                 ) {
@@ -265,21 +273,24 @@ private fun BitmapCueLayer(
         if (width <= 0 || height <= 0) {
             return@Layout layout(width, height) {}
         }
-        val frame = computeFittedFrameBounds(
-            containerWidth = width.toFloat(),
-            containerHeight = height.toFloat(),
-            videoAspectRatio = videoAspectRatio,
-        )
-        val placements = measurables.mapIndexed { index, measurable ->
-            val rect = computeBitmapCueRect(cues[index].cue, frame)
-            val placeable = measurable.measure(
-                Constraints.fixed(
-                    width = rect.width.roundToInt().coerceAtLeast(1),
-                    height = rect.height.roundToInt().coerceAtLeast(1),
-                ),
+        val frame =
+            computeFittedFrameBounds(
+                containerWidth = width.toFloat(),
+                containerHeight = height.toFloat(),
+                videoAspectRatio = videoAspectRatio,
             )
-            Triple(placeable, rect.left.roundToInt(), rect.top.roundToInt())
-        }
+        val placements =
+            measurables.mapIndexed { index, measurable ->
+                val rect = computeBitmapCueRect(cues[index].cue, frame)
+                val placeable =
+                    measurable.measure(
+                        Constraints.fixed(
+                            width = rect.width.roundToInt().coerceAtLeast(1),
+                            height = rect.height.roundToInt().coerceAtLeast(1),
+                        ),
+                    )
+                Triple(placeable, rect.left.roundToInt(), rect.top.roundToInt())
+            }
         layout(width, height) {
             for ((placeable, x, y) in placements) {
                 placeable.place(x, y)
@@ -301,62 +312,78 @@ internal fun SubtitleCueText(
     val (fontSize, lineHeight) = subtitleFontMetrics(style.size, isTv, compact)
     val textColor = subtitleTextColor(style.color)
     val backgroundColor = subtitleBackgroundColor(style.background)
-    val horizontalPad = when {
-        compact -> 6.dp
-        isTv -> 14.dp
-        else -> 10.dp
-    }
-    val verticalPad = when {
-        compact -> 2.dp
-        isTv -> 5.dp
-        else -> 3.dp
-    }
-
-    val shadow = remember(style.edge, density) {
-        when (style.edge) {
-            SubtitleEdge.DROP_SHADOW -> with(density) {
-                Shadow(
-                    color = SUBTITLE_SHADOW_COLOR,
-                    offset = Offset(1.dp.toPx(), 1.5.dp.toPx()),
-                    blurRadius = 3.dp.toPx(),
-                )
-            }
-
-            SubtitleEdge.NONE,
-            SubtitleEdge.OUTLINE -> null
+    val horizontalPad =
+        when {
+            compact -> 6.dp
+            isTv -> 14.dp
+            else -> 10.dp
         }
-    }
-
-    val outlineStroke = remember(style.edge, isTv, density) {
-        when (style.edge) {
-            SubtitleEdge.OUTLINE -> with(density) {
-                Stroke(
-                    width = (if (isTv) 3.5.dp else 2.5.dp).toPx(),
-                    miter = OUTLINE_STROKE_MITER,
-                    join = StrokeJoin.Round,
-                )
-            }
-
-            SubtitleEdge.NONE,
-            SubtitleEdge.DROP_SHADOW -> null
+    val verticalPad =
+        when {
+            compact -> 2.dp
+            isTv -> 5.dp
+            else -> 3.dp
         }
-    }
 
-    val baseTextStyle = TextStyle(
-        fontSize = fontSize,
-        lineHeight = lineHeight,
-        fontWeight = FontWeight.Medium,
-        textAlign = textAlign,
-        shadow = shadow,
-    )
+    val shadow =
+        remember(style.edge, density) {
+            when (style.edge) {
+                SubtitleEdge.DROP_SHADOW -> {
+                    with(density) {
+                        Shadow(
+                            color = SUBTITLE_SHADOW_COLOR,
+                            offset = Offset(1.dp.toPx(), 1.5.dp.toPx()),
+                            blurRadius = 3.dp.toPx(),
+                        )
+                    }
+                }
 
-    val containerModifier = if (style.background != SubtitleBackground.NONE) {
-        modifier
-            .background(backgroundColor, SUBTITLE_PILL_SHAPE)
-            .padding(horizontal = horizontalPad, vertical = verticalPad)
-    } else {
-        modifier.padding(horizontal = horizontalPad, vertical = verticalPad)
-    }
+                SubtitleEdge.NONE,
+                SubtitleEdge.OUTLINE,
+                -> {
+                    null
+                }
+            }
+        }
+
+    val outlineStroke =
+        remember(style.edge, isTv, density) {
+            when (style.edge) {
+                SubtitleEdge.OUTLINE -> {
+                    with(density) {
+                        Stroke(
+                            width = (if (isTv) 3.5.dp else 2.5.dp).toPx(),
+                            miter = OUTLINE_STROKE_MITER,
+                            join = StrokeJoin.Round,
+                        )
+                    }
+                }
+
+                SubtitleEdge.NONE,
+                SubtitleEdge.DROP_SHADOW,
+                -> {
+                    null
+                }
+            }
+        }
+
+    val baseTextStyle =
+        TextStyle(
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            fontWeight = FontWeight.Medium,
+            textAlign = textAlign,
+            shadow = shadow,
+        )
+
+    val containerModifier =
+        if (style.background != SubtitleBackground.NONE) {
+            modifier
+                .background(backgroundColor, SUBTITLE_PILL_SHAPE)
+                .padding(horizontal = horizontalPad, vertical = verticalPad)
+        } else {
+            modifier.padding(horizontal = horizontalPad, vertical = verticalPad)
+        }
 
     Box(
         modifier = containerModifier,
@@ -391,25 +418,26 @@ internal fun SubtitleStylePreviewBox(
     val bottomMargin = subtitlePreviewBottomMargin(style.position, isTv)
 
     Box(
-        modifier = modifier
-            .testTag(SUBTITLE_PREVIEW_TEST_TAG)
-            .height(if (isTv) 176.dp else 128.dp)
-            .clip(SUBTITLE_PREVIEW_SHAPE)
-            .drawWithCache {
-                val backdrop = Brush.verticalGradient(
-                    colors = listOf(PREVIEW_TOP_COLOR, PREVIEW_BOTTOM_COLOR),
-                )
-                onDrawBehind {
-                    drawRect(backdrop)
-                }
-            }
-            .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), SUBTITLE_PREVIEW_SHAPE)
-            .padding(
-                start = if (isTv) 16.dp else 12.dp,
-                end = if (isTv) 16.dp else 12.dp,
-                top = 8.dp,
-                bottom = bottomMargin,
-            ),
+        modifier =
+            modifier
+                .testTag(SUBTITLE_PREVIEW_TEST_TAG)
+                .height(if (isTv) 176.dp else 128.dp)
+                .clip(SUBTITLE_PREVIEW_SHAPE)
+                .drawWithCache {
+                    val backdrop =
+                        Brush.verticalGradient(
+                            colors = listOf(PREVIEW_TOP_COLOR, PREVIEW_BOTTOM_COLOR),
+                        )
+                    onDrawBehind {
+                        drawRect(backdrop)
+                    }
+                }.border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), SUBTITLE_PREVIEW_SHAPE)
+                .padding(
+                    start = if (isTv) 16.dp else 12.dp,
+                    end = if (isTv) 16.dp else 12.dp,
+                    top = 8.dp,
+                    bottom = bottomMargin,
+                ),
         contentAlignment = Alignment.BottomCenter,
     ) {
         SubtitleCueText(
@@ -421,51 +449,56 @@ internal fun SubtitleStylePreviewBox(
 }
 
 @Composable
-internal fun subtitleSizeLabel(size: SubtitleSize): String = stringResource(
-    when (size) {
-        SubtitleSize.SMALL -> R.string.settings_subtitle_size_small
-        SubtitleSize.MEDIUM -> R.string.settings_subtitle_size_medium
-        SubtitleSize.LARGE -> R.string.settings_subtitle_size_large
-        SubtitleSize.EXTRA_LARGE -> R.string.settings_subtitle_size_extra_large
-    },
-)
+internal fun subtitleSizeLabel(size: SubtitleSize): String =
+    stringResource(
+        when (size) {
+            SubtitleSize.SMALL -> R.string.settings_subtitle_size_small
+            SubtitleSize.MEDIUM -> R.string.settings_subtitle_size_medium
+            SubtitleSize.LARGE -> R.string.settings_subtitle_size_large
+            SubtitleSize.EXTRA_LARGE -> R.string.settings_subtitle_size_extra_large
+        },
+    )
 
 @Composable
-internal fun subtitleColorLabel(color: SubtitleColor): String = stringResource(
-    when (color) {
-        SubtitleColor.WHITE -> R.string.settings_subtitle_color_white
-        SubtitleColor.YELLOW -> R.string.settings_subtitle_color_yellow
-        SubtitleColor.CYAN -> R.string.settings_subtitle_color_cyan
-        SubtitleColor.LIGHT_GRAY -> R.string.settings_subtitle_color_light_gray
-    },
-)
+internal fun subtitleColorLabel(color: SubtitleColor): String =
+    stringResource(
+        when (color) {
+            SubtitleColor.WHITE -> R.string.settings_subtitle_color_white
+            SubtitleColor.YELLOW -> R.string.settings_subtitle_color_yellow
+            SubtitleColor.CYAN -> R.string.settings_subtitle_color_cyan
+            SubtitleColor.LIGHT_GRAY -> R.string.settings_subtitle_color_light_gray
+        },
+    )
 
 @Composable
-internal fun subtitleBackgroundLabel(background: SubtitleBackground): String = stringResource(
-    when (background) {
-        SubtitleBackground.NONE -> R.string.settings_subtitle_background_none
-        SubtitleBackground.SEMI_TRANSPARENT -> R.string.settings_subtitle_background_semi_transparent
-        SubtitleBackground.OPAQUE -> R.string.settings_subtitle_background_opaque
-    },
-)
+internal fun subtitleBackgroundLabel(background: SubtitleBackground): String =
+    stringResource(
+        when (background) {
+            SubtitleBackground.NONE -> R.string.settings_subtitle_background_none
+            SubtitleBackground.SEMI_TRANSPARENT -> R.string.settings_subtitle_background_semi_transparent
+            SubtitleBackground.OPAQUE -> R.string.settings_subtitle_background_opaque
+        },
+    )
 
 @Composable
-internal fun subtitleEdgeLabel(edge: SubtitleEdge): String = stringResource(
-    when (edge) {
-        SubtitleEdge.NONE -> R.string.settings_subtitle_edge_none
-        SubtitleEdge.DROP_SHADOW -> R.string.settings_subtitle_edge_drop_shadow
-        SubtitleEdge.OUTLINE -> R.string.settings_subtitle_edge_outline
-    },
-)
+internal fun subtitleEdgeLabel(edge: SubtitleEdge): String =
+    stringResource(
+        when (edge) {
+            SubtitleEdge.NONE -> R.string.settings_subtitle_edge_none
+            SubtitleEdge.DROP_SHADOW -> R.string.settings_subtitle_edge_drop_shadow
+            SubtitleEdge.OUTLINE -> R.string.settings_subtitle_edge_outline
+        },
+    )
 
 @Composable
-internal fun subtitlePositionLabel(position: SubtitlePosition): String = stringResource(
-    when (position) {
-        SubtitlePosition.LOW -> R.string.settings_subtitle_position_low
-        SubtitlePosition.DEFAULT -> R.string.settings_subtitle_position_default
-        SubtitlePosition.RAISED -> R.string.settings_subtitle_position_raised
-    },
-)
+internal fun subtitlePositionLabel(position: SubtitlePosition): String =
+    stringResource(
+        when (position) {
+            SubtitlePosition.LOW -> R.string.settings_subtitle_position_low
+            SubtitlePosition.DEFAULT -> R.string.settings_subtitle_position_default
+            SubtitlePosition.RAISED -> R.string.settings_subtitle_position_raised
+        },
+    )
 
 internal fun cueTextToAnnotatedString(text: CharSequence): AnnotatedString {
     val raw = text.toString()
@@ -479,22 +512,47 @@ internal fun cueTextToAnnotatedString(text: CharSequence): AnnotatedString {
             val start = text.getSpanStart(span).coerceIn(0, length)
             val end = text.getSpanEnd(span).coerceIn(0, length)
             if (start >= end) continue
-            val style = when (span) {
-                is StyleSpan -> when (span.style) {
-                    Typeface.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
-                    Typeface.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
-                    Typeface.BOLD_ITALIC -> SpanStyle(
-                        fontWeight = FontWeight.Bold,
-                        fontStyle = FontStyle.Italic,
-                    )
-                    else -> null
-                }
+            val style =
+                when (span) {
+                    is StyleSpan -> {
+                        when (span.style) {
+                            Typeface.BOLD -> {
+                                SpanStyle(fontWeight = FontWeight.Bold)
+                            }
 
-                is UnderlineSpan -> SpanStyle(textDecoration = TextDecoration.Underline)
-                is StrikethroughSpan -> SpanStyle(textDecoration = TextDecoration.LineThrough)
-                is ForegroundColorSpan -> SpanStyle(color = Color(span.foregroundColor))
-                else -> null
-            }
+                            Typeface.ITALIC -> {
+                                SpanStyle(fontStyle = FontStyle.Italic)
+                            }
+
+                            Typeface.BOLD_ITALIC -> {
+                                SpanStyle(
+                                    fontWeight = FontWeight.Bold,
+                                    fontStyle = FontStyle.Italic,
+                                )
+                            }
+
+                            else -> {
+                                null
+                            }
+                        }
+                    }
+
+                    is UnderlineSpan -> {
+                        SpanStyle(textDecoration = TextDecoration.Underline)
+                    }
+
+                    is StrikethroughSpan -> {
+                        SpanStyle(textDecoration = TextDecoration.LineThrough)
+                    }
+
+                    is ForegroundColorSpan -> {
+                        SpanStyle(color = Color(span.foregroundColor))
+                    }
+
+                    else -> {
+                        null
+                    }
+                }
             if (style != null) {
                 addStyle(style, start, end)
             }
@@ -589,27 +647,29 @@ internal fun computeBitmapCueRect(
     val targetWidth = rawWidth.coerceIn(1f, frame.width.coerceAtLeast(1f))
     val targetHeight = rawHeight.coerceIn(1f, frame.height.coerceAtLeast(1f))
 
-    val rawLeft = if (cue.position != Cue.DIMEN_UNSET && cue.position.isFinite()) {
-        val anchorX = frame.left + cue.position * frame.width
-        when (cue.positionAnchor) {
-            Cue.ANCHOR_TYPE_END -> anchorX - targetWidth
-            Cue.ANCHOR_TYPE_MIDDLE -> anchorX - targetWidth / 2f
-            else -> anchorX
+    val rawLeft =
+        if (cue.position != Cue.DIMEN_UNSET && cue.position.isFinite()) {
+            val anchorX = frame.left + cue.position * frame.width
+            when (cue.positionAnchor) {
+                Cue.ANCHOR_TYPE_END -> anchorX - targetWidth
+                Cue.ANCHOR_TYPE_MIDDLE -> anchorX - targetWidth / 2f
+                else -> anchorX
+            }
+        } else {
+            frame.left + (frame.width - targetWidth) / 2f
         }
-    } else {
-        frame.left + (frame.width - targetWidth) / 2f
-    }
 
-    val rawTop = if (cue.line != Cue.DIMEN_UNSET && cue.line.isFinite()) {
-        val anchorY = frame.top + cue.line * frame.height
-        when (cue.lineAnchor) {
-            Cue.ANCHOR_TYPE_END -> anchorY - targetHeight
-            Cue.ANCHOR_TYPE_MIDDLE -> anchorY - targetHeight / 2f
-            else -> anchorY
+    val rawTop =
+        if (cue.line != Cue.DIMEN_UNSET && cue.line.isFinite()) {
+            val anchorY = frame.top + cue.line * frame.height
+            when (cue.lineAnchor) {
+                Cue.ANCHOR_TYPE_END -> anchorY - targetHeight
+                Cue.ANCHOR_TYPE_MIDDLE -> anchorY - targetHeight / 2f
+                else -> anchorY
+            }
+        } else {
+            frame.top + frame.height * DEFAULT_BITMAP_BOTTOM_FRACTION - targetHeight
         }
-    } else {
-        frame.top + frame.height * DEFAULT_BITMAP_BOTTOM_FRACTION - targetHeight
-    }
 
     val maxLeft = (frame.left + frame.width - targetWidth).coerceAtLeast(frame.left)
     val maxTop = (frame.top + frame.height - targetHeight).coerceAtLeast(frame.top)
@@ -625,87 +685,109 @@ private fun subtitleFontMetrics(
     size: SubtitleSize,
     isTv: Boolean,
     compact: Boolean = false,
-): Pair<TextUnit, TextUnit> = when {
-    compact -> when (size) {
-        SubtitleSize.SMALL -> 9.sp to 12.sp
-        SubtitleSize.MEDIUM -> 10.sp to 13.sp
-        SubtitleSize.LARGE -> 11.sp to 15.sp
-        SubtitleSize.EXTRA_LARGE -> 12.sp to 16.sp
-    }
+): Pair<TextUnit, TextUnit> =
+    when {
+        compact -> {
+            when (size) {
+                SubtitleSize.SMALL -> 9.sp to 12.sp
+                SubtitleSize.MEDIUM -> 10.sp to 13.sp
+                SubtitleSize.LARGE -> 11.sp to 15.sp
+                SubtitleSize.EXTRA_LARGE -> 12.sp to 16.sp
+            }
+        }
 
-    isTv -> when (size) {
-        SubtitleSize.SMALL -> 20.sp to 26.sp
-        SubtitleSize.MEDIUM -> 26.sp to 34.sp
-        SubtitleSize.LARGE -> 32.sp to 42.sp
-        SubtitleSize.EXTRA_LARGE -> 38.sp to 48.sp
-    }
+        isTv -> {
+            when (size) {
+                SubtitleSize.SMALL -> 20.sp to 26.sp
+                SubtitleSize.MEDIUM -> 26.sp to 34.sp
+                SubtitleSize.LARGE -> 32.sp to 42.sp
+                SubtitleSize.EXTRA_LARGE -> 38.sp to 48.sp
+            }
+        }
 
-    else -> when (size) {
-        SubtitleSize.SMALL -> 14.sp to 19.sp
-        SubtitleSize.MEDIUM -> 17.sp to 23.sp
-        SubtitleSize.LARGE -> 21.sp to 28.sp
-        SubtitleSize.EXTRA_LARGE -> 26.sp to 34.sp
-    }
-}
-
-private fun subtitleTextColor(color: SubtitleColor): Color = when (color) {
-    SubtitleColor.WHITE -> SUBTITLE_COLOR_WHITE
-    SubtitleColor.YELLOW -> SUBTITLE_COLOR_YELLOW
-    SubtitleColor.CYAN -> SUBTITLE_COLOR_CYAN
-    SubtitleColor.LIGHT_GRAY -> SUBTITLE_COLOR_LIGHT_GRAY
-}
-
-private fun subtitleBackgroundColor(background: SubtitleBackground): Color = when (background) {
-    SubtitleBackground.NONE -> Color.Transparent
-    SubtitleBackground.SEMI_TRANSPARENT -> SUBTITLE_BG_SEMI
-    SubtitleBackground.OPAQUE -> SUBTITLE_BG_OPAQUE
-}
-
-private fun subtitleBottomMargin(position: SubtitlePosition, isTv: Boolean): Dp = if (isTv) {
-    when (position) {
-        SubtitlePosition.LOW -> 20.dp
-        SubtitlePosition.DEFAULT -> 44.dp
-        SubtitlePosition.RAISED -> 78.dp
-    }
-} else {
-    when (position) {
-        SubtitlePosition.LOW -> 12.dp
-        SubtitlePosition.DEFAULT -> 26.dp
-        SubtitlePosition.RAISED -> 52.dp
-    }
-}
-
-private fun subtitlePreviewBottomMargin(position: SubtitlePosition, isTv: Boolean): Dp = if (isTv) {
-    when (position) {
-        SubtitlePosition.LOW -> 8.dp
-        SubtitlePosition.DEFAULT -> 20.dp
-        SubtitlePosition.RAISED -> 34.dp
-    }
-} else {
-    when (position) {
-        SubtitlePosition.LOW -> 6.dp
-        SubtitlePosition.DEFAULT -> 18.dp
-        SubtitlePosition.RAISED -> 32.dp
-    }
-}
-
-private fun cueTextAlign(alignment: AndroidTextLayout.Alignment?): TextAlign = when (alignment) {
-    AndroidTextLayout.Alignment.ALIGN_NORMAL -> TextAlign.Start
-    AndroidTextLayout.Alignment.ALIGN_OPPOSITE -> TextAlign.End
-    AndroidTextLayout.Alignment.ALIGN_CENTER,
-    null -> TextAlign.Center
-}
-
-private fun AnnotatedString.withoutForegroundColors(): AnnotatedString {
-    val filtered = spanStyles.mapNotNull { range ->
-        val item = range.item
-        if (item.color == Color.Unspecified) {
-            range
-        } else {
-            val stripped = item.copy(color = Color.Unspecified)
-            if (stripped == SpanStyle()) null else range.copy(item = stripped)
+        else -> {
+            when (size) {
+                SubtitleSize.SMALL -> 14.sp to 19.sp
+                SubtitleSize.MEDIUM -> 17.sp to 23.sp
+                SubtitleSize.LARGE -> 21.sp to 28.sp
+                SubtitleSize.EXTRA_LARGE -> 26.sp to 34.sp
+            }
         }
     }
+
+private fun subtitleTextColor(color: SubtitleColor): Color =
+    when (color) {
+        SubtitleColor.WHITE -> SUBTITLE_COLOR_WHITE
+        SubtitleColor.YELLOW -> SUBTITLE_COLOR_YELLOW
+        SubtitleColor.CYAN -> SUBTITLE_COLOR_CYAN
+        SubtitleColor.LIGHT_GRAY -> SUBTITLE_COLOR_LIGHT_GRAY
+    }
+
+private fun subtitleBackgroundColor(background: SubtitleBackground): Color =
+    when (background) {
+        SubtitleBackground.NONE -> Color.Transparent
+        SubtitleBackground.SEMI_TRANSPARENT -> SUBTITLE_BG_SEMI
+        SubtitleBackground.OPAQUE -> SUBTITLE_BG_OPAQUE
+    }
+
+private fun subtitleBottomMargin(
+    position: SubtitlePosition,
+    isTv: Boolean,
+): Dp =
+    if (isTv) {
+        when (position) {
+            SubtitlePosition.LOW -> 20.dp
+            SubtitlePosition.DEFAULT -> 44.dp
+            SubtitlePosition.RAISED -> 78.dp
+        }
+    } else {
+        when (position) {
+            SubtitlePosition.LOW -> 12.dp
+            SubtitlePosition.DEFAULT -> 26.dp
+            SubtitlePosition.RAISED -> 52.dp
+        }
+    }
+
+private fun subtitlePreviewBottomMargin(
+    position: SubtitlePosition,
+    isTv: Boolean,
+): Dp =
+    if (isTv) {
+        when (position) {
+            SubtitlePosition.LOW -> 8.dp
+            SubtitlePosition.DEFAULT -> 20.dp
+            SubtitlePosition.RAISED -> 34.dp
+        }
+    } else {
+        when (position) {
+            SubtitlePosition.LOW -> 6.dp
+            SubtitlePosition.DEFAULT -> 18.dp
+            SubtitlePosition.RAISED -> 32.dp
+        }
+    }
+
+private fun cueTextAlign(alignment: AndroidTextLayout.Alignment?): TextAlign =
+    when (alignment) {
+        AndroidTextLayout.Alignment.ALIGN_NORMAL -> TextAlign.Start
+
+        AndroidTextLayout.Alignment.ALIGN_OPPOSITE -> TextAlign.End
+
+        AndroidTextLayout.Alignment.ALIGN_CENTER,
+        null,
+        -> TextAlign.Center
+    }
+
+private fun AnnotatedString.withoutForegroundColors(): AnnotatedString {
+    val filtered =
+        spanStyles.mapNotNull { range ->
+            val item = range.item
+            if (item.color == Color.Unspecified) {
+                range
+            } else {
+                val stripped = item.copy(color = Color.Unspecified)
+                if (stripped == SpanStyle()) null else range.copy(item = stripped)
+            }
+        }
     return AnnotatedString(
         text = text,
         spanStyles = filtered,

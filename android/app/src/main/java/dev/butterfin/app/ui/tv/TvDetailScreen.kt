@@ -76,10 +76,11 @@ private val CAST_CARD_SHAPE = RoundedCornerShape(12.dp)
 private val GENRE_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = GENRE_PILL_SHAPE)
 
 @OptIn(ExperimentalFoundationApi::class)
-private val DETAIL_CACHE_WINDOW = LazyLayoutCacheWindow(
-    aheadFraction = 0.25f,
-    behindFraction = 0.50f,
-)
+private val DETAIL_CACHE_WINDOW =
+    LazyLayoutCacheWindow(
+        aheadFraction = 0.25f,
+        behindFraction = 0.50f,
+    )
 
 private enum class FocusedDetailToggle {
     TRAILER,
@@ -114,28 +115,32 @@ internal fun TvDetailScreen(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(if (detail == null) Modifier.background(colors.background) else Modifier),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .then(if (detail == null) Modifier.background(colors.background) else Modifier),
     ) {
         if (detail != null) {
-            val listState = remember(state.itemId) {
-                LazyListState(cacheWindow = DETAIL_CACHE_WINDOW)
-            }
+            val listState =
+                remember(state.itemId) {
+                    LazyListState(cacheWindow = DETAIL_CACHE_WINDOW)
+                }
             val coroutineScope = rememberCoroutineScope()
-            val scrollToHeroTop = remember(listState, coroutineScope) {
-                {
-                    if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-                        coroutineScope.launch { listState.animateScrollToItem(0) }
+            val scrollToHeroTop =
+                remember(listState, coroutineScope) {
+                    {
+                        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                            coroutineScope.launch { listState.animateScrollToItem(0) }
+                        }
                     }
                 }
-            }
-            val firstRailBelowHero = when {
-                detail.cast.isNotEmpty() -> "cast"
-                detail.extras.isNotEmpty() -> "extras"
-                detail.similar.isNotEmpty() -> "similar"
-                else -> null
-            }
+            val firstRailBelowHero =
+                when {
+                    detail.cast.isNotEmpty() -> "cast"
+                    detail.extras.isNotEmpty() -> "extras"
+                    detail.similar.isNotEmpty() -> "similar"
+                    else -> null
+                }
 
             TvBackdropScrim(
                 backdropUrl = detail.backdropUrl ?: detail.posterUrl,
@@ -160,9 +165,10 @@ internal fun TvDetailScreen(
                         firstGenreFocus = firstGenreFocus,
                         onHeroFocused = scrollToHeroTop,
                         dispatch = dispatch,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 58.dp, end = 58.dp, top = 36.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 58.dp, end = 58.dp, top = 36.dp),
                     )
                 }
 
@@ -212,7 +218,8 @@ internal fun TvDetailScreen(
                                     }
 
                                     CardClickAction.PLAY,
-                                    CardClickAction.OPEN_SERIES -> {
+                                    CardClickAction.OPEN_SERIES,
+                                    -> {
                                         dispatch(AppEvent.OpenDetail(card.id, card.title))
                                     }
                                 }
@@ -227,9 +234,10 @@ internal fun TvDetailScreen(
             }
         } else {
             Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 58.dp),
+                modifier =
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 58.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -284,33 +292,36 @@ private fun TvDetailHeroBlock(
 ) {
     val colors = ButterfinTheme.colors
     val genreShape = ClickableSurfaceDefaults.shape(shape = GENRE_PILL_SHAPE)
-    val genreColors = ClickableSurfaceDefaults.colors(
-        containerColor = colors.railSurface.copy(alpha = 0.82f),
-        contentColor = Color.White.copy(alpha = 0.88f),
-        focusedContainerColor = colors.accent,
-        focusedContentColor = colors.onAccent,
-    )
+    val genreColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = colors.railSurface.copy(alpha = 0.82f),
+            contentColor = Color.White.copy(alpha = 0.88f),
+            focusedContainerColor = colors.accent,
+            focusedContentColor = colors.onAccent,
+        )
     val genreScale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
-    val genreDefaultBorder = remember(colors.subtleBorder) {
-        Border(BorderStroke(1.dp, colors.subtleBorder), shape = GENRE_PILL_SHAPE)
-    }
-    val genreBorder = ClickableSurfaceDefaults.border(
-        border = genreDefaultBorder,
-        focusedBorder = GENRE_FOCUSED_BORDER,
-    )
+    val genreDefaultBorder =
+        remember(colors.subtleBorder) {
+            Border(BorderStroke(1.dp, colors.subtleBorder), shape = GENRE_PILL_SHAPE)
+        }
+    val genreBorder =
+        ClickableSurfaceDefaults.border(
+            border = genreDefaultBorder,
+            focusedBorder = GENRE_FOCUSED_BORDER,
+        )
     val genreGlow = ClickableSurfaceDefaults.glow()
-    val genreFocusModifier = remember(primaryFocus, onHeroFocused) {
-        Modifier
-            .focusProperties {
-                up = FocusRequester.Cancel
-                down = primaryFocus
-            }
-            .onFocusChanged { focusState ->
-                if (focusState.isFocused) {
-                    onHeroFocused()
+    val genreFocusModifier =
+        remember(primaryFocus, onHeroFocused) {
+            Modifier
+                .focusProperties {
+                    up = FocusRequester.Cancel
+                    down = primaryFocus
+                }.onFocusChanged { focusState ->
+                    if (focusState.isFocused) {
+                        onHeroFocused()
+                    }
                 }
-            }
-    }
+        }
 
     Row(
         modifier = modifier,
@@ -325,10 +336,11 @@ private fun TvDetailHeroBlock(
                 isFavorite = detail.isFavorite,
                 progressFraction = detail.progressFraction,
                 crossfadeMs = 200,
-                modifier = Modifier
-                    .width(200.dp)
-                    .height(300.dp)
-                    .clip(DETAIL_POSTER_SHAPE),
+                modifier =
+                    Modifier
+                        .width(200.dp)
+                        .height(300.dp)
+                        .clip(DETAIL_POSTER_SHAPE),
             )
         }
 
@@ -382,11 +394,12 @@ private fun TvDetailHeroBlock(
 
             if (detail.genres.isNotEmpty()) {
                 LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(genresFocus)
-                        .focusRestorer(firstGenreFocus)
-                        .focusGroup(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .focusRequester(genresFocus)
+                            .focusRestorer(firstGenreFocus)
+                            .focusGroup(),
                     contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -403,13 +416,14 @@ private fun TvDetailHeroBlock(
                             scale = genreScale,
                             border = genreBorder,
                             glow = genreGlow,
-                            modifier = if (index == 0) {
-                                Modifier
-                                    .focusRequester(firstGenreFocus)
-                                    .then(genreFocusModifier)
-                            } else {
-                                genreFocusModifier
-                            },
+                            modifier =
+                                if (index == 0) {
+                                    Modifier
+                                        .focusRequester(firstGenreFocus)
+                                        .then(genreFocusModifier)
+                                } else {
+                                    genreFocusModifier
+                                },
                         ) {
                             Text(
                                 text = genre,
@@ -473,32 +487,37 @@ private fun TvDetailActionRow(
     dispatch: (AppEvent) -> Unit,
 ) {
     val toggleState = remember(detail.id) { FocusedToggleState() }
-    val actionFocusModifier = remember(upFocus) {
-        Modifier.focusProperties {
-            up = upFocus
+    val actionFocusModifier =
+        remember(upFocus) {
+            Modifier.focusProperties {
+                up = upFocus
+            }
         }
-    }
     val trailerDescription = stringResource(R.string.action_trailer)
-    val watchedDescription = stringResource(
-        if (detail.isPlayed) R.string.action_mark_unwatched else R.string.action_mark_watched,
-    )
-    val favoriteDescription = stringResource(
-        if (detail.isFavorite) R.string.action_remove_favorite else R.string.action_add_favorite,
-    )
+    val watchedDescription =
+        stringResource(
+            if (detail.isPlayed) R.string.action_mark_unwatched else R.string.action_mark_watched,
+        )
+    val favoriteDescription =
+        stringResource(
+            if (detail.isFavorite) R.string.action_remove_favorite else R.string.action_add_favorite,
+        )
 
     Column(
-        modifier = Modifier.onFocusChanged { focusState ->
-            if (focusState.hasFocus) {
-                onActionRowFocused()
-            }
-        },
+        modifier =
+            Modifier.onFocusChanged { focusState ->
+                if (focusState.hasFocus) {
+                    onActionRowFocused()
+                }
+            },
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRestorer(primaryFocus)
-                .focusGroup(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .focusRestorer(primaryFocus)
+                    .focusGroup(),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -511,9 +530,10 @@ private fun TvDetailActionRow(
                             icon = ButterfinIcons.Collections,
                             onClick = { dispatch(AppEvent.OpenCollection(detail.id, detail.title)) },
                             primary = true,
-                            modifier = Modifier
-                                .focusRequester(primaryFocus)
-                                .then(actionFocusModifier),
+                            modifier =
+                                Modifier
+                                    .focusRequester(primaryFocus)
+                                    .then(actionFocusModifier),
                         )
                     }
                 }
@@ -522,16 +542,18 @@ private fun TvDetailActionRow(
                 MediaKind.SERIES,
                 MediaKind.SEASON,
                 MediaKind.EPISODE,
-                MediaKind.OTHER -> {
+                MediaKind.OTHER,
+                -> {
                     item(key = "primary", contentType = "action-button") {
                         TvActionButton(
                             label = playActionLabel(detail.resumePositionMs),
                             icon = ButterfinIcons.Play,
                             onClick = { dispatch(AppEvent.PlayItem(detail.id, true)) },
                             primary = true,
-                            modifier = Modifier
-                                .focusRequester(primaryFocus)
-                                .then(actionFocusModifier),
+                            modifier =
+                                Modifier
+                                    .focusRequester(primaryFocus)
+                                    .then(actionFocusModifier),
                         )
                     }
 
@@ -550,7 +572,8 @@ private fun TvDetailActionRow(
 
             when (detail.kind) {
                 MediaKind.SERIES,
-                MediaKind.SEASON -> {
+                MediaKind.SEASON,
+                -> {
                     item(key = "series", contentType = "action-button") {
                         TvActionButton(
                             label = stringResource(R.string.action_episodes),
@@ -580,7 +603,8 @@ private fun TvDetailActionRow(
 
                 MediaKind.MOVIE,
                 MediaKind.COLLECTION,
-                MediaKind.OTHER -> Unit
+                MediaKind.OTHER,
+                -> Unit
             }
 
             val trailerId = detail.localTrailerId
@@ -591,13 +615,14 @@ private fun TvDetailActionRow(
                         contentDescription = trailerDescription,
                         active = false,
                         onClick = { dispatch(AppEvent.PlayItem(trailerId, false)) },
-                        modifier = actionFocusModifier.onFocusChanged { focusState ->
-                            if (focusState.isFocused) {
-                                toggleState.focused = FocusedDetailToggle.TRAILER
-                            } else if (toggleState.focused == FocusedDetailToggle.TRAILER) {
-                                toggleState.focused = null
-                            }
-                        },
+                        modifier =
+                            actionFocusModifier.onFocusChanged { focusState ->
+                                if (focusState.isFocused) {
+                                    toggleState.focused = FocusedDetailToggle.TRAILER
+                                } else if (toggleState.focused == FocusedDetailToggle.TRAILER) {
+                                    toggleState.focused = null
+                                }
+                            },
                     )
                 }
             }
@@ -613,13 +638,14 @@ private fun TvDetailActionRow(
                             dispatch(AppEvent.TogglePlayed(detail.id, !detail.isPlayed))
                         }
                     },
-                    modifier = actionFocusModifier.onFocusChanged { focusState ->
-                        if (focusState.isFocused) {
-                            toggleState.focused = FocusedDetailToggle.WATCHED
-                        } else if (toggleState.focused == FocusedDetailToggle.WATCHED) {
-                            toggleState.focused = null
-                        }
-                    },
+                    modifier =
+                        actionFocusModifier.onFocusChanged { focusState ->
+                            if (focusState.isFocused) {
+                                toggleState.focused = FocusedDetailToggle.WATCHED
+                            } else if (toggleState.focused == FocusedDetailToggle.WATCHED) {
+                                toggleState.focused = null
+                            }
+                        },
                 )
             }
 
@@ -635,13 +661,14 @@ private fun TvDetailActionRow(
                             dispatch(AppEvent.ToggleFavorite(detail.id, !detail.isFavorite))
                         }
                     },
-                    modifier = actionFocusModifier.onFocusChanged { focusState ->
-                        if (focusState.isFocused) {
-                            toggleState.focused = FocusedDetailToggle.FAVORITE
-                        } else if (toggleState.focused == FocusedDetailToggle.FAVORITE) {
-                            toggleState.focused = null
-                        }
-                    },
+                    modifier =
+                        actionFocusModifier.onFocusChanged { focusState ->
+                            if (focusState.isFocused) {
+                                toggleState.focused = FocusedDetailToggle.FAVORITE
+                            } else if (toggleState.focused == FocusedDetailToggle.FAVORITE) {
+                                toggleState.focused = null
+                            }
+                        },
                 )
             }
         }
@@ -663,12 +690,13 @@ private fun TvFocusedToggleCaption(
     favoriteLabel: String,
 ) {
     val colors = ButterfinTheme.colors
-    val label = when (state.focused) {
-        FocusedDetailToggle.TRAILER -> trailerLabel
-        FocusedDetailToggle.WATCHED -> watchedLabel
-        FocusedDetailToggle.FAVORITE -> favoriteLabel
-        null -> null
-    }
+    val label =
+        when (state.focused) {
+            FocusedDetailToggle.TRAILER -> trailerLabel
+            FocusedDetailToggle.WATCHED -> watchedLabel
+            FocusedDetailToggle.FAVORITE -> favoriteLabel
+            null -> null
+        }
     Box(
         modifier = Modifier.height(18.dp),
         contentAlignment = Alignment.CenterStart,
@@ -696,34 +724,38 @@ private fun TvDetailCastSection(
     val colors = ButterfinTheme.colors
     val firstCastFocus = remember(itemId) { FocusRequester() }
     val cardShape = ClickableSurfaceDefaults.shape(shape = CAST_CARD_SHAPE)
-    val cardColors = ClickableSurfaceDefaults.colors(
-        containerColor = colors.railSurface.copy(alpha = 0.72f),
-        contentColor = Color.White,
-        focusedContainerColor = colors.cardPlaceholder,
-        focusedContentColor = Color.White,
-    )
+    val cardColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = colors.railSurface.copy(alpha = 0.72f),
+            contentColor = Color.White,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+        )
     val cardScale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
-    val focusedBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent), shape = CAST_CARD_SHAPE)
-    }
+    val focusedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = CAST_CARD_SHAPE)
+        }
     val cardBorder = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder)
     val cardGlow = ClickableSurfaceDefaults.glow()
-    val cardModifier = remember(upFocus) {
-        Modifier
-            .width(116.dp)
-            .then(
-                if (upFocus != null) {
-                    Modifier.focusProperties { up = upFocus }
-                } else {
-                    Modifier
-                },
-            )
-    }
-    val firstCardModifier = remember(firstCastFocus, cardModifier) {
-        Modifier
-            .focusRequester(firstCastFocus)
-            .then(cardModifier)
-    }
+    val cardModifier =
+        remember(upFocus) {
+            Modifier
+                .width(116.dp)
+                .then(
+                    if (upFocus != null) {
+                        Modifier.focusProperties { up = upFocus }
+                    } else {
+                        Modifier
+                    },
+                )
+        }
+    val firstCardModifier =
+        remember(firstCastFocus, cardModifier) {
+            Modifier
+                .focusRequester(firstCastFocus)
+                .then(cardModifier)
+        }
 
     Column(
         modifier = modifier,
@@ -737,10 +769,11 @@ private fun TvDetailCastSection(
         )
 
         LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRestorer(firstCastFocus)
-                .focusGroup(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .focusRestorer(firstCastFocus)
+                    .focusGroup(),
             contentPadding = PaddingValues(horizontal = 58.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -766,9 +799,10 @@ private fun TvDetailCastSection(
                     modifier = if (index == 0) firstCardModifier else cardModifier,
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -817,13 +851,14 @@ private fun TvDetailMediaRail(
     modifier: Modifier = Modifier,
 ) {
     val firstCardFocus = remember(sectionKey) { FocusRequester() }
-    val upModifier = remember(upFocus) {
-        if (upFocus != null) {
-            Modifier.focusProperties { up = upFocus }
-        } else {
-            Modifier
+    val upModifier =
+        remember(upFocus) {
+            if (upFocus != null) {
+                Modifier.focusProperties { up = upFocus }
+            } else {
+                Modifier
+            }
         }
-    }
 
     Column(
         modifier = modifier,
@@ -837,10 +872,11 @@ private fun TvDetailMediaRail(
         )
 
         LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRestorer(firstCardFocus)
-                .focusGroup(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .focusRestorer(firstCardFocus)
+                    .focusGroup(),
             contentPadding = PaddingValues(horizontal = 58.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {

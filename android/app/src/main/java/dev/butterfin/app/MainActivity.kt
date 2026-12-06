@@ -86,13 +86,23 @@ internal fun computePipAspectRatio(
         return Rational(16, 9)
     }
     return when {
-        rawRatio <= PIP_MIN_ASPECT_DOUBLE -> Rational(PIP_MIN_ASPECT_NUM, PIP_MIN_ASPECT_DEN)
-        rawRatio >= PIP_MAX_ASPECT_DOUBLE -> Rational(PIP_MAX_ASPECT_NUM, PIP_MAX_ASPECT_DEN)
-        pixelWidthHeightRatio == 1f -> Rational(width, height)
+        rawRatio <= PIP_MIN_ASPECT_DOUBLE -> {
+            Rational(PIP_MIN_ASPECT_NUM, PIP_MIN_ASPECT_DEN)
+        }
+
+        rawRatio >= PIP_MAX_ASPECT_DOUBLE -> {
+            Rational(PIP_MAX_ASPECT_NUM, PIP_MAX_ASPECT_DEN)
+        }
+
+        pixelWidthHeightRatio == 1f -> {
+            Rational(width, height)
+        }
+
         else -> {
-            val adjustedWidth = (width.toDouble() * pixelWidthHeightRatio.toDouble())
-                .roundToInt()
-                .coerceAtLeast(1)
+            val adjustedWidth =
+                (width.toDouble() * pixelWidthHeightRatio.toDouble())
+                    .roundToInt()
+                    .coerceAtLeast(1)
             val adjustedRatio = adjustedWidth.toDouble() / height.toDouble()
             when {
                 adjustedRatio <= PIP_MIN_ASPECT_DOUBLE -> Rational(PIP_MIN_ASPECT_NUM, PIP_MIN_ASPECT_DEN)
@@ -114,14 +124,18 @@ class MainActivity : ComponentActivity() {
     private var pipActionHandler: ((PipAction) -> Unit)? = null
     private var pipDismissHandler: (() -> Unit)? = null
 
-    private val pipActionReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != ACTION_PIP_CONTROL) return
-            val actionName = intent.getStringExtra(EXTRA_PIP_ACTION) ?: return
-            val action = PipAction.entries.firstOrNull { it.name == actionName } ?: return
-            pipActionHandler?.invoke(action)
+    private val pipActionReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action != ACTION_PIP_CONTROL) return
+                val actionName = intent.getStringExtra(EXTRA_PIP_ACTION) ?: return
+                val action = PipAction.entries.firstOrNull { it.name == actionName } ?: return
+                pipActionHandler?.invoke(action)
+            }
         }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -183,9 +197,10 @@ class MainActivity : ComponentActivity() {
             isPipEligible(isTv = isTv, pipState = pipState)
         ) {
             try {
-                val entered = enterPictureInPictureMode(
-                    buildPictureInPictureParams(pipState, autoEnter = false),
-                )
+                val entered =
+                    enterPictureInPictureMode(
+                        buildPictureInPictureParams(pipState, autoEnter = false),
+                    )
                 if (entered) {
                     isEnteringPip = true
                 }
@@ -246,8 +261,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 isInPipMode || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                    val builder = PictureInPictureParams.Builder()
-                        .setActions(emptyList())
+                    val builder =
+                        PictureInPictureParams
+                            .Builder()
+                            .setActions(emptyList())
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         builder.setAutoEnterEnabled(false)
                     }
@@ -265,15 +282,16 @@ class MainActivity : ComponentActivity() {
         state: PlayerPipState,
         autoEnter: Boolean,
     ): PictureInPictureParams {
-        val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(
-                computePipAspectRatio(
-                    width = state.videoWidth,
-                    height = state.videoHeight,
-                    pixelWidthHeightRatio = state.pixelWidthHeightRatio,
-                ),
-            )
-            .setActions(buildPipRemoteActions(state))
+        val builder =
+            PictureInPictureParams
+                .Builder()
+                .setAspectRatio(
+                    computePipAspectRatio(
+                        width = state.videoWidth,
+                        height = state.videoHeight,
+                        pixelWidthHeightRatio = state.pixelWidthHeightRatio,
+                    ),
+                ).setActions(buildPipRemoteActions(state))
         val sourceRect = Rect()
         if (window.decorView.getGlobalVisibleRect(sourceRect) && !sourceRect.isEmpty) {
             builder.setSourceRectHint(sourceRect)
@@ -287,14 +305,16 @@ class MainActivity : ComponentActivity() {
 
     private fun buildPipRemoteActions(state: PlayerPipState): List<RemoteAction> {
         val backLabel = getString(R.string.player_seek_back, state.seekBackSeconds)
-        val playPauseLabel = getString(
-            if (state.isPlaying) R.string.action_pause else R.string.action_play,
-        )
-        val playPauseIcon = if (state.isPlaying) {
-            R.drawable.ic_pip_pause
-        } else {
-            R.drawable.ic_pip_play
-        }
+        val playPauseLabel =
+            getString(
+                if (state.isPlaying) R.string.action_pause else R.string.action_play,
+            )
+        val playPauseIcon =
+            if (state.isPlaying) {
+                R.drawable.ic_pip_pause
+            } else {
+                R.drawable.ic_pip_play
+            }
         val forwardLabel = getString(R.string.player_seek_forward, state.seekForwardSeconds)
         return listOf(
             buildPipRemoteAction(
@@ -320,15 +340,17 @@ class MainActivity : ComponentActivity() {
         iconRes: Int,
         label: String,
     ): RemoteAction {
-        val intent = Intent(ACTION_PIP_CONTROL)
-            .setPackage(packageName)
-            .putExtra(EXTRA_PIP_ACTION, action.name)
-        val pendingIntent = PendingIntent.getBroadcast(
-            this,
-            action.ordinal,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val intent =
+            Intent(ACTION_PIP_CONTROL)
+                .setPackage(packageName)
+                .putExtra(EXTRA_PIP_ACTION, action.name)
+        val pendingIntent =
+            PendingIntent.getBroadcast(
+                this,
+                action.ordinal,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
         return RemoteAction(
             Icon.createWithResource(this, iconRes),
             label,

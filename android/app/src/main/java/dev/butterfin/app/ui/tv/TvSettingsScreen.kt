@@ -117,6 +117,7 @@ private enum class TvLanguagePickerKind {
     Audio,
     Subtitle,
 }
+
 @Composable
 internal fun TvSettingsScreen(
     session: SessionSummary,
@@ -172,14 +173,16 @@ internal fun TvSettingsScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         ProvideTvPivotScroll(parentFraction = 0.36f) {
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .butterfinAmbientBackground(colors)
-                    .focusRestorer(),
-                contentPadding = PaddingValues(
-                    top = 24.dp,
-                    bottom = 48.dp,
-                ),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .butterfinAmbientBackground(colors)
+                        .focusRestorer(),
+                contentPadding =
+                    PaddingValues(
+                        top = 24.dp,
+                        bottom = 48.dp,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 item(key = "settings-header") {
@@ -194,15 +197,17 @@ internal fun TvSettingsScreen(
                 item(key = "settings-accent") {
                     TvSettingsSection(title = stringResource(R.string.settings_accent_section)) {
                         LazyRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRestorer(),
-                            contentPadding = PaddingValues(
-                                start = 32.dp,
-                                end = 44.dp,
-                                top = 8.dp,
-                                bottom = 8.dp,
-                            ),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .focusRestorer(),
+                            contentPadding =
+                                PaddingValues(
+                                    start = 32.dp,
+                                    end = 44.dp,
+                                    top = 8.dp,
+                                    bottom = 8.dp,
+                                ),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             itemsIndexed(
@@ -213,13 +218,14 @@ internal fun TvSettingsScreen(
                                     palette = palette,
                                     selected = settings.accent == palette,
                                     onClick = { dispatch(AppEvent.SetAccent(palette)) },
-                                    modifier = if (index == 0) {
-                                        Modifier
-                                            .focusRequester(initialFocus)
-                                            .focusProperties { left = railFocus }
-                                    } else {
-                                        Modifier
-                                    },
+                                    modifier =
+                                        if (index == 0) {
+                                            Modifier
+                                                .focusRequester(initialFocus)
+                                                .focusProperties { left = railFocus }
+                                        } else {
+                                            Modifier
+                                        },
                                 )
                             }
                         }
@@ -267,15 +273,17 @@ internal fun TvSettingsScreen(
 
                 item(key = "settings-skip-segments") {
                     TvSettingsSection(title = stringResource(R.string.settings_skip_segments_section)) {
-                        val segmentRowPadding = remember {
-                            PaddingValues(start = 6.dp, end = 44.dp, top = 6.dp, bottom = 6.dp)
-                        }
+                        val segmentRowPadding =
+                            remember {
+                                PaddingValues(start = 6.dp, end = 44.dp, top = 6.dp, bottom = 6.dp)
+                            }
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             for (kind in SEGMENT_SKIP_KINDS) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 32.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 32.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
@@ -329,9 +337,10 @@ internal fun TvSettingsScreen(
                     val subtitleStyle = settings.subtitleStyle
                     TvSettingsSection(title = stringResource(R.string.settings_subtitles_section)) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(end = 44.dp),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(end = 44.dp),
                             verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(20.dp),
                         ) {
@@ -420,14 +429,16 @@ internal fun TvSettingsScreen(
                                     )
                                 } else {
                                     Text(
-                                        text = languageSettings.error
-                                            ?: stringResource(R.string.settings_language_unavailable),
+                                        text =
+                                            languageSettings.error
+                                                ?: stringResource(R.string.settings_language_unavailable),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = if (languageSettings.error != null) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            colors.mutedText
-                                        },
+                                        color =
+                                            if (languageSettings.error != null) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                colors.mutedText
+                                            },
                                     )
                                     TvActionButton(
                                         label = stringResource(R.string.settings_language_retry),
@@ -437,16 +448,18 @@ internal fun TvSettingsScreen(
                                 }
                             }
                         } else {
-                            val audioValue = resolveLanguageDisplayName(
-                                code = prefs.audioLanguage,
-                                availableLanguages = languageSettings.availableLanguages,
-                                defaultLabel = stringResource(R.string.settings_language_original_default),
-                            )
-                            val subtitleValue = resolveLanguageDisplayName(
-                                code = prefs.subtitleLanguage,
-                                availableLanguages = languageSettings.availableLanguages,
-                                defaultLabel = stringResource(R.string.settings_language_none),
-                            )
+                            val audioValue =
+                                resolveLanguageDisplayName(
+                                    code = prefs.audioLanguage,
+                                    availableLanguages = languageSettings.availableLanguages,
+                                    defaultLabel = stringResource(R.string.settings_language_original_default),
+                                )
+                            val subtitleValue =
+                                resolveLanguageDisplayName(
+                                    code = prefs.subtitleLanguage,
+                                    availableLanguages = languageSettings.availableLanguages,
+                                    defaultLabel = stringResource(R.string.settings_language_none),
+                                )
                             val rememberTracksEnabled =
                                 prefs.rememberAudioSelections && prefs.rememberSubtitleSelections
 
@@ -463,26 +476,28 @@ internal fun TvSettingsScreen(
                                     label = stringResource(R.string.settings_preferred_audio_language_label),
                                     value = audioValue,
                                     onClick = { openLanguagePicker(TvLanguagePickerKind.Audio) },
-                                    modifier = Modifier
-                                        .padding(start = 32.dp, end = 44.dp)
-                                        .widthIn(max = 640.dp)
-                                        .fillMaxWidth()
-                                        .focusRequester(audioLanguageFocus)
-                                        .focusProperties { left = railFocus },
+                                    modifier =
+                                        Modifier
+                                            .padding(start = 32.dp, end = 44.dp)
+                                            .widthIn(max = 640.dp)
+                                            .fillMaxWidth()
+                                            .focusRequester(audioLanguageFocus)
+                                            .focusProperties { left = railFocus },
                                 )
                                 TvLanguagePickerButton(
                                     label = stringResource(R.string.settings_preferred_subtitle_language_label),
                                     value = subtitleValue,
                                     onClick = { openLanguagePicker(TvLanguagePickerKind.Subtitle) },
-                                    modifier = Modifier
-                                        .padding(start = 32.dp, end = 44.dp)
-                                        .widthIn(max = 640.dp)
-                                        .fillMaxWidth()
-                                        .focusRequester(subtitleLanguageFocus)
-                                        .focusProperties {
-                                            left = railFocus
-                                            down = subtitleModeFirstFocus
-                                        },
+                                    modifier =
+                                        Modifier
+                                            .padding(start = 32.dp, end = 44.dp)
+                                            .widthIn(max = 640.dp)
+                                            .fillMaxWidth()
+                                            .focusRequester(subtitleLanguageFocus)
+                                            .focusProperties {
+                                                left = railFocus
+                                                down = subtitleModeFirstFocus
+                                            },
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
@@ -572,14 +587,15 @@ internal fun TvSettingsScreen(
                 item(key = "settings-account") {
                     TvSettingsSection(title = stringResource(R.string.settings_account_section)) {
                         Column(
-                            modifier = Modifier
-                                .padding(start = 32.dp, end = 44.dp)
-                                .widthIn(max = 640.dp)
-                                .fillMaxWidth()
-                                .clip(ACCOUNT_CARD_SHAPE)
-                                .background(colors.railSurface)
-                                .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), ACCOUNT_CARD_SHAPE)
-                                .padding(20.dp),
+                            modifier =
+                                Modifier
+                                    .padding(start = 32.dp, end = 44.dp)
+                                    .widthIn(max = 640.dp)
+                                    .fillMaxWidth()
+                                    .clip(ACCOUNT_CARD_SHAPE)
+                                    .background(colors.railSurface)
+                                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), ACCOUNT_CARD_SHAPE)
+                                    .padding(20.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             TvAccountField(
@@ -616,14 +632,15 @@ internal fun TvSettingsScreen(
                     item(key = "settings-crash-log") {
                         TvSettingsSection(title = stringResource(R.string.settings_diagnostics_section)) {
                             Column(
-                                modifier = Modifier
-                                    .padding(start = 32.dp, end = 44.dp)
-                                    .widthIn(max = 640.dp)
-                                    .fillMaxWidth()
-                                    .clip(ACCOUNT_CARD_SHAPE)
-                                    .background(colors.railSurface)
-                                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), ACCOUNT_CARD_SHAPE)
-                                    .padding(20.dp),
+                                modifier =
+                                    Modifier
+                                        .padding(start = 32.dp, end = 44.dp)
+                                        .widthIn(max = 640.dp)
+                                        .fillMaxWidth()
+                                        .clip(ACCOUNT_CARD_SHAPE)
+                                        .background(colors.railSurface)
+                                        .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), ACCOUNT_CARD_SHAPE)
+                                        .padding(20.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Text(
@@ -666,29 +683,32 @@ internal fun TvSettingsScreen(
         if (activePicker != null && prefs != null) {
             val isAudio = activePicker == TvLanguagePickerKind.Audio
             TvLanguagePickerOverlay(
-                title = stringResource(
-                    if (isAudio) {
-                        R.string.settings_language_picker_audio_title
-                    } else {
-                        R.string.settings_language_picker_subtitle_title
-                    },
-                ),
-                defaultOptionLabel = stringResource(
-                    if (isAudio) {
-                        R.string.settings_language_original_default
-                    } else {
-                        R.string.settings_language_none
-                    },
-                ),
+                title =
+                    stringResource(
+                        if (isAudio) {
+                            R.string.settings_language_picker_audio_title
+                        } else {
+                            R.string.settings_language_picker_subtitle_title
+                        },
+                    ),
+                defaultOptionLabel =
+                    stringResource(
+                        if (isAudio) {
+                            R.string.settings_language_original_default
+                        } else {
+                            R.string.settings_language_none
+                        },
+                    ),
                 selectedCode = if (isAudio) prefs.audioLanguage else prefs.subtitleLanguage,
                 languages = languageSettings.availableLanguages,
                 isLoading = languageSettings.isLoading,
                 onSelect = { selectedCode ->
-                    val updated = if (isAudio) {
-                        prefs.copy(audioLanguage = selectedCode)
-                    } else {
-                        prefs.copy(subtitleLanguage = selectedCode)
-                    }
+                    val updated =
+                        if (isAudio) {
+                            prefs.copy(audioLanguage = selectedCode)
+                        } else {
+                            prefs.copy(subtitleLanguage = selectedCode)
+                        }
                     dispatch(AppEvent.UpdateLanguagePreferences(updated))
                     dismissLanguagePicker()
                 },
@@ -712,33 +732,38 @@ private fun TvLanguagePickerButton(
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
-    val defaultBorder = remember(colors.subtleBorder) {
-        Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.65f)), shape = LANGUAGE_BUTTON_SHAPE)
-    }
-    val focusedBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent), shape = LANGUAGE_BUTTON_SHAPE)
-    }
+    val defaultBorder =
+        remember(colors.subtleBorder) {
+            Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.65f)), shape = LANGUAGE_BUTTON_SHAPE)
+        }
+    val focusedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = LANGUAGE_BUTTON_SHAPE)
+        }
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape = LANGUAGE_BUTTON_SHAPE),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = colors.railSurface,
-            contentColor = Color.White,
-            focusedContainerColor = colors.cardPlaceholder,
-            focusedContentColor = Color.White,
-        ),
+        colors =
+            ClickableSurfaceDefaults.colors(
+                containerColor = colors.railSurface,
+                contentColor = Color.White,
+                focusedContainerColor = colors.cardPlaceholder,
+                focusedContentColor = Color.White,
+            ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
-        border = ClickableSurfaceDefaults.border(
-            border = defaultBorder,
-            focusedBorder = focusedBorder,
-        ),
+        border =
+            ClickableSurfaceDefaults.border(
+                border = defaultBorder,
+                focusedBorder = focusedBorder,
+            ),
         glow = ClickableSurfaceDefaults.glow(),
         modifier = modifier,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -748,9 +773,10 @@ private fun TvLanguagePickerButton(
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -787,30 +813,34 @@ private fun TvAccentSwatch(
         selected = selected,
         onClick = onClick,
         shape = SelectableSurfaceDefaults.shape(shape = CircleShape),
-        colors = SelectableSurfaceDefaults.colors(
-            containerColor = swatchColors.accent,
-            contentColor = swatchColors.onAccent,
-            focusedContainerColor = swatchColors.accent,
-            focusedContentColor = swatchColors.onAccent,
-            selectedContainerColor = swatchColors.accent,
-            selectedContentColor = swatchColors.onAccent,
-            focusedSelectedContainerColor = swatchColors.accent,
-            focusedSelectedContentColor = swatchColors.onAccent,
-        ),
-        scale = SelectableSurfaceDefaults.scale(
-            focusedScale = 1.12f,
-            focusedSelectedScale = 1.12f,
-        ),
-        border = SelectableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)), shape = CircleShape),
-            selectedBorder = Border(BorderStroke(2.dp, Color.White.copy(alpha = 0.78f)), shape = CircleShape),
-            focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = CircleShape),
-            focusedSelectedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = CircleShape),
-        ),
+        colors =
+            SelectableSurfaceDefaults.colors(
+                containerColor = swatchColors.accent,
+                contentColor = swatchColors.onAccent,
+                focusedContainerColor = swatchColors.accent,
+                focusedContentColor = swatchColors.onAccent,
+                selectedContainerColor = swatchColors.accent,
+                selectedContentColor = swatchColors.onAccent,
+                focusedSelectedContainerColor = swatchColors.accent,
+                focusedSelectedContentColor = swatchColors.onAccent,
+            ),
+        scale =
+            SelectableSurfaceDefaults.scale(
+                focusedScale = 1.12f,
+                focusedSelectedScale = 1.12f,
+            ),
+        border =
+            SelectableSurfaceDefaults.border(
+                border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)), shape = CircleShape),
+                selectedBorder = Border(BorderStroke(2.dp, Color.White.copy(alpha = 0.78f)), shape = CircleShape),
+                focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = CircleShape),
+                focusedSelectedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = CircleShape),
+            ),
         glow = SelectableSurfaceDefaults.glow(),
-        modifier = modifier
-            .size(38.dp)
-            .semantics { contentDescription = label },
+        modifier =
+            modifier
+                .size(38.dp)
+                .semantics { contentDescription = label },
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -837,20 +867,23 @@ private fun <T> TvSettingsChipRow(
     railFocus: FocusRequester,
     modifier: Modifier = Modifier,
     firstItemFocus: FocusRequester? = null,
-    contentPadding: PaddingValues = PaddingValues(
-        start = 32.dp,
-        end = 44.dp,
-        top = 6.dp,
-        bottom = 6.dp,
-    ),
+    contentPadding: PaddingValues =
+        PaddingValues(
+            start = 32.dp,
+            end = 44.dp,
+            top = 6.dp,
+            bottom = 6.dp,
+        ),
 ) {
-    val leftToRail = remember(railFocus) {
-        Modifier.focusProperties { left = railFocus }
-    }
+    val leftToRail =
+        remember(railFocus) {
+            Modifier.focusProperties { left = railFocus }
+        }
     LazyRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .focusRestorer(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .focusRestorer(),
         contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -863,15 +896,16 @@ private fun <T> TvSettingsChipRow(
                 label = label(item),
                 selected = item == selectedItem,
                 onClick = { onSelect(item) },
-                modifier = if (index == 0) {
-                    if (firstItemFocus != null) {
-                        leftToRail.focusRequester(firstItemFocus)
+                modifier =
+                    if (index == 0) {
+                        if (firstItemFocus != null) {
+                            leftToRail.focusRequester(firstItemFocus)
+                        } else {
+                            leftToRail
+                        }
                     } else {
-                        leftToRail
-                    }
-                } else {
-                    Modifier
-                },
+                        Modifier
+                    },
             )
         }
     }
@@ -895,9 +929,10 @@ private fun <T> TvSubtitleSettingRow(
             color = colors.mutedText,
             modifier = Modifier.padding(start = 32.dp, end = 12.dp),
         )
-        val subtitleRowPadding = remember {
-            PaddingValues(start = 32.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
-        }
+        val subtitleRowPadding =
+            remember {
+                PaddingValues(start = 32.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+            }
         TvSettingsChipRow(
             items = items,
             selectedItem = selectedItem,
@@ -961,25 +996,29 @@ private fun TvLibraryScanControls(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    val leftToRail = remember(railFocus) {
-        Modifier.focusProperties { left = railFocus }
-    }
+    val leftToRail =
+        remember(railFocus) {
+            Modifier.focusProperties { left = railFocus }
+        }
     val statusText = libraryScanStatusText(libraryScan)
     val scanBusy = libraryScan.isBusy
     val busyAlpha = if (scanBusy) 0.55f else 1f
-    val dimModifier = remember(busyAlpha) {
-        Modifier.graphicsLayer { alpha = busyAlpha }
-    }
-    val firstItemModifier = remember(leftToRail, dimModifier) {
-        leftToRail.then(dimModifier)
-    }
+    val dimModifier =
+        remember(busyAlpha) {
+            Modifier.graphicsLayer { alpha = busyAlpha }
+        }
+    val firstItemModifier =
+        remember(leftToRail, dimModifier) {
+            leftToRail.then(dimModifier)
+        }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(colors.subtleBorder.copy(alpha = 0.45f)),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
         )
         Text(
             text = stringResource(R.string.settings_library_scan_label),
@@ -1011,9 +1050,10 @@ private fun TvLibraryScanControls(
         }
         if (libraries.size > 1) {
             LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRestorer(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .focusRestorer(),
                 contentPadding = LIBRARY_SCAN_CHIPS_PADDING,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -1036,10 +1076,11 @@ private fun TvLibraryScanControls(
             }
         }
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(colors.subtleBorder.copy(alpha = 0.45f)),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
         )
     }
 }
@@ -1059,14 +1100,15 @@ private fun TvAboutSection(
 
     TvSettingsSection(title = stringResource(R.string.settings_about_section)) {
         Column(
-            modifier = Modifier
-                .padding(start = 32.dp, end = 44.dp)
-                .widthIn(max = 640.dp)
-                .fillMaxWidth()
-                .clip(ACCOUNT_CARD_SHAPE)
-                .background(colors.railSurface)
-                .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), ACCOUNT_CARD_SHAPE)
-                .padding(20.dp),
+            modifier =
+                Modifier
+                    .padding(start = 32.dp, end = 44.dp)
+                    .widthIn(max = 640.dp)
+                    .fillMaxWidth()
+                    .clip(ACCOUNT_CARD_SHAPE)
+                    .background(colors.railSurface)
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), ACCOUNT_CARD_SHAPE)
+                    .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -1123,7 +1165,11 @@ private fun TvAboutSection(
             ) {
                 TvAccountField(
                     label = stringResource(R.string.settings_about_abi_label),
-                    value = aboutInfo.primaryAbi?.trim().orEmpty().ifEmpty { unavailableLabel },
+                    value =
+                        aboutInfo.primaryAbi
+                            ?.trim()
+                            .orEmpty()
+                            .ifEmpty { unavailableLabel },
                     modifier = Modifier.weight(1f),
                 )
                 TvAccountField(
@@ -1135,10 +1181,11 @@ private fun TvAboutSection(
             }
 
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(colors.subtleBorder.copy(alpha = 0.45f)),
             )
 
             for (rowLinks in linkRows) {
@@ -1164,61 +1211,66 @@ private fun TvAboutSection(
             TvActionButton(
                 label = stringResource(R.string.settings_about_open_source_licenses),
                 onClick = onOpenLicenses,
-                modifier = Modifier
-                    .focusRequester(licensesButtonFocus)
-                    .focusProperties { left = railFocus },
+                modifier =
+                    Modifier
+                        .focusRequester(licensesButtonFocus)
+                        .focusProperties { left = railFocus },
             )
         }
     }
 }
 
 @Composable
-internal fun TvOpenSourceLicensesOverlay(
-    onDismiss: () -> Unit,
-) {
+internal fun TvOpenSourceLicensesOverlay(onDismiss: () -> Unit) {
     val colors = ButterfinTheme.colors
     val closeFocus = remember { FocusRequester() }
-    val focusedRowBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent), shape = LICENSES_ROW_SHAPE)
-    }
+    val focusedRowBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = LICENSES_ROW_SHAPE)
+        }
     val rowShape = ClickableSurfaceDefaults.shape(shape = LICENSES_ROW_SHAPE)
-    val rowColors = ClickableSurfaceDefaults.colors(
-        containerColor = Color.Transparent,
-        contentColor = Color.White,
-        focusedContainerColor = colors.cardPlaceholder,
-        focusedContentColor = Color.White,
-    )
+    val rowColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+        )
     val rowScale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
     val rowBorder = ClickableSurfaceDefaults.border(focusedBorder = focusedRowBorder)
     val rowGlow = ClickableSurfaceDefaults.glow()
-    val sideLockedFocus = remember {
-        Modifier.focusProperties {
-            left = FocusRequester.Cancel
-            right = FocusRequester.Cancel
+    val sideLockedFocus =
+        remember {
+            Modifier.focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+            }
         }
-    }
-    val firstRowFocus = remember {
-        Modifier.focusProperties {
-            left = FocusRequester.Cancel
-            right = FocusRequester.Cancel
-            up = FocusRequester.Cancel
+    val firstRowFocus =
+        remember {
+            Modifier.focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+                up = FocusRequester.Cancel
+            }
         }
-    }
-    val lastRowFocus = remember(closeFocus) {
-        Modifier.focusProperties {
-            left = FocusRequester.Cancel
-            right = FocusRequester.Cancel
-            down = closeFocus
+    val lastRowFocus =
+        remember(closeFocus) {
+            Modifier.focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+                down = closeFocus
+            }
         }
-    }
-    val singleRowFocus = remember(closeFocus) {
-        Modifier.focusProperties {
-            left = FocusRequester.Cancel
-            right = FocusRequester.Cancel
-            up = FocusRequester.Cancel
-            down = closeFocus
+    val singleRowFocus =
+        remember(closeFocus) {
+            Modifier.focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+                up = FocusRequester.Cancel
+                down = closeFocus
+            }
         }
-    }
 
     BackHandler(onBack = onDismiss)
 
@@ -1230,22 +1282,24 @@ internal fun TvOpenSourceLicensesOverlay(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.60f))
-            .padding(horizontal = 48.dp, vertical = 24.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.60f))
+                .padding(horizontal = 48.dp, vertical = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier
-                .width(480.dp)
-                .heightIn(max = 460.dp)
-                .testTag(OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG)
-                .clip(LICENSES_DIALOG_SHAPE)
-                .background(colors.railSurface.copy(alpha = 0.96f))
-                .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), LICENSES_DIALOG_SHAPE)
-                .focusGroup()
-                .padding(20.dp),
+            modifier =
+                Modifier
+                    .width(480.dp)
+                    .heightIn(max = 460.dp)
+                    .testTag(OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG)
+                    .clip(LICENSES_DIALOG_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.96f))
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), LICENSES_DIALOG_SHAPE)
+                    .focusGroup()
+                    .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -1258,10 +1312,11 @@ internal fun TvOpenSourceLicensesOverlay(
 
             ProvideTvPivotScroll(parentFraction = 0.35f) {
                 LazyColumn(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .focusRestorer()
-                        .focusGroup(),
+                    modifier =
+                        Modifier
+                            .weight(1f, fill = false)
+                            .focusRestorer()
+                            .focusGroup(),
                     contentPadding = PaddingValues(vertical = 2.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -1272,12 +1327,13 @@ internal fun TvOpenSourceLicensesOverlay(
                     ) { index, attribution ->
                         val isFirst = index == 0
                         val isLast = index == OPEN_SOURCE_ATTRIBUTIONS.lastIndex
-                        val focusModifier = when {
-                            isFirst && isLast -> singleRowFocus
-                            isFirst -> firstRowFocus
-                            isLast -> lastRowFocus
-                            else -> sideLockedFocus
-                        }
+                        val focusModifier =
+                            when {
+                                isFirst && isLast -> singleRowFocus
+                                isFirst -> firstRowFocus
+                                isLast -> lastRowFocus
+                                else -> sideLockedFocus
+                            }
                         Surface(
                             onClick = {},
                             shape = rowShape,
@@ -1285,14 +1341,16 @@ internal fun TvOpenSourceLicensesOverlay(
                             scale = rowScale,
                             border = rowBorder,
                             glow = rowGlow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(focusModifier),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .then(focusModifier),
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1302,9 +1360,10 @@ internal fun TvOpenSourceLicensesOverlay(
                                     color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 12.dp),
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
                                 )
                                 Text(
                                     text = attribution.license,
@@ -1320,10 +1379,11 @@ internal fun TvOpenSourceLicensesOverlay(
             }
 
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(colors.subtleBorder.copy(alpha = 0.45f)),
             )
 
             Row(
@@ -1334,13 +1394,14 @@ internal fun TvOpenSourceLicensesOverlay(
                     label = stringResource(R.string.action_close),
                     onClick = onDismiss,
                     primary = true,
-                    modifier = Modifier
-                        .focusRequester(closeFocus)
-                        .focusProperties {
-                            left = FocusRequester.Cancel
-                            right = FocusRequester.Cancel
-                            down = FocusRequester.Cancel
-                        },
+                    modifier =
+                        Modifier
+                            .focusRequester(closeFocus)
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            },
                 )
             }
         }

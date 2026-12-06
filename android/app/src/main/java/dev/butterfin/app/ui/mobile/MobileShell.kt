@@ -68,30 +68,37 @@ fun MobileRoot(
     onRegisterPipHandlers: (((PipAction) -> Unit)?, (() -> Unit)?) -> Unit = { _, _ -> },
 ) {
     when (state) {
-        is AppUiState.Booting -> Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(color = ButterfinTheme.colors.accent)
+        is AppUiState.Booting -> {
+            Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = ButterfinTheme.colors.accent)
+                }
             }
         }
 
-        is AppUiState.SignIn -> MobileSignInScreen(
-            state = state,
-            dispatch = dispatch,
-        )
+        is AppUiState.SignIn -> {
+            MobileSignInScreen(
+                state = state,
+                dispatch = dispatch,
+            )
+        }
 
-        is AppUiState.Ready -> MobileReadyShell(
-            ready = state.ready,
-            dispatch = dispatch,
-            isInPictureInPictureMode = isInPictureInPictureMode,
-            shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
-            onPipStateChanged = onPipStateChanged,
-            onRegisterPipHandlers = onRegisterPipHandlers,
-        )
+        is AppUiState.Ready -> {
+            MobileReadyShell(
+                ready = state.ready,
+                dispatch = dispatch,
+                isInPictureInPictureMode = isInPictureInPictureMode,
+                shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
+                onPipStateChanged = onPipStateChanged,
+                onRegisterPipHandlers = onRegisterPipHandlers,
+            )
+        }
     }
 }
 
@@ -107,22 +114,24 @@ private fun MobileReadyShell(
     val dest = ready.currentDestination
     Box(modifier = Modifier.fillMaxSize()) {
         when (dest) {
-            is AppDestination.Player -> PlayerScreen(
-                plan = dest.plan,
-                isReloading = dest.isReloading,
-                reloadError = ready.transientError,
-                isTv = false,
-                dispatch = dispatch,
-                seekBackSeconds = ready.settings.seekBackSeconds.toInt(),
-                seekForwardSeconds = ready.settings.seekForwardSeconds.toInt(),
-                subtitleStyle = ready.settings.subtitleStyle,
-                segmentSkipPreferences = ready.settings.segmentSkipPreferences,
-                autoPlayNextEpisode = ready.settings.autoPlayNextEpisode,
-                isInPictureInPictureMode = isInPictureInPictureMode,
-                shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
-                onPipStateChanged = onPipStateChanged,
-                onRegisterPipHandlers = onRegisterPipHandlers,
-            )
+            is AppDestination.Player -> {
+                PlayerScreen(
+                    plan = dest.plan,
+                    isReloading = dest.isReloading,
+                    reloadError = ready.transientError,
+                    isTv = false,
+                    dispatch = dispatch,
+                    seekBackSeconds = ready.settings.seekBackSeconds.toInt(),
+                    seekForwardSeconds = ready.settings.seekForwardSeconds.toInt(),
+                    subtitleStyle = ready.settings.subtitleStyle,
+                    segmentSkipPreferences = ready.settings.segmentSkipPreferences,
+                    autoPlayNextEpisode = ready.settings.autoPlayNextEpisode,
+                    isInPictureInPictureMode = isInPictureInPictureMode,
+                    shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
+                    onPipStateChanged = onPipStateChanged,
+                    onRegisterPipHandlers = onRegisterPipHandlers,
+                )
+            }
 
             is AppDestination.Series -> {
                 BackHandler { dispatch(AppEvent.NavigateBack) }
@@ -177,7 +186,8 @@ private fun MobileReadyShell(
             AppDestination.Home,
             AppDestination.Favorites,
             is AppDestination.Library,
-            AppDestination.Settings -> {
+            AppDestination.Settings,
+            -> {
                 BackHandler(enabled = dest !is AppDestination.Home) {
                     dispatch(AppEvent.SelectNav(NavDestination.Home))
                 }
@@ -211,29 +221,30 @@ private fun MobileContextMenuOverlay(
     BackHandler(onBack = dismiss)
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = dismiss,
-            ),
-    ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .clip(MOBILE_MENU_SHEET_SHAPE)
-                .background(colors.railSurface)
-                .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), MOBILE_MENU_SHEET_SHAPE)
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = {},
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 18.dp),
+                    onClick = dismiss,
+                ),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .clip(MOBILE_MENU_SHEET_SHAPE)
+                    .background(colors.railSurface)
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), MOBILE_MENU_SHEET_SHAPE)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ).navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(
@@ -268,9 +279,10 @@ private fun MobileContextMenuOverlay(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -301,61 +313,74 @@ private fun MobileTabbedScaffold(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    val targetLibrary = ready.library
-        ?.takeIf { active ->
-            ready.home.libraries.isEmpty() || ready.home.libraries.any { it.id == active.libraryId }
-        }
-        ?.let { NavDestination.Library(it.libraryId, it.name) }
-        ?: ready.home.libraries.firstOrNull()?.let { NavDestination.Library(it.id, it.name) }
+    val targetLibrary =
+        ready.library
+            ?.takeIf { active ->
+                ready.home.libraries.isEmpty() || ready.home.libraries.any { it.id == active.libraryId }
+            }?.let { NavDestination.Library(it.libraryId, it.name) }
+            ?: ready.home.libraries
+                .firstOrNull()
+                ?.let { NavDestination.Library(it.id, it.name) }
 
     Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .butterfinAmbientBackground(colors),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .butterfinAmbientBackground(colors),
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                ),
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                    ),
                 title = {
                     when (activeNav) {
-                        NavDestination.Home -> Column {
+                        NavDestination.Home -> {
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.titleLarge,
+                                )
+                                Text(
+                                    text =
+                                        stringResource(
+                                            R.string.home_session_header,
+                                            ready.session.serverName,
+                                            ready.session.username,
+                                        ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.mutedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        NavDestination.Favorites -> {
                             Text(
-                                text = stringResource(R.string.app_name),
+                                text = stringResource(R.string.nav_favorites),
                                 style = MaterialTheme.typography.titleLarge,
-                            )
-                            Text(
-                                text = stringResource(
-                                    R.string.home_session_header,
-                                    ready.session.serverName,
-                                    ready.session.username,
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.mutedText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
 
-                        NavDestination.Favorites -> Text(
-                            text = stringResource(R.string.nav_favorites),
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        is NavDestination.Library -> {
+                            Text(
+                                text = activeNav.name,
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
 
-                        is NavDestination.Library -> Text(
-                            text = activeNav.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-
-                        NavDestination.Settings -> Text(
-                            text = stringResource(R.string.settings_title),
-                            style = MaterialTheme.typography.titleLarge,
-                        )
+                        NavDestination.Settings -> {
+                            Text(
+                                text = stringResource(R.string.settings_title),
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -451,9 +476,10 @@ private fun MobileTabbedScaffold(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
         ) {
             if (ready.isOpeningPlayback) {
                 LinearProgressIndicator(
@@ -473,38 +499,46 @@ private fun MobileTabbedScaffold(
             }
 
             when (activeNav) {
-                NavDestination.Home -> MobileHomeScreen(
-                    home = ready.home,
-                    dispatch = dispatch,
-                    modifier = Modifier.weight(1f),
-                )
+                NavDestination.Home -> {
+                    MobileHomeScreen(
+                        home = ready.home,
+                        dispatch = dispatch,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
 
-                NavDestination.Favorites -> MobileFavoritesScreen(
-                    favorites = ready.favorites,
-                    dispatch = dispatch,
-                    modifier = Modifier.weight(1f),
-                )
+                NavDestination.Favorites -> {
+                    MobileFavoritesScreen(
+                        favorites = ready.favorites,
+                        dispatch = dispatch,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
 
-                is NavDestination.Library -> MobileLibraryScreen(
-                    libraries = ready.home.libraries,
-                    library = ready.libraryState(activeNav.libraryId, activeNav.name),
-                    dispatch = dispatch,
-                    modifier = Modifier.weight(1f),
-                )
+                is NavDestination.Library -> {
+                    MobileLibraryScreen(
+                        libraries = ready.home.libraries,
+                        library = ready.libraryState(activeNav.libraryId, activeNav.name),
+                        dispatch = dispatch,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
 
-                NavDestination.Settings -> MobileSettingsScreen(
-                    session = ready.session,
-                    settings = ready.settings,
-                    bitrateOptions = ready.bitrateOptions,
-                    seekIntervalOptions = ready.seekIntervalOptions,
-                    dispatch = dispatch,
-                    modifier = Modifier.weight(1f),
-                    languageSettings = ready.languageSettings,
-                    libraryScan = ready.libraryScan,
-                    libraries = ready.home.libraries,
-                    lastCrashLog = ready.lastCrashLog,
-                    aboutInfo = ready.aboutInfo,
-                )
+                NavDestination.Settings -> {
+                    MobileSettingsScreen(
+                        session = ready.session,
+                        settings = ready.settings,
+                        bitrateOptions = ready.bitrateOptions,
+                        seekIntervalOptions = ready.seekIntervalOptions,
+                        dispatch = dispatch,
+                        modifier = Modifier.weight(1f),
+                        languageSettings = ready.languageSettings,
+                        libraryScan = ready.libraryScan,
+                        libraries = ready.home.libraries,
+                        lastCrashLog = ready.lastCrashLog,
+                        aboutInfo = ready.aboutInfo,
+                    )
+                }
             }
         }
     }

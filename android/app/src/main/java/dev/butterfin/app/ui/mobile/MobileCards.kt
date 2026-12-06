@@ -38,34 +38,40 @@ internal fun MobileMediaCard(
     forcePoster: Boolean = false,
     fillWidth: Boolean = forcePoster,
 ) {
-    val usePoster = forcePoster || when (card.aspect) {
-        CardAspect.POSTER -> true
-        CardAspect.BACKDROP -> false
-    }
-    val (cardWidth, artworkHeight) = if (usePoster) {
-        124.dp to 186.dp
-    } else {
-        220.dp to 124.dp
-    }
-    val cardModifier = if (fillWidth) {
-        modifier.fillMaxWidth()
-    } else {
-        modifier.width(cardWidth)
-    }
-    val artworkModifier = if (fillWidth) {
-        Modifier
-            .fillMaxWidth()
-            .aspectRatio(if (usePoster) 2f / 3f else 16f / 9f)
-    } else {
-        Modifier
-            .fillMaxWidth()
-            .height(artworkHeight)
-    }
+    val usePoster =
+        forcePoster ||
+            when (card.aspect) {
+                CardAspect.POSTER -> true
+                CardAspect.BACKDROP -> false
+            }
+    val (cardWidth, artworkHeight) =
+        if (usePoster) {
+            124.dp to 186.dp
+        } else {
+            220.dp to 124.dp
+        }
+    val cardModifier =
+        if (fillWidth) {
+            modifier.fillMaxWidth()
+        } else {
+            modifier.width(cardWidth)
+        }
+    val artworkModifier =
+        if (fillWidth) {
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(if (usePoster) 2f / 3f else 16f / 9f)
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .height(artworkHeight)
+        }
 
     Column(
-        modifier = cardModifier
-            .clip(CARD_SHAPE)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        modifier =
+            cardModifier
+                .clip(CARD_SHAPE)
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         MediaThumbnailBox(
             imageUrl = card.imageUrl,

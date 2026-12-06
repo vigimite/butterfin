@@ -173,11 +173,13 @@ impl LocalStore for SqliteStore {
             .map_err(storage_err)?;
 
         match payload {
-            Some(json) => serde_json::from_str(&json)
-                .map(Some)
-                .map_err(|e| ButterfinError::Storage {
-                    reason: format!("corrupt home cache: {e}"),
-                }),
+            Some(json) => {
+                serde_json::from_str(&json)
+                    .map(Some)
+                    .map_err(|e| ButterfinError::Storage {
+                        reason: format!("corrupt home cache: {e}"),
+                    })
+            }
             None => Ok(None),
         }
     }
@@ -214,8 +216,11 @@ impl LocalStore for SqliteStore {
             .filter(|&bps| bps > 0);
         let seek_back_seconds =
             seek_interval_meta(&conn, SEEK_BACK_SECONDS_KEY, DEFAULT_SEEK_BACK_SECONDS)?;
-        let seek_forward_seconds =
-            seek_interval_meta(&conn, SEEK_FORWARD_SECONDS_KEY, DEFAULT_SEEK_FORWARD_SECONDS)?;
+        let seek_forward_seconds = seek_interval_meta(
+            &conn,
+            SEEK_FORWARD_SECONDS_KEY,
+            DEFAULT_SEEK_FORWARD_SECONDS,
+        )?;
         let subtitle_style = SubtitleStyle {
             size: meta_value(&conn, SUBTITLE_SIZE_KEY)?
                 .and_then(|raw| SubtitleSize::from_key(&raw))
@@ -280,7 +285,11 @@ impl LocalStore for SqliteStore {
             SEEK_FORWARD_SECONDS_KEY,
             &settings.seek_forward_seconds.to_string(),
         )?;
-        upsert_meta(&tx, SUBTITLE_SIZE_KEY, settings.subtitle_style.size.as_key())?;
+        upsert_meta(
+            &tx,
+            SUBTITLE_SIZE_KEY,
+            settings.subtitle_style.size.as_key(),
+        )?;
         upsert_meta(
             &tx,
             SUBTITLE_COLOR_KEY,
@@ -291,7 +300,11 @@ impl LocalStore for SqliteStore {
             SUBTITLE_BACKGROUND_KEY,
             settings.subtitle_style.background.as_key(),
         )?;
-        upsert_meta(&tx, SUBTITLE_EDGE_KEY, settings.subtitle_style.edge.as_key())?;
+        upsert_meta(
+            &tx,
+            SUBTITLE_EDGE_KEY,
+            settings.subtitle_style.edge.as_key(),
+        )?;
         upsert_meta(
             &tx,
             SUBTITLE_POSITION_KEY,
@@ -462,9 +475,11 @@ fn idle_timeout_meta(conn: &Connection, key: &str) -> Result<Option<u32>, Butter
 }
 
 fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>, ButterfinError> {
-    conn.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |row| {
-        row.get(0)
-    })
+    conn.query_row(
+        "SELECT value FROM meta WHERE key = ?1",
+        params![key],
+        |row| row.get(0),
+    )
     .optional()
     .map_err(storage_err)
 }
@@ -1003,9 +1018,7 @@ mod tests {
         let expected = sample_home_feed();
         for idx in 0..worker_count {
             assert_eq!(
-                reopened
-                    .home_cache(&format!("srv-1:usr-{idx}:tv"))
-                    .unwrap(),
+                reopened.home_cache(&format!("srv-1:usr-{idx}:tv")).unwrap(),
                 Some(expected.clone())
             );
         }

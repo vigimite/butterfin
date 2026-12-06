@@ -45,8 +45,8 @@ import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.requestFocusSafely
-import java.util.Locale
 import uniffi.butterfin_core.LanguageOption
+import java.util.Locale
 
 private val LANGUAGE_SHEET_SHAPE = RoundedCornerShape(14.dp)
 private val LANGUAGE_ROW_SHAPE = RoundedCornerShape(10.dp)
@@ -71,94 +71,105 @@ internal fun TvLanguagePickerOverlay(
 ) {
     val colors = ButterfinTheme.colors
     val normalizedSelected = selectedCode?.trim()?.takeIf { it.isNotEmpty() }
-    val entries = remember(defaultOptionLabel, languages, normalizedSelected) {
-        buildList {
-            add(TvLanguageEntry(key = "lang-default", code = null, label = defaultOptionLabel))
-            if (
-                normalizedSelected != null &&
-                languages.none { it.code.equals(normalizedSelected, ignoreCase = true) }
-            ) {
-                add(
-                    TvLanguageEntry(
-                        key = "lang-current-$normalizedSelected",
-                        code = normalizedSelected,
-                        label = normalizedSelected.uppercase(Locale.ROOT),
-                    ),
-                )
-            }
-            for (option in languages) {
-                add(
-                    TvLanguageEntry(
-                        key = "lang-${option.code}",
-                        code = option.code,
-                        label = option.displayName,
-                    ),
-                )
+    val entries =
+        remember(defaultOptionLabel, languages, normalizedSelected) {
+            buildList {
+                add(TvLanguageEntry(key = "lang-default", code = null, label = defaultOptionLabel))
+                if (
+                    normalizedSelected != null &&
+                    languages.none { it.code.equals(normalizedSelected, ignoreCase = true) }
+                ) {
+                    add(
+                        TvLanguageEntry(
+                            key = "lang-current-$normalizedSelected",
+                            code = normalizedSelected,
+                            label = normalizedSelected.uppercase(Locale.ROOT),
+                        ),
+                    )
+                }
+                for (option in languages) {
+                    add(
+                        TvLanguageEntry(
+                            key = "lang-${option.code}",
+                            code = option.code,
+                            label = option.displayName,
+                        ),
+                    )
+                }
             }
         }
-    }
-    val activeIndex = remember(entries, normalizedSelected) {
-        if (normalizedSelected == null) {
-            0
-        } else {
-            entries.indexOfFirst { entry ->
-                entry.code?.equals(normalizedSelected, ignoreCase = true) == true
-            }.coerceAtLeast(0)
+    val activeIndex =
+        remember(entries, normalizedSelected) {
+            if (normalizedSelected == null) {
+                0
+            } else {
+                entries
+                    .indexOfFirst { entry ->
+                        entry.code?.equals(normalizedSelected, ignoreCase = true) == true
+                    }.coerceAtLeast(0)
+            }
         }
-    }
     val activeItemFocus = remember { FocusRequester() }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = activeIndex)
-    val focusedRowBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent), shape = LANGUAGE_ROW_SHAPE)
-    }
+    val focusedRowBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = LANGUAGE_ROW_SHAPE)
+        }
     val rowShape = SelectableSurfaceDefaults.shape(shape = LANGUAGE_ROW_SHAPE)
-    val rowColors = SelectableSurfaceDefaults.colors(
-        containerColor = Color.Transparent,
-        contentColor = Color.White,
-        focusedContainerColor = colors.cardPlaceholder,
-        focusedContentColor = Color.White,
-        selectedContainerColor = colors.accent.copy(alpha = 0.16f),
-        selectedContentColor = colors.accent,
-        focusedSelectedContainerColor = colors.cardPlaceholder,
-        focusedSelectedContentColor = Color.White,
-    )
-    val rowScale = SelectableSurfaceDefaults.scale(
-        focusedScale = 1.01f,
-        focusedSelectedScale = 1.01f,
-    )
-    val rowBorder = SelectableSurfaceDefaults.border(
-        focusedBorder = focusedRowBorder,
-        focusedSelectedBorder = focusedRowBorder,
-    )
+    val rowColors =
+        SelectableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+            selectedContainerColor = colors.accent.copy(alpha = 0.16f),
+            selectedContentColor = colors.accent,
+            focusedSelectedContainerColor = colors.cardPlaceholder,
+            focusedSelectedContentColor = Color.White,
+        )
+    val rowScale =
+        SelectableSurfaceDefaults.scale(
+            focusedScale = 1.01f,
+            focusedSelectedScale = 1.01f,
+        )
+    val rowBorder =
+        SelectableSurfaceDefaults.border(
+            focusedBorder = focusedRowBorder,
+            focusedSelectedBorder = focusedRowBorder,
+        )
     val rowGlow = SelectableSurfaceDefaults.glow()
-    val sideLockedFocus = remember {
-        Modifier.focusProperties {
-            left = FocusRequester.Cancel
-            right = FocusRequester.Cancel
+    val sideLockedFocus =
+        remember {
+            Modifier.focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+            }
         }
-    }
-    val firstRowFocus = remember {
-        Modifier.focusProperties {
-            left = FocusRequester.Cancel
-            right = FocusRequester.Cancel
-            up = FocusRequester.Cancel
+    val firstRowFocus =
+        remember {
+            Modifier.focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+                up = FocusRequester.Cancel
+            }
         }
-    }
-    val lastRowFocus = remember {
-        Modifier.focusProperties {
-            left = FocusRequester.Cancel
-            right = FocusRequester.Cancel
-            down = FocusRequester.Cancel
+    val lastRowFocus =
+        remember {
+            Modifier.focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+                down = FocusRequester.Cancel
+            }
         }
-    }
-    val singleRowFocus = remember {
-        Modifier.focusProperties {
-            left = FocusRequester.Cancel
-            right = FocusRequester.Cancel
-            up = FocusRequester.Cancel
-            down = FocusRequester.Cancel
+    val singleRowFocus =
+        remember {
+            Modifier.focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+                up = FocusRequester.Cancel
+                down = FocusRequester.Cancel
+            }
         }
-    }
 
     BackHandler(onBack = onDismiss)
 
@@ -173,22 +184,24 @@ internal fun TvLanguagePickerOverlay(
     }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f))
-            .padding(horizontal = 48.dp, vertical = 20.dp),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .padding(horizontal = 48.dp, vertical = 20.dp),
     ) {
         Column(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .width(400.dp)
-                .heightIn(max = 492.dp)
-                .testTag(LANGUAGE_PICKER_OVERLAY_TEST_TAG)
-                .clip(LANGUAGE_SHEET_SHAPE)
-                .background(colors.railSurface.copy(alpha = 0.96f))
-                .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), LANGUAGE_SHEET_SHAPE)
-                .focusGroup()
-                .padding(16.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(400.dp)
+                    .heightIn(max = 492.dp)
+                    .testTag(LANGUAGE_PICKER_OVERLAY_TEST_TAG)
+                    .clip(LANGUAGE_SHEET_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.96f))
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), LANGUAGE_SHEET_SHAPE)
+                    .focusGroup()
+                    .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -211,19 +224,21 @@ internal fun TvLanguagePickerOverlay(
                         key = { _, entry -> entry.key },
                         contentType = { _, _ -> "language-option" },
                     ) { index, entry ->
-                        val isSelected = if (normalizedSelected == null) {
-                            entry.code == null
-                        } else {
-                            entry.code?.equals(normalizedSelected, ignoreCase = true) == true
-                        }
+                        val isSelected =
+                            if (normalizedSelected == null) {
+                                entry.code == null
+                            } else {
+                                entry.code?.equals(normalizedSelected, ignoreCase = true) == true
+                            }
                         val isFirst = index == 0
                         val isLast = index == entries.lastIndex
-                        val focusModifier = when {
-                            isFirst && isLast -> singleRowFocus
-                            isFirst -> firstRowFocus
-                            isLast -> lastRowFocus
-                            else -> sideLockedFocus
-                        }
+                        val focusModifier =
+                            when {
+                                isFirst && isLast -> singleRowFocus
+                                isFirst -> firstRowFocus
+                                isLast -> lastRowFocus
+                                else -> sideLockedFocus
+                            }
                         Surface(
                             selected = isSelected,
                             onClick = { onSelect(entry.code) },
@@ -232,21 +247,22 @@ internal fun TvLanguagePickerOverlay(
                             scale = rowScale,
                             border = rowBorder,
                             glow = rowGlow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(
-                                    if (index == activeIndex) {
-                                        Modifier.focusRequester(activeItemFocus)
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .then(focusModifier),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (index == activeIndex) {
+                                            Modifier.focusRequester(activeItemFocus)
+                                        } else {
+                                            Modifier
+                                        },
+                                    ).then(focusModifier),
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -255,9 +271,10 @@ internal fun TvLanguagePickerOverlay(
                                     style = MaterialTheme.typography.bodyMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 8.dp),
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp),
                                 )
                                 if (isSelected) {
                                     Icon(

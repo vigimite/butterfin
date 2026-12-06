@@ -60,30 +60,36 @@ internal fun MobileSeriesScreen(
 ) {
     val colors = ButterfinTheme.colors
     val overview = series.overview
-    val barTitle = overview?.title
-        ?: series.titleHint
-        ?: stringResource(R.string.series_fallback_title)
+    val barTitle =
+        overview?.title
+            ?: series.titleHint
+            ?: stringResource(R.string.series_fallback_title)
     val error = series.error ?: transientError
-    val selectedSeasonIndex = overview?.let { ov ->
-        ov.seasons.indexOfFirst { it.id == ov.selectedSeasonId }.takeIf { it >= 0 } ?: 0
-    } ?: 0
-    val targetEpisodeIndex = overview?.let { ov ->
-        ov.episodes.indexOfFirst { it.id == ov.focusEpisodeId }.takeIf { it >= 0 } ?: 0
-    } ?: 0
+    val selectedSeasonIndex =
+        overview?.let { ov ->
+            ov.seasons.indexOfFirst { it.id == ov.selectedSeasonId }.takeIf { it >= 0 } ?: 0
+        } ?: 0
+    val targetEpisodeIndex =
+        overview?.let { ov ->
+            ov.episodes.indexOfFirst { it.id == ov.focusEpisodeId }.takeIf { it >= 0 } ?: 0
+        } ?: 0
     val seasonsIndex = 1 + if (error != null) 1 else 0
     val episodeListOffset = seasonsIndex + if (overview?.seasons?.isNotEmpty() == true) 1 else 0
-    val seasonListState = remember(series.seriesId, overview?.id) {
-        LazyListState(firstVisibleItemIndex = selectedSeasonIndex)
-    }
-    val episodeListState = remember(series.seriesId, overview?.id) {
-        LazyListState(
-            firstVisibleItemIndex = if (targetEpisodeIndex > 0) {
-                episodeListOffset + targetEpisodeIndex
-            } else {
-                0
-            },
-        )
-    }
+    val seasonListState =
+        remember(series.seriesId, overview?.id) {
+            LazyListState(firstVisibleItemIndex = selectedSeasonIndex)
+        }
+    val episodeListState =
+        remember(series.seriesId, overview?.id) {
+            LazyListState(
+                firstVisibleItemIndex =
+                    if (targetEpisodeIndex > 0) {
+                        episodeListOffset + targetEpisodeIndex
+                    } else {
+                        0
+                    },
+            )
+        }
     var hasAppliedInitial by remember(series.seriesId) { mutableStateOf(false) }
     var lastAppliedTargetKey by remember(series.seriesId) {
         mutableStateOf<Triple<String, String?, String?>?>(null)
@@ -143,9 +149,10 @@ internal fun MobileSeriesScreen(
         },
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
         ) {
             when {
                 series.isLoading && overview == null -> {
@@ -160,9 +167,10 @@ internal fun MobileSeriesScreen(
                         text = series.error ?: stringResource(R.string.series_load_error),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(24.dp),
+                        modifier =
+                            Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
                     )
                 }
 
@@ -177,17 +185,19 @@ internal fun MobileSeriesScreen(
                                 MediaArtwork(
                                     url = overview.backdropUrl,
                                     contentDescription = overview.title,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(16f / 9f),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(16f / 9f),
                                     crossfadeMs = 0,
                                 )
                             }
 
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 val metaLine = metadataLineText(overview.metadata)
@@ -245,9 +255,10 @@ internal fun MobileSeriesScreen(
                             series.isLoadingSeason && overview.episodes.isEmpty() -> {
                                 item(key = "episodes-loading", contentType = "episodes-loading") {
                                     Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 32.dp),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 32.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         CircularProgressIndicator(color = colors.accent)
@@ -286,9 +297,10 @@ internal fun MobileSeriesScreen(
 
             if (isOpeningPlayback || series.isLoadingSeason) {
                 LinearProgressIndicator(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth(),
                     color = colors.accent,
                     trackColor = colors.railSurface,
                 )
@@ -305,10 +317,11 @@ private fun MobileEpisodeRow(
 ) {
     val colors = ButterfinTheme.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -320,10 +333,11 @@ private fun MobileEpisodeRow(
             remainingBadge = remainingMinutesBadgeText(episode.remainingMinutes),
             progressFraction = episode.progressFraction,
             progressBarHeight = 5.dp,
-            modifier = Modifier
-                .width(136.dp)
-                .aspectRatio(16f / 9f)
-                .clip(EPISODE_THUMBNAIL_SHAPE),
+            modifier =
+                Modifier
+                    .width(136.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(EPISODE_THUMBNAIL_SHAPE),
         )
 
         Column(

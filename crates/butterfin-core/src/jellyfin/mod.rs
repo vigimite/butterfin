@@ -92,7 +92,8 @@ impl JellyfinServer {
             Err(err) => return Err(err),
         }
 
-        let (episodes_url, episodes_query) = build_series_first_episode_request(base, uid, series_id);
+        let (episodes_url, episodes_query) =
+            build_series_first_episode_request(base, uid, series_id);
         let body = self
             .client
             .get_text_with_query(&episodes_url, &episodes_query, Some(auth))
@@ -129,7 +130,9 @@ impl JellyfinServer {
             return Ok(target);
         }
         if let Some(series_id) = series_id {
-            return self.resolve_series_episode(base, uid, series_id, auth).await;
+            return self
+                .resolve_series_episode(base, uid, series_id, auth)
+                .await;
         }
         Err(ButterfinError::Decode {
             reason: "season has no playable episodes".into(),
@@ -251,7 +254,8 @@ impl MediaServer for JellyfinServer {
         let auth_req = QuickConnectAuthRequest { secret };
 
         let (auth_res, public_info) = tokio::try_join!(
-            self.client.post_json_text(&auth_url, &auth_header, &auth_req),
+            self.client
+                .post_json_text(&auth_url, &auth_header, &auth_req),
             self.ping(server_url),
         )?;
 
@@ -278,7 +282,8 @@ impl MediaServer for JellyfinServer {
         };
 
         let (auth_res, public_info) = tokio::try_join!(
-            self.client.post_json_text(&auth_url, &auth_header, &auth_req),
+            self.client
+                .post_json_text(&auth_url, &auth_header, &auth_req),
             self.ping(server_url),
         )?;
 
@@ -380,11 +385,9 @@ impl MediaServer for JellyfinServer {
         }
 
         for (lib, task) in latest_libraries.into_iter().zip(latest_tasks) {
-            let items = task
-                .await
-                .map_err(|e| ButterfinError::Network {
-                    reason: format!("latest rail task failed: {e}"),
-                })??;
+            let items = task.await.map_err(|e| ButterfinError::Network {
+                reason: format!("latest rail task failed: {e}"),
+            })??;
             if items.is_empty() {
                 continue;
             }
@@ -564,8 +567,7 @@ impl MediaServer for JellyfinServer {
         let seasons_query = [("UserId", uid), ("Fields", "ItemCounts")];
         let (resume_url, resume_query) = build_series_resume_episode_request(base, uid, sid);
         let (next_up_url, next_up_query) = build_series_overview_next_up_request(base, uid, sid);
-        let (latest_url, latest_query) =
-            build_series_latest_played_episode_request(base, uid, sid);
+        let (latest_url, latest_query) = build_series_latest_played_episode_request(base, uid, sid);
 
         let (series_res, seasons_res, resumable, next_up, latest_played) = tokio::join!(
             self.get_item(base, uid, sid, None, &auth),
@@ -761,12 +763,12 @@ impl MediaServer for JellyfinServer {
                     .await?;
             }
             RawItemType::Season => {
-                item = self
-                    .resolve_season_episode(base, uid, &item, &auth)
-                    .await?;
+                item = self.resolve_season_episode(base, uid, &item, &auth).await?;
             }
-            RawItemType::Movie | RawItemType::Episode | RawItemType::BoxSet | RawItemType::Other => {
-            }
+            RawItemType::Movie
+            | RawItemType::Episode
+            | RawItemType::BoxSet
+            | RawItemType::Other => {}
         }
 
         let playback_url = append_query(
@@ -812,7 +814,9 @@ impl MediaServer for JellyfinServer {
         let auth = build_auth_header(identity, Some(&session.access_token));
         let base = session.server_url.as_str();
         let (endpoint, payload) = build_playback_report(base, report);
-        self.client.post_json_empty(&endpoint, &auth, &payload).await
+        self.client
+            .post_json_empty(&endpoint, &auth, &payload)
+            .await
     }
 
     async fn user_language_preferences(
@@ -907,7 +911,10 @@ fn build_active_session(
 }
 
 fn build_quick_connect_poll_url(base: &str, secret: &str) -> String {
-    append_query(&format!("{base}/QuickConnect/Connect"), &[("secret", secret)])
+    append_query(
+        &format!("{base}/QuickConnect/Connect"),
+        &[("secret", secret)],
+    )
 }
 
 fn parse_quick_connect_poll_response(
@@ -1687,13 +1694,8 @@ where
 {
     let items = match &query.target {
         SearchTarget::Person(person_id) => {
-            let (url, params) = build_person_items_request(
-                base,
-                uid,
-                person_id.as_str(),
-                query.scope,
-                query.limit,
-            );
+            let (url, params) =
+                build_person_items_request(base, uid, person_id.as_str(), query.scope, query.limit);
             let body = fetch(url, params).await?;
             let envelope: RawItemsResponse = decode(&body)?;
             merge_search_items(envelope.items, Vec::new(), query.limit)
@@ -1702,12 +1704,13 @@ where
             let (title_url, title_params) =
                 build_text_search_request(base, uid, term, query.scope, query.limit);
             let person_lookup = build_person_lookup_request(base, uid, term);
-            let (title_response, person_ids) = tokio::join!(fetch(title_url, title_params), async {
-                let Some((url, params)) = person_lookup else {
-                    return Vec::new();
-                };
-                parse_person_lookup_response(fetch(url, params).await)
-            });
+            let (title_response, person_ids) =
+                tokio::join!(fetch(title_url, title_params), async {
+                    let Some((url, params)) = person_lookup else {
+                        return Vec::new();
+                    };
+                    parse_person_lookup_response(fetch(url, params).await)
+                });
             let title_items = merge_search_items(
                 decode::<RawItemsResponse>(&title_response?)?.items,
                 Vec::new(),
@@ -1844,11 +1847,7 @@ fn merge_search_items(
     merged
 }
 
-fn map_search_cards(
-    base: &str,
-    items: Vec<RawBaseItem>,
-    widths: ImageWidths,
-) -> Vec<MediaCard> {
+fn map_search_cards(base: &str, items: Vec<RawBaseItem>, widths: ImageWidths) -> Vec<MediaCard> {
     items
         .into_iter()
         .map(|item| {
@@ -2261,8 +2260,8 @@ mod tests {
             force_burn_in_subtitles: false,
             force_transcode: false,
         };
-        let value = serde_json::to_value(build_android_playback_request("usr-1", &auto_request))
-            .unwrap();
+        let value =
+            serde_json::to_value(build_android_playback_request("usr-1", &auto_request)).unwrap();
         assert_eq!(value["UserId"], "usr-1");
         assert_eq!(value["MaxStreamingBitrate"], 120_000_000);
         assert!(value.get("MediaSourceId").is_none());
@@ -2532,12 +2531,16 @@ mod tests {
         assert_eq!(prev.as_ref().map(|e| e.id.as_str()), Some("ep-1"));
         assert_eq!(
             prev.as_ref().and_then(|e| e.image_url.as_deref()),
-            Some("https://jf.local/Items/ep-1/Images/Primary?maxWidth=480&quality=85&format=webp&tag=p1")
+            Some(
+                "https://jf.local/Items/ep-1/Images/Primary?maxWidth=480&quality=85&format=webp&tag=p1"
+            )
         );
         assert_eq!(next.as_ref().map(|e| e.id.as_str()), Some("ep-3"));
         assert_eq!(
             next.as_ref().and_then(|e| e.image_url.as_deref()),
-            Some("https://jf.local/Items/ep-3/Images/Thumb?maxWidth=480&quality=85&format=webp&tag=t3")
+            Some(
+                "https://jf.local/Items/ep-3/Images/Thumb?maxWidth=480&quality=85&format=webp&tag=t3"
+            )
         );
 
         assert_eq!(
@@ -2550,7 +2553,12 @@ mod tests {
             (None, None)
         );
         assert_eq!(
-            parse_adjacent_episodes_response("https://jf.local", "ep-2", 480, Ok("not-json".into())),
+            parse_adjacent_episodes_response(
+                "https://jf.local",
+                "ep-2",
+                480,
+                Ok("not-json".into())
+            ),
             (None, None)
         );
         assert_eq!(
@@ -2752,7 +2760,11 @@ mod tests {
             assert!(params.contains(&("SortBy", "CommunityRating,SortName".into())));
             assert!(params.contains(&("SortOrder", "Descending".into())));
             assert!(params.contains(&("Limit", "25".into())));
-            assert!(!params.iter().any(|(k, _)| matches!(*k, "ParentId" | "SearchTerm")));
+            assert!(
+                !params
+                    .iter()
+                    .any(|(k, _)| matches!(*k, "ParentId" | "SearchTerm"))
+            );
         }
 
         assert_eq!(
@@ -3068,7 +3080,11 @@ mod tests {
             assert!(params.contains(&("SortBy", expected_sort.into())));
             assert!(params.contains(&("SortOrder", "Descending".into())));
             assert!(params.contains(&("EnableImageTypes", "Primary".into())));
-            assert!(!params.iter().any(|(k, _)| matches!(*k, "Fields" | "EnableTotalRecordCount")));
+            assert!(
+                !params
+                    .iter()
+                    .any(|(k, _)| matches!(*k, "Fields" | "EnableTotalRecordCount"))
+            );
             assert!(!params.iter().any(|(k, _)| {
                 matches!(
                     *k,
@@ -3356,12 +3372,10 @@ mod tests {
 
     #[test]
     fn builds_favorites_request_with_all_and_unwatched_filters() {
-        let cases = [
-            (false, "IsFavorite"),
-            (true, "IsFavorite,IsUnplayed"),
-        ];
+        let cases = [(false, "IsFavorite"), (true, "IsFavorite,IsUnplayed")];
         for (unwatched_only, expected_filters) in cases {
-            let (url, params) = build_favorites_request("https://jf.local", "usr-1", unwatched_only);
+            let (url, params) =
+                build_favorites_request("https://jf.local", "usr-1", unwatched_only);
             assert_eq!(url, "https://jf.local/Users/usr-1/Items");
             assert!(params.contains(&("Recursive", "true")));
             assert!(params.contains(&("IncludeItemTypes", "Movie,Series,Episode")));
@@ -3409,7 +3423,10 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        assert_eq!(pick_season_playback_episode(episodes.items).unwrap().id, "ep-3");
+        assert_eq!(
+            pick_season_playback_episode(episodes.items).unwrap().id,
+            "ep-3"
+        );
 
         let unplayed_only: RawItemsResponse = decode(
             &json!({
@@ -3422,7 +3439,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            pick_season_playback_episode(unplayed_only.items).unwrap().id,
+            pick_season_playback_episode(unplayed_only.items)
+                .unwrap()
+                .id,
             "ep-2"
         );
     }
@@ -3452,7 +3471,8 @@ mod tests {
             "https://jf.local/QuickConnect/Connect?secret=sec%2B1%2F2"
         );
 
-        let auth_payload = serde_json::to_value(QuickConnectAuthRequest { secret: "sec-1" }).unwrap();
+        let auth_payload =
+            serde_json::to_value(QuickConnectAuthRequest { secret: "sec-1" }).unwrap();
         assert_eq!(auth_payload, json!({ "Secret": "sec-1" }));
 
         let auth_response: RawAuthResponse = decode(
@@ -3570,13 +3590,25 @@ mod tests {
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].0, "https://jf.local/Users/usr-1/Items");
         assert!(recorded[0].1.contains(&("Recursive", "true".into())));
-        assert!(recorded[0].1.contains(&("IncludeItemTypes", "Movie,Series".into())));
+        assert!(
+            recorded[0]
+                .1
+                .contains(&("IncludeItemTypes", "Movie,Series".into()))
+        );
         assert!(recorded[0].1.contains(&("Filters", "IsFavorite".into())));
         assert!(recorded[0].1.contains(&("SortBy", "Random".into())));
         assert!(recorded[0].1.contains(&("ImageTypes", "Backdrop".into())));
-        assert!(recorded[0].1.contains(&("EnableImageTypes", "Backdrop,Logo".into())));
+        assert!(
+            recorded[0]
+                .1
+                .contains(&("EnableImageTypes", "Backdrop,Logo".into()))
+        );
         assert!(recorded[0].1.contains(&("ImageTypeLimit", "1".into())));
-        assert!(recorded[0].1.contains(&("EnableTotalRecordCount", "false".into())));
+        assert!(
+            recorded[0]
+                .1
+                .contains(&("EnableTotalRecordCount", "false".into()))
+        );
         assert!(recorded[0].1.contains(&("EnableUserData", "false".into())));
         assert!(recorded[0].1.contains(&("Limit", "30".into())));
 
@@ -3584,7 +3616,9 @@ mod tests {
         assert_eq!(items[0].id, "fav-1");
         assert_eq!(
             items[0].logo_url.as_deref(),
-            Some("https://jf.local/Items/fav-1/Images/Logo?maxWidth=600&quality=90&format=webp&tag=logo-1")
+            Some(
+                "https://jf.local/Items/fav-1/Images/Logo?maxWidth=600&quality=90&format=webp&tag=logo-1"
+            )
         );
         assert_eq!(items[1].logo_url, None);
     }
@@ -3657,9 +3691,15 @@ mod tests {
             100,
             crate::domain::DisplayProfile::Tv.image_widths(),
             |url, params| {
-                let is_fav = params.iter().any(|(k, v)| *k == "Filters" && v == "IsFavorite");
+                let is_fav = params
+                    .iter()
+                    .any(|(k, v)| *k == "Filters" && v == "IsFavorite");
                 requests.lock().unwrap().push((url, params));
-                let body = if is_fav { fav_body.clone() } else { all_body.clone() };
+                let body = if is_fav {
+                    fav_body.clone()
+                } else {
+                    all_body.clone()
+                };
                 async move { Ok(body) }
             },
         )
@@ -3682,7 +3722,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn idle_backdrops_returns_without_backfill_when_limit_below_min_pool_and_degrades_on_backfill_errors() {
+    async fn idle_backdrops_returns_without_backfill_when_limit_below_min_pool_and_degrades_on_backfill_errors()
+     {
         let small_limit_calls = std::sync::atomic::AtomicUsize::new(0);
         let five_favs = json!({
             "Items": (1..=5).map(|idx| json!({
@@ -3706,7 +3747,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(small_limit_calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(
+            small_limit_calls.load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
         assert_eq!(small_items.len(), 5);
 
         let two_favs = json!({
@@ -3722,7 +3766,9 @@ mod tests {
             30,
             crate::domain::DisplayProfile::Tv.image_widths(),
             |_, params| {
-                let is_fav = params.iter().any(|(k, v)| *k == "Filters" && v == "IsFavorite");
+                let is_fav = params
+                    .iter()
+                    .any(|(k, v)| *k == "Filters" && v == "IsFavorite");
                 let body = two_favs.clone();
                 async move {
                     if is_fav {
@@ -3745,7 +3791,9 @@ mod tests {
             30,
             crate::domain::DisplayProfile::Tv.image_widths(),
             |_, params| {
-                let is_fav = params.iter().any(|(k, v)| *k == "Filters" && v == "IsFavorite");
+                let is_fav = params
+                    .iter()
+                    .any(|(k, v)| *k == "Filters" && v == "IsFavorite");
                 let body = two_favs.clone();
                 async move {
                     if is_fav {
@@ -3767,7 +3815,9 @@ mod tests {
             30,
             crate::domain::DisplayProfile::Tv.image_widths(),
             |_, params| {
-                let is_fav = params.iter().any(|(k, v)| *k == "Filters" && v == "IsFavorite");
+                let is_fav = params
+                    .iter()
+                    .any(|(k, v)| *k == "Filters" && v == "IsFavorite");
                 let body = empty_favs.clone();
                 async move {
                     if is_fav {
@@ -3781,7 +3831,10 @@ mod tests {
             },
         )
         .await;
-        assert!(matches!(propagated_err, Err(ButterfinError::Network { .. })));
+        assert!(matches!(
+            propagated_err,
+            Err(ButterfinError::Network { .. })
+        ));
     }
 
     #[test]
@@ -3836,7 +3889,11 @@ mod tests {
             ]
         );
 
-        for kind in [LibraryKind::Movies, LibraryKind::TvShows, LibraryKind::Other] {
+        for kind in [
+            LibraryKind::Movies,
+            LibraryKind::TvShows,
+            LibraryKind::Other,
+        ] {
             let (url, params) =
                 build_library_filters_request("https://jf.local", "usr-1", "lib-video", kind);
             assert_eq!(url, "https://jf.local/Items/Filters");
@@ -3931,7 +3988,10 @@ mod tests {
         assert_eq!(similar[0].id, "mov-2");
         assert_eq!(similar[0].kind, MediaKind::Movie);
         assert_eq!(similar[0].aspect, CardAspect::Poster);
-        assert!(parse_similar_items_response("https://jf.local", widths, Ok("not-json".into())).is_empty());
+        assert!(
+            parse_similar_items_response("https://jf.local", widths, Ok("not-json".into()))
+                .is_empty()
+        );
         assert!(
             parse_similar_items_response(
                 "https://jf.local",
@@ -3974,8 +4034,13 @@ mod tests {
         assert_eq!(extras[0].title, "Behind the Scenes");
         assert_eq!(extras[0].aspect, CardAspect::Backdrop);
         assert_eq!(extras[0].click_action, CardClickAction::Play);
-        assert!(parse_special_features_response("https://jf.local", widths, Ok("[]".into())).is_empty());
-        assert!(parse_special_features_response("https://jf.local", widths, Ok("invalid".into())).is_empty());
+        assert!(
+            parse_special_features_response("https://jf.local", widths, Ok("[]".into())).is_empty()
+        );
+        assert!(
+            parse_special_features_response("https://jf.local", widths, Ok("invalid".into()))
+                .is_empty()
+        );
         assert!(
             parse_special_features_response(
                 "https://jf.local",

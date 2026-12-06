@@ -7,10 +7,6 @@ pub(crate) mod presentation;
 pub use error::ButterfinError;
 pub(crate) use local_store::LocalStore;
 pub(crate) use media_server::MediaServer;
-pub(crate) use model::{
-    ActiveSession, DeviceIdentity, GenreQuery, ImageWidths, ItemId, LibraryQuery, PlaybackReport,
-    PlaybackRequest, SearchQuery, SearchTarget, ServerUrl,
-};
 pub use model::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioChannelLayout, AudioCodec,
     AudioCodecPreference, AudioTrack, BitrateOption, CardAspect, CardBadge, CardClickAction,
@@ -25,4 +21,8 @@ pub use model::{
     SessionSummary, SortOrder, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery,
     SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
     SubtitleTrack, TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
+};
+pub(crate) use model::{
+    ActiveSession, DeviceIdentity, GenreQuery, ImageWidths, ItemId, LibraryQuery, PlaybackReport,
+    PlaybackRequest, SearchQuery, SearchTarget, ServerUrl,
 };

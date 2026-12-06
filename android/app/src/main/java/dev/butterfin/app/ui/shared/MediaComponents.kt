@@ -17,12 +17,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Icon as M3Icon
-import androidx.compose.material3.MaterialTheme as M3MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.Typography as M3Typography
-import androidx.compose.material3.darkColorScheme as m3DarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -59,9 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.MaterialTheme as TvMaterialTheme
-import androidx.tv.material3.Typography as TvTypography
-import androidx.tv.material3.darkColorScheme as tvDarkColorScheme
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -70,8 +63,6 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.ItemContextMenu
 import dev.butterfin.app.state.LibraryScanState
-import java.util.Locale
-import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AudioChannelLayout
@@ -94,6 +85,15 @@ import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.SubtitleMode
 import uniffi.butterfin_core.VideoResolutionTier
 import uniffi.butterfin_core.WatchStatusFilter
+import java.util.Locale
+import kotlin.math.roundToInt
+import androidx.compose.material3.Icon as M3Icon
+import androidx.compose.material3.MaterialTheme as M3MaterialTheme
+import androidx.compose.material3.Typography as M3Typography
+import androidx.compose.material3.darkColorScheme as m3DarkColorScheme
+import androidx.tv.material3.MaterialTheme as TvMaterialTheme
+import androidx.tv.material3.Typography as TvTypography
+import androidx.tv.material3.darkColorScheme as tvDarkColorScheme
 
 private const val PAGINATION_PREFETCH_THRESHOLD = 30
 private val BUTTERFIN_MARK_BACKGROUND = Color(0xFFFFF8E1)
@@ -123,178 +123,204 @@ data class ButterfinColors(
     val subtleBorder: Color = Color(0xFF403759),
 )
 
-fun butterfinColors(accent: AccentPalette): ButterfinColors = when (accent) {
-    AccentPalette.BUTTER -> ButterfinColors(
-        background = Color(0xFF12100C),
-        railSurface = Color(0xFF1C1913),
-        cardPlaceholder = Color(0xFF2A251C),
-        accent = Color(0xFFE8C15A),
-        onAccent = Color(0xFF151107),
-        mutedText = Color(0xFFB2A99A),
-        subtleBorder = Color(0xFF443C2E),
-    )
+fun butterfinColors(accent: AccentPalette): ButterfinColors =
+    when (accent) {
+        AccentPalette.BUTTER -> {
+            ButterfinColors(
+                background = Color(0xFF12100C),
+                railSurface = Color(0xFF1C1913),
+                cardPlaceholder = Color(0xFF2A251C),
+                accent = Color(0xFFE8C15A),
+                onAccent = Color(0xFF151107),
+                mutedText = Color(0xFFB2A99A),
+                subtleBorder = Color(0xFF443C2E),
+            )
+        }
 
-    AccentPalette.SKY -> ButterfinColors(
-        background = Color(0xFF0A1017),
-        railSurface = Color(0xFF121B26),
-        cardPlaceholder = Color(0xFF1D2A3A),
-        accent = Color(0xFF38BDF8),
-        onAccent = Color(0xFF06131C),
-        mutedText = Color(0xFF94A8BF),
-        subtleBorder = Color(0xFF314359),
-    )
+        AccentPalette.SKY -> {
+            ButterfinColors(
+                background = Color(0xFF0A1017),
+                railSurface = Color(0xFF121B26),
+                cardPlaceholder = Color(0xFF1D2A3A),
+                accent = Color(0xFF38BDF8),
+                onAccent = Color(0xFF06131C),
+                mutedText = Color(0xFF94A8BF),
+                subtleBorder = Color(0xFF314359),
+            )
+        }
 
-    AccentPalette.CORAL -> ButterfinColors(
-        background = Color(0xFF150E0F),
-        railSurface = Color(0xFF201517),
-        cardPlaceholder = Color(0xFF2F2023),
-        accent = Color(0xFFF47265),
-        onAccent = Color(0xFF1D0A09),
-        mutedText = Color(0xFFB9A0A4),
-        subtleBorder = Color(0xFF4D3539),
-    )
+        AccentPalette.CORAL -> {
+            ButterfinColors(
+                background = Color(0xFF150E0F),
+                railSurface = Color(0xFF201517),
+                cardPlaceholder = Color(0xFF2F2023),
+                accent = Color(0xFFF47265),
+                onAccent = Color(0xFF1D0A09),
+                mutedText = Color(0xFFB9A0A4),
+                subtleBorder = Color(0xFF4D3539),
+            )
+        }
 
-    AccentPalette.SAGE -> ButterfinColors(
-        background = Color(0xFF0B1310),
-        railSurface = Color(0xFF131F1B),
-        cardPlaceholder = Color(0xFF1E302A),
-        accent = Color(0xFF6EE7B7),
-        onAccent = Color(0xFF061A12),
-        mutedText = Color(0xFF96B2A7),
-        subtleBorder = Color(0xFF324C42),
-    )
+        AccentPalette.SAGE -> {
+            ButterfinColors(
+                background = Color(0xFF0B1310),
+                railSurface = Color(0xFF131F1B),
+                cardPlaceholder = Color(0xFF1E302A),
+                accent = Color(0xFF6EE7B7),
+                onAccent = Color(0xFF061A12),
+                mutedText = Color(0xFF96B2A7),
+                subtleBorder = Color(0xFF324C42),
+            )
+        }
 
-    AccentPalette.LAVENDER -> ButterfinColors(
-        background = Color(0xFF100D17),
-        railSurface = Color(0xFF191525),
-        cardPlaceholder = Color(0xFF272138),
-        accent = Color(0xFFA78BFA),
-        onAccent = Color(0xFF120C21),
-        mutedText = Color(0xFFA8A0BF),
-        subtleBorder = Color(0xFF403759),
-    )
+        AccentPalette.LAVENDER -> {
+            ButterfinColors(
+                background = Color(0xFF100D17),
+                railSurface = Color(0xFF191525),
+                cardPlaceholder = Color(0xFF272138),
+                accent = Color(0xFFA78BFA),
+                onAccent = Color(0xFF120C21),
+                mutedText = Color(0xFFA8A0BF),
+                subtleBorder = Color(0xFF403759),
+            )
+        }
 
-    AccentPalette.AMBER -> ButterfinColors(
-        background = Color(0xFF140F0A),
-        railSurface = Color(0xFF1F1710),
-        cardPlaceholder = Color(0xFF2F2319),
-        accent = Color(0xFFF59E0B),
-        onAccent = Color(0xFF1A1002),
-        mutedText = Color(0xFFB7A494),
-        subtleBorder = Color(0xFF4D3A2B),
-    )
-}
-
-fun Modifier.butterfinAmbientBackground(colors: ButterfinColors): Modifier = drawWithCache {
-    val brush = Brush.radialGradient(
-        colorStops = arrayOf(
-            0.0f to colors.accent.copy(alpha = 0.12f),
-            0.45f to colors.accent.copy(alpha = 0.04f),
-            1.0f to Color.Transparent,
-        ),
-        center = Offset(size.width * 0.85f, size.height * 0.08f),
-        radius = size.maxDimension * 0.85f,
-    )
-    onDrawBehind {
-        drawRect(colors.background)
-        drawRect(brush = brush)
+        AccentPalette.AMBER -> {
+            ButterfinColors(
+                background = Color(0xFF140F0A),
+                railSurface = Color(0xFF1F1710),
+                cardPlaceholder = Color(0xFF2F2319),
+                accent = Color(0xFFF59E0B),
+                onAccent = Color(0xFF1A1002),
+                mutedText = Color(0xFFB7A494),
+                subtleBorder = Color(0xFF4D3A2B),
+            )
+        }
     }
-}
+
+fun Modifier.butterfinAmbientBackground(colors: ButterfinColors): Modifier =
+    drawWithCache {
+        val brush =
+            Brush.radialGradient(
+                colorStops =
+                    arrayOf(
+                        0.0f to colors.accent.copy(alpha = 0.12f),
+                        0.45f to colors.accent.copy(alpha = 0.04f),
+                        1.0f to Color.Transparent,
+                    ),
+                center = Offset(size.width * 0.85f, size.height * 0.08f),
+                radius = size.maxDimension * 0.85f,
+            )
+        onDrawBehind {
+            drawRect(colors.background)
+            drawRect(brush = brush)
+        }
+    }
 
 @Composable
-fun accentLabel(accent: AccentPalette): String = stringResource(
-    when (accent) {
-        AccentPalette.BUTTER -> R.string.accent_butter
-        AccentPalette.SKY -> R.string.accent_sky
-        AccentPalette.CORAL -> R.string.accent_coral
-        AccentPalette.SAGE -> R.string.accent_sage
-        AccentPalette.LAVENDER -> R.string.accent_lavender
-        AccentPalette.AMBER -> R.string.accent_amber
-    },
-)
+fun accentLabel(accent: AccentPalette): String =
+    stringResource(
+        when (accent) {
+            AccentPalette.BUTTER -> R.string.accent_butter
+            AccentPalette.SKY -> R.string.accent_sky
+            AccentPalette.CORAL -> R.string.accent_coral
+            AccentPalette.SAGE -> R.string.accent_sage
+            AccentPalette.LAVENDER -> R.string.accent_lavender
+            AccentPalette.AMBER -> R.string.accent_amber
+        },
+    )
 
-internal val SEGMENT_SKIP_KINDS: List<MediaSegmentKind> = listOf(
-    MediaSegmentKind.INTRO,
-    MediaSegmentKind.RECAP,
-    MediaSegmentKind.OUTRO,
-    MediaSegmentKind.PREVIEW,
-    MediaSegmentKind.COMMERCIAL,
-)
+internal val SEGMENT_SKIP_KINDS: List<MediaSegmentKind> =
+    listOf(
+        MediaSegmentKind.INTRO,
+        MediaSegmentKind.RECAP,
+        MediaSegmentKind.OUTRO,
+        MediaSegmentKind.PREVIEW,
+        MediaSegmentKind.COMMERCIAL,
+    )
 
-internal val SEGMENT_SKIP_MODES: List<SegmentSkipMode> = listOf(
-    SegmentSkipMode.ASK,
-    SegmentSkipMode.AUTO_SKIP,
-    SegmentSkipMode.OFF,
-)
+internal val SEGMENT_SKIP_MODES: List<SegmentSkipMode> =
+    listOf(
+        SegmentSkipMode.ASK,
+        SegmentSkipMode.AUTO_SKIP,
+        SegmentSkipMode.OFF,
+    )
 
-internal fun SegmentSkipPreferences.modeFor(kind: MediaSegmentKind): SegmentSkipMode = when (kind) {
-    MediaSegmentKind.INTRO -> intro
-    MediaSegmentKind.RECAP -> recap
-    MediaSegmentKind.OUTRO -> outro
-    MediaSegmentKind.PREVIEW -> preview
-    MediaSegmentKind.COMMERCIAL -> commercial
-}
+internal fun SegmentSkipPreferences.modeFor(kind: MediaSegmentKind): SegmentSkipMode =
+    when (kind) {
+        MediaSegmentKind.INTRO -> intro
+        MediaSegmentKind.RECAP -> recap
+        MediaSegmentKind.OUTRO -> outro
+        MediaSegmentKind.PREVIEW -> preview
+        MediaSegmentKind.COMMERCIAL -> commercial
+    }
 
 internal fun SegmentSkipPreferences.withMode(
     kind: MediaSegmentKind,
     mode: SegmentSkipMode,
-): SegmentSkipPreferences = when (kind) {
-    MediaSegmentKind.INTRO -> copy(intro = mode)
-    MediaSegmentKind.RECAP -> copy(recap = mode)
-    MediaSegmentKind.OUTRO -> copy(outro = mode)
-    MediaSegmentKind.PREVIEW -> copy(preview = mode)
-    MediaSegmentKind.COMMERCIAL -> copy(commercial = mode)
-}
-
-@Composable
-internal fun segmentKindSettingsLabel(kind: MediaSegmentKind): String = stringResource(
+): SegmentSkipPreferences =
     when (kind) {
-        MediaSegmentKind.INTRO -> R.string.settings_segment_intro
-        MediaSegmentKind.RECAP -> R.string.settings_segment_recap
-        MediaSegmentKind.OUTRO -> R.string.settings_segment_outro
-        MediaSegmentKind.PREVIEW -> R.string.settings_segment_preview
-        MediaSegmentKind.COMMERCIAL -> R.string.settings_segment_commercial
-    },
-)
+        MediaSegmentKind.INTRO -> copy(intro = mode)
+        MediaSegmentKind.RECAP -> copy(recap = mode)
+        MediaSegmentKind.OUTRO -> copy(outro = mode)
+        MediaSegmentKind.PREVIEW -> copy(preview = mode)
+        MediaSegmentKind.COMMERCIAL -> copy(commercial = mode)
+    }
 
 @Composable
-internal fun segmentSkipModeLabel(mode: SegmentSkipMode): String = stringResource(
-    when (mode) {
-        SegmentSkipMode.ASK -> R.string.settings_segment_mode_ask
-        SegmentSkipMode.AUTO_SKIP -> R.string.settings_segment_mode_auto_skip
-        SegmentSkipMode.OFF -> R.string.settings_segment_mode_off
-    },
-)
-
-internal val SUBTITLE_MODES: List<SubtitleMode> = listOf(
-    SubtitleMode.DEFAULT,
-    SubtitleMode.SMART,
-    SubtitleMode.ONLY_FORCED,
-    SubtitleMode.ALWAYS,
-    SubtitleMode.NONE,
-)
+internal fun segmentKindSettingsLabel(kind: MediaSegmentKind): String =
+    stringResource(
+        when (kind) {
+            MediaSegmentKind.INTRO -> R.string.settings_segment_intro
+            MediaSegmentKind.RECAP -> R.string.settings_segment_recap
+            MediaSegmentKind.OUTRO -> R.string.settings_segment_outro
+            MediaSegmentKind.PREVIEW -> R.string.settings_segment_preview
+            MediaSegmentKind.COMMERCIAL -> R.string.settings_segment_commercial
+        },
+    )
 
 @Composable
-internal fun subtitleModeLabel(mode: SubtitleMode): String = stringResource(
-    when (mode) {
-        SubtitleMode.DEFAULT -> R.string.settings_subtitle_mode_default
-        SubtitleMode.SMART -> R.string.settings_subtitle_mode_smart
-        SubtitleMode.ONLY_FORCED -> R.string.settings_subtitle_mode_only_forced
-        SubtitleMode.ALWAYS -> R.string.settings_subtitle_mode_always
-        SubtitleMode.NONE -> R.string.settings_subtitle_mode_none
-    },
-)
+internal fun segmentSkipModeLabel(mode: SegmentSkipMode): String =
+    stringResource(
+        when (mode) {
+            SegmentSkipMode.ASK -> R.string.settings_segment_mode_ask
+            SegmentSkipMode.AUTO_SKIP -> R.string.settings_segment_mode_auto_skip
+            SegmentSkipMode.OFF -> R.string.settings_segment_mode_off
+        },
+    )
+
+internal val SUBTITLE_MODES: List<SubtitleMode> =
+    listOf(
+        SubtitleMode.DEFAULT,
+        SubtitleMode.SMART,
+        SubtitleMode.ONLY_FORCED,
+        SubtitleMode.ALWAYS,
+        SubtitleMode.NONE,
+    )
 
 @Composable
-internal fun subtitleModeDescription(mode: SubtitleMode): String = stringResource(
-    when (mode) {
-        SubtitleMode.DEFAULT -> R.string.settings_subtitle_mode_desc_default
-        SubtitleMode.SMART -> R.string.settings_subtitle_mode_desc_smart
-        SubtitleMode.ONLY_FORCED -> R.string.settings_subtitle_mode_desc_only_forced
-        SubtitleMode.ALWAYS -> R.string.settings_subtitle_mode_desc_always
-        SubtitleMode.NONE -> R.string.settings_subtitle_mode_desc_none
-    },
-)
+internal fun subtitleModeLabel(mode: SubtitleMode): String =
+    stringResource(
+        when (mode) {
+            SubtitleMode.DEFAULT -> R.string.settings_subtitle_mode_default
+            SubtitleMode.SMART -> R.string.settings_subtitle_mode_smart
+            SubtitleMode.ONLY_FORCED -> R.string.settings_subtitle_mode_only_forced
+            SubtitleMode.ALWAYS -> R.string.settings_subtitle_mode_always
+            SubtitleMode.NONE -> R.string.settings_subtitle_mode_none
+        },
+    )
+
+@Composable
+internal fun subtitleModeDescription(mode: SubtitleMode): String =
+    stringResource(
+        when (mode) {
+            SubtitleMode.DEFAULT -> R.string.settings_subtitle_mode_desc_default
+            SubtitleMode.SMART -> R.string.settings_subtitle_mode_desc_smart
+            SubtitleMode.ONLY_FORCED -> R.string.settings_subtitle_mode_desc_only_forced
+            SubtitleMode.ALWAYS -> R.string.settings_subtitle_mode_desc_always
+            SubtitleMode.NONE -> R.string.settings_subtitle_mode_desc_none
+        },
+    )
 
 internal fun resolveLanguageDisplayName(
     code: String?,
@@ -310,60 +336,71 @@ internal fun resolveLanguageDisplayName(
 
 @Composable
 fun bitrateOptionLabel(option: BitrateOption): String {
-    val bps = option.maxBitrateBps?.toLong()
-        ?: return stringResource(R.string.quality_auto_original)
+    val bps =
+        option.maxBitrateBps?.toLong()
+            ?: return stringResource(R.string.quality_auto_original)
     return bitrateBpsLabel(bps)
 }
 
 @Composable
-fun bitrateBpsLabel(bps: Long): String = when {
-    bps >= BPS_PER_MBPS && bps % BPS_PER_MBPS == 0L ->
-        stringResource(R.string.bitrate_mbps, (bps / BPS_PER_MBPS).toInt())
+fun bitrateBpsLabel(bps: Long): String =
+    when {
+        bps >= BPS_PER_MBPS && bps % BPS_PER_MBPS == 0L -> {
+            stringResource(R.string.bitrate_mbps, (bps / BPS_PER_MBPS).toInt())
+        }
 
-    bps >= BPS_PER_MBPS ->
-        stringResource(R.string.bitrate_mbps_decimal, bps.toDouble() / BPS_PER_MBPS.toDouble())
+        bps >= BPS_PER_MBPS -> {
+            stringResource(R.string.bitrate_mbps_decimal, bps.toDouble() / BPS_PER_MBPS.toDouble())
+        }
 
-    else ->
-        stringResource(
-            R.string.bitrate_kbps,
-            ((bps + BPS_PER_KBPS / 2L) / BPS_PER_KBPS).toInt().coerceAtLeast(1),
-        )
-}
-
-@Composable
-fun railTitle(kind: RailKind): String = when (kind) {
-    RailKind.ContinueWatching -> stringResource(R.string.rail_continue_watching)
-    RailKind.NextUp -> stringResource(R.string.rail_next_up)
-    is RailKind.Latest -> stringResource(R.string.rail_latest_in, kind.libraryName)
-}
+        else -> {
+            stringResource(
+                R.string.bitrate_kbps,
+                ((bps + BPS_PER_KBPS / 2L) / BPS_PER_KBPS).toInt().coerceAtLeast(1),
+            )
+        }
+    }
 
 @Composable
-fun favoritesSectionLabel(section: FavoritesSection): String = stringResource(
-    when (section) {
-        FavoritesSection.All -> R.string.favorites_tab_all
-        FavoritesSection.Movies -> R.string.favorites_tab_movies
-        FavoritesSection.Series -> R.string.favorites_tab_shows
-        FavoritesSection.Episodes -> R.string.favorites_tab_episodes
-    },
-)
+fun railTitle(kind: RailKind): String =
+    when (kind) {
+        RailKind.ContinueWatching -> stringResource(R.string.rail_continue_watching)
+        RailKind.NextUp -> stringResource(R.string.rail_next_up)
+        is RailKind.Latest -> stringResource(R.string.rail_latest_in, kind.libraryName)
+    }
 
 @Composable
-fun searchScopeLabel(scope: SearchScope): String = stringResource(
+fun favoritesSectionLabel(section: FavoritesSection): String =
+    stringResource(
+        when (section) {
+            FavoritesSection.All -> R.string.favorites_tab_all
+            FavoritesSection.Movies -> R.string.favorites_tab_movies
+            FavoritesSection.Series -> R.string.favorites_tab_shows
+            FavoritesSection.Episodes -> R.string.favorites_tab_episodes
+        },
+    )
+
+@Composable
+fun searchScopeLabel(scope: SearchScope): String =
+    stringResource(
+        when (scope) {
+            SearchScope.ALL -> R.string.search_scope_all
+            SearchScope.MOVIES -> R.string.search_scope_movies
+            SearchScope.SHOWS -> R.string.search_scope_shows
+            SearchScope.EPISODES -> R.string.search_scope_episodes
+        },
+    )
+
+@Composable
+fun searchScopePlaceholder(scope: SearchScope): String =
     when (scope) {
-        SearchScope.ALL -> R.string.search_scope_all
-        SearchScope.MOVIES -> R.string.search_scope_movies
-        SearchScope.SHOWS -> R.string.search_scope_shows
-        SearchScope.EPISODES -> R.string.search_scope_episodes
-    },
-)
+        SearchScope.ALL -> stringResource(R.string.search_placeholder_all)
 
-@Composable
-fun searchScopePlaceholder(scope: SearchScope): String = when (scope) {
-    SearchScope.ALL -> stringResource(R.string.search_placeholder_all)
-    SearchScope.MOVIES,
-    SearchScope.SHOWS,
-    SearchScope.EPISODES -> stringResource(R.string.search_trigger_scope, searchScopeLabel(scope))
-}
+        SearchScope.MOVIES,
+        SearchScope.SHOWS,
+        SearchScope.EPISODES,
+        -> stringResource(R.string.search_trigger_scope, searchScopeLabel(scope))
+    }
 
 @Composable
 fun remainingMinutesBadgeText(minutes: UInt?): String? =
@@ -372,28 +409,40 @@ fun remainingMinutesBadgeText(minutes: UInt?): String? =
     }
 
 @Composable
-fun remainingBadgeText(badge: CardBadge?): String? = when (badge) {
-    null,
-    is CardBadge.UnwatchedCount -> null
+fun remainingBadgeText(badge: CardBadge?): String? =
+    when (badge) {
+        null,
+        is CardBadge.UnwatchedCount,
+        -> null
 
-    is CardBadge.RemainingMinutes -> remainingMinutesBadgeText(badge.minutes)
-}
+        is CardBadge.RemainingMinutes -> remainingMinutesBadgeText(badge.minutes)
+    }
 
 @Composable
 fun episodeProgressStatusText(episode: EpisodeItem): String? {
     val fraction = episode.progressFraction
     if (episode.isPlayed || fraction == null || fraction <= 0f) return null
-    val resumeLabel = episode.resumePositionMs
-        .takeIf { it > 0UL }
-        ?.let { stringResource(R.string.action_resume, formatTimestampMs(it.toLong())) }
+    val resumeLabel =
+        episode.resumePositionMs
+            .takeIf { it > 0UL }
+            ?.let { stringResource(R.string.action_resume, formatTimestampMs(it.toLong())) }
     val remainingLabel = remainingMinutesBadgeText(episode.remainingMinutes)
     return when {
-        resumeLabel != null && remainingLabel != null ->
+        resumeLabel != null && remainingLabel != null -> {
             stringResource(R.string.episode_progress_status, resumeLabel, remainingLabel)
+        }
 
-        resumeLabel != null -> resumeLabel
-        remainingLabel != null -> remainingLabel
-        else -> stringResource(R.string.action_resume_plain)
+        resumeLabel != null -> {
+            resumeLabel
+        }
+
+        remainingLabel != null -> {
+            remainingLabel
+        }
+
+        else -> {
+            stringResource(R.string.action_resume_plain)
+        }
     }
 }
 
@@ -401,44 +450,66 @@ fun episodeProgressStatusText(episode: EpisodeItem): String? {
 fun episodeLabelText(
     seasonNumber: UInt?,
     episodeNumber: UInt?,
-): String = episodeCodeText(seasonNumber, episodeNumber)
-    ?: stringResource(R.string.episode_fallback)
+): String =
+    episodeCodeText(seasonNumber, episodeNumber)
+        ?: stringResource(R.string.episode_fallback)
 
 @Composable
 fun itemSubtitleText(
     subtitle: ItemSubtitle?,
     includeYear: Boolean = true,
-): String? = when (subtitle) {
-    null -> null
-    is ItemSubtitle.Year -> if (includeYear) subtitle.year.toString() else null
-    is ItemSubtitle.Season -> {
-        subtitle.seasonTitle?.takeIf { it.isNotBlank() }
-            ?: subtitle.seasonNumber?.let { stringResource(R.string.season_number_label, it.toInt()) }
-    }
-    is ItemSubtitle.Episode -> {
-        val code = episodeCodeText(subtitle.seasonNumber, subtitle.episodeNumber)
-        val title = subtitle.episodeTitle?.takeIf { it.isNotBlank() }
-        when {
-            code != null && title != null ->
-                stringResource(R.string.episode_subtitle_with_title, code, title)
+): String? =
+    when (subtitle) {
+        null -> {
+            null
+        }
 
-            code != null -> code
-            title != null -> title
-            else -> null
+        is ItemSubtitle.Year -> {
+            if (includeYear) subtitle.year.toString() else null
+        }
+
+        is ItemSubtitle.Season -> {
+            subtitle.seasonTitle?.takeIf { it.isNotBlank() }
+                ?: subtitle.seasonNumber?.let { stringResource(R.string.season_number_label, it.toInt()) }
+        }
+
+        is ItemSubtitle.Episode -> {
+            val code = episodeCodeText(subtitle.seasonNumber, subtitle.episodeNumber)
+            val title = subtitle.episodeTitle?.takeIf { it.isNotBlank() }
+            when {
+                code != null && title != null -> {
+                    stringResource(R.string.episode_subtitle_with_title, code, title)
+                }
+
+                code != null -> {
+                    code
+                }
+
+                title != null -> {
+                    title
+                }
+
+                else -> {
+                    null
+                }
+            }
         }
     }
-}
 
 @Composable
 fun metadataLineText(metadata: ItemMetadata): String? {
-    val parts = buildList {
-        metadata.year?.takeIf { it > 0u }?.let { add(it.toString()) }
-        metadata.runtimeMinutes?.takeIf { it > 0u }?.let { add(durationMinutesText(it)) }
-        metadata.communityRating?.takeIf { it.isFinite() && it > 0f }?.let {
-            add(stringResource(R.string.metadata_rating, it))
+    val parts =
+        buildList {
+            metadata.year?.takeIf { it > 0u }?.let { add(it.toString()) }
+            metadata.runtimeMinutes?.takeIf { it > 0u }?.let { add(durationMinutesText(it)) }
+            metadata.communityRating?.takeIf { it.isFinite() && it > 0f }?.let {
+                add(stringResource(R.string.metadata_rating, it))
+            }
+            metadata.officialRating
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { add(it) }
         }
-        metadata.officialRating?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
-    }
     return if (parts.isEmpty()) {
         null
     } else {
@@ -447,33 +518,36 @@ fun metadataLineText(metadata: ItemMetadata): String? {
 }
 
 @Composable
-fun videoResolutionBadge(resolution: VideoResolutionTier?): String? = when (resolution) {
-    null -> null
-    VideoResolutionTier.Uhd4k -> stringResource(R.string.badge_4k)
-    VideoResolutionTier.Hd1080p -> stringResource(R.string.badge_1080p)
-    VideoResolutionTier.Hd720p -> stringResource(R.string.badge_720p)
-    is VideoResolutionTier.Other -> stringResource(R.string.badge_resolution_p, resolution.height.toInt())
-}
-
-@Composable
-fun audioChannelBadge(channels: AudioChannelLayout?): String? = when (channels) {
-    null -> null
-    AudioChannelLayout.Surround71 -> stringResource(R.string.badge_channels_7_1)
-    AudioChannelLayout.Surround51 -> stringResource(R.string.badge_channels_5_1)
-    AudioChannelLayout.Stereo -> stringResource(R.string.badge_channels_2_0)
-    is AudioChannelLayout.Other -> stringResource(R.string.badge_channels_generic, channels.channels.toInt())
-}
-
-@Composable
-fun mediaBadgeLabels(badges: MediaBadges): List<String> = buildList {
-    videoResolutionBadge(badges.resolution)?.let { add(it) }
-    badges.videoRange?.let { add(it) }
-    badges.audioCodec?.let { add(it) }
-    audioChannelBadge(badges.audioChannels)?.let { add(it) }
-    if (badges.hasSubtitles) {
-        add(stringResource(R.string.badge_subtitles_cc))
+fun videoResolutionBadge(resolution: VideoResolutionTier?): String? =
+    when (resolution) {
+        null -> null
+        VideoResolutionTier.Uhd4k -> stringResource(R.string.badge_4k)
+        VideoResolutionTier.Hd1080p -> stringResource(R.string.badge_1080p)
+        VideoResolutionTier.Hd720p -> stringResource(R.string.badge_720p)
+        is VideoResolutionTier.Other -> stringResource(R.string.badge_resolution_p, resolution.height.toInt())
     }
-}
+
+@Composable
+fun audioChannelBadge(channels: AudioChannelLayout?): String? =
+    when (channels) {
+        null -> null
+        AudioChannelLayout.Surround71 -> stringResource(R.string.badge_channels_7_1)
+        AudioChannelLayout.Surround51 -> stringResource(R.string.badge_channels_5_1)
+        AudioChannelLayout.Stereo -> stringResource(R.string.badge_channels_2_0)
+        is AudioChannelLayout.Other -> stringResource(R.string.badge_channels_generic, channels.channels.toInt())
+    }
+
+@Composable
+fun mediaBadgeLabels(badges: MediaBadges): List<String> =
+    buildList {
+        videoResolutionBadge(badges.resolution)?.let { add(it) }
+        badges.videoRange?.let { add(it) }
+        badges.audioCodec?.let { add(it) }
+        audioChannelBadge(badges.audioChannels)?.let { add(it) }
+        if (badges.hasSubtitles) {
+            add(stringResource(R.string.badge_subtitles_cc))
+        }
+    }
 
 @Composable
 fun crewCreditLine(
@@ -482,14 +556,15 @@ fun crewCreditLine(
 ): String? {
     val listSep = stringResource(R.string.detail_list_separator)
     val metaSep = stringResource(R.string.metadata_separator)
-    val segments = buildList {
-        if (directors.isNotEmpty()) {
-            add(stringResource(R.string.detail_directed_by, directors.joinToString(listSep)))
+    val segments =
+        buildList {
+            if (directors.isNotEmpty()) {
+                add(stringResource(R.string.detail_directed_by, directors.joinToString(listSep)))
+            }
+            if (writers.isNotEmpty()) {
+                add(stringResource(R.string.detail_written_by, writers.joinToString(listSep)))
+            }
         }
-        if (writers.isNotEmpty()) {
-            add(stringResource(R.string.detail_written_by, writers.joinToString(listSep)))
-        }
-    }
     return segments.takeIf { it.isNotEmpty() }?.joinToString(metaSep)
 }
 
@@ -497,11 +572,12 @@ fun crewCreditLine(
 private fun DetailSpecBadge(label: String) {
     val colors = ButterfinTheme.colors
     Box(
-        modifier = Modifier
-            .clip(SPEC_BADGE_SHAPE)
-            .background(colors.accent.copy(alpha = 0.14f))
-            .border(1.dp, colors.accent.copy(alpha = 0.55f), SPEC_BADGE_SHAPE)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+        modifier =
+            Modifier
+                .clip(SPEC_BADGE_SHAPE)
+                .background(colors.accent.copy(alpha = 0.14f))
+                .border(1.dp, colors.accent.copy(alpha = 0.55f), SPEC_BADGE_SHAPE)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             text = label,
@@ -573,16 +649,18 @@ fun PersonAvatar(
             url = imageUrl,
             contentDescription = name,
             crossfadeMs = 0,
-            modifier = modifier
-                .size(size)
-                .clip(CircleShape),
+            modifier =
+                modifier
+                    .size(size)
+                    .clip(CircleShape),
         )
     } else {
         Box(
-            modifier = modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(colors.cardPlaceholder),
+            modifier =
+                modifier
+                    .size(size)
+                    .clip(CircleShape)
+                    .background(colors.cardPlaceholder),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -598,11 +676,12 @@ fun PersonAvatar(
 }
 
 @Composable
-fun playActionLabel(resumePositionMs: ULong): String = if (resumePositionMs == 0UL) {
-    stringResource(R.string.action_play)
-} else {
-    stringResource(R.string.action_resume, formatTimestampMs(resumePositionMs.toLong()))
-}
+fun playActionLabel(resumePositionMs: ULong): String =
+    if (resumePositionMs == 0UL) {
+        stringResource(R.string.action_play)
+    } else {
+        stringResource(R.string.action_resume, formatTimestampMs(resumePositionMs.toLong()))
+    }
 
 @Immutable
 data class ContextMenuAction(
@@ -617,51 +696,28 @@ data class ContextMenuAction(
 fun buildContextMenuActions(
     menu: ItemContextMenu,
     dispatch: (AppEvent) -> Unit,
-): List<ContextMenuAction> = buildList {
-    when (menu.kind) {
-        MediaKind.COLLECTION -> {
-            add(
-                ContextMenuAction(
-                    key = "open-collection",
-                    label = stringResource(R.string.action_open_collection),
-                    icon = ButterfinIcons.Collections,
-                    accented = true,
-                    onSelect = { dispatch(AppEvent.OpenCollection(menu.itemId, menu.title)) },
-                ),
-            )
-        }
-
-        MediaKind.SERIES,
-        MediaKind.SEASON -> {
-            add(
-                ContextMenuAction(
-                    key = "play",
-                    label = stringResource(R.string.action_play),
-                    icon = ButterfinIcons.Play,
-                    accented = true,
-                    onSelect = { dispatch(AppEvent.PlayItem(menu.itemId, true)) },
-                ),
-            )
-            add(
-                ContextMenuAction(
-                    key = "episodes",
-                    label = stringResource(R.string.action_episodes),
-                    icon = ButterfinIcons.TvShows,
-                    onSelect = {
-                        dispatch(AppEvent.OpenSeries(menu.seriesId ?: menu.itemId, menu.title))
-                    },
-                ),
-            )
-        }
-
-        MediaKind.MOVIE,
-        MediaKind.EPISODE,
-        MediaKind.OTHER -> {
-            if (menu.canResume) {
+): List<ContextMenuAction> =
+    buildList {
+        when (menu.kind) {
+            MediaKind.COLLECTION -> {
                 add(
                     ContextMenuAction(
-                        key = "resume",
-                        label = stringResource(R.string.action_resume_plain),
+                        key = "open-collection",
+                        label = stringResource(R.string.action_open_collection),
+                        icon = ButterfinIcons.Collections,
+                        accented = true,
+                        onSelect = { dispatch(AppEvent.OpenCollection(menu.itemId, menu.title)) },
+                    ),
+                )
+            }
+
+            MediaKind.SERIES,
+            MediaKind.SEASON,
+            -> {
+                add(
+                    ContextMenuAction(
+                        key = "play",
+                        label = stringResource(R.string.action_play),
                         icon = ButterfinIcons.Play,
                         accented = true,
                         onSelect = { dispatch(AppEvent.PlayItem(menu.itemId, true)) },
@@ -669,71 +725,100 @@ fun buildContextMenuActions(
                 )
                 add(
                     ContextMenuAction(
-                        key = "start-over",
-                        label = stringResource(R.string.action_start_over),
-                        icon = ButterfinIcons.Replay,
-                        onSelect = { dispatch(AppEvent.PlayItem(menu.itemId, false)) },
-                    ),
-                )
-            } else {
-                add(
-                    ContextMenuAction(
-                        key = "play",
-                        label = stringResource(R.string.action_play),
-                        icon = ButterfinIcons.Play,
-                        accented = true,
-                        onSelect = { dispatch(AppEvent.PlayItem(menu.itemId, false)) },
+                        key = "episodes",
+                        label = stringResource(R.string.action_episodes),
+                        icon = ButterfinIcons.TvShows,
+                        onSelect = {
+                            dispatch(AppEvent.OpenSeries(menu.seriesId ?: menu.itemId, menu.title))
+                        },
                     ),
                 )
             }
-            val seriesId = menu.seriesId
-            if (menu.showGoToSeries && seriesId != null) {
-                val goToSeriesLabel = if (!menu.seriesName.isNullOrBlank()) {
-                    stringResource(R.string.action_go_to_series, menu.seriesName)
+
+            MediaKind.MOVIE,
+            MediaKind.EPISODE,
+            MediaKind.OTHER,
+            -> {
+                if (menu.canResume) {
+                    add(
+                        ContextMenuAction(
+                            key = "resume",
+                            label = stringResource(R.string.action_resume_plain),
+                            icon = ButterfinIcons.Play,
+                            accented = true,
+                            onSelect = { dispatch(AppEvent.PlayItem(menu.itemId, true)) },
+                        ),
+                    )
+                    add(
+                        ContextMenuAction(
+                            key = "start-over",
+                            label = stringResource(R.string.action_start_over),
+                            icon = ButterfinIcons.Replay,
+                            onSelect = { dispatch(AppEvent.PlayItem(menu.itemId, false)) },
+                        ),
+                    )
                 } else {
-                    stringResource(R.string.action_go_to_series_generic)
+                    add(
+                        ContextMenuAction(
+                            key = "play",
+                            label = stringResource(R.string.action_play),
+                            icon = ButterfinIcons.Play,
+                            accented = true,
+                            onSelect = { dispatch(AppEvent.PlayItem(menu.itemId, false)) },
+                        ),
+                    )
                 }
-                add(
-                    ContextMenuAction(
-                        key = "series",
-                        label = goToSeriesLabel,
-                        icon = ButterfinIcons.TvShows,
-                        onSelect = { dispatch(AppEvent.OpenSeries(seriesId, menu.seriesName)) },
-                    ),
-                )
+                val seriesId = menu.seriesId
+                if (menu.showGoToSeries && seriesId != null) {
+                    val goToSeriesLabel =
+                        if (!menu.seriesName.isNullOrBlank()) {
+                            stringResource(R.string.action_go_to_series, menu.seriesName)
+                        } else {
+                            stringResource(R.string.action_go_to_series_generic)
+                        }
+                    add(
+                        ContextMenuAction(
+                            key = "series",
+                            label = goToSeriesLabel,
+                            icon = ButterfinIcons.TvShows,
+                            onSelect = { dispatch(AppEvent.OpenSeries(seriesId, menu.seriesName)) },
+                        ),
+                    )
+                }
             }
         }
-    }
 
-    add(
-        ContextMenuAction(
-            key = "details",
-            label = stringResource(R.string.action_details),
-            icon = ButterfinIcons.Info,
-            onSelect = { dispatch(AppEvent.OpenDetail(menu.itemId, menu.title)) },
-        ),
-    )
-    add(
-        ContextMenuAction(
-            key = "played",
-            label = stringResource(
-                if (menu.isPlayed) R.string.action_mark_unwatched else R.string.action_mark_watched,
+        add(
+            ContextMenuAction(
+                key = "details",
+                label = stringResource(R.string.action_details),
+                icon = ButterfinIcons.Info,
+                onSelect = { dispatch(AppEvent.OpenDetail(menu.itemId, menu.title)) },
             ),
-            icon = ButterfinIcons.Check,
-            onSelect = { dispatch(AppEvent.TogglePlayed(menu.itemId, !menu.isPlayed)) },
-        ),
-    )
-    add(
-        ContextMenuAction(
-            key = "favorite",
-            label = stringResource(
-                if (menu.isFavorite) R.string.action_remove_favorite else R.string.action_add_favorite,
+        )
+        add(
+            ContextMenuAction(
+                key = "played",
+                label =
+                    stringResource(
+                        if (menu.isPlayed) R.string.action_mark_unwatched else R.string.action_mark_watched,
+                    ),
+                icon = ButterfinIcons.Check,
+                onSelect = { dispatch(AppEvent.TogglePlayed(menu.itemId, !menu.isPlayed)) },
             ),
-            icon = if (menu.isFavorite) ButterfinIcons.Favorite else ButterfinIcons.FavoriteBorder,
-            onSelect = { dispatch(AppEvent.ToggleFavorite(menu.itemId, !menu.isFavorite)) },
-        ),
-    )
-}
+        )
+        add(
+            ContextMenuAction(
+                key = "favorite",
+                label =
+                    stringResource(
+                        if (menu.isFavorite) R.string.action_remove_favorite else R.string.action_add_favorite,
+                    ),
+                icon = if (menu.isFavorite) ButterfinIcons.Favorite else ButterfinIcons.FavoriteBorder,
+                onSelect = { dispatch(AppEvent.ToggleFavorite(menu.itemId, !menu.isFavorite)) },
+            ),
+        )
+    }
 
 fun formatTimestampMs(ms: Long): String {
     val totalSeconds = (ms / MS_PER_SECOND).coerceAtLeast(0L)
@@ -753,18 +838,24 @@ fun formatTimestampMs(ms: Long): String {
 internal fun episodeCodeText(
     seasonNumber: UInt?,
     episodeNumber: UInt?,
-): String? = when {
-    seasonNumber != null && episodeNumber != null ->
-        stringResource(R.string.episode_season_number, seasonNumber.toInt(), episodeNumber.toInt())
+): String? =
+    when {
+        seasonNumber != null && episodeNumber != null -> {
+            stringResource(R.string.episode_season_number, seasonNumber.toInt(), episodeNumber.toInt())
+        }
 
-    episodeNumber != null ->
-        stringResource(R.string.episode_number_only, episodeNumber.toInt())
+        episodeNumber != null -> {
+            stringResource(R.string.episode_number_only, episodeNumber.toInt())
+        }
 
-    seasonNumber != null ->
-        stringResource(R.string.episode_season_only, seasonNumber.toInt())
+        seasonNumber != null -> {
+            stringResource(R.string.episode_season_only, seasonNumber.toInt())
+        }
 
-    else -> null
-}
+        else -> {
+            null
+        }
+    }
 
 @Composable
 private fun durationMinutesText(minutes: UInt): String {
@@ -791,54 +882,60 @@ object ButterfinTheme {
         get() = LocalButterfinColors.current
 }
 
-private val BUTTERFIN_M3_TYPOGRAPHY = M3Typography().let { defaults ->
-    M3Typography(
-        labelSmall = defaults.labelSmall.copy(
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-        ),
-    )
-}
+private val BUTTERFIN_M3_TYPOGRAPHY =
+    M3Typography().let { defaults ->
+        M3Typography(
+            labelSmall =
+                defaults.labelSmall.copy(
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                ),
+        )
+    }
 
-private val BUTTERFIN_TV_TYPOGRAPHY = TvTypography().let { defaults ->
-    TvTypography(
-        labelSmall = defaults.labelSmall.copy(
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-        ),
-    )
-}
+private val BUTTERFIN_TV_TYPOGRAPHY =
+    TvTypography().let { defaults ->
+        TvTypography(
+            labelSmall =
+                defaults.labelSmall.copy(
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                ),
+        )
+    }
 
 @Composable
 fun ButterfinTheme(
     colors: ButterfinColors = ButterfinColors(),
     content: @Composable () -> Unit,
 ) {
-    val m3Scheme = remember(colors) {
-        m3DarkColorScheme(
-            primary = colors.accent,
-            onPrimary = colors.onAccent,
-            secondary = colors.accent,
-            onSecondary = colors.onAccent,
-            secondaryContainer = colors.accent.copy(alpha = 0.22f),
-            onSecondaryContainer = colors.accent,
-            background = colors.background,
-            surface = colors.railSurface,
-            surfaceContainer = colors.railSurface,
-            outline = colors.subtleBorder,
-        )
-    }
-    val tvScheme = remember(colors) {
-        tvDarkColorScheme(
-            primary = colors.accent,
-            onPrimary = colors.onAccent,
-            secondary = colors.accent,
-            onSecondary = colors.onAccent,
-            background = colors.background,
-            surface = colors.railSurface,
-            border = colors.subtleBorder,
-        )
-    }
+    val m3Scheme =
+        remember(colors) {
+            m3DarkColorScheme(
+                primary = colors.accent,
+                onPrimary = colors.onAccent,
+                secondary = colors.accent,
+                onSecondary = colors.onAccent,
+                secondaryContainer = colors.accent.copy(alpha = 0.22f),
+                onSecondaryContainer = colors.accent,
+                background = colors.background,
+                surface = colors.railSurface,
+                surfaceContainer = colors.railSurface,
+                outline = colors.subtleBorder,
+            )
+        }
+    val tvScheme =
+        remember(colors) {
+            tvDarkColorScheme(
+                primary = colors.accent,
+                onPrimary = colors.onAccent,
+                secondary = colors.accent,
+                onSecondary = colors.onAccent,
+                background = colors.background,
+                surface = colors.railSurface,
+                border = colors.subtleBorder,
+            )
+        }
     CompositionLocalProvider(LocalButterfinColors provides colors) {
         M3MaterialTheme(
             colorScheme = m3Scheme,
@@ -855,40 +952,48 @@ fun ButterfinTheme(
 
 val LibraryAlphabet: List<String> = listOf("#") + ('A'..'Z').map { it.toString() }
 
-fun defaultSortOrder(sortBy: LibrarySortBy): SortOrder = when (sortBy) {
-    LibrarySortBy.TITLE,
-    LibrarySortBy.RANDOM -> SortOrder.ASCENDING
-
-    LibrarySortBy.DATE_ADDED,
-    LibrarySortBy.RELEASE_DATE,
-    LibrarySortBy.COMMUNITY_RATING,
-    LibrarySortBy.CRITIC_RATING,
-    LibrarySortBy.RUNTIME -> SortOrder.DESCENDING
-}
-
-@Composable
-fun librarySortLabel(sortBy: LibrarySortBy): String = stringResource(
+fun defaultSortOrder(sortBy: LibrarySortBy): SortOrder =
     when (sortBy) {
-        LibrarySortBy.TITLE -> R.string.library_sort_title
-        LibrarySortBy.DATE_ADDED -> R.string.library_sort_date_added
-        LibrarySortBy.RELEASE_DATE -> R.string.library_sort_release_date
-        LibrarySortBy.COMMUNITY_RATING -> R.string.library_sort_community_rating
-        LibrarySortBy.CRITIC_RATING -> R.string.library_sort_critic_rating
-        LibrarySortBy.RUNTIME -> R.string.library_sort_runtime
-        LibrarySortBy.RANDOM -> R.string.library_sort_random
-    },
-)
+        LibrarySortBy.TITLE,
+        LibrarySortBy.RANDOM,
+        -> SortOrder.ASCENDING
+
+        LibrarySortBy.DATE_ADDED,
+        LibrarySortBy.RELEASE_DATE,
+        LibrarySortBy.COMMUNITY_RATING,
+        LibrarySortBy.CRITIC_RATING,
+        LibrarySortBy.RUNTIME,
+        -> SortOrder.DESCENDING
+    }
 
 @Composable
-fun sortOrderLabel(sortOrder: SortOrder): String = stringResource(
-    when (sortOrder) {
-        SortOrder.ASCENDING -> R.string.library_sort_ascending
-        SortOrder.DESCENDING -> R.string.library_sort_descending
-    },
-)
+fun librarySortLabel(sortBy: LibrarySortBy): String =
+    stringResource(
+        when (sortBy) {
+            LibrarySortBy.TITLE -> R.string.library_sort_title
+            LibrarySortBy.DATE_ADDED -> R.string.library_sort_date_added
+            LibrarySortBy.RELEASE_DATE -> R.string.library_sort_release_date
+            LibrarySortBy.COMMUNITY_RATING -> R.string.library_sort_community_rating
+            LibrarySortBy.CRITIC_RATING -> R.string.library_sort_critic_rating
+            LibrarySortBy.RUNTIME -> R.string.library_sort_runtime
+            LibrarySortBy.RANDOM -> R.string.library_sort_random
+        },
+    )
 
 @Composable
-fun librarySortTriggerLabel(sortBy: LibrarySortBy, sortOrder: SortOrder): String {
+fun sortOrderLabel(sortOrder: SortOrder): String =
+    stringResource(
+        when (sortOrder) {
+            SortOrder.ASCENDING -> R.string.library_sort_ascending
+            SortOrder.DESCENDING -> R.string.library_sort_descending
+        },
+    )
+
+@Composable
+fun librarySortTriggerLabel(
+    sortBy: LibrarySortBy,
+    sortOrder: SortOrder,
+): String {
     val label = librarySortLabel(sortBy)
     if (sortBy == LibrarySortBy.RANDOM) return label
     return when (sortOrder) {
@@ -898,14 +1003,15 @@ fun librarySortTriggerLabel(sortBy: LibrarySortBy, sortOrder: SortOrder): String
 }
 
 @Composable
-fun watchStatusLabel(status: WatchStatusFilter): String = stringResource(
-    when (status) {
-        WatchStatusFilter.ALL -> R.string.library_filter_status_all
-        WatchStatusFilter.UNWATCHED -> R.string.library_filter_status_unwatched
-        WatchStatusFilter.WATCHED -> R.string.library_filter_status_watched
-        WatchStatusFilter.RESUMABLE -> R.string.library_filter_status_resumable
-    },
-)
+fun watchStatusLabel(status: WatchStatusFilter): String =
+    stringResource(
+        when (status) {
+            WatchStatusFilter.ALL -> R.string.library_filter_status_all
+            WatchStatusFilter.UNWATCHED -> R.string.library_filter_status_unwatched
+            WatchStatusFilter.WATCHED -> R.string.library_filter_status_watched
+            WatchStatusFilter.RESUMABLE -> R.string.library_filter_status_resumable
+        },
+    )
 
 @Immutable
 data class ActiveFilterPill(
@@ -918,84 +1024,85 @@ data class ActiveFilterPill(
 fun buildActiveFilterPills(
     filters: LibraryFilters,
     onUpdateFilters: (LibraryFilters) -> Unit,
-): List<ActiveFilterPill> = buildList {
-    if (filters.watchStatus != WatchStatusFilter.ALL) {
-        add(
-            ActiveFilterPill(
-                key = "status-${filters.watchStatus.name}",
-                label = watchStatusLabel(filters.watchStatus),
-                onRemove = { onUpdateFilters(filters.copy(watchStatus = WatchStatusFilter.ALL)) },
-            ),
-        )
+): List<ActiveFilterPill> =
+    buildList {
+        if (filters.watchStatus != WatchStatusFilter.ALL) {
+            add(
+                ActiveFilterPill(
+                    key = "status-${filters.watchStatus.name}",
+                    label = watchStatusLabel(filters.watchStatus),
+                    onRemove = { onUpdateFilters(filters.copy(watchStatus = WatchStatusFilter.ALL)) },
+                ),
+            )
+        }
+        if (filters.favoritesOnly) {
+            add(
+                ActiveFilterPill(
+                    key = "favorites",
+                    label = stringResource(R.string.library_filter_section_favorites),
+                    onRemove = { onUpdateFilters(filters.copy(favoritesOnly = false)) },
+                ),
+            )
+        }
+        for (genre in filters.genres) {
+            add(
+                ActiveFilterPill(
+                    key = "genre-$genre",
+                    label = genre,
+                    onRemove = { onUpdateFilters(filters.copy(genres = filters.genres - genre)) },
+                ),
+            )
+        }
+        for (year in filters.years) {
+            add(
+                ActiveFilterPill(
+                    key = "year-$year",
+                    label = year.toString(),
+                    onRemove = { onUpdateFilters(filters.copy(years = filters.years - year)) },
+                ),
+            )
+        }
+        for (rating in filters.officialRatings) {
+            add(
+                ActiveFilterPill(
+                    key = "rating-$rating",
+                    label = rating,
+                    onRemove = {
+                        onUpdateFilters(filters.copy(officialRatings = filters.officialRatings - rating))
+                    },
+                ),
+            )
+        }
+        for (tag in filters.tags) {
+            add(
+                ActiveFilterPill(
+                    key = "tag-$tag",
+                    label = tag,
+                    onRemove = { onUpdateFilters(filters.copy(tags = filters.tags - tag)) },
+                ),
+            )
+        }
+        val startsWith = filters.startsWith
+        if (startsWith != null) {
+            add(
+                ActiveFilterPill(
+                    key = "letter-$startsWith",
+                    label = startsWith,
+                    onRemove = { onUpdateFilters(filters.copy(startsWith = null)) },
+                ),
+            )
+        }
     }
-    if (filters.favoritesOnly) {
-        add(
-            ActiveFilterPill(
-                key = "favorites",
-                label = stringResource(R.string.library_filter_section_favorites),
-                onRemove = { onUpdateFilters(filters.copy(favoritesOnly = false)) },
-            ),
-        )
-    }
-    for (genre in filters.genres) {
-        add(
-            ActiveFilterPill(
-                key = "genre-$genre",
-                label = genre,
-                onRemove = { onUpdateFilters(filters.copy(genres = filters.genres - genre)) },
-            ),
-        )
-    }
-    for (year in filters.years) {
-        add(
-            ActiveFilterPill(
-                key = "year-$year",
-                label = year.toString(),
-                onRemove = { onUpdateFilters(filters.copy(years = filters.years - year)) },
-            ),
-        )
-    }
-    for (rating in filters.officialRatings) {
-        add(
-            ActiveFilterPill(
-                key = "rating-$rating",
-                label = rating,
-                onRemove = {
-                    onUpdateFilters(filters.copy(officialRatings = filters.officialRatings - rating))
-                },
-            ),
-        )
-    }
-    for (tag in filters.tags) {
-        add(
-            ActiveFilterPill(
-                key = "tag-$tag",
-                label = tag,
-                onRemove = { onUpdateFilters(filters.copy(tags = filters.tags - tag)) },
-            ),
-        )
-    }
-    val startsWith = filters.startsWith
-    if (startsWith != null) {
-        add(
-            ActiveFilterPill(
-                key = "letter-$startsWith",
-                label = startsWith,
-                onRemove = { onUpdateFilters(filters.copy(startsWith = null)) },
-            ),
-        )
-    }
-}
 
-fun <T> List<T>.toggleSelection(item: T): List<T> =
-    if (item in this) this - item else this + item
+fun <T> List<T>.toggleSelection(item: T): List<T> = if (item in this) this - item else this + item
 
-fun FocusRequester.requestFocusSafely(): Boolean = try {
-    requestFocus()
-    true
-} catch (_: IllegalStateException) {
-    false
-}
+fun FocusRequester.requestFocusSafely(): Boolean =
+    try {
+        requestFocus()
+        true
+    } catch (_: IllegalStateException) {
+        false
+    }
 
 @Composable
 fun ButterfinMark(
@@ -1003,18 +1110,20 @@ fun ButterfinMark(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(size * BUTTERFIN_MARK_CORNER_RATIO))
-            .background(BUTTERFIN_MARK_BACKGROUND),
+        modifier =
+            modifier
+                .size(size)
+                .clip(RoundedCornerShape(size * BUTTERFIN_MARK_CORNER_RATIO))
+                .background(BUTTERFIN_MARK_BACKGROUND),
         contentAlignment = Alignment.Center,
     ) {
         Image(
             painter = painterResource(R.drawable.ic_launcher_foreground),
             contentDescription = null,
-            modifier = Modifier
-                .fillMaxSize()
-                .scale(BUTTERFIN_MARK_FOREGROUND_SCALE),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .scale(BUTTERFIN_MARK_FOREGROUND_SCALE),
         )
     }
 }
@@ -1028,14 +1137,16 @@ fun MediaArtwork(
     contentScale: ContentScale = ContentScale.Crop,
 ) {
     val context = LocalContext.current
-    val request = remember(url, crossfadeMs) {
-        url?.let {
-            ImageRequest.Builder(context)
-                .data(it)
-                .crossfade(crossfadeMs)
-                .build()
+    val request =
+        remember(url, crossfadeMs) {
+            url?.let {
+                ImageRequest
+                    .Builder(context)
+                    .data(it)
+                    .crossfade(crossfadeMs)
+                    .build()
+            }
         }
-    }
 
     Box(modifier = modifier.background(ButterfinTheme.colors.cardPlaceholder)) {
         if (request != null) {
@@ -1057,16 +1168,18 @@ fun WatchProgressBar(
 ) {
     if (fraction == null || fraction <= 0f) return
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .background(THUMBNAIL_BADGE_BACKGROUND),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(height)
+                .background(THUMBNAIL_BADGE_BACKGROUND),
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .height(height)
-                .background(ButterfinTheme.colors.accent),
+            modifier =
+                Modifier
+                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                    .height(height)
+                    .background(ButterfinTheme.colors.accent),
         )
     }
 }
@@ -1078,11 +1191,12 @@ private fun CardCornerBadge(
 ) {
     if (text.isNullOrBlank()) return
     Box(
-        modifier = modifier
-            .padding(6.dp)
-            .clip(REMAINING_BADGE_SHAPE)
-            .background(THUMBNAIL_BADGE_BACKGROUND)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
+        modifier =
+            modifier
+                .padding(6.dp)
+                .clip(REMAINING_BADGE_SHAPE)
+                .background(THUMBNAIL_BADGE_BACKGROUND)
+                .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1104,11 +1218,12 @@ private fun ThumbnailSymbolBadge(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier
-            .padding(6.dp)
-            .size(22.dp)
-            .clip(CircleShape)
-            .background(THUMBNAIL_BADGE_BACKGROUND),
+        modifier =
+            modifier
+                .padding(6.dp)
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(THUMBNAIL_BADGE_BACKGROUND),
         contentAlignment = Alignment.Center,
     ) {
         M3Icon(
@@ -1138,9 +1253,10 @@ fun MediaStatusOverlay(
             )
             CardCornerBadge(
                 text = remainingBadge,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .then(if (isFavorite) FAVORITE_BADGE_CLEARANCE else Modifier),
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .then(if (isFavorite) FAVORITE_BADGE_CLEARANCE else Modifier),
             )
         } else {
             ThumbnailSymbolBadge(
@@ -1243,10 +1359,11 @@ fun ServerUrlFormFields(
             label = { Text(stringResource(R.string.sign_in_server_url_label)) },
             singleLine = true,
             enabled = !isConnecting,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Uri,
-                imeAction = ImeAction.Done,
-            ),
+            keyboardOptions =
+                KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Done,
+                ),
             keyboardActions = KeyboardActions(onDone = { submit() }),
             modifier = Modifier.fillMaxWidth(),
         )
@@ -1292,15 +1409,16 @@ fun PasswordSignInFields(
             singleLine = true,
             enabled = !isSubmitting,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (usernameFocusRequester != null) {
-                        Modifier.focusRequester(usernameFocusRequester)
-                    } else {
-                        Modifier
-                    },
-                ),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (usernameFocusRequester != null) {
+                            Modifier.focusRequester(usernameFocusRequester)
+                        } else {
+                            Modifier
+                        },
+                    ),
         )
         OutlinedTextField(
             value = password,
@@ -1309,20 +1427,22 @@ fun PasswordSignInFields(
             singleLine = true,
             enabled = !isSubmitting,
             visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                imeAction = ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(onDone = { submit() }),
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (passwordFocusRequester != null) {
-                        Modifier.focusRequester(passwordFocusRequester)
-                    } else {
-                        Modifier
-                    },
+            keyboardOptions =
+                KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done,
                 ),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (passwordFocusRequester != null) {
+                            Modifier.focusRequester(passwordFocusRequester)
+                        } else {
+                            Modifier
+                        },
+                    ),
         )
         submitButton(!isSubmitting, submit)
         if (error != null) {
@@ -1336,25 +1456,33 @@ fun PasswordSignInFields(
 }
 
 @Composable
-fun libraryScanStatusText(scan: LibraryScanState): String? = when {
-    scan.isRunning -> {
-        val percent = scan.progressPercent
-            ?.takeIf { it.isFinite() }
-            ?.roundToInt()
-            ?.coerceIn(0, 100)
-        if (percent != null) {
-            stringResource(R.string.settings_library_scan_progress, percent)
-        } else {
+fun libraryScanStatusText(scan: LibraryScanState): String? =
+    when {
+        scan.isRunning -> {
+            val percent =
+                scan.progressPercent
+                    ?.takeIf { it.isFinite() }
+                    ?.roundToInt()
+                    ?.coerceIn(0, 100)
+            if (percent != null) {
+                stringResource(R.string.settings_library_scan_progress, percent)
+            } else {
+                stringResource(R.string.settings_library_scan_running)
+            }
+        }
+
+        scan.isTriggering -> {
             stringResource(R.string.settings_library_scan_running)
         }
+
+        scan.completedRecently -> {
+            stringResource(R.string.settings_library_scan_complete)
+        }
+
+        else -> {
+            null
+        }
     }
-
-    scan.isTriggering -> stringResource(R.string.settings_library_scan_running)
-
-    scan.completedRecently -> stringResource(R.string.settings_library_scan_complete)
-
-    else -> null
-}
 
 @Composable
 fun LibraryPaginationEffect(
@@ -1373,14 +1501,16 @@ fun LibraryPaginationEffect(
 
     LaunchedEffect(gridState) {
         snapshotFlow {
-            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val lastVisible =
+                gridState.layoutInfo.visibleItemsInfo
+                    .lastOrNull()
+                    ?.index ?: -1
             Triple(
                 lastVisible,
                 currentItemCount,
                 currentHasMore && !currentIsLoading && !currentIsLoadingMore,
             )
-        }
-            .distinctUntilChanged()
+        }.distinctUntilChanged()
             .collect { (lastVisible, count, canLoadMore) ->
                 if (canLoadMore && count > 0 && lastVisible >= (count - PAGINATION_PREFETCH_THRESHOLD).coerceAtLeast(0)) {
                     currentOnLoadMore()

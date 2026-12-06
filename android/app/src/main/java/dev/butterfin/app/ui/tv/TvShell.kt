@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -84,9 +84,13 @@ private val RAIL_INDICATOR_SHAPE = RoundedCornerShape(topEnd = 3.dp, bottomEnd =
 private const val IDLE_OVERLAY_ENTER_FADE_MS = 600
 private const val IDLE_OVERLAY_EXIT_FADE_MS = 220
 
-private class FocusFlag(var isFocused: Boolean = false)
+private class FocusFlag(
+    var isFocused: Boolean = false,
+)
 
-private class RailFocusGate(var allowFocus: Boolean = false)
+private class RailFocusGate(
+    var allowFocus: Boolean = false,
+)
 
 @Stable
 internal class TvLibraryScrollMemory {
@@ -96,10 +100,11 @@ internal class TvLibraryScrollMemory {
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-private val HOME_BROWSE_CACHE_WINDOW = LazyLayoutCacheWindow(
-    aheadFraction = 0.50f,
-    behindFraction = 0.25f,
-)
+private val HOME_BROWSE_CACHE_WINDOW =
+    LazyLayoutCacheWindow(
+        aheadFraction = 0.50f,
+        behindFraction = 0.25f,
+    )
 
 @OptIn(ExperimentalFoundationApi::class)
 @Stable
@@ -120,14 +125,11 @@ internal class TvBrowseFocusMemory {
     fun homeRowState(railId: String): LazyListState =
         homeRowStates.getOrPut(railId) { LazyListState(cacheWindow = HOME_BROWSE_CACHE_WINDOW) }
 
-    fun libraryState(libraryId: String): TvLibraryScrollMemory =
-        libraryStates.getOrPut(libraryId) { TvLibraryScrollMemory() }
+    fun libraryState(libraryId: String): TvLibraryScrollMemory = libraryStates.getOrPut(libraryId) { TvLibraryScrollMemory() }
 
-    fun favoritesRowState(section: FavoritesSection): LazyListState =
-        favoritesRowStates.getOrPut(section) { LazyListState() }
+    fun favoritesRowState(section: FavoritesSection): LazyListState = favoritesRowStates.getOrPut(section) { LazyListState() }
 
-    fun favoritesGridState(section: FavoritesSection): LazyGridState =
-        favoritesGridStates.getOrPut(section) { LazyGridState() }
+    fun favoritesGridState(section: FavoritesSection): LazyGridState = favoritesGridStates.getOrPut(section) { LazyGridState() }
 }
 
 internal suspend fun requestFocusWithRetry(focusRequester: FocusRequester): Boolean {
@@ -157,44 +159,53 @@ internal fun TvRoot(
 ) {
     val rootContentFocus = remember { FocusRequester() }
     val rootFocusFlag = remember { FocusFlag() }
-    val onPlaybackActiveChanged = remember(idleTracker) {
-        { isPlaying: Boolean -> idleTracker?.setPlaybackActive(isPlaying) ?: Unit }
-    }
+    val onPlaybackActiveChanged =
+        remember(idleTracker) {
+            { isPlaying: Boolean -> idleTracker?.setPlaybackActive(isPlaying) ?: Unit }
+        }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onFocusChanged { rootFocusFlag.isFocused = it.hasFocus }
-                .focusRequester(rootContentFocus)
-                .focusRestorer()
-                .focusGroup(),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .onFocusChanged { rootFocusFlag.isFocused = it.hasFocus }
+                    .focusRequester(rootContentFocus)
+                    .focusRestorer()
+                    .focusGroup(),
         ) {
             when (state) {
-                is AppUiState.Booting -> Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(ButterfinTheme.colors.background),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.boot_loading),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Color.White,
+                is AppUiState.Booting -> {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .background(ButterfinTheme.colors.background),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.boot_loading),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White,
+                        )
+                    }
+                }
+
+                is AppUiState.SignIn -> {
+                    TvSignInScreen(
+                        state = state,
+                        dispatch = dispatch,
                     )
                 }
 
-                is AppUiState.SignIn -> TvSignInScreen(
-                    state = state,
-                    dispatch = dispatch,
-                )
-
-                is AppUiState.Ready -> TvReadyContent(
-                    ready = state.ready,
-                    dispatch = dispatch,
-                    onPlaybackActiveChanged = onPlaybackActiveChanged,
-                    onExitApp = onExitApp,
-                )
+                is AppUiState.Ready -> {
+                    TvReadyContent(
+                        ready = state.ready,
+                        dispatch = dispatch,
+                        onPlaybackActiveChanged = onPlaybackActiveChanged,
+                        onExitApp = onExitApp,
+                    )
+                }
             }
         }
 
@@ -292,9 +303,10 @@ private fun TvReadyContent(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ButterfinTheme.colors.background),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(ButterfinTheme.colors.background),
     ) {
         if (dest is AppDestination.Player) {
             PlayerScreen(
@@ -313,11 +325,12 @@ private fun TvReadyContent(
         } else {
             val selectedItemId = ready.contextMenu?.itemId
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .focusRequester(screenFocus)
-                    .focusRestorer()
-                    .focusGroup(),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .focusRequester(screenFocus)
+                        .focusRestorer()
+                        .focusGroup(),
             ) {
                 when (dest) {
                     is AppDestination.Series -> {
@@ -368,7 +381,8 @@ private fun TvReadyContent(
                     AppDestination.Home,
                     AppDestination.Favorites,
                     is AppDestination.Library,
-                    AppDestination.Settings -> {
+                    AppDestination.Settings,
+                    -> {
                         TvBrowseShell(
                             ready = ready,
                             selectedItemId = selectedItemId,
@@ -393,9 +407,10 @@ private fun TvReadyContent(
             TvTransientOverlay(
                 isOpeningPlayback = ready.isOpeningPlayback,
                 transientError = ready.transientError,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 24.dp),
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 24.dp),
             )
         }
     }
@@ -411,14 +426,16 @@ private fun TvBrowseShell(
 ) {
     val railFocus = remember { FocusRequester() }
     val railFocusFlag = remember { FocusFlag() }
-    val onRailFocusChanged = remember(railFocusFlag) {
-        { focused: Boolean -> railFocusFlag.isFocused = focused }
-    }
+    val onRailFocusChanged =
+        remember(railFocusFlag) {
+            { focused: Boolean -> railFocusFlag.isFocused = focused }
+        }
     val railFocusGate = remember { RailFocusGate() }
     val allowRailFocus = remember(railFocusGate) { { railFocusGate.allowFocus } }
-    val onContentFocused = remember(railFocusGate) {
-        { railFocusGate.allowFocus = true }
-    }
+    val onContentFocused =
+        remember(railFocusGate) {
+            { railFocusGate.allowFocus = true }
+        }
     val contentFocus = remember(ready.activeNav) { FocusRequester() }
     val initialContentFocus = remember(ready.activeNav) { FocusRequester() }
     val autoFocusContent = remember(ready.activeNav) { !railFocusFlag.isFocused }
@@ -440,35 +457,40 @@ private fun TvBrowseShell(
     Box(modifier = Modifier.fillMaxSize()) {
         key(ready.activeNav) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 48.dp)
-                    .focusRequester(contentFocus)
-                    .focusRestorer(initialContentFocus)
-                    .focusGroup(),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(start = 48.dp)
+                        .focusRequester(contentFocus)
+                        .focusRestorer(initialContentFocus)
+                        .focusGroup(),
             ) {
                 when (val nav = ready.activeNav) {
-                    NavDestination.Home -> TvHomeScreen(
-                        home = ready.home,
-                        dispatch = dispatch,
-                        railFocus = railFocus,
-                        initialFocus = initialContentFocus,
-                        browseMemory = browseMemory,
-                        autoFocusContent = autoFocusContent,
-                        onContentFocused = onContentFocused,
-                        selectedItemId = selectedItemId,
-                    )
+                    NavDestination.Home -> {
+                        TvHomeScreen(
+                            home = ready.home,
+                            dispatch = dispatch,
+                            railFocus = railFocus,
+                            initialFocus = initialContentFocus,
+                            browseMemory = browseMemory,
+                            autoFocusContent = autoFocusContent,
+                            onContentFocused = onContentFocused,
+                            selectedItemId = selectedItemId,
+                        )
+                    }
 
-                    NavDestination.Favorites -> TvFavoritesScreen(
-                        favorites = ready.favorites,
-                        dispatch = dispatch,
-                        railFocus = railFocus,
-                        initialFocus = initialContentFocus,
-                        browseMemory = browseMemory,
-                        autoFocusContent = autoFocusContent,
-                        onContentFocused = onContentFocused,
-                        selectedItemId = selectedItemId,
-                    )
+                    NavDestination.Favorites -> {
+                        TvFavoritesScreen(
+                            favorites = ready.favorites,
+                            dispatch = dispatch,
+                            railFocus = railFocus,
+                            initialFocus = initialContentFocus,
+                            browseMemory = browseMemory,
+                            autoFocusContent = autoFocusContent,
+                            onContentFocused = onContentFocused,
+                            selectedItemId = selectedItemId,
+                        )
+                    }
 
                     is NavDestination.Library -> {
                         val scrollMemory = browseMemory.libraryState(nav.libraryId)
@@ -486,22 +508,24 @@ private fun TvBrowseShell(
                         )
                     }
 
-                    NavDestination.Settings -> TvSettingsScreen(
-                        session = ready.session,
-                        settings = ready.settings,
-                        bitrateOptions = ready.bitrateOptions,
-                        seekIntervalOptions = ready.seekIntervalOptions,
-                        dispatch = dispatch,
-                        railFocus = railFocus,
-                        initialFocus = initialContentFocus,
-                        idleTimeoutOptions = ready.idleTimeoutOptions,
-                        languageSettings = ready.languageSettings,
-                        libraryScan = ready.libraryScan,
-                        libraries = ready.home.libraries,
-                        lastCrashLog = ready.lastCrashLog,
-                        aboutInfo = ready.aboutInfo,
-                        autoFocusContent = autoFocusContent,
-                    )
+                    NavDestination.Settings -> {
+                        TvSettingsScreen(
+                            session = ready.session,
+                            settings = ready.settings,
+                            bitrateOptions = ready.bitrateOptions,
+                            seekIntervalOptions = ready.seekIntervalOptions,
+                            dispatch = dispatch,
+                            railFocus = railFocus,
+                            initialFocus = initialContentFocus,
+                            idleTimeoutOptions = ready.idleTimeoutOptions,
+                            languageSettings = ready.languageSettings,
+                            libraryScan = ready.libraryScan,
+                            libraries = ready.home.libraries,
+                            lastCrashLog = ready.lastCrashLog,
+                            aboutInfo = ready.aboutInfo,
+                            autoFocusContent = autoFocusContent,
+                        )
+                    }
                 }
             }
         }
@@ -514,9 +538,10 @@ private fun TvBrowseShell(
             allowFocus = allowRailFocus,
             onRailFocusChanged = onRailFocusChanged,
             dispatch = dispatch,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxHeight(),
+            modifier =
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight(),
         )
     }
 }
@@ -539,42 +564,43 @@ private fun TvOverlayRail(
         targetValue = if (railHasFocus) 172.dp else 48.dp,
         label = "tvRailWidth",
     )
-    val contentRightModifier = remember(contentFocus, allowFocus) {
-        Modifier.focusProperties {
-            canFocus = allowFocus()
-            right = contentFocus
+    val contentRightModifier =
+        remember(contentFocus, allowFocus) {
+            Modifier.focusProperties {
+                canFocus = allowFocus()
+                right = contentFocus
+            }
         }
-    }
 
     Row(modifier = modifier) {
         Column(
-            modifier = Modifier
-                .width(railWidth)
-                .fillMaxHeight()
-                .background(colors.railSurface)
-                .clipToBounds()
-                .onFocusChanged {
-                    val hasFocus = it.hasFocus
-                    railHasFocus = hasFocus
-                    onRailFocusChanged(hasFocus)
-                }
-                .focusRequester(railFocus)
-                .focusProperties {
-                    onEnter = {
-                        if (allowFocus()) {
-                            selectedRailFocus.requestFocusSafely()
-                        } else {
-                            cancelFocusChange()
+            modifier =
+                Modifier
+                    .width(railWidth)
+                    .fillMaxHeight()
+                    .background(colors.railSurface)
+                    .clipToBounds()
+                    .onFocusChanged {
+                        val hasFocus = it.hasFocus
+                        railHasFocus = hasFocus
+                        onRailFocusChanged(hasFocus)
+                    }.focusRequester(railFocus)
+                    .focusProperties {
+                        onEnter = {
+                            if (allowFocus()) {
+                                selectedRailFocus.requestFocusSafely()
+                            } else {
+                                cancelFocusChange()
+                            }
                         }
-                    }
-                }
-                .focusGroup()
-                .padding(horizontal = 6.dp, vertical = 14.dp),
+                    }.focusGroup()
+                    .padding(horizontal = 6.dp, vertical = 14.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 6.dp, end = 6.dp, bottom = 12.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 6.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ButterfinMark(size = 24.dp)
@@ -653,10 +679,11 @@ private fun TvOverlayRail(
         }
 
         Box(
-            modifier = Modifier
-                .width(1.dp)
-                .fillMaxHeight()
-                .background(colors.subtleBorder.copy(alpha = 0.45f)),
+            modifier =
+                Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
         )
     }
 }
@@ -672,58 +699,65 @@ private fun TvRailItem(
     focusRequester: FocusRequester? = null,
 ) {
     val colors = ButterfinTheme.colors
-    val focusedBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent), shape = RAIL_ITEM_SHAPE)
-    }
+    val focusedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = RAIL_ITEM_SHAPE)
+        }
     Surface(
         selected = selected,
         onClick = onClick,
         shape = SelectableSurfaceDefaults.shape(shape = RAIL_ITEM_SHAPE),
-        colors = SelectableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = colors.mutedText,
-            selectedContainerColor = colors.accent.copy(alpha = 0.16f),
-            selectedContentColor = colors.accent,
-            focusedContainerColor = colors.accent.copy(alpha = 0.24f),
-            focusedContentColor = Color.White,
-            focusedSelectedContainerColor = colors.accent.copy(alpha = 0.30f),
-            focusedSelectedContentColor = Color.White,
-        ),
-        scale = SelectableSurfaceDefaults.scale(
-            focusedScale = 1.0f,
-            focusedSelectedScale = 1.0f,
-        ),
-        border = SelectableSurfaceDefaults.border(
-            focusedBorder = focusedBorder,
-            focusedSelectedBorder = focusedBorder,
-        ),
-        glow = SelectableSurfaceDefaults.glow(),
-        modifier = modifier
-            .fillMaxWidth()
-            .height(34.dp)
-            .then(
-                if (focusRequester != null) {
-                    Modifier.focusRequester(focusRequester)
-                } else {
-                    Modifier
-                },
+        colors =
+            SelectableSurfaceDefaults.colors(
+                containerColor = Color.Transparent,
+                contentColor = colors.mutedText,
+                selectedContainerColor = colors.accent.copy(alpha = 0.16f),
+                selectedContentColor = colors.accent,
+                focusedContainerColor = colors.accent.copy(alpha = 0.24f),
+                focusedContentColor = Color.White,
+                focusedSelectedContainerColor = colors.accent.copy(alpha = 0.30f),
+                focusedSelectedContentColor = Color.White,
             ),
+        scale =
+            SelectableSurfaceDefaults.scale(
+                focusedScale = 1.0f,
+                focusedSelectedScale = 1.0f,
+            ),
+        border =
+            SelectableSurfaceDefaults.border(
+                focusedBorder = focusedBorder,
+                focusedSelectedBorder = focusedBorder,
+            ),
+        glow = SelectableSurfaceDefaults.glow(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .then(
+                    if (focusRequester != null) {
+                        Modifier.focusRequester(focusRequester)
+                    } else {
+                        Modifier
+                    },
+                ),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             if (selected) {
                 Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .width(3.dp)
-                        .height(16.dp)
-                        .clip(RAIL_INDICATOR_SHAPE)
-                        .background(colors.accent),
+                    modifier =
+                        Modifier
+                            .align(Alignment.CenterStart)
+                            .width(3.dp)
+                            .height(16.dp)
+                            .clip(RAIL_INDICATOR_SHAPE)
+                            .background(colors.accent),
                 )
             }
             Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 9.dp, end = 8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(start = 9.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -766,17 +800,20 @@ private fun TvTransientOverlay(
             accentColor = MaterialTheme.colorScheme.error
         }
 
-        else -> return
+        else -> {
+            return
+        }
     }
 
     val shape = RoundedCornerShape(10.dp)
     Box(
-        modifier = modifier
-            .widthIn(max = 560.dp)
-            .clip(shape)
-            .background(colors.railSurface.copy(alpha = 0.94f))
-            .border(1.dp, accentColor, shape)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+        modifier =
+            modifier
+                .widthIn(max = 560.dp)
+                .clip(shape)
+                .background(colors.railSurface.copy(alpha = 0.94f))
+                .border(1.dp, accentColor, shape)
+                .padding(horizontal = 20.dp, vertical = 10.dp),
     ) {
         Text(
             text = message,

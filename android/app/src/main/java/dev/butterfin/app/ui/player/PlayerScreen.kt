@@ -1,6 +1,5 @@
 package dev.butterfin.app.ui.player
 
-import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
@@ -31,9 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface as M3Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -80,9 +77,7 @@ import androidx.media3.ui.compose.ContentFrame
 import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Icon as TvIcon
 import androidx.tv.material3.Surface
-import androidx.tv.material3.Text as TvText
 import dev.butterfin.app.PipAction
 import dev.butterfin.app.PlayerPipState
 import dev.butterfin.app.R
@@ -103,11 +98,17 @@ import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.TrickplayTrack
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.material3.Icon as M3Icon
+import androidx.compose.material3.Surface as M3Surface
+import androidx.tv.material3.Icon as TvIcon
+import androidx.tv.material3.Text as TvText
 
 private val PLAYBACK_ERROR_CARD_SHAPE = RoundedCornerShape(12.dp)
 private val PLAYBACK_ERROR_BUTTON_SHAPE = RoundedCornerShape(999.dp)
 internal const val PLAYER_OPTIONS_BADGE_TEST_TAG = "player-options-badge"
 private val OPTIONS_BADGE_SHAPE = RoundedCornerShape(999.dp)
+
 @OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
@@ -127,17 +128,18 @@ fun PlayerScreen(
     onPipStateChanged: (PlayerPipState) -> Unit = {},
     onRegisterPipHandlers: (((PipAction) -> Unit)?, (() -> Unit)?) -> Unit = { _, _ -> },
 ) {
-    val controller = rememberPlayerController(
-        plan = plan,
-        isReloading = isReloading,
-        dispatch = dispatch,
-        seekBackSeconds = seekBackSeconds,
-        seekForwardSeconds = seekForwardSeconds,
-        segmentSkipPreferences = segmentSkipPreferences,
-        autoPlayNextEpisode = autoPlayNextEpisode,
-        onPlaybackActiveChanged = onPlaybackActiveChanged,
-        shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
-    )
+    val controller =
+        rememberPlayerController(
+            plan = plan,
+            isReloading = isReloading,
+            dispatch = dispatch,
+            seekBackSeconds = seekBackSeconds,
+            seekForwardSeconds = seekForwardSeconds,
+            segmentSkipPreferences = segmentSkipPreferences,
+            autoPlayNextEpisode = autoPlayNextEpisode,
+            onPlaybackActiveChanged = onPlaybackActiveChanged,
+            shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
+        )
     PlayerScreenContent(
         plan = plan,
         controller = controller,
@@ -170,11 +172,12 @@ internal fun PlayerScreenContent(
 ) {
     val hudState = controller.hudState
     val colors = ButterfinTheme.colors
-    val trickplayCache = rememberTrickplayTileCache(
-        sessionKey = plan.playSessionId,
-        track = plan.trickplay,
-        authHeader = plan.authHeader,
-    )
+    val trickplayCache =
+        rememberTrickplayTileCache(
+            sessionKey = plan.playSessionId,
+            track = plan.trickplay,
+            authHeader = plan.authHeader,
+        )
 
     val infoFocus = remember { FocusRequester() }
     val timelineFocus = remember { FocusRequester() }
@@ -190,11 +193,12 @@ internal fun PlayerScreenContent(
     val upNextCancelFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
 
-    val displayedPlaybackError = if (hudState.playbackError != null && !isReloading) {
-        reloadError ?: hudState.playbackError
-    } else {
-        null
-    }
+    val displayedPlaybackError =
+        if (hudState.playbackError != null && !isReloading) {
+            reloadError ?: hudState.playbackError
+        } else {
+            null
+        }
     var isTouchLocked by remember { mutableStateOf(false) }
     val brightnessMemory = remember { BrightnessOverrideMemory() }
     val inPip = !isTv && isInPictureInPictureMode
@@ -202,32 +206,35 @@ internal fun PlayerScreenContent(
     val showHud = hudState.showHud && !inPip && !touchLocked
     val activePicker = hudState.activePicker.takeIf { !inPip && !touchLocked }
     val upNextState = hudState.upNextState
-    val showUpNext = !inPip &&
-        !touchLocked &&
-        upNextState != null &&
-        hudState.activePicker == null &&
-        hudState.scrubPreviewMs == null &&
-        hudState.playbackError == null &&
-        !isReloading
+    val showUpNext =
+        !inPip &&
+            !touchLocked &&
+            upNextState != null &&
+            hudState.activePicker == null &&
+            hudState.scrubPreviewMs == null &&
+            hudState.playbackError == null &&
+            !isReloading
     val activeSegment = hudState.activeSegment
-    val showSkipPill = !inPip &&
-        !touchLocked &&
-        !showUpNext &&
-        activeSegment != null &&
-        hudState.activePicker == null &&
-        hudState.scrubPreviewMs == null &&
-        hudState.playbackError == null &&
-        !isReloading
+    val showSkipPill =
+        !inPip &&
+            !touchLocked &&
+            !showUpNext &&
+            activeSegment != null &&
+            hudState.activePicker == null &&
+            hudState.scrubPreviewMs == null &&
+            hudState.playbackError == null &&
+            !isReloading
     val autoSkippedNotice = hudState.autoSkippedNotice
-    val showAutoSkippedNotice = !inPip &&
-        !touchLocked &&
-        !showUpNext &&
-        !showSkipPill &&
-        autoSkippedNotice != null &&
-        hudState.activePicker == null &&
-        hudState.scrubPreviewMs == null &&
-        hudState.playbackError == null &&
-        !isReloading
+    val showAutoSkippedNotice =
+        !inPip &&
+            !touchLocked &&
+            !showUpNext &&
+            !showSkipPill &&
+            autoSkippedNotice != null &&
+            hudState.activePicker == null &&
+            hudState.scrubPreviewMs == null &&
+            hudState.playbackError == null &&
+            !isReloading
     val currentShowUpNext by rememberUpdatedState(showUpNext)
     val currentShowSkipPill by rememberUpdatedState(showSkipPill)
 
@@ -259,11 +266,12 @@ internal fun PlayerScreenContent(
 
         LaunchedEffect(context, inPip) {
             if (brightnessMemory.modified) {
-                val target = if (inPip) {
-                    brightnessMemory.initialBrightness
-                } else {
-                    brightnessMemory.overrideBrightness
-                }
+                val target =
+                    if (inPip) {
+                        brightnessMemory.initialBrightness
+                    } else {
+                        brightnessMemory.overrideBrightness
+                    }
                 if (target != null) {
                     setWindowBrightnessOverride(context, target)
                 }
@@ -313,11 +321,26 @@ internal fun PlayerScreenContent(
                 isTouchLocked = false
                 controller.bumpHud()
             }
-            hudState.activePicker != null -> controller.closePicker()
-            hudState.scrubPreviewMs != null -> controller.cancelScrub()
-            !hudState.showHud && showUpNext -> controller.dismissUpNext()
-            !hudState.showHud && showSkipPill -> controller.dismissActiveSegment()
-            else -> controller.finish()
+
+            hudState.activePicker != null -> {
+                controller.closePicker()
+            }
+
+            hudState.scrubPreviewMs != null -> {
+                controller.cancelScrub()
+            }
+
+            !hudState.showHud && showUpNext -> {
+                controller.dismissUpNext()
+            }
+
+            !hudState.showHud && showSkipPill -> {
+                controller.dismissActiveSegment()
+            }
+
+            else -> {
+                controller.finish()
+            }
         }
     }
 
@@ -335,12 +358,13 @@ internal fun PlayerScreenContent(
     var skipPillHadFocus by remember { mutableStateOf(false) }
     var retryHadFocus by remember { mutableStateOf(false) }
     val currentShowPlaybackError by rememberUpdatedState(displayedPlaybackError != null)
-    val onOpenPicker = remember(controller) {
-        { picker: PlayerPicker, anchor: AnchorBounds? ->
-            activePickerAnchor = anchor
-            controller.openPicker(picker)
+    val onOpenPicker =
+        remember(controller) {
+            { picker: PlayerPicker, anchor: AnchorBounds? ->
+                activePickerAnchor = anchor
+                controller.openPicker(picker)
+            }
         }
-    }
 
     LaunchedEffect(hudState.activePicker) {
         if (hudState.activePicker == null) {
@@ -401,10 +425,21 @@ internal fun PlayerScreenContent(
                     }
                 }
 
-                PlayerPicker.Quality -> qualityFocus.requestFocusSafely()
-                PlayerPicker.Audio -> audioFocus.requestFocusSafely()
-                PlayerPicker.Subtitles -> subtitlesFocus.requestFocusSafely()
-                PlayerPicker.Options -> optionsFocus.requestFocusSafely()
+                PlayerPicker.Quality -> {
+                    qualityFocus.requestFocusSafely()
+                }
+
+                PlayerPicker.Audio -> {
+                    audioFocus.requestFocusSafely()
+                }
+
+                PlayerPicker.Subtitles -> {
+                    subtitlesFocus.requestFocusSafely()
+                }
+
+                PlayerPicker.Options -> {
+                    optionsFocus.requestFocusSafely()
+                }
             }
         } else if (hasPlaybackError && !prevError) {
             if (!retryFocus.requestFocusSafely()) {
@@ -433,10 +468,11 @@ internal fun PlayerScreenContent(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .onPreviewKeyEvent(controller::handleKeyEvent),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .onPreviewKeyEvent(controller::handleKeyEvent),
     ) {
         ContentFrame(
             player = controller.player,
@@ -458,10 +494,11 @@ internal fun PlayerScreenContent(
             MobilePlayerGestureLayer(
                 isPlaying = hudState.isPlaying,
                 isSpeedBoostActive = controller.isSpeedBoostActive,
-                gesturesEnabled = !controller.isTouchScrubbing &&
-                    hudState.scrubPreviewMs == null &&
-                    hudState.activePicker == null &&
-                    hudState.playbackError == null,
+                gesturesEnabled =
+                    !controller.isTouchScrubbing &&
+                        hudState.scrubPreviewMs == null &&
+                        hudState.activePicker == null &&
+                        hudState.playbackError == null,
                 seekBackSeconds = seekBackSeconds,
                 seekForwardSeconds = seekForwardSeconds,
                 brightnessMemory = brightnessMemory,
@@ -489,25 +526,25 @@ internal fun PlayerScreenContent(
                 isTv = isTv,
                 onRetry = controller::retryPlayback,
                 modifier = Modifier.align(Alignment.Center),
-                retryModifier = if (isTv) {
-                    Modifier
-                        .focusRequester(retryFocus)
-                        .onFocusChanged { state ->
-                            if (state.isFocused) {
-                                retryHadFocus = true
-                            } else if (currentShowPlaybackError) {
-                                retryHadFocus = false
+                retryModifier =
+                    if (isTv) {
+                        Modifier
+                            .focusRequester(retryFocus)
+                            .onFocusChanged { state ->
+                                if (state.isFocused) {
+                                    retryHadFocus = true
+                                } else if (currentShowPlaybackError) {
+                                    retryHadFocus = false
+                                }
+                            }.focusProperties {
+                                up = infoFocus
+                                down = timelineFocus
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
                             }
-                        }
-                        .focusProperties {
-                            up = infoFocus
-                            down = timelineFocus
-                            left = FocusRequester.Cancel
-                            right = FocusRequester.Cancel
-                        }
-                } else {
-                    Modifier
-                },
+                    } else {
+                        Modifier
+                    },
             )
         }
 
@@ -518,12 +555,13 @@ internal fun PlayerScreenContent(
                 isTv = isTv,
                 infoFocus = infoFocus,
                 timelineFocus = timelineFocus,
-                floatingActionFocus = when {
-                    displayedPlaybackError != null -> retryFocus
-                    showUpNext -> upNextPlayFocus
-                    showSkipPill -> skipPillFocus
-                    else -> null
-                },
+                floatingActionFocus =
+                    when {
+                        displayedPlaybackError != null -> retryFocus
+                        showUpNext -> upNextPlayFocus
+                        showSkipPill -> skipPillFocus
+                        else -> null
+                    },
                 onBack = controller::finish,
                 onLockControls = {
                     controller.closePicker()
@@ -574,103 +612,108 @@ internal fun PlayerScreenContent(
         val displayedSegment = activeSegment.takeIf { showSkipPill }
         val displayedNotice = autoSkippedNotice.takeIf { showAutoSkippedNotice }
         if (displayedUpNext != null || displayedSegment != null || displayedNotice != null) {
-            val bottomEndOverlayModifier = Modifier
-                .align(Alignment.BottomEnd)
-                .then(if (isTv) Modifier else Modifier.navigationBarsPadding())
-                .padding(
-                    start = if (isTv) 48.dp else 16.dp,
-                    end = if (isTv) 48.dp else 16.dp,
-                    bottom = when {
-                        isTv && showHud -> 168.dp
-                        isTv -> 44.dp
-                        showHud -> 140.dp
-                        else -> 24.dp
-                    },
-                )
+            val bottomEndOverlayModifier =
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .then(if (isTv) Modifier else Modifier.navigationBarsPadding())
+                    .padding(
+                        start = if (isTv) 48.dp else 16.dp,
+                        end = if (isTv) 48.dp else 16.dp,
+                        bottom =
+                            when {
+                                isTv && showHud -> 168.dp
+                                isTv -> 44.dp
+                                showHud -> 140.dp
+                                else -> 24.dp
+                            },
+                    )
             if (displayedUpNext != null) {
                 UpNextCard(
                     state = displayedUpNext,
                     isTv = isTv,
                     onPlayNext = controller::playNextFromUpNext,
                     onCancel = controller::dismissUpNext,
-                    modifier = if (isTv) {
-                        bottomEndOverlayModifier.onFocusChanged { state ->
-                            if (state.hasFocus) {
-                                upNextHadFocus = true
-                            } else if (currentShowUpNext) {
-                                upNextHadFocus = false
-                            }
-                        }
-                    } else {
-                        bottomEndOverlayModifier
-                    },
-                    playNextModifier = if (isTv) {
-                        Modifier
-                            .focusRequester(upNextPlayFocus)
-                            .focusProperties {
-                                right = upNextCancelFocus
-                                if (hudState.showHud) {
-                                    left = timelineFocus
-                                    up = infoFocus
-                                    down = timelineFocus
-                                } else {
-                                    left = FocusRequester.Cancel
-                                    up = FocusRequester.Cancel
-                                    down = FocusRequester.Cancel
+                    modifier =
+                        if (isTv) {
+                            bottomEndOverlayModifier.onFocusChanged { state ->
+                                if (state.hasFocus) {
+                                    upNextHadFocus = true
+                                } else if (currentShowUpNext) {
+                                    upNextHadFocus = false
                                 }
                             }
-                    } else {
-                        Modifier
-                    },
-                    cancelModifier = if (isTv) {
-                        Modifier
-                            .focusRequester(upNextCancelFocus)
-                            .focusProperties {
-                                left = upNextPlayFocus
-                                right = FocusRequester.Cancel
-                                if (hudState.showHud) {
-                                    up = infoFocus
-                                    down = timelineFocus
-                                } else {
-                                    up = FocusRequester.Cancel
-                                    down = FocusRequester.Cancel
+                        } else {
+                            bottomEndOverlayModifier
+                        },
+                    playNextModifier =
+                        if (isTv) {
+                            Modifier
+                                .focusRequester(upNextPlayFocus)
+                                .focusProperties {
+                                    right = upNextCancelFocus
+                                    if (hudState.showHud) {
+                                        left = timelineFocus
+                                        up = infoFocus
+                                        down = timelineFocus
+                                    } else {
+                                        left = FocusRequester.Cancel
+                                        up = FocusRequester.Cancel
+                                        down = FocusRequester.Cancel
+                                    }
                                 }
-                            }
-                    } else {
-                        Modifier
-                    },
+                        } else {
+                            Modifier
+                        },
+                    cancelModifier =
+                        if (isTv) {
+                            Modifier
+                                .focusRequester(upNextCancelFocus)
+                                .focusProperties {
+                                    left = upNextPlayFocus
+                                    right = FocusRequester.Cancel
+                                    if (hudState.showHud) {
+                                        up = infoFocus
+                                        down = timelineFocus
+                                    } else {
+                                        up = FocusRequester.Cancel
+                                        down = FocusRequester.Cancel
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        },
                 )
             } else if (displayedSegment != null) {
                 SkipSegmentPill(
                     kind = displayedSegment.kind,
                     isTv = isTv,
                     onSkip = controller::skipActiveSegment,
-                    modifier = if (isTv) {
-                        bottomEndOverlayModifier
-                            .focusRequester(skipPillFocus)
-                            .onFocusChanged { state ->
-                                if (state.isFocused) {
-                                    skipPillHadFocus = true
-                                } else if (currentShowSkipPill) {
-                                    skipPillHadFocus = false
+                    modifier =
+                        if (isTv) {
+                            bottomEndOverlayModifier
+                                .focusRequester(skipPillFocus)
+                                .onFocusChanged { state ->
+                                    if (state.isFocused) {
+                                        skipPillHadFocus = true
+                                    } else if (currentShowSkipPill) {
+                                        skipPillHadFocus = false
+                                    }
+                                }.focusProperties {
+                                    if (hudState.showHud) {
+                                        down = timelineFocus
+                                        up = infoFocus
+                                        left = timelineFocus
+                                        right = FocusRequester.Cancel
+                                    } else {
+                                        left = FocusRequester.Cancel
+                                        right = FocusRequester.Cancel
+                                        up = FocusRequester.Cancel
+                                        down = FocusRequester.Cancel
+                                    }
                                 }
-                            }
-                            .focusProperties {
-                                if (hudState.showHud) {
-                                    down = timelineFocus
-                                    up = infoFocus
-                                    left = timelineFocus
-                                    right = FocusRequester.Cancel
-                                } else {
-                                    left = FocusRequester.Cancel
-                                    right = FocusRequester.Cancel
-                                    up = FocusRequester.Cancel
-                                    down = FocusRequester.Cancel
-                                }
-                            }
-                    } else {
-                        bottomEndOverlayModifier
-                    },
+                        } else {
+                            bottomEndOverlayModifier
+                        },
                 )
             } else if (displayedNotice != null) {
                 AutoSkippedSegmentNotice(
@@ -687,18 +730,20 @@ internal fun PlayerScreenContent(
                 selectedAudioIndex = hudState.selectedAudioIndex,
                 telemetry = hudState.telemetry,
                 isTv = isTv,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .then(if (isTv) Modifier else Modifier.statusBarsPadding())
-                    .padding(
-                        top = when {
-                            isTv && showHud -> 86.dp
-                            isTv -> 24.dp
-                            showHud -> 68.dp
-                            else -> 16.dp
-                        },
-                        end = if (isTv) 48.dp else 16.dp,
-                    ),
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .then(if (isTv) Modifier else Modifier.statusBarsPadding())
+                        .padding(
+                            top =
+                                when {
+                                    isTv && showHud -> 86.dp
+                                    isTv -> 24.dp
+                                    showHud -> 68.dp
+                                    else -> 16.dp
+                                },
+                            end = if (isTv) 48.dp else 16.dp,
+                        ),
             )
         }
 
@@ -752,11 +797,12 @@ private fun HiddenHudFocusSink() {
     }
 
     Box(
-        modifier = Modifier
-            .size(1.dp)
-            .focusRequester(hiddenHudFocus)
-            .onFocusChanged { isFocused = it.isFocused }
-            .focusable(),
+        modifier =
+            Modifier
+                .size(1.dp)
+                .focusRequester(hiddenHudFocus)
+                .onFocusChanged { isFocused = it.isFocused }
+                .focusable(),
     )
 }
 
@@ -770,12 +816,13 @@ private fun PlaybackErrorCard(
 ) {
     val colors = ButterfinTheme.colors
     Column(
-        modifier = modifier
-            .widthIn(max = if (isTv) 540.dp else 360.dp)
-            .clip(PLAYBACK_ERROR_CARD_SHAPE)
-            .background(Color.Black.copy(alpha = 0.86f))
-            .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f), PLAYBACK_ERROR_CARD_SHAPE)
-            .padding(24.dp),
+        modifier =
+            modifier
+                .widthIn(max = if (isTv) 540.dp else 360.dp)
+                .clip(PLAYBACK_ERROR_CARD_SHAPE)
+                .background(Color.Black.copy(alpha = 0.86f))
+                .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f), PLAYBACK_ERROR_CARD_SHAPE)
+                .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -796,20 +843,23 @@ private fun PlaybackErrorCard(
             Surface(
                 onClick = onRetry,
                 shape = ClickableSurfaceDefaults.shape(shape = PLAYBACK_ERROR_BUTTON_SHAPE),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = colors.accent.copy(alpha = 0.22f),
-                    contentColor = Color.White,
-                    focusedContainerColor = colors.accent,
-                    focusedContentColor = colors.onAccent,
-                ),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
-                border = ClickableSurfaceDefaults.border(
-                    border = Border(
-                        BorderStroke(1.dp, colors.accent.copy(alpha = 0.65f)),
-                        shape = PLAYBACK_ERROR_BUTTON_SHAPE,
+                colors =
+                    ClickableSurfaceDefaults.colors(
+                        containerColor = colors.accent.copy(alpha = 0.22f),
+                        contentColor = Color.White,
+                        focusedContainerColor = colors.accent,
+                        focusedContentColor = colors.onAccent,
                     ),
-                    focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = PLAYBACK_ERROR_BUTTON_SHAPE),
-                ),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+                border =
+                    ClickableSurfaceDefaults.border(
+                        border =
+                            Border(
+                                BorderStroke(1.dp, colors.accent.copy(alpha = 0.65f)),
+                                shape = PLAYBACK_ERROR_BUTTON_SHAPE,
+                            ),
+                        focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = PLAYBACK_ERROR_BUTTON_SHAPE),
+                    ),
                 glow = ClickableSurfaceDefaults.glow(),
                 modifier = retryModifier,
             ) {
@@ -822,10 +872,11 @@ private fun PlaybackErrorCard(
         } else {
             Button(
                 onClick = onRetry,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.accent,
-                    contentColor = colors.onAccent,
-                ),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent,
+                    ),
                 modifier = retryModifier,
             ) {
                 Text(stringResource(R.string.action_retry))
@@ -848,20 +899,20 @@ private fun PlayerTopBar(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color.Black.copy(alpha = 0.84f), Color.Transparent),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.84f), Color.Transparent),
+                    ),
+                ).then(if (isTv) Modifier else Modifier.statusBarsPadding())
+                .padding(
+                    start = if (isTv) 48.dp else 16.dp,
+                    end = if (isTv) 48.dp else 16.dp,
+                    top = if (isTv) 28.dp else 12.dp,
+                    bottom = if (isTv) 36.dp else 24.dp,
                 ),
-            )
-            .then(if (isTv) Modifier else Modifier.statusBarsPadding())
-            .padding(
-                start = if (isTv) 48.dp else 16.dp,
-                end = if (isTv) 48.dp else 16.dp,
-                top = if (isTv) 28.dp else 12.dp,
-                bottom = if (isTv) 36.dp else 24.dp,
-            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -912,16 +963,17 @@ private fun PlayerTopBar(
             isTv = isTv,
             active = showStatsForNerds,
             onClick = onToggleStats,
-            modifier = if (isTv) {
-                Modifier
-                    .focusRequester(infoFocus)
-                    .focusProperties {
-                        down = floatingActionFocus ?: timelineFocus
-                        left = FocusRequester.Cancel
-                    }
-            } else {
-                Modifier
-            },
+            modifier =
+                if (isTv) {
+                    Modifier
+                        .focusRequester(infoFocus)
+                        .focusProperties {
+                            down = floatingActionFocus ?: timelineFocus
+                            left = FocusRequester.Cancel
+                        }
+                } else {
+                    Modifier
+                },
         )
     }
 }
@@ -969,43 +1021,46 @@ private fun PlayerBottomHud(
     val firstSwitcherFocus = if (hasChapters) chaptersFocus else qualityFocus
     val horizontalPad = if (isTv) 48.dp else 16.dp
     val bottomPad = if (isTv) 32.dp else 18.dp
-    val hasActiveSubtitles = when (hudState.selectedSubtitle) {
-        SubtitleSelection.Off -> false
-        is SubtitleSelection.Track -> true
-    }
-    val optionsBadge = when {
-        hudState.playbackSpeed != PlaybackSpeed.Default -> playbackSpeedLabel(hudState.playbackSpeed)
-        hudState.aspectMode != VideoAspectMode.Fit -> videoAspectModeLabel(hudState.aspectMode)
-        else -> null
-    }
+    val hasActiveSubtitles =
+        when (hudState.selectedSubtitle) {
+            SubtitleSelection.Off -> false
+            is SubtitleSelection.Track -> true
+        }
+    val optionsBadge =
+        when {
+            hudState.playbackSpeed != PlaybackSpeed.Default -> playbackSpeedLabel(hudState.playbackSpeed)
+            hudState.aspectMode != VideoAspectMode.Fit -> videoAspectModeLabel(hudState.aspectMode)
+            else -> null
+        }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f)),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f)),
+                    ),
+                ).then(if (isTv) Modifier else Modifier.navigationBarsPadding())
+                .padding(
+                    start = horizontalPad,
+                    end = horizontalPad,
+                    top = if (isTv) 44.dp else 32.dp,
+                    bottom = bottomPad,
                 ),
-            )
-            .then(if (isTv) Modifier else Modifier.navigationBarsPadding())
-            .padding(
-                start = horizontalPad,
-                end = horizontalPad,
-                top = if (isTv) 44.dp else 32.dp,
-                bottom = bottomPad,
-            ),
         verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 8.dp),
     ) {
         if (reloadError != null && hudState.playbackError == null) {
             val errorShape = RoundedCornerShape(8.dp)
             Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .widthIn(max = 560.dp)
-                    .clip(errorShape)
-                    .background(colors.railSurface.copy(alpha = 0.92f))
-                    .border(1.dp, MaterialTheme.colorScheme.error, errorShape)
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                modifier =
+                    Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .widthIn(max = 560.dp)
+                        .clip(errorShape)
+                        .background(colors.railSurface.copy(alpha = 0.92f))
+                        .border(1.dp, MaterialTheme.colorScheme.error, errorShape)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
                 Text(
                     text = reloadError,
@@ -1061,17 +1116,19 @@ private fun PlayerBottomHud(
                 )
                 PlayerIconButton(
                     icon = if (hudState.isPlaying) ButterfinIcons.Pause else ButterfinIcons.Play,
-                    contentDescription = stringResource(
-                        if (hudState.isPlaying) R.string.action_pause else R.string.action_play,
-                    ),
+                    contentDescription =
+                        stringResource(
+                            if (hudState.isPlaying) R.string.action_pause else R.string.action_play,
+                        ),
                     isTv = isTv,
                     primary = true,
                     size = if (isTv) 52.dp else 44.dp,
                     iconSize = if (isTv) 28.dp else 24.dp,
                     onClick = onTogglePlayPause,
-                    modifier = Modifier
-                        .focusRequester(playPauseFocus)
-                        .focusProperties { up = timelineFocus },
+                    modifier =
+                        Modifier
+                            .focusRequester(playPauseFocus)
+                            .focusProperties { up = timelineFocus },
                 )
                 val hasNext = plan.nextEpisode != null
                 PlayerIconButton(
@@ -1081,16 +1138,17 @@ private fun PlayerBottomHud(
                     badgeLabel = seekForwardSeconds.toString(),
                     iconSize = seekIconSize,
                     onClick = onSeekForward,
-                    modifier = if (!hasNext) {
-                        Modifier
-                            .focusRequester(lastTransportFocus)
-                            .focusProperties {
-                                up = timelineFocus
-                                right = firstSwitcherFocus
-                            }
-                    } else {
-                        Modifier.focusProperties { up = timelineFocus }
-                    },
+                    modifier =
+                        if (!hasNext) {
+                            Modifier
+                                .focusRequester(lastTransportFocus)
+                                .focusProperties {
+                                    up = timelineFocus
+                                    right = firstSwitcherFocus
+                                }
+                        } else {
+                            Modifier.focusProperties { up = timelineFocus }
+                        },
                 )
                 if (hasNext) {
                     PlayerIconButton(
@@ -1098,12 +1156,13 @@ private fun PlayerBottomHud(
                         contentDescription = stringResource(R.string.player_next_episode),
                         isTv = isTv,
                         onClick = onNextEpisode,
-                        modifier = Modifier
-                            .focusRequester(lastTransportFocus)
-                            .focusProperties {
-                                up = timelineFocus
-                                right = firstSwitcherFocus
-                            },
+                        modifier =
+                            Modifier
+                                .focusRequester(lastTransportFocus)
+                                .focusProperties {
+                                    up = timelineFocus
+                                    right = firstSwitcherFocus
+                                },
                     )
                 }
             }
@@ -1122,14 +1181,15 @@ private fun PlayerBottomHud(
                         isTv = isTv,
                         highlighted = hudState.activePicker == PlayerPicker.Chapters,
                         onClick = { onOpenPicker(PlayerPicker.Chapters, chaptersAnchor.snapshot()) },
-                        modifier = Modifier
-                            .captureAnchorBounds(chaptersAnchor)
-                            .focusRequester(chaptersFocus)
-                            .focusProperties {
-                                up = timelineFocus
-                                left = lastTransportFocus
-                                right = qualityFocus
-                            },
+                        modifier =
+                            Modifier
+                                .captureAnchorBounds(chaptersAnchor)
+                                .focusRequester(chaptersFocus)
+                                .focusProperties {
+                                    up = timelineFocus
+                                    left = lastTransportFocus
+                                    right = qualityFocus
+                                },
                     )
                 }
                 PlayerIconButton(
@@ -1139,14 +1199,15 @@ private fun PlayerBottomHud(
                     active = plan.maxBitrateBps != null,
                     highlighted = hudState.activePicker == PlayerPicker.Quality,
                     onClick = { onOpenPicker(PlayerPicker.Quality, qualityAnchor.snapshot()) },
-                    modifier = Modifier
-                        .captureAnchorBounds(qualityAnchor)
-                        .focusRequester(qualityFocus)
-                        .focusProperties {
-                            up = timelineFocus
-                            left = if (hasChapters) chaptersFocus else lastTransportFocus
-                            right = audioFocus
-                        },
+                    modifier =
+                        Modifier
+                            .captureAnchorBounds(qualityAnchor)
+                            .focusRequester(qualityFocus)
+                            .focusProperties {
+                                up = timelineFocus
+                                left = if (hasChapters) chaptersFocus else lastTransportFocus
+                                right = audioFocus
+                            },
                 )
                 PlayerIconButton(
                     icon = ButterfinIcons.AudioTrack,
@@ -1154,14 +1215,15 @@ private fun PlayerBottomHud(
                     isTv = isTv,
                     highlighted = hudState.activePicker == PlayerPicker.Audio,
                     onClick = { onOpenPicker(PlayerPicker.Audio, audioAnchor.snapshot()) },
-                    modifier = Modifier
-                        .captureAnchorBounds(audioAnchor)
-                        .focusRequester(audioFocus)
-                        .focusProperties {
-                            up = timelineFocus
-                            left = qualityFocus
-                            right = subtitlesFocus
-                        },
+                    modifier =
+                        Modifier
+                            .captureAnchorBounds(audioAnchor)
+                            .focusRequester(audioFocus)
+                            .focusProperties {
+                                up = timelineFocus
+                                left = qualityFocus
+                                right = subtitlesFocus
+                            },
                 )
                 PlayerIconButton(
                     icon = ButterfinIcons.Subtitles,
@@ -1170,14 +1232,15 @@ private fun PlayerBottomHud(
                     active = hasActiveSubtitles,
                     highlighted = hudState.activePicker == PlayerPicker.Subtitles,
                     onClick = { onOpenPicker(PlayerPicker.Subtitles, subtitlesAnchor.snapshot()) },
-                    modifier = Modifier
-                        .captureAnchorBounds(subtitlesAnchor)
-                        .focusRequester(subtitlesFocus)
-                        .focusProperties {
-                            up = timelineFocus
-                            left = audioFocus
-                            right = optionsFocus
-                        },
+                    modifier =
+                        Modifier
+                            .captureAnchorBounds(subtitlesAnchor)
+                            .focusRequester(subtitlesFocus)
+                            .focusProperties {
+                                up = timelineFocus
+                                left = audioFocus
+                                right = optionsFocus
+                            },
                 )
                 Box(
                     modifier = Modifier.size(if (isTv) 44.dp else 36.dp),
@@ -1190,26 +1253,28 @@ private fun PlayerBottomHud(
                         active = optionsBadge != null,
                         highlighted = hudState.activePicker == PlayerPicker.Options,
                         onClick = { onOpenPicker(PlayerPicker.Options, optionsAnchor.snapshot()) },
-                        modifier = Modifier
-                            .captureAnchorBounds(optionsAnchor)
-                            .focusRequester(optionsFocus)
-                            .focusProperties {
-                                up = timelineFocus
-                                left = subtitlesFocus
-                                right = FocusRequester.Cancel
-                            },
+                        modifier =
+                            Modifier
+                                .captureAnchorBounds(optionsAnchor)
+                                .focusRequester(optionsFocus)
+                                .focusProperties {
+                                    up = timelineFocus
+                                    left = subtitlesFocus
+                                    right = FocusRequester.Cancel
+                                },
                     )
                     if (optionsBadge != null) {
                         OptionsBadgePill(
                             text = optionsBadge,
                             isTv = isTv,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .wrapContentSize(align = Alignment.TopEnd, unbounded = true)
-                                .offset(
-                                    x = if (isTv) 8.dp else 6.dp,
-                                    y = if (isTv) (-6).dp else (-4).dp,
-                                ),
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .wrapContentSize(align = Alignment.TopEnd, unbounded = true)
+                                    .offset(
+                                        x = if (isTv) 8.dp else 6.dp,
+                                        y = if (isTv) (-6).dp else (-4).dp,
+                                    ),
                         )
                     }
                 }
@@ -1256,21 +1321,24 @@ private fun PlayerTimeline(
     val durationMs = hudState.durationMs
     val displayedMs = hudState.scrubPreviewMs ?: hudState.positionMs
     val displayedChapterIndex = resolveActiveChapterIndex(chapters, displayedMs)
-    val displayedChapterTitle = if (displayedChapterIndex >= 0) {
-        chapterDisplayTitle(chapters[displayedChapterIndex], displayedChapterIndex + 1)
-    } else {
-        null
-    }
-    val playedFraction = if (durationMs > 0L) {
-        (displayedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val bufferedFraction = if (durationMs > 0L) {
-        (hudState.bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
+    val displayedChapterTitle =
+        if (displayedChapterIndex >= 0) {
+            chapterDisplayTitle(chapters[displayedChapterIndex], displayedChapterIndex + 1)
+        } else {
+            null
+        }
+    val playedFraction =
+        if (durationMs > 0L) {
+            (displayedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+    val bufferedFraction =
+        if (durationMs > 0L) {
+            (hudState.bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
     val timelineLabel = stringResource(R.string.player_timeline)
 
     Column(
@@ -1299,54 +1367,60 @@ private fun PlayerTimeline(
             Surface(
                 onClick = onTimelineActivate,
                 shape = ClickableSurfaceDefaults.shape(shape = barShape),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = Color.Transparent,
-                    contentColor = Color.White,
-                    focusedContainerColor = Color.White.copy(alpha = 0.08f),
-                    focusedContentColor = Color.White,
-                ),
+                colors =
+                    ClickableSurfaceDefaults.colors(
+                        containerColor = Color.Transparent,
+                        contentColor = Color.White,
+                        focusedContainerColor = Color.White.copy(alpha = 0.08f),
+                        focusedContentColor = Color.White,
+                    ),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-                border = ClickableSurfaceDefaults.border(
-                    focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = barShape),
-                ),
+                border =
+                    ClickableSurfaceDefaults.border(
+                        focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = barShape),
+                    ),
                 glow = ClickableSurfaceDefaults.glow(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = timelineLabel }
-                    .focusRequester(timelineFocus)
-                    .onFocusChanged { isFocused = it.isFocused }
-                    .focusProperties {
-                        down = playPauseFocus
-                        up = upFocus
-                    }
-                    .onPreviewKeyEvent { keyEvent ->
-                        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (keyEvent.nativeKeyEvent.keyCode) {
-                            AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                                onStepScrub(-1)
-                                true
-                            }
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = timelineLabel }
+                        .focusRequester(timelineFocus)
+                        .onFocusChanged { isFocused = it.isFocused }
+                        .focusProperties {
+                            down = playPauseFocus
+                            up = upFocus
+                        }.onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (keyEvent.nativeKeyEvent.keyCode) {
+                                AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                                    onStepScrub(-1)
+                                    true
+                                }
 
-                            AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                                onStepScrub(1)
-                                true
-                            }
+                                AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                    onStepScrub(1)
+                                    true
+                                }
 
-                            AndroidKeyEvent.KEYCODE_DPAD_DOWN,
-                            AndroidKeyEvent.KEYCODE_DPAD_UP -> {
-                                onCommitScrub()
-                                false
-                            }
+                                AndroidKeyEvent.KEYCODE_DPAD_DOWN,
+                                AndroidKeyEvent.KEYCODE_DPAD_UP,
+                                -> {
+                                    onCommitScrub()
+                                    false
+                                }
 
-                            else -> false
-                        }
-                    },
+                                else -> {
+                                    false
+                                }
+                            }
+                        },
             ) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(28.dp)
-                        .padding(horizontal = 10.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     TimelineTrackCanvas(
@@ -1361,44 +1435,45 @@ private fun PlayerTimeline(
             }
         } else {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(32.dp)
-                    .semantics { contentDescription = timelineLabel }
-                    .pointerInput(durationMs) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            if (durationMs <= 0L || size.width <= 0) return@awaitEachGesture
-                            down.consume()
-                            val toMs: (Float) -> Long = { x ->
-                                val frac = (x / size.width.toFloat()).coerceIn(0f, 1f)
-                                (frac * durationMs.toDouble()).toLong()
-                            }
-                            onBeginTouchScrub(toMs(down.position.x))
-                            var committed = false
-                            try {
-                                val pointerId = down.id
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                                    if (!change.pressed) {
-                                        change.consume()
-                                        committed = true
-                                        onCommitScrub()
-                                        break
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(32.dp)
+                        .semantics { contentDescription = timelineLabel }
+                        .pointerInput(durationMs) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (durationMs <= 0L || size.width <= 0) return@awaitEachGesture
+                                down.consume()
+                                val toMs: (Float) -> Long = { x ->
+                                    val frac = (x / size.width.toFloat()).coerceIn(0f, 1f)
+                                    (frac * durationMs.toDouble()).toLong()
+                                }
+                                onBeginTouchScrub(toMs(down.position.x))
+                                var committed = false
+                                try {
+                                    val pointerId = down.id
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                        if (!change.pressed) {
+                                            change.consume()
+                                            committed = true
+                                            onCommitScrub()
+                                            break
+                                        }
+                                        if (change.positionChanged()) {
+                                            change.consume()
+                                            onUpdateTouchScrub(toMs(change.position.x))
+                                        }
                                     }
-                                    if (change.positionChanged()) {
-                                        change.consume()
-                                        onUpdateTouchScrub(toMs(change.position.x))
+                                } finally {
+                                    if (!committed) {
+                                        onCancelScrub()
                                     }
                                 }
-                            } finally {
-                                if (!committed) {
-                                    onCancelScrub()
-                                }
                             }
-                        }
-                    },
+                        },
                 contentAlignment = Alignment.Center,
             ) {
                 TimelineTrackCanvas(
@@ -1458,9 +1533,10 @@ private fun TimelineTrackCanvas(
     emphasized: Boolean,
 ) {
     Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(18.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(18.dp),
     ) {
         val trackHeight = (if (emphasized) 6.dp else 4.dp).toPx()
         val trackTop = (size.height - trackHeight) / 2f
@@ -1503,13 +1579,15 @@ private fun TimelineTrackCanvas(
                 val chapter = chapters[i]
                 val startMs = chapter.startPositionMs
                 if (startMs > 0UL && startMs < durationULong) {
-                    val x = ((startMs.toDouble() / durationDouble).toFloat() * size.width)
-                        .coerceIn(halfTick, maxTickX)
-                    val tickColor = if (x <= playedWidth) {
-                        Color.Black.copy(alpha = 0.65f)
-                    } else {
-                        Color.White.copy(alpha = 0.72f)
-                    }
+                    val x =
+                        ((startMs.toDouble() / durationDouble).toFloat() * size.width)
+                            .coerceIn(halfTick, maxTickX)
+                    val tickColor =
+                        if (x <= playedWidth) {
+                            Color.Black.copy(alpha = 0.65f)
+                        } else {
+                            Color.White.copy(alpha = 0.72f)
+                        }
                     drawRect(
                         color = tickColor,
                         topLeft = Offset(x - halfTick, trackTop),
@@ -1537,24 +1615,26 @@ private fun OptionsBadgePill(
 ) {
     val colors = ButterfinTheme.colors
     val density = LocalDensity.current
-    val style = remember(density, isTv) {
-        val sizeSp = with(density) { (if (isTv) 12.dp else 8.dp).toSp() }
-        TextStyle(
-            fontSize = sizeSp,
-            lineHeight = sizeSp,
-            fontWeight = FontWeight.Bold,
-        )
-    }
+    val style =
+        remember(density, isTv) {
+            val sizeSp = with(density) { (if (isTv) 12.dp else 8.dp).toSp() }
+            TextStyle(
+                fontSize = sizeSp,
+                lineHeight = sizeSp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
     Box(
-        modifier = modifier
-            .semantics(mergeDescendants = true) {}
-            .testTag(PLAYER_OPTIONS_BADGE_TEST_TAG)
-            .clip(OPTIONS_BADGE_SHAPE)
-            .background(colors.accent)
-            .padding(
-                horizontal = if (isTv) 5.dp else 4.dp,
-                vertical = if (isTv) 2.dp else 1.5.dp,
-            ),
+        modifier =
+            modifier
+                .semantics(mergeDescendants = true) {}
+                .testTag(PLAYER_OPTIONS_BADGE_TEST_TAG)
+                .clip(OPTIONS_BADGE_SHAPE)
+                .background(colors.accent)
+                .padding(
+                    horizontal = if (isTv) 5.dp else 4.dp,
+                    vertical = if (isTv) 2.dp else 1.5.dp,
+                ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1584,52 +1664,58 @@ private fun PlayerIconButton(
     val colors = ButterfinTheme.colors
     val density = LocalDensity.current
     val isCompactBadge = badgeLabel != null && badgeLabel.length >= 3
-    val badgeStyle = if (badgeLabel != null) {
-        remember(density, isTv, isCompactBadge) {
-            val sizeSp = with(density) {
-                when {
-                    isTv && isCompactBadge -> 8.dp.toSp()
-                    isTv -> 9.5.dp.toSp()
-                    isCompactBadge -> 7.dp.toSp()
-                    else -> 8.dp.toSp()
-                }
+    val badgeStyle =
+        if (badgeLabel != null) {
+            remember(density, isTv, isCompactBadge) {
+                val sizeSp =
+                    with(density) {
+                        when {
+                            isTv && isCompactBadge -> 8.dp.toSp()
+                            isTv -> 9.5.dp.toSp()
+                            isCompactBadge -> 7.dp.toSp()
+                            else -> 8.dp.toSp()
+                        }
+                    }
+                TextStyle(
+                    fontSize = sizeSp,
+                    lineHeight = sizeSp,
+                    fontWeight = FontWeight.Bold,
+                )
             }
-            TextStyle(
-                fontSize = sizeSp,
-                lineHeight = sizeSp,
-                fontWeight = FontWeight.Bold,
-            )
+        } else {
+            null
         }
-    } else {
-        null
-    }
     val badgeTopPadding = if (isTv) 2.5.dp else 2.dp
     if (isTv) {
-        val containerColor = when {
-            primary -> Color.White.copy(alpha = 0.22f)
-            highlighted -> colors.accent.copy(alpha = 0.34f)
-            active -> colors.accent.copy(alpha = 0.24f)
-            else -> Color.White.copy(alpha = 0.12f)
-        }
+        val containerColor =
+            when {
+                primary -> Color.White.copy(alpha = 0.22f)
+                highlighted -> colors.accent.copy(alpha = 0.34f)
+                active -> colors.accent.copy(alpha = 0.24f)
+                else -> Color.White.copy(alpha = 0.12f)
+            }
         val contentColor = if ((active || highlighted) && !primary) colors.accent else Color.White
         Surface(
             onClick = onClick,
             shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = containerColor,
-                contentColor = contentColor,
-                focusedContainerColor = colors.accent,
-                focusedContentColor = colors.onAccent,
-            ),
+            colors =
+                ClickableSurfaceDefaults.colors(
+                    containerColor = containerColor,
+                    contentColor = contentColor,
+                    focusedContainerColor = colors.accent,
+                    focusedContentColor = colors.onAccent,
+                ),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
-            border = ClickableSurfaceDefaults.border(
-                border = when {
-                    highlighted && !primary -> Border(BorderStroke(2.dp, colors.accent), shape = CircleShape)
-                    active && !primary -> Border(BorderStroke(1.dp, colors.accent.copy(alpha = 0.7f)), shape = CircleShape)
-                    else -> Border.None
-                },
-                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
-            ),
+            border =
+                ClickableSurfaceDefaults.border(
+                    border =
+                        when {
+                            highlighted && !primary -> Border(BorderStroke(2.dp, colors.accent), shape = CircleShape)
+                            active && !primary -> Border(BorderStroke(1.dp, colors.accent.copy(alpha = 0.7f)), shape = CircleShape)
+                            else -> Border.None
+                        },
+                    focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
+                ),
             glow = ClickableSurfaceDefaults.glow(),
             modifier = modifier.size(size),
         ) {
@@ -1648,36 +1734,40 @@ private fun PlayerIconButton(
                         style = badgeStyle,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier
-                            .padding(top = badgeTopPadding)
-                            .clearAndSetSemantics {},
+                        modifier =
+                            Modifier
+                                .padding(top = badgeTopPadding)
+                                .clearAndSetSemantics {},
                     )
                 }
             }
         }
     } else {
         val emphasized = active || highlighted
-        val containerColor = when {
-            primary -> colors.accent
-            highlighted -> colors.accent.copy(alpha = 0.30f)
-            active -> colors.accent.copy(alpha = 0.22f)
-            else -> Color.White.copy(alpha = 0.14f)
-        }
-        val contentColor = when {
-            primary -> colors.onAccent
-            emphasized -> colors.accent
-            else -> Color.White
-        }
+        val containerColor =
+            when {
+                primary -> colors.accent
+                highlighted -> colors.accent.copy(alpha = 0.30f)
+                active -> colors.accent.copy(alpha = 0.22f)
+                else -> Color.White.copy(alpha = 0.14f)
+            }
+        val contentColor =
+            when {
+                primary -> colors.onAccent
+                emphasized -> colors.accent
+                else -> Color.White
+            }
         M3Surface(
             onClick = onClick,
             shape = CircleShape,
             color = containerColor,
             contentColor = contentColor,
-            border = when {
-                highlighted && !primary -> BorderStroke(1.5.dp, colors.accent)
-                active && !primary -> BorderStroke(1.dp, colors.accent.copy(alpha = 0.65f))
-                else -> null
-            },
+            border =
+                when {
+                    highlighted && !primary -> BorderStroke(1.5.dp, colors.accent)
+                    active && !primary -> BorderStroke(1.dp, colors.accent.copy(alpha = 0.65f))
+                    else -> null
+                },
             modifier = modifier.size(size),
         ) {
             Box(
@@ -1695,9 +1785,10 @@ private fun PlayerIconButton(
                         style = badgeStyle,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier
-                            .padding(top = badgeTopPadding)
-                            .clearAndSetSemantics {},
+                        modifier =
+                            Modifier
+                                .padding(top = badgeTopPadding)
+                                .clearAndSetSemantics {},
                     )
                 }
             }

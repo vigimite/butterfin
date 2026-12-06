@@ -93,9 +93,10 @@ internal fun TvLibrarySortOverlay(
     val activeIndex = sortEntries.indexOf(sortBy).coerceAtLeast(0)
     val activeSortFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
-    val focusedRowBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent), shape = OVERLAY_ROW_SHAPE)
-    }
+    val focusedRowBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = OVERLAY_ROW_SHAPE)
+        }
 
     LaunchedEffect(Unit) {
         listState.scrollToItem(activeIndex)
@@ -144,20 +145,20 @@ internal fun TvLibrarySortOverlay(
                         val nextOrder = if (option == sortBy) sortOrder else defaultSortOrder(option)
                         onSelect(option, nextOrder)
                     },
-                    modifier = Modifier
-                        .then(
-                            if (index == activeIndex) {
-                                Modifier.focusRequester(activeSortFocus)
-                            } else {
-                                Modifier
+                    modifier =
+                        Modifier
+                            .then(
+                                if (index == activeIndex) {
+                                    Modifier.focusRequester(activeSortFocus)
+                                } else {
+                                    Modifier
+                                },
+                            ).focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                if (isFirst && !showDirection) up = FocusRequester.Cancel
+                                if (isLast) down = FocusRequester.Cancel
                             },
-                        )
-                        .focusProperties {
-                            left = FocusRequester.Cancel
-                            right = FocusRequester.Cancel
-                            if (isFirst && !showDirection) up = FocusRequester.Cancel
-                            if (isLast) down = FocusRequester.Cancel
-                        },
                 )
             }
         }
@@ -181,21 +182,24 @@ internal fun TvLibraryFilterOverlay(
     val statusAllFocus = remember { FocusRequester() }
     val resetFocus = remember { FocusRequester() }
     val applyFocus = remember { FocusRequester() }
-    val focusedRowBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent), shape = OVERLAY_ROW_SHAPE)
-    }
-    val horizontalTrap = remember {
-        Modifier.focusProperties {
-            left = FocusRequester.Cancel
-            right = FocusRequester.Cancel
+    val focusedRowBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = OVERLAY_ROW_SHAPE)
         }
-    }
+    val horizontalTrap =
+        remember {
+            Modifier.focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+            }
+        }
     val onToggleSection: (TvFilterFacetSection) -> Unit = { section ->
-        expandedSections = if (section in expandedSections) {
-            expandedSections - section
-        } else {
-            expandedSections + section
-        }
+        expandedSections =
+            if (section in expandedSections) {
+                expandedSections - section
+            } else {
+                expandedSections + section
+            }
     }
 
     LaunchedEffect(Unit) {
@@ -339,10 +343,11 @@ internal fun TvLibraryFilterOverlay(
         }
 
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(colors.subtleBorder.copy(alpha = 0.45f)),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
         )
 
         Row(
@@ -353,27 +358,29 @@ internal fun TvLibraryFilterOverlay(
                 label = stringResource(R.string.library_filter_reset),
                 onClick = onReset,
                 primary = false,
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(resetFocus)
-                    .focusProperties {
-                        left = FocusRequester.Cancel
-                        right = applyFocus
-                        down = FocusRequester.Cancel
-                    },
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .focusRequester(resetFocus)
+                        .focusProperties {
+                            left = FocusRequester.Cancel
+                            right = applyFocus
+                            down = FocusRequester.Cancel
+                        },
             )
             TvActionButton(
                 label = stringResource(R.string.library_filter_apply),
                 onClick = { onApply(draft) },
                 primary = true,
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(applyFocus)
-                    .focusProperties {
-                        left = resetFocus
-                        right = FocusRequester.Cancel
-                        down = FocusRequester.Cancel
-                    },
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .focusRequester(applyFocus)
+                        .focusProperties {
+                            left = resetFocus
+                            right = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                        },
             )
         }
     }
@@ -394,22 +401,24 @@ private fun TvSideSheetOverlay(
     BackHandler(onBack = onDismiss)
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f))
-            .padding(horizontal = 48.dp, vertical = 20.dp),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .padding(horizontal = 48.dp, vertical = 20.dp),
     ) {
         Column(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .width(width)
-                .heightIn(max = 492.dp)
-                .clip(OVERLAY_SHEET_SHAPE)
-                .background(colors.railSurface.copy(alpha = 0.96f))
-                .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), OVERLAY_SHEET_SHAPE)
-                .focusRequester(sheetFocus)
-                .focusGroup()
-                .padding(16.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(width)
+                    .heightIn(max = 492.dp)
+                    .clip(OVERLAY_SHEET_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.96f))
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), OVERLAY_SHEET_SHAPE)
+                    .focusRequester(sheetFocus)
+                    .focusGroup()
+                    .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(contentSpacing),
         ) {
             Text(
@@ -444,28 +453,30 @@ private fun TvTwoColumnPillRow(
             selected = leftSelected,
             colors = colors,
             onClick = onLeftClick,
-            modifier = Modifier
-                .weight(1f)
-                .focusRequester(leftFocus)
-                .focusProperties {
-                    left = FocusRequester.Cancel
-                    right = rightFocus
-                    if (trapTop) up = FocusRequester.Cancel
-                },
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .focusRequester(leftFocus)
+                    .focusProperties {
+                        left = FocusRequester.Cancel
+                        right = rightFocus
+                        if (trapTop) up = FocusRequester.Cancel
+                    },
         )
         TvOverlayPillButton(
             label = rightLabel,
             selected = rightSelected,
             colors = colors,
             onClick = onRightClick,
-            modifier = Modifier
-                .weight(1f)
-                .focusRequester(rightFocus)
-                .focusProperties {
-                    left = leftFocus
-                    right = FocusRequester.Cancel
-                    if (trapTop) up = FocusRequester.Cancel
-                },
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .focusRequester(rightFocus)
+                    .focusProperties {
+                        left = leftFocus
+                        right = FocusRequester.Cancel
+                        if (trapTop) up = FocusRequester.Cancel
+                    },
         )
     }
 }
@@ -489,31 +500,35 @@ private fun <T> LazyListScope.tvExpandableFacetSection(
         key = "facet-${section.name}",
         contentType = "facet-header",
     ) {
-        val headerLabel = if (selectedCount > 0) {
-            stringResource(R.string.library_filter_section_count, title, selectedCount)
-        } else {
-            title
-        }
+        val headerLabel =
+            if (selectedCount > 0) {
+                stringResource(R.string.library_filter_section_count, title, selectedCount)
+            } else {
+                title
+            }
         Surface(
             onClick = { onToggleSection(section) },
             shape = ClickableSurfaceDefaults.shape(shape = OVERLAY_ROW_SHAPE),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = colors.background.copy(alpha = 0.5f),
-                contentColor = if (selectedCount > 0) colors.accent else Color.White,
-                focusedContainerColor = colors.cardPlaceholder,
-                focusedContentColor = Color.White,
-            ),
+            colors =
+                ClickableSurfaceDefaults.colors(
+                    containerColor = colors.background.copy(alpha = 0.5f),
+                    contentColor = if (selectedCount > 0) colors.accent else Color.White,
+                    focusedContainerColor = colors.cardPlaceholder,
+                    focusedContentColor = Color.White,
+                ),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
             border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder),
             glow = ClickableSurfaceDefaults.glow(),
-            modifier = rowModifier
-                .fillMaxWidth()
-                .padding(top = 2.dp),
+            modifier =
+                rowModifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -528,9 +543,10 @@ private fun <T> LazyListScope.tvExpandableFacetSection(
                     imageVector = ButterfinIcons.ChevronRight,
                     contentDescription = null,
                     tint = if (selectedCount > 0) colors.accent else colors.mutedText,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .graphicsLayer { rotationZ = if (expanded) 90f else 0f },
+                    modifier =
+                        Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = if (expanded) 90f else 0f },
                 )
             }
         }
@@ -562,46 +578,53 @@ private fun TvOverlayPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val defaultBorder = remember(colors.subtleBorder) {
-        Border(BorderStroke(1.dp, colors.subtleBorder), shape = OVERLAY_CHIP_SHAPE)
-    }
-    val selectedBorder = remember(colors.accent) {
-        Border(BorderStroke(1.dp, colors.accent), shape = OVERLAY_CHIP_SHAPE)
-    }
-    val focusedBorder = remember(colors.accent) {
-        Border(BorderStroke(2.dp, colors.accent), shape = OVERLAY_CHIP_SHAPE)
-    }
+    val defaultBorder =
+        remember(colors.subtleBorder) {
+            Border(BorderStroke(1.dp, colors.subtleBorder), shape = OVERLAY_CHIP_SHAPE)
+        }
+    val selectedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(1.dp, colors.accent), shape = OVERLAY_CHIP_SHAPE)
+        }
+    val focusedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = OVERLAY_CHIP_SHAPE)
+        }
     Surface(
         selected = selected,
         onClick = onClick,
         shape = SelectableSurfaceDefaults.shape(shape = OVERLAY_CHIP_SHAPE),
-        colors = SelectableSurfaceDefaults.colors(
-            containerColor = colors.background.copy(alpha = 0.65f),
-            contentColor = colors.mutedText,
-            focusedContainerColor = colors.cardPlaceholder,
-            focusedContentColor = Color.White,
-            selectedContainerColor = colors.accent.copy(alpha = 0.22f),
-            selectedContentColor = colors.accent,
-            focusedSelectedContainerColor = colors.accent,
-            focusedSelectedContentColor = colors.onAccent,
-        ),
-        scale = SelectableSurfaceDefaults.scale(
-            focusedScale = 1.02f,
-            focusedSelectedScale = 1.02f,
-        ),
-        border = SelectableSurfaceDefaults.border(
-            border = defaultBorder,
-            selectedBorder = selectedBorder,
-            focusedBorder = focusedBorder,
-            focusedSelectedBorder = CHIP_FOCUSED_SELECTED_BORDER,
-        ),
+        colors =
+            SelectableSurfaceDefaults.colors(
+                containerColor = colors.background.copy(alpha = 0.65f),
+                contentColor = colors.mutedText,
+                focusedContainerColor = colors.cardPlaceholder,
+                focusedContentColor = Color.White,
+                selectedContainerColor = colors.accent.copy(alpha = 0.22f),
+                selectedContentColor = colors.accent,
+                focusedSelectedContainerColor = colors.accent,
+                focusedSelectedContentColor = colors.onAccent,
+            ),
+        scale =
+            SelectableSurfaceDefaults.scale(
+                focusedScale = 1.02f,
+                focusedSelectedScale = 1.02f,
+            ),
+        border =
+            SelectableSurfaceDefaults.border(
+                border = defaultBorder,
+                selectedBorder = selectedBorder,
+                focusedBorder = focusedBorder,
+                focusedSelectedBorder = CHIP_FOCUSED_SELECTED_BORDER,
+            ),
         glow = SelectableSurfaceDefaults.glow(),
         modifier = modifier,
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -643,31 +666,35 @@ private fun TvOverlaySelectableRow(
         selected = selected,
         onClick = onClick,
         shape = SelectableSurfaceDefaults.shape(shape = OVERLAY_ROW_SHAPE),
-        colors = SelectableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = Color.White,
-            focusedContainerColor = colors.cardPlaceholder,
-            focusedContentColor = Color.White,
-            selectedContainerColor = colors.accent.copy(alpha = 0.16f),
-            selectedContentColor = colors.accent,
-            focusedSelectedContainerColor = colors.cardPlaceholder,
-            focusedSelectedContentColor = Color.White,
-        ),
-        scale = SelectableSurfaceDefaults.scale(
-            focusedScale = 1.01f,
-            focusedSelectedScale = 1.01f,
-        ),
-        border = SelectableSurfaceDefaults.border(
-            focusedBorder = focusedBorder,
-            focusedSelectedBorder = focusedBorder,
-        ),
+        colors =
+            SelectableSurfaceDefaults.colors(
+                containerColor = Color.Transparent,
+                contentColor = Color.White,
+                focusedContainerColor = colors.cardPlaceholder,
+                focusedContentColor = Color.White,
+                selectedContainerColor = colors.accent.copy(alpha = 0.16f),
+                selectedContentColor = colors.accent,
+                focusedSelectedContainerColor = colors.cardPlaceholder,
+                focusedSelectedContentColor = Color.White,
+            ),
+        scale =
+            SelectableSurfaceDefaults.scale(
+                focusedScale = 1.01f,
+                focusedSelectedScale = 1.01f,
+            ),
+        border =
+            SelectableSurfaceDefaults.border(
+                focusedBorder = focusedBorder,
+                focusedSelectedBorder = focusedBorder,
+            ),
         glow = SelectableSurfaceDefaults.glow(),
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -676,9 +703,10 @@ private fun TvOverlaySelectableRow(
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
             )
             if (selected) {
                 Icon(

@@ -68,11 +68,12 @@ internal fun MobileLibrarySortSheet(
         contentColor = Color.White,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
@@ -117,9 +118,10 @@ internal fun MobileLibrarySortSheet(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -166,11 +168,12 @@ internal fun MobileLibraryFilterSheet(
         contentColor = Color.White,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 16.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -180,10 +183,11 @@ internal fun MobileLibraryFilterSheet(
             )
 
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 MobileFilterSection(
@@ -251,9 +255,10 @@ internal fun MobileLibraryFilterSheet(
                         colors = colors,
                         labelFor = { it },
                         onToggle = { rating ->
-                            draft = draft.copy(
-                                officialRatings = draft.officialRatings.toggleSelection(rating),
-                            )
+                            draft =
+                                draft.copy(
+                                    officialRatings = draft.officialRatings.toggleSelection(rating),
+                                )
                         },
                     )
                     MobileFacetChipSection(

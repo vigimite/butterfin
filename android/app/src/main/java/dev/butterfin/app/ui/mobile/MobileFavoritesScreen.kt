@@ -70,17 +70,18 @@ internal fun MobileFavoritesScreen(
                     onClick = {
                         dispatch(AppEvent.FavoritesSetUnwatchedOnly(!favorites.unwatchedOnly))
                     },
-                    leadingIcon = if (favorites.unwatchedOnly) {
-                        {
-                            Icon(
-                                imageVector = ButterfinIcons.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    } else {
-                        null
-                    },
+                    leadingIcon =
+                        if (favorites.unwatchedOnly) {
+                            {
+                                Icon(
+                                    imageVector = ButterfinIcons.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     label = { Text(stringResource(R.string.favorites_filter_unwatched)) },
                 )
             }
@@ -107,9 +108,10 @@ internal fun MobileFavoritesScreen(
         when {
             favorites.isLoading && favorites.isEmpty -> {
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(color = colors.accent)
@@ -118,10 +120,11 @@ internal fun MobileFavoritesScreen(
 
             error != null && favorites.isEmpty -> {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                 ) {
@@ -138,21 +141,23 @@ internal fun MobileFavoritesScreen(
 
             favorites.isEmpty -> {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                 ) {
                     Text(
-                        text = stringResource(
-                            if (favorites.unwatchedOnly) {
-                                R.string.favorites_empty_unwatched
-                            } else {
-                                R.string.favorites_empty
-                            },
-                        ),
+                        text =
+                            stringResource(
+                                if (favorites.unwatchedOnly) {
+                                    R.string.favorites_empty_unwatched
+                                } else {
+                                    R.string.favorites_empty
+                                },
+                            ),
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.mutedText,
                     )
@@ -166,66 +171,73 @@ internal fun MobileFavoritesScreen(
                 }
             }
 
-            else -> when (effectiveTab) {
-                FavoritesSection.All -> {
-                    val sections = favorites.nonEmptySections
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(24.dp),
-                    ) {
-                        items(
-                            items = sections,
-                            key = { (section, _) -> section.name },
-                            contentType = { (section, _) -> section },
-                        ) { (section, cards) ->
-                            MobileFavoritesRail(
-                                section = section,
-                                cards = cards,
-                                dispatch = dispatch,
-                            )
-                        }
-                    }
-                }
-
-                FavoritesSection.Movies,
-                FavoritesSection.Series,
-                FavoritesSection.Episodes -> {
-                    val cards = favorites.itemsFor(effectiveTab)
-                    val isEpisodes = effectiveTab == FavoritesSection.Episodes
-                    key(effectiveTab) {
-                        LazyVerticalGrid(
-                            columns = if (isEpisodes) {
-                                GridCells.Adaptive(minSize = 160.dp)
-                            } else {
-                                GridCells.Adaptive(minSize = 104.dp)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 8.dp,
-                                bottom = 24.dp,
-                            ),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+            else -> {
+                when (effectiveTab) {
+                    FavoritesSection.All -> {
+                        val sections = favorites.nonEmptySections
+                        LazyColumn(
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                            contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(24.dp),
                         ) {
                             items(
-                                items = cards,
-                                key = { it.id },
-                                contentType = { it.aspect },
-                            ) { card ->
-                                MobileMediaCard(
-                                    card = card,
-                                    onClick = { dispatch(AppEvent.CardClick(card)) },
-                                    onLongClick = { dispatch(AppEvent.CardLongPress(card)) },
-                                    forcePoster = !isEpisodes,
-                                    fillWidth = true,
+                                items = sections,
+                                key = { (section, _) -> section.name },
+                                contentType = { (section, _) -> section },
+                            ) { (section, cards) ->
+                                MobileFavoritesRail(
+                                    section = section,
+                                    cards = cards,
+                                    dispatch = dispatch,
                                 )
+                            }
+                        }
+                    }
+
+                    FavoritesSection.Movies,
+                    FavoritesSection.Series,
+                    FavoritesSection.Episodes,
+                    -> {
+                        val cards = favorites.itemsFor(effectiveTab)
+                        val isEpisodes = effectiveTab == FavoritesSection.Episodes
+                        key(effectiveTab) {
+                            LazyVerticalGrid(
+                                columns =
+                                    if (isEpisodes) {
+                                        GridCells.Adaptive(minSize = 160.dp)
+                                    } else {
+                                        GridCells.Adaptive(minSize = 104.dp)
+                                    },
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                                contentPadding =
+                                    PaddingValues(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = 8.dp,
+                                        bottom = 24.dp,
+                                    ),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                items(
+                                    items = cards,
+                                    key = { it.id },
+                                    contentType = { it.aspect },
+                                ) { card ->
+                                    MobileMediaCard(
+                                        card = card,
+                                        onClick = { dispatch(AppEvent.CardClick(card)) },
+                                        onLongClick = { dispatch(AppEvent.CardLongPress(card)) },
+                                        forcePoster = !isEpisodes,
+                                        fillWidth = true,
+                                    )
+                                }
                             }
                         }
                     }

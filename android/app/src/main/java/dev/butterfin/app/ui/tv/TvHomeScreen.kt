@@ -56,7 +56,9 @@ import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.SearchScope
 
 @Stable
-private class HomeHeroSelection(initial: MediaCard?) {
+private class HomeHeroSelection(
+    initial: MediaCard?,
+) {
     var card: MediaCard? by mutableStateOf(initial)
 }
 
@@ -74,35 +76,41 @@ internal fun TvHomeScreen(
 ) {
     val colors = ButterfinTheme.colors
     val firstNonEmptyRailIndex = home.rails.indexOfFirst { it.items.isNotEmpty() }
-    val fallbackCard = home.rails.getOrNull(firstNonEmptyRailIndex)?.items?.firstOrNull()
-    val restoreTarget = remember(home.rails, browseMemory) {
-        val targetRailId = browseMemory.homeFocusedRailId
-        val targetCardId = browseMemory.homeFocusedCardId
-        if (targetRailId != null && targetCardId != null) {
-            val railIndex = home.rails.indexOfFirst { it.id == targetRailId }
-            val rail = home.rails.getOrNull(railIndex)
-            val cardIndex = rail?.items?.indexOfFirst { it.id == targetCardId } ?: -1
-            if (rail != null && cardIndex >= 0) {
-                Triple(railIndex, cardIndex, rail.items[cardIndex])
+    val fallbackCard =
+        home.rails
+            .getOrNull(firstNonEmptyRailIndex)
+            ?.items
+            ?.firstOrNull()
+    val restoreTarget =
+        remember(home.rails, browseMemory) {
+            val targetRailId = browseMemory.homeFocusedRailId
+            val targetCardId = browseMemory.homeFocusedCardId
+            if (targetRailId != null && targetCardId != null) {
+                val railIndex = home.rails.indexOfFirst { it.id == targetRailId }
+                val rail = home.rails.getOrNull(railIndex)
+                val cardIndex = rail?.items?.indexOfFirst { it.id == targetCardId } ?: -1
+                if (rail != null && cardIndex >= 0) {
+                    Triple(railIndex, cardIndex, rail.items[cardIndex])
+                } else {
+                    null
+                }
             } else {
                 null
             }
-        } else {
-            null
         }
-    }
     val heroSelection = remember { HomeHeroSelection(restoreTarget?.third ?: fallbackCard) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
 
     LaunchedEffect(home.rails) {
         val currentId = heroSelection.card?.id
-        val refreshed = if (currentId != null) {
-            home.rails.firstNotNullOfOrNull { rail ->
-                rail.items.firstOrNull { it.id == currentId }
+        val refreshed =
+            if (currentId != null) {
+                home.rails.firstNotNullOfOrNull { rail ->
+                    rail.items.firstOrNull { it.id == currentId }
+                }
+            } else {
+                null
             }
-        } else {
-            null
-        }
         heroSelection.card = refreshed ?: fallbackCard
     }
 
@@ -114,14 +122,16 @@ internal fun TvHomeScreen(
             val (railIndex, cardIndex, _) = restoreTarget
             val rail = home.rails.getOrNull(railIndex)
             if (rail != null) {
-                val columnVisible = browseMemory.homeColumnState.layoutInfo.visibleItemsInfo
-                    .any { it.index == railIndex }
+                val columnVisible =
+                    browseMemory.homeColumnState.layoutInfo.visibleItemsInfo
+                        .any { it.index == railIndex }
                 if (!columnVisible) {
                     browseMemory.homeColumnState.scrollToItem(railIndex)
                 }
                 val rowState = browseMemory.homeRowState(rail.id)
-                val cardVisible = rowState.layoutInfo.visibleItemsInfo
-                    .any { it.index == cardIndex }
+                val cardVisible =
+                    rowState.layoutInfo.visibleItemsInfo
+                        .any { it.index == cardIndex }
                 if (!cardVisible) {
                     rowState.scrollToItem(cardIndex)
                 }
@@ -133,36 +143,42 @@ internal fun TvHomeScreen(
         }
     }
 
-    val railLeftModifier = remember(railFocus) {
-        Modifier.focusProperties { left = railFocus }
-    }
-    val onSearchClick = remember(dispatch) {
-        { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) }
-    }
-    val onCardClick = remember(dispatch) {
-        { card: MediaCard -> dispatch(AppEvent.CardClick(card)) }
-    }
-    val onCardLongClick = remember(dispatch) {
-        { card: MediaCard, anchorBounds: AnchorBounds? ->
-            dispatch(AppEvent.CardLongPress(card, anchorBounds))
+    val railLeftModifier =
+        remember(railFocus) {
+            Modifier.focusProperties { left = railFocus }
         }
-    }
-    val onCardFocused = remember(heroSelection, browseMemory, onContentFocused) {
-        { railId: String, card: MediaCard ->
-            heroSelection.card = card
-            browseMemory.homeFocusedRailId = railId
-            browseMemory.homeFocusedCardId = card.id
-            onContentFocused()
+    val onSearchClick =
+        remember(dispatch) {
+            { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) }
         }
-    }
+    val onCardClick =
+        remember(dispatch) {
+            { card: MediaCard -> dispatch(AppEvent.CardClick(card)) }
+        }
+    val onCardLongClick =
+        remember(dispatch) {
+            { card: MediaCard, anchorBounds: AnchorBounds? ->
+                dispatch(AppEvent.CardLongPress(card, anchorBounds))
+            }
+        }
+    val onCardFocused =
+        remember(heroSelection, browseMemory, onContentFocused) {
+            { railId: String, card: MediaCard ->
+                heroSelection.card = card
+                browseMemory.homeFocusedRailId = railId
+                browseMemory.homeFocusedCardId = card.id
+                onContentFocused()
+            }
+        }
 
     Column(
         modifier = Modifier.fillMaxSize(),
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(0.37f),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(0.37f),
         ) {
             TvHomeHero(
                 selection = heroSelection,
@@ -173,11 +189,12 @@ internal fun TvHomeScreen(
             TvSearchTrigger(
                 placeholder = stringResource(R.string.search_trigger_all),
                 onClick = onSearchClick,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 16.dp)
-                    .width(280.dp)
-                    .then(railLeftModifier),
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 16.dp)
+                        .width(280.dp)
+                        .then(railLeftModifier),
             )
         }
 
@@ -185,10 +202,11 @@ internal fun TvHomeScreen(
         ProvideTvPivotScroll(parentFraction = 0.14f) {
             LazyColumn(
                 state = browseMemory.homeColumnState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.63f)
-                    .focusRestorer(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(0.63f)
+                        .focusRestorer(),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
@@ -199,13 +217,14 @@ internal fun TvHomeScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                text = stringResource(
-                                    if (home.isRefreshing) {
-                                        R.string.home_loading_libraries
-                                    } else {
-                                        R.string.home_no_libraries
-                                    },
-                                ),
+                                text =
+                                    stringResource(
+                                        if (home.isRefreshing) {
+                                            R.string.home_loading_libraries
+                                        } else {
+                                            R.string.home_no_libraries
+                                        },
+                                    ),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = colors.mutedText,
                             )
@@ -213,9 +232,10 @@ internal fun TvHomeScreen(
                                 TvActionButton(
                                     label = stringResource(R.string.action_refresh),
                                     onClick = { dispatch(AppEvent.RefreshHome) },
-                                    modifier = Modifier
-                                        .focusRequester(initialFocus)
-                                        .then(railLeftModifier),
+                                    modifier =
+                                        Modifier
+                                            .focusRequester(initialFocus)
+                                            .then(railLeftModifier),
                                 )
                             }
                         }
@@ -226,11 +246,12 @@ internal fun TvHomeScreen(
                     items = home.rails,
                     key = { _, rail -> rail.id },
                 ) { index, rail ->
-                    val targetCardIndex = when {
-                        restoreTarget != null && restoreTarget.first == index -> restoreTarget.second
-                        restoreTarget == null && index == firstNonEmptyRailIndex -> 0
-                        else -> -1
-                    }
+                    val targetCardIndex =
+                        when {
+                            restoreTarget != null && restoreTarget.first == index -> restoreTarget.second
+                            restoreTarget == null && index == firstNonEmptyRailIndex -> 0
+                            else -> -1
+                        }
                     TvHomeRail(
                         rail = rail,
                         rowState = browseMemory.homeRowState(rail.id),
@@ -287,30 +308,33 @@ private fun TvHomeHero(
                 color = statusColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 18.dp, end = 32.dp)
-                    .widthIn(max = 360.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.railSurface.copy(alpha = 0.86f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 18.dp, end = 32.dp)
+                        .widthIn(max = 360.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.railSurface.copy(alpha = 0.86f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
 
         if (card != null) {
-            val actionHint = stringResource(
-                when (card.clickAction) {
-                    CardClickAction.PLAY -> R.string.home_hint_play
-                    CardClickAction.OPEN_SERIES -> R.string.home_hint_series
-                    CardClickAction.OPEN_COLLECTION -> R.string.home_hint_collection
-                },
-            )
+            val actionHint =
+                stringResource(
+                    when (card.clickAction) {
+                        CardClickAction.PLAY -> R.string.home_hint_play
+                        CardClickAction.OPEN_SERIES -> R.string.home_hint_series
+                        CardClickAction.OPEN_COLLECTION -> R.string.home_hint_collection
+                    },
+                )
 
             Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth(0.58f)
-                    .padding(start = 28.dp, end = 24.dp, top = 62.dp, bottom = 10.dp),
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(0.58f)
+                        .padding(start = 28.dp, end = 24.dp, top = 62.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(

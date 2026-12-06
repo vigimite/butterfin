@@ -259,23 +259,18 @@ mod tests {
             widths: ImageWidths,
         ) -> Result<HomeFeed, ButterfinError> {
             self.home_widths.lock().unwrap().push(widths);
-            Ok(self
-                .home_feed
-                .lock()
-                .unwrap()
-                .clone()
-                .unwrap_or(HomeFeed {
-                    libraries: vec![LibrarySummary {
-                        id: "lib-1".into(),
-                        name: "Movies".into(),
-                        kind: LibraryKind::Movies,
-                    }],
-                    rails: vec![MediaRail {
-                        id: "continue-watching".into(),
-                        kind: RailKind::ContinueWatching,
-                        items: vec![sample_card("mov-1")],
-                    }],
-                }))
+            Ok(self.home_feed.lock().unwrap().clone().unwrap_or(HomeFeed {
+                libraries: vec![LibrarySummary {
+                    id: "lib-1".into(),
+                    name: "Movies".into(),
+                    kind: LibraryKind::Movies,
+                }],
+                rails: vec![MediaRail {
+                    id: "continue-watching".into(),
+                    kind: RailKind::ContinueWatching,
+                    items: vec![sample_card("mov-1")],
+                }],
+            }))
         }
 
         async fn favorites(
@@ -683,11 +678,7 @@ mod tests {
 
         assert!(auth.session().unwrap().is_none());
         assert!(auth.ping("not-a-url").await.is_err());
-        assert!(
-            auth.sign_in("https://jf.local", "   ", "pw")
-                .await
-                .is_err()
-        );
+        assert!(auth.sign_in("https://jf.local", "   ", "pw").await.is_err());
 
         let info = auth.ping("https://jf.local/").await.unwrap();
         assert_eq!(info.server_name, "Server at https://jf.local");
@@ -773,7 +764,10 @@ mod tests {
         ));
         *server.ping_error.lock().unwrap() = None;
 
-        let qc = auth.initiate_quick_connect("https://jf.local/").await.unwrap();
+        let qc = auth
+            .initiate_quick_connect("https://jf.local/")
+            .await
+            .unwrap();
         assert_eq!(qc.code, "654321");
         assert!(matches!(
             auth.poll_quick_connect("https://jf.local", "   ").await,
@@ -821,8 +815,14 @@ mod tests {
         );
 
         assert_eq!(catalog.cached_home().unwrap(), None);
-        assert_eq!(catalog.refresh_home().await, Err(ButterfinError::NotSignedIn));
-        assert_eq!(catalog.favorites(false).await, Err(ButterfinError::NotSignedIn));
+        assert_eq!(
+            catalog.refresh_home().await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            catalog.favorites(false).await,
+            Err(ButterfinError::NotSignedIn)
+        );
         assert_eq!(
             catalog
                 .search_by_person("person-1".into(), SearchScope::All, 20)
@@ -915,7 +915,9 @@ mod tests {
         assert_eq!(filter_options.genres, vec!["Drama", "Sci-Fi"]);
         assert_eq!(filter_options.years, vec![2024, 2021]);
         assert!(matches!(
-            catalog.library_filters("   ".into(), LibraryKind::Movies).await,
+            catalog
+                .library_filters("   ".into(), LibraryKind::Movies)
+                .await,
             Err(ButterfinError::InvalidInput { .. })
         ));
 
@@ -1173,7 +1175,12 @@ mod tests {
                     filters: LibraryFilters {
                         watch_status: WatchStatusFilter::Unwatched,
                         favorites_only: true,
-                        genres: vec![" Sci-Fi ".into(), "".into(), "Sci-Fi".into(), "Drama".into()],
+                        genres: vec![
+                            " Sci-Fi ".into(),
+                            "".into(),
+                            "Sci-Fi".into(),
+                            "Drama".into(),
+                        ],
                         years: vec![2024, 0, 2024],
                         official_ratings: vec![" PG-13 ".into()],
                         tags: vec![" 4k ".into()],
@@ -1264,7 +1271,8 @@ mod tests {
         let server = Arc::new(FakeServer::default());
         let store = Arc::new(FakeStore::default());
         let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
-        let settings = SettingsService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let settings =
+            SettingsService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
         let playback = PlaybackService::new(
             Arc::clone(&server),
             Arc::clone(&store),
@@ -1278,7 +1286,9 @@ mod tests {
             ..PlaybackOptions::default()
         };
         assert_eq!(
-            playback.resolve("mov-1".into(), resume_default.clone()).await,
+            playback
+                .resolve("mov-1".into(), resume_default.clone())
+                .await,
             Err(ButterfinError::NotSignedIn)
         );
 
@@ -1580,7 +1590,10 @@ mod tests {
             DisplayProfile::Tv,
         );
 
-        assert_eq!(catalog.idle_backdrops(30).await, Err(ButterfinError::NotSignedIn));
+        assert_eq!(
+            catalog.idle_backdrops(30).await,
+            Err(ButterfinError::NotSignedIn)
+        );
 
         auth.sign_in("https://jf.local", "alice", "pw")
             .await

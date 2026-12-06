@@ -101,7 +101,6 @@ import dev.butterfin.app.ui.shared.segmentSkipModeLabel
 import dev.butterfin.app.ui.shared.subtitleModeDescription
 import dev.butterfin.app.ui.shared.subtitleModeLabel
 import dev.butterfin.app.ui.shared.withMode
-import java.util.Locale
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
@@ -114,6 +113,7 @@ import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSize
+import java.util.Locale
 
 private val MOBILE_LANGUAGE_ROW_SHAPE = RoundedCornerShape(10.dp)
 private val MOBILE_ACCOUNT_CARD_SHAPE = RoundedCornerShape(12.dp)
@@ -125,6 +125,7 @@ private enum class MobileLanguagePickerKind {
     Audio,
     Subtitle,
 }
+
 @Composable
 internal fun MobileSettingsScreen(
     session: SessionSummary,
@@ -316,14 +317,16 @@ internal fun MobileSettingsScreen(
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = languageSettings.error
-                                    ?: stringResource(R.string.settings_language_unavailable),
+                                text =
+                                    languageSettings.error
+                                        ?: stringResource(R.string.settings_language_unavailable),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = if (languageSettings.error != null) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    colors.mutedText
-                                },
+                                color =
+                                    if (languageSettings.error != null) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        colors.mutedText
+                                    },
                             )
                             OutlinedButton(onClick = { dispatch(AppEvent.LoadLanguageSettings) }) {
                                 Text(stringResource(R.string.settings_language_retry))
@@ -331,16 +334,18 @@ internal fun MobileSettingsScreen(
                         }
                     }
                 } else {
-                    val audioValue = resolveLanguageDisplayName(
-                        code = prefs.audioLanguage,
-                        availableLanguages = languageSettings.availableLanguages,
-                        defaultLabel = stringResource(R.string.settings_language_original_default),
-                    )
-                    val subtitleValue = resolveLanguageDisplayName(
-                        code = prefs.subtitleLanguage,
-                        availableLanguages = languageSettings.availableLanguages,
-                        defaultLabel = stringResource(R.string.settings_language_none),
-                    )
+                    val audioValue =
+                        resolveLanguageDisplayName(
+                            code = prefs.audioLanguage,
+                            availableLanguages = languageSettings.availableLanguages,
+                            defaultLabel = stringResource(R.string.settings_language_original_default),
+                        )
+                    val subtitleValue =
+                        resolveLanguageDisplayName(
+                            code = prefs.subtitleLanguage,
+                            availableLanguages = languageSettings.availableLanguages,
+                            defaultLabel = stringResource(R.string.settings_language_none),
+                        )
                     val rememberTracksEnabled =
                         prefs.rememberAudioSelections && prefs.rememberSubtitleSelections
 
@@ -418,12 +423,13 @@ internal fun MobileSettingsScreen(
         item(key = "settings-account") {
             MobileSettingsSection(title = stringResource(R.string.settings_account_section)) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MOBILE_ACCOUNT_CARD_SHAPE)
-                        .background(colors.railSurface)
-                        .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), MOBILE_ACCOUNT_CARD_SHAPE)
-                        .padding(16.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(MOBILE_ACCOUNT_CARD_SHAPE)
+                            .background(colors.railSurface)
+                            .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), MOBILE_ACCOUNT_CARD_SHAPE)
+                            .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     MobileAccountField(
@@ -460,12 +466,13 @@ internal fun MobileSettingsScreen(
             item(key = "settings-crash-log") {
                 MobileSettingsSection(title = stringResource(R.string.settings_diagnostics_section)) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MOBILE_ACCOUNT_CARD_SHAPE)
-                            .background(colors.railSurface)
-                            .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), MOBILE_ACCOUNT_CARD_SHAPE)
-                            .padding(16.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(MOBILE_ACCOUNT_CARD_SHAPE)
+                                .background(colors.railSurface)
+                                .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), MOBILE_ACCOUNT_CARD_SHAPE)
+                                .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
@@ -508,29 +515,32 @@ internal fun MobileSettingsScreen(
     if (activePicker != null && prefs != null) {
         val isAudio = activePicker == MobileLanguagePickerKind.Audio
         MobileLanguagePickerSheet(
-            title = stringResource(
-                if (isAudio) {
-                    R.string.settings_language_picker_audio_title
-                } else {
-                    R.string.settings_language_picker_subtitle_title
-                },
-            ),
-            defaultOptionLabel = stringResource(
-                if (isAudio) {
-                    R.string.settings_language_original_default
-                } else {
-                    R.string.settings_language_none
-                },
-            ),
+            title =
+                stringResource(
+                    if (isAudio) {
+                        R.string.settings_language_picker_audio_title
+                    } else {
+                        R.string.settings_language_picker_subtitle_title
+                    },
+                ),
+            defaultOptionLabel =
+                stringResource(
+                    if (isAudio) {
+                        R.string.settings_language_original_default
+                    } else {
+                        R.string.settings_language_none
+                    },
+                ),
             selectedCode = if (isAudio) prefs.audioLanguage else prefs.subtitleLanguage,
             languages = languageSettings.availableLanguages,
             isLoading = languageSettings.isLoading,
             onSelect = { selectedCode ->
-                val updated = if (isAudio) {
-                    prefs.copy(audioLanguage = selectedCode)
-                } else {
-                    prefs.copy(subtitleLanguage = selectedCode)
-                }
+                val updated =
+                    if (isAudio) {
+                        prefs.copy(audioLanguage = selectedCode)
+                    } else {
+                        prefs.copy(subtitleLanguage = selectedCode)
+                    }
                 dispatch(AppEvent.UpdateLanguagePreferences(updated))
                 activeLanguagePicker = null
             },
@@ -561,16 +571,18 @@ private fun MobileLanguagePickerButton(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
@@ -613,32 +625,34 @@ private fun MobileLanguagePickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var filterQuery by remember { mutableStateOf("") }
     val normalizedSelected = selectedCode?.trim()?.takeIf { it.isNotEmpty() }
-    val allLanguages = remember(languages, normalizedSelected) {
-        if (
-            normalizedSelected != null &&
-            languages.none { it.code.equals(normalizedSelected, ignoreCase = true) }
-        ) {
-            listOf(
-                LanguageOption(
-                    code = normalizedSelected,
-                    displayName = normalizedSelected.uppercase(Locale.ROOT),
-                ),
-            ) + languages
-        } else {
-            languages
-        }
-    }
-    val trimmedQuery = filterQuery.trim()
-    val filteredLanguages = remember(allLanguages, trimmedQuery) {
-        if (trimmedQuery.isEmpty()) {
-            allLanguages
-        } else {
-            allLanguages.filter { option ->
-                option.displayName.contains(trimmedQuery, ignoreCase = true) ||
-                    option.code.contains(trimmedQuery, ignoreCase = true)
+    val allLanguages =
+        remember(languages, normalizedSelected) {
+            if (
+                normalizedSelected != null &&
+                languages.none { it.code.equals(normalizedSelected, ignoreCase = true) }
+            ) {
+                listOf(
+                    LanguageOption(
+                        code = normalizedSelected,
+                        displayName = normalizedSelected.uppercase(Locale.ROOT),
+                    ),
+                ) + languages
+            } else {
+                languages
             }
         }
-    }
+    val trimmedQuery = filterQuery.trim()
+    val filteredLanguages =
+        remember(allLanguages, trimmedQuery) {
+            if (trimmedQuery.isEmpty()) {
+                allLanguages
+            } else {
+                allLanguages.filter { option ->
+                    option.displayName.contains(trimmedQuery, ignoreCase = true) ||
+                        option.code.contains(trimmedQuery, ignoreCase = true)
+                }
+            }
+        }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -647,11 +661,12 @@ private fun MobileLanguagePickerSheet(
         contentColor = Color.White,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -674,15 +689,16 @@ private fun MobileLanguagePickerSheet(
                         modifier = Modifier.size(18.dp),
                     )
                 },
-                trailingIcon = if (filterQuery.isNotEmpty()) {
-                    {
-                        TextButton(onClick = { filterQuery = "" }) {
-                            Text(stringResource(R.string.action_clear))
+                trailingIcon =
+                    if (filterQuery.isNotEmpty()) {
+                        {
+                            TextButton(onClick = { filterQuery = "" }) {
+                                Text(stringResource(R.string.action_clear))
+                            }
                         }
-                    }
-                } else {
-                    null
-                },
+                    } else {
+                        null
+                    },
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -695,9 +711,10 @@ private fun MobileLanguagePickerSheet(
             }
 
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (trimmedQuery.isEmpty()) {
@@ -752,9 +769,10 @@ private fun MobileLanguageOptionRow(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -763,9 +781,10 @@ private fun MobileLanguageOptionRow(
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
             )
             if (selected) {
                 Icon(
@@ -793,13 +812,15 @@ private fun MobileAccentSwatch(
         shape = CircleShape,
         color = swatchColors.accent,
         contentColor = swatchColors.onAccent,
-        border = BorderStroke(
-            width = if (selected) 2.5.dp else 1.dp,
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.16f),
-        ),
-        modifier = Modifier
-            .size(42.dp)
-            .semantics { contentDescription = label },
+        border =
+            BorderStroke(
+                width = if (selected) 2.5.dp else 1.dp,
+                color = if (selected) Color.White else Color.White.copy(alpha = 0.16f),
+            ),
+        modifier =
+            Modifier
+                .size(42.dp)
+                .semantics { contentDescription = label },
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -909,10 +930,11 @@ private fun MobileLibraryScanControls(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(colors.subtleBorder.copy(alpha = 0.45f)),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
         )
         Text(
             text = stringResource(R.string.settings_library_scan_label),
@@ -958,10 +980,11 @@ private fun MobileLibraryScanControls(
             }
         }
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(colors.subtleBorder.copy(alpha = 0.45f)),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
         )
     }
 }
@@ -997,27 +1020,29 @@ private fun MobileAboutSection(
     val sdrLabel = stringResource(R.string.settings_about_hdr_sdr)
     val clipLabel = stringResource(R.string.settings_about_debug_info_clip_label)
 
-    val diagnosticsLabels = DebugDiagnosticsLabels(
-        appVersion = appVersionLabel,
-        coreVersion = coreVersionLabel,
-        serverVersion = serverVersionLabel,
-        device = deviceLabel,
-        android = androidLabel,
-        abi = abiLabel,
-        hdr = hdrLabel,
-        debugTag = debugTag,
-        unavailable = unavailableLabel,
-        sdr = sdrLabel,
-    )
+    val diagnosticsLabels =
+        DebugDiagnosticsLabels(
+            appVersion = appVersionLabel,
+            coreVersion = coreVersionLabel,
+            serverVersion = serverVersionLabel,
+            device = deviceLabel,
+            android = androidLabel,
+            abi = abiLabel,
+            hdr = hdrLabel,
+            debugTag = debugTag,
+            unavailable = unavailableLabel,
+            sdr = sdrLabel,
+        )
 
     MobileSettingsSection(title = stringResource(R.string.settings_about_section)) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(MOBILE_ACCOUNT_CARD_SHAPE)
-                .background(colors.railSurface)
-                .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), MOBILE_ACCOUNT_CARD_SHAPE)
-                .padding(16.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MOBILE_ACCOUNT_CARD_SHAPE)
+                    .background(colors.railSurface)
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.55f), MOBILE_ACCOUNT_CARD_SHAPE)
+                    .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             MobileAccountField(
@@ -1045,7 +1070,11 @@ private fun MobileAboutSection(
             )
             MobileAccountField(
                 label = abiLabel,
-                value = aboutInfo.primaryAbi?.trim().orEmpty().ifEmpty { unavailableLabel },
+                value =
+                    aboutInfo.primaryAbi
+                        ?.trim()
+                        .orEmpty()
+                        .ifEmpty { unavailableLabel },
             )
             MobileAccountField(
                 label = hdrLabel,
@@ -1058,10 +1087,11 @@ private fun MobileAboutSection(
             )
 
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(colors.subtleBorder.copy(alpha = 0.45f)),
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1074,10 +1104,11 @@ private fun MobileAboutSection(
             }
 
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(colors.subtleBorder.copy(alpha = 0.45f)),
             )
 
             OutlinedButton(
@@ -1127,16 +1158,18 @@ private fun MobileAboutLinkRow(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
@@ -1165,9 +1198,7 @@ private fun MobileAboutLinkRow(
 }
 
 @Composable
-private fun MobileOpenSourceLicensesDialog(
-    onDismiss: () -> Unit,
-) {
+private fun MobileOpenSourceLicensesDialog(onDismiss: () -> Unit) {
     val colors = ButterfinTheme.colors
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1179,10 +1210,11 @@ private fun MobileOpenSourceLicensesDialog(
         },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 for (attribution in OPEN_SOURCE_ATTRIBUTIONS) {
@@ -1209,12 +1241,16 @@ private fun MobileOpenSourceLicensesDialog(
     )
 }
 
-internal fun openExternalUrl(context: Context, url: String) {
-    val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
-        if (context !is Activity) {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+internal fun openExternalUrl(
+    context: Context,
+    url: String,
+) {
+    val intent =
+        Intent(Intent.ACTION_VIEW, url.toUri()).apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
-    }
     try {
         context.startActivity(intent)
     } catch (_: ActivityNotFoundException) {

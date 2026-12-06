@@ -71,15 +71,17 @@ internal fun MobileSearchScreen(
     val placeholder = searchScopePlaceholder(search.scope)
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .butterfinAmbientBackground(colors),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .butterfinAmbientBackground(colors),
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                ),
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                    ),
                 navigationIcon = {
                     MobileBackButton(onClick = { dispatch(AppEvent.NavigateBack) })
                 },
@@ -93,9 +95,10 @@ internal fun MobileSearchScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
         ) {
             OutlinedTextField(
                 value = search.query,
@@ -107,24 +110,27 @@ internal fun MobileSearchScreen(
                         contentDescription = null,
                     )
                 },
-                trailingIcon = if (search.query.isNotEmpty()) {
-                    {
-                        TextButton(onClick = { dispatch(AppEvent.SearchQueryChange("")) }) {
-                            Text(stringResource(R.string.action_clear))
+                trailingIcon =
+                    if (search.query.isNotEmpty()) {
+                        {
+                            TextButton(onClick = { dispatch(AppEvent.SearchQueryChange("")) }) {
+                                Text(stringResource(R.string.action_clear))
+                            }
                         }
-                    }
-                } else {
-                    null
-                },
+                    } else {
+                        null
+                    },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = { dispatch(AppEvent.SubmitSearch(search.query)) },
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .focusRequester(inputFocus),
+                keyboardActions =
+                    KeyboardActions(
+                        onSearch = { dispatch(AppEvent.SubmitSearch(search.query)) },
+                    ),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .focusRequester(inputFocus),
             )
 
             LazyRow(
@@ -158,9 +164,10 @@ internal fun MobileSearchScreen(
             }
 
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
             ) {
                 when {
                     search.error != null -> {
@@ -168,9 +175,10 @@ internal fun MobileSearchScreen(
                             text = search.error,
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
+                            modifier =
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .padding(24.dp),
                         )
                     }
 
@@ -185,12 +193,13 @@ internal fun MobileSearchScreen(
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(3),
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 8.dp,
-                                bottom = 24.dp,
-                            ),
+                            contentPadding =
+                                PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 8.dp,
+                                    bottom = 24.dp,
+                                ),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
@@ -209,23 +218,31 @@ internal fun MobileSearchScreen(
                     }
 
                     search.hasSearched && search.query.isNotBlank() -> {
-                        val emptyText = when (search.scope) {
-                            SearchScope.ALL -> stringResource(
-                                R.string.search_no_results_all,
-                                search.query.trim(),
-                            )
-                            SearchScope.MOVIES,
-                            SearchScope.SHOWS,
-                            SearchScope.EPISODES -> stringResource(
-                                R.string.search_no_results_scope,
-                                search.query.trim(),
-                                searchScopeLabel(search.scope),
-                            )
-                        }
+                        val emptyText =
+                            when (search.scope) {
+                                SearchScope.ALL -> {
+                                    stringResource(
+                                        R.string.search_no_results_all,
+                                        search.query.trim(),
+                                    )
+                                }
+
+                                SearchScope.MOVIES,
+                                SearchScope.SHOWS,
+                                SearchScope.EPISODES,
+                                -> {
+                                    stringResource(
+                                        R.string.search_no_results_scope,
+                                        search.query.trim(),
+                                        searchScopeLabel(search.scope),
+                                    )
+                                }
+                            }
                         Column(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
+                            modifier =
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
@@ -246,23 +263,31 @@ internal fun MobileSearchScreen(
                     }
 
                     else -> {
-                        val prompt = when (search.scope) {
-                            SearchScope.ALL -> stringResource(R.string.search_prompt_all)
-                            SearchScope.MOVIES,
-                            SearchScope.SHOWS,
-                            SearchScope.EPISODES -> stringResource(
-                                R.string.search_prompt_scope,
-                                searchScopeLabel(search.scope),
-                            )
-                        }
+                        val prompt =
+                            when (search.scope) {
+                                SearchScope.ALL -> {
+                                    stringResource(R.string.search_prompt_all)
+                                }
+
+                                SearchScope.MOVIES,
+                                SearchScope.SHOWS,
+                                SearchScope.EPISODES,
+                                -> {
+                                    stringResource(
+                                        R.string.search_prompt_scope,
+                                        searchScopeLabel(search.scope),
+                                    )
+                                }
+                            }
                         Text(
                             text = prompt,
                             style = MaterialTheme.typography.bodyLarge,
                             color = colors.mutedText,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
+                            modifier =
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .padding(24.dp),
                         )
                     }
                 }

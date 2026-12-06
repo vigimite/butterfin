@@ -22,35 +22,42 @@ import uniffi.butterfin_core.WatchStatusFilter
 class LibraryPreferencesTest {
     @Test
     fun switchingBetweenLibrariesPreservesEachLibrarySortAndFiltersWithoutDefaultFlash() {
-        val moviesPrefs = LibraryViewPreferences(
-            sortBy = LibrarySortBy.DATE_ADDED,
-            sortOrder = SortOrder.DESCENDING,
-            filters = DEFAULT_LIBRARY_FILTERS.copy(
-                watchStatus = WatchStatusFilter.UNWATCHED,
-                genres = listOf("Sci-Fi"),
-            ),
-        )
-        val showsPrefs = LibraryViewPreferences(
-            sortBy = LibrarySortBy.COMMUNITY_RATING,
-            sortOrder = SortOrder.DESCENDING,
-            filters = DEFAULT_LIBRARY_FILTERS.copy(
-                favoritesOnly = true,
-                startsWith = "A",
-            ),
-        )
-        val loadedOptions = LibraryFilterOptions(
-            genres = listOf("Sci-Fi", "Drama"),
-            years = listOf(2024u),
-            officialRatings = listOf("PG-13"),
-            tags = listOf("4k"),
-        )
+        val moviesPrefs =
+            LibraryViewPreferences(
+                sortBy = LibrarySortBy.DATE_ADDED,
+                sortOrder = SortOrder.DESCENDING,
+                filters =
+                    DEFAULT_LIBRARY_FILTERS.copy(
+                        watchStatus = WatchStatusFilter.UNWATCHED,
+                        genres = listOf("Sci-Fi"),
+                    ),
+            )
+        val showsPrefs =
+            LibraryViewPreferences(
+                sortBy = LibrarySortBy.COMMUNITY_RATING,
+                sortOrder = SortOrder.DESCENDING,
+                filters =
+                    DEFAULT_LIBRARY_FILTERS.copy(
+                        favoritesOnly = true,
+                        startsWith = "A",
+                    ),
+            )
+        val loadedOptions =
+            LibraryFilterOptions(
+                genres = listOf("Sci-Fi", "Drama"),
+                years = listOf(2024u),
+                officialRatings = listOf("PG-13"),
+                tags = listOf("4k"),
+            )
 
-        var ready = sampleReadyState(
-            libraryPrefsById = mapOf(
-                "lib-movies" to moviesPrefs,
-                "lib-shows" to showsPrefs,
-            ),
-        )
+        var ready =
+            sampleReadyState(
+                libraryPrefsById =
+                    mapOf(
+                        "lib-movies" to moviesPrefs,
+                        "lib-shows" to showsPrefs,
+                    ),
+            )
 
         val fallbackMovies = ready.libraryState("lib-movies", "Movies")
         assertEquals(moviesPrefs, fallbackMovies.viewPreferences)
@@ -63,14 +70,16 @@ class LibraryPreferencesTest {
         assertTrue(openedMovies.isLoading)
 
         val movieItem = sampleCard("mov-1", "Dune")
-        ready = ready.copy(
-            library = openedMovies.copy(
-                filterOptions = loadedOptions,
-                items = listOf(movieItem),
-                totalCount = 1u,
-                isLoading = false,
-            ),
-        )
+        ready =
+            ready.copy(
+                library =
+                    openedMovies.copy(
+                        filterOptions = loadedOptions,
+                        items = listOf(movieItem),
+                        totalCount = 1u,
+                        isLoading = false,
+                    ),
+            )
 
         ready = ready.copy(backStack = listOf(AppDestination.Home))
         ready = ready.openLibrary("lib-movies", "Movies")
@@ -101,20 +110,23 @@ class LibraryPreferencesTest {
 
     @Test
     fun updatingAndClearingPreferencesIsolatesLibrariesAndPrunesDefaultEntries() {
-        val moviesPrefs = LibraryViewPreferences(
-            sortBy = LibrarySortBy.RELEASE_DATE,
-            sortOrder = SortOrder.DESCENDING,
-            filters = DEFAULT_LIBRARY_FILTERS.copy(watchStatus = WatchStatusFilter.WATCHED),
-        )
-        val showsPrefs = LibraryViewPreferences(
-            sortBy = LibrarySortBy.RUNTIME,
-            sortOrder = SortOrder.ASCENDING,
-            filters = DEFAULT_LIBRARY_FILTERS.copy(favoritesOnly = true),
-        )
+        val moviesPrefs =
+            LibraryViewPreferences(
+                sortBy = LibrarySortBy.RELEASE_DATE,
+                sortOrder = SortOrder.DESCENDING,
+                filters = DEFAULT_LIBRARY_FILTERS.copy(watchStatus = WatchStatusFilter.WATCHED),
+            )
+        val showsPrefs =
+            LibraryViewPreferences(
+                sortBy = LibrarySortBy.RUNTIME,
+                sortOrder = SortOrder.ASCENDING,
+                filters = DEFAULT_LIBRARY_FILTERS.copy(favoritesOnly = true),
+            )
 
-        var ready = sampleReadyState()
-            .withLibraryPreferences("lib-movies", moviesPrefs)
-            .withLibraryPreferences("lib-shows", showsPrefs)
+        var ready =
+            sampleReadyState()
+                .withLibraryPreferences("lib-movies", moviesPrefs)
+                .withLibraryPreferences("lib-shows", showsPrefs)
 
         assertEquals(moviesPrefs, ready.libraryPrefsById["lib-movies"])
         assertEquals(showsPrefs, ready.libraryPrefsById["lib-shows"])
@@ -137,33 +149,37 @@ class LibraryPreferencesTest {
 
     @Test
     fun letterJumpTogglesActiveLetterAndSwitchesRandomSortToTitleAscending() {
-        val randomLib = LibraryState(
-            libraryId = "lib-movies",
-            name = "Movies",
-            sortBy = LibrarySortBy.RANDOM,
-            sortOrder = SortOrder.DESCENDING,
-            filters = DEFAULT_LIBRARY_FILTERS,
-        )
+        val randomLib =
+            LibraryState(
+                libraryId = "lib-movies",
+                name = "Movies",
+                sortBy = LibrarySortBy.RANDOM,
+                sortOrder = SortOrder.DESCENDING,
+                filters = DEFAULT_LIBRARY_FILTERS,
+            )
 
         val jumped = randomLib.nextLetterJump("M")
         assertEquals(LibrarySortBy.TITLE, jumped.sortBy)
         assertEquals(SortOrder.ASCENDING, jumped.sortOrder)
         assertEquals("M", jumped.filters.startsWith)
 
-        val toggledOff = randomLib.copy(
-            sortBy = jumped.sortBy,
-            sortOrder = jumped.sortOrder,
-            filters = jumped.filters,
-        ).nextLetterJump("M")
+        val toggledOff =
+            randomLib
+                .copy(
+                    sortBy = jumped.sortBy,
+                    sortOrder = jumped.sortOrder,
+                    filters = jumped.filters,
+                ).nextLetterJump("M")
         assertEquals(DEFAULT_LIBRARY_VIEW_PREFERENCES, toggledOff)
 
-        val dateSortedLib = LibraryState(
-            libraryId = "lib-shows",
-            name = "Shows",
-            sortBy = LibrarySortBy.DATE_ADDED,
-            sortOrder = SortOrder.DESCENDING,
-            filters = DEFAULT_LIBRARY_FILTERS.copy(favoritesOnly = true),
-        )
+        val dateSortedLib =
+            LibraryState(
+                libraryId = "lib-shows",
+                name = "Shows",
+                sortBy = LibrarySortBy.DATE_ADDED,
+                sortOrder = SortOrder.DESCENDING,
+                filters = DEFAULT_LIBRARY_FILTERS.copy(favoritesOnly = true),
+            )
         val filteredJump = dateSortedLib.nextLetterJump("D")
         assertEquals(LibrarySortBy.DATE_ADDED, filteredJump.sortBy)
         assertEquals(SortOrder.DESCENDING, filteredJump.sortOrder)
@@ -172,46 +188,53 @@ class LibraryPreferencesTest {
     }
 }
 
-private fun sampleReadyState(
-    libraryPrefsById: Map<String, LibraryViewPreferences> = emptyMap(),
-): ReadyState = ReadyState(
-    session = SessionSummary(
-        serverUrl = "https://jf.local",
-        serverName = "Jellyfin",
-        userId = "usr-1",
-        username = "alice",
-    ),
-    home = HomeState(
-        libraries = listOf(
-            LibrarySummary(id = "lib-movies", name = "Movies", kind = LibraryKind.MOVIES),
-            LibrarySummary(id = "lib-shows", name = "Shows", kind = LibraryKind.TV_SHOWS),
-            LibrarySummary(id = "lib-anime", name = "Anime", kind = LibraryKind.OTHER),
-        ),
-    ),
-    libraryPrefsById = libraryPrefsById,
-)
+private fun sampleReadyState(libraryPrefsById: Map<String, LibraryViewPreferences> = emptyMap()): ReadyState =
+    ReadyState(
+        session =
+            SessionSummary(
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+            ),
+        home =
+            HomeState(
+                libraries =
+                    listOf(
+                        LibrarySummary(id = "lib-movies", name = "Movies", kind = LibraryKind.MOVIES),
+                        LibrarySummary(id = "lib-shows", name = "Shows", kind = LibraryKind.TV_SHOWS),
+                        LibrarySummary(id = "lib-anime", name = "Anime", kind = LibraryKind.OTHER),
+                    ),
+            ),
+        libraryPrefsById = libraryPrefsById,
+    )
 
-private fun sampleCard(id: String, title: String): MediaCard = MediaCard(
-    id = id,
-    title = title,
-    subtitle = null,
-    metadata = ItemMetadata(
-        year = 2021u,
-        runtimeMinutes = 120u,
-        communityRating = null,
-        officialRating = null,
-    ),
-    overview = null,
-    badge = null,
-    kind = MediaKind.MOVIE,
-    aspect = CardAspect.POSTER,
-    clickAction = CardClickAction.PLAY,
-    seriesId = null,
-    seriesName = null,
-    imageUrl = null,
-    backdropUrl = null,
-    progressFraction = null,
-    canResume = false,
-    isPlayed = false,
-    isFavorite = false,
-)
+private fun sampleCard(
+    id: String,
+    title: String,
+): MediaCard =
+    MediaCard(
+        id = id,
+        title = title,
+        subtitle = null,
+        metadata =
+            ItemMetadata(
+                year = 2021u,
+                runtimeMinutes = 120u,
+                communityRating = null,
+                officialRating = null,
+            ),
+        overview = null,
+        badge = null,
+        kind = MediaKind.MOVIE,
+        aspect = CardAspect.POSTER,
+        clickAction = CardClickAction.PLAY,
+        seriesId = null,
+        seriesName = null,
+        imageUrl = null,
+        backdropUrl = null,
+        progressFraction = null,
+        canResume = false,
+        isPlayed = false,
+        isFavorite = false,
+    )

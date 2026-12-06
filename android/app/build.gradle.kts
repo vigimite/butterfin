@@ -3,21 +3,24 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val gitSha = try {
-    val exec = providers.exec {
-        commandLine("git", "rev-parse", "--short", "HEAD")
-        isIgnoreExitValue = true
-    }
-    if (exec.result.get().exitValue == 0) {
-        exec.standardOutput.asText.get()
-            .trim()
-            .filter { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
-    } else {
+val gitSha =
+    try {
+        val exec =
+            providers.exec {
+                commandLine("git", "rev-parse", "--short", "HEAD")
+                isIgnoreExitValue = true
+            }
+        if (exec.result.get().exitValue == 0) {
+            exec.standardOutput.asText
+                .get()
+                .trim()
+                .filter { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        } else {
+            ""
+        }
+    } catch (_: Exception) {
         ""
     }
-} catch (_: Exception) {
-    ""
-}
 
 android {
     namespace = "dev.butterfin.app"
@@ -72,12 +75,13 @@ android {
     lint {
         warningsAsErrors = true
         abortOnError = true
-        disable += setOf(
-            "AndroidGradlePluginVersion",
-            "GradleDependency",
-            "IconMissingDensityFolder",
-            "MissingTranslation",
-        )
+        disable +=
+            setOf(
+                "AndroidGradlePluginVersion",
+                "GradleDependency",
+                "IconMissingDensityFolder",
+                "MissingTranslation",
+            )
     }
 
     testOptions {

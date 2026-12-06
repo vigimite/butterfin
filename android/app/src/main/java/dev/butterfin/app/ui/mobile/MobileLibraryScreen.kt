@@ -89,12 +89,13 @@ internal fun MobileLibraryScreen(
         onLoadMore = { dispatch(AppEvent.LibraryLoadMore) },
     )
 
-    val activePills = buildActiveFilterPills(
-        filters = library.filters,
-        onUpdateFilters = { nextFilters ->
-            dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
-        },
-    )
+    val activePills =
+        buildActiveFilterPills(
+            filters = library.filters,
+            onUpdateFilters = { nextFilters ->
+                dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
+            },
+        )
 
     Column(
         modifier = modifier.fillMaxSize(),
@@ -124,8 +125,9 @@ internal fun MobileLibraryScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item(key = "sort-trigger", contentType = "control-chip") {
-                val sortActive = library.sortBy != LibrarySortBy.TITLE ||
-                    library.sortOrder != SortOrder.ASCENDING
+                val sortActive =
+                    library.sortBy != LibrarySortBy.TITLE ||
+                        library.sortOrder != SortOrder.ASCENDING
                 FilterChip(
                     selected = sortActive,
                     onClick = { activeSheet = MobileLibrarySheet.Sort },
@@ -141,11 +143,12 @@ internal fun MobileLibraryScreen(
             }
             item(key = "filter-trigger", contentType = "control-chip") {
                 val filterCount = library.activeFilterCount
-                val filterLabel = if (filterCount > 0) {
-                    stringResource(R.string.library_filter_button_count, filterCount)
-                } else {
-                    stringResource(R.string.library_filter_button)
-                }
+                val filterLabel =
+                    if (filterCount > 0) {
+                        stringResource(R.string.library_filter_button_count, filterCount)
+                    } else {
+                        stringResource(R.string.library_filter_button)
+                    }
                 FilterChip(
                     selected = filterCount > 0,
                     onClick = {
@@ -169,11 +172,12 @@ internal fun MobileLibraryScreen(
                 FilterChip(
                     selected = isUnwatched,
                     onClick = {
-                        val nextStatus = if (isUnwatched) {
-                            WatchStatusFilter.ALL
-                        } else {
-                            WatchStatusFilter.UNWATCHED
-                        }
+                        val nextStatus =
+                            if (isUnwatched) {
+                                WatchStatusFilter.ALL
+                            } else {
+                                WatchStatusFilter.UNWATCHED
+                            }
                         dispatch(
                             AppEvent.LibraryUpdateQuery(
                                 sortBy = library.sortBy,
@@ -193,9 +197,10 @@ internal fun MobileLibraryScreen(
                             AppEvent.LibraryUpdateQuery(
                                 sortBy = library.sortBy,
                                 sortOrder = library.sortOrder,
-                                filters = library.filters.copy(
-                                    favoritesOnly = !library.filters.favoritesOnly,
-                                ),
+                                filters =
+                                    library.filters.copy(
+                                        favoritesOnly = !library.filters.favoritesOnly,
+                                    ),
                             ),
                         )
                     },
@@ -261,9 +266,10 @@ internal fun MobileLibraryScreen(
         when {
             library.isLoading && library.items.isEmpty() -> {
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(color = colors.accent)
@@ -272,23 +278,28 @@ internal fun MobileLibraryScreen(
 
             library.items.isEmpty() && library.error == null -> {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                 ) {
                     val startsWith = library.filters.startsWith
-                    val emptyMessage = when {
-                        library.activeFilterCount == 1 && startsWith != null ->
-                            stringResource(R.string.library_empty_starts_with, startsWith)
+                    val emptyMessage =
+                        when {
+                            library.activeFilterCount == 1 && startsWith != null -> {
+                                stringResource(R.string.library_empty_starts_with, startsWith)
+                            }
 
-                        library.activeFilterCount > 0 ->
-                            stringResource(R.string.library_empty_filtered)
+                            library.activeFilterCount > 0 -> {
+                                stringResource(R.string.library_empty_filtered)
+                            }
 
-                        else ->
-                            stringResource(R.string.library_empty)
-                    }
+                            else -> {
+                                stringResource(R.string.library_empty)
+                            }
+                        }
                     Text(
                         text = emptyMessage,
                         style = MaterialTheme.typography.bodyLarge,
@@ -306,15 +317,17 @@ internal fun MobileLibraryScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     state = gridState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 8.dp,
-                        bottom = 24.dp,
-                    ),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    contentPadding =
+                        PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 8.dp,
+                            bottom = 24.dp,
+                        ),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -337,9 +350,10 @@ internal fun MobileLibraryScreen(
                             span = { GridItemSpan(maxLineSpan) },
                         ) {
                             Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 CircularProgressIndicator(
@@ -356,30 +370,34 @@ internal fun MobileLibraryScreen(
     }
 
     when (activeSheet) {
-        MobileLibrarySheet.Sort -> MobileLibrarySortSheet(
-            sortBy = library.sortBy,
-            sortOrder = library.sortOrder,
-            onSelect = { nextSortBy, nextSortOrder ->
-                dispatch(AppEvent.LibraryUpdateQuery(nextSortBy, nextSortOrder, library.filters))
-                activeSheet = null
-            },
-            onDismiss = { activeSheet = null },
-        )
+        MobileLibrarySheet.Sort -> {
+            MobileLibrarySortSheet(
+                sortBy = library.sortBy,
+                sortOrder = library.sortOrder,
+                onSelect = { nextSortBy, nextSortOrder ->
+                    dispatch(AppEvent.LibraryUpdateQuery(nextSortBy, nextSortOrder, library.filters))
+                    activeSheet = null
+                },
+                onDismiss = { activeSheet = null },
+            )
+        }
 
-        MobileLibrarySheet.Filter -> MobileLibraryFilterSheet(
-            filters = library.filters,
-            filterOptions = library.filterOptions,
-            isLoadingFilterOptions = library.isLoadingFilterOptions,
-            onApply = { nextFilters ->
-                dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
-                activeSheet = null
-            },
-            onReset = {
-                dispatch(AppEvent.LibraryResetFilters)
-                activeSheet = null
-            },
-            onDismiss = { activeSheet = null },
-        )
+        MobileLibrarySheet.Filter -> {
+            MobileLibraryFilterSheet(
+                filters = library.filters,
+                filterOptions = library.filterOptions,
+                isLoadingFilterOptions = library.isLoadingFilterOptions,
+                onApply = { nextFilters ->
+                    dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
+                    activeSheet = null
+                },
+                onReset = {
+                    dispatch(AppEvent.LibraryResetFilters)
+                    activeSheet = null
+                },
+                onDismiss = { activeSheet = null },
+            )
+        }
 
         null -> Unit
     }
@@ -393,8 +411,9 @@ internal fun MobileCollectionScreen(
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val title = collection.titleHint?.takeIf { it.isNotBlank() }
-        ?: stringResource(R.string.collection_fallback_title)
+    val title =
+        collection.titleHint?.takeIf { it.isNotBlank() }
+            ?: stringResource(R.string.collection_fallback_title)
     MobileBrowseGridScreen(
         screenKey = "collection-${collection.collectionId}",
         title = title,
@@ -452,15 +471,17 @@ private fun MobileBrowseGridScreen(
     val gridState = remember(screenKey) { LazyGridState() }
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .butterfinAmbientBackground(colors),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .butterfinAmbientBackground(colors),
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                ),
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                    ),
                 navigationIcon = {
                     MobileBackButton(onClick = { dispatch(AppEvent.NavigateBack) })
                 },
@@ -474,11 +495,12 @@ private fun MobileBrowseGridScreen(
                         )
                         if (items.isNotEmpty()) {
                             Text(
-                                text = pluralStringResource(
-                                    R.plurals.library_item_count,
-                                    items.size,
-                                    items.size,
-                                ),
+                                text =
+                                    pluralStringResource(
+                                        R.plurals.library_item_count,
+                                        items.size,
+                                        items.size,
+                                    ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.mutedText,
                                 maxLines = 1,
@@ -490,9 +512,10 @@ private fun MobileBrowseGridScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
         ) {
             if (isOpeningPlayback) {
                 LinearProgressIndicator(
@@ -513,9 +536,10 @@ private fun MobileBrowseGridScreen(
             }
 
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
             ) {
                 when {
                     isLoading && items.isEmpty() -> {
@@ -531,9 +555,10 @@ private fun MobileBrowseGridScreen(
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyLarge,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
+                            modifier =
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .padding(24.dp),
                         )
                     }
 
@@ -543,9 +568,10 @@ private fun MobileBrowseGridScreen(
                             color = colors.mutedText,
                             style = MaterialTheme.typography.bodyLarge,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
+                            modifier =
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .padding(24.dp),
                         )
                     }
 
@@ -554,12 +580,13 @@ private fun MobileBrowseGridScreen(
                             columns = GridCells.Fixed(3),
                             state = gridState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 8.dp,
-                                bottom = 24.dp,
-                            ),
+                            contentPadding =
+                                PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 8.dp,
+                                    bottom = 24.dp,
+                                ),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {

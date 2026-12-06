@@ -1,6 +1,5 @@
 package dev.butterfin.app.ui.tv
 
-import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -60,6 +59,7 @@ import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.searchScopeLabel
 import dev.butterfin.app.ui.shared.searchScopePlaceholder
 import uniffi.butterfin_core.SearchScope
+import android.view.KeyEvent as AndroidKeyEvent
 
 @Composable
 internal fun TvSearchScreen(
@@ -86,12 +86,13 @@ internal fun TvSearchScreen(
         state.error,
     ) {
         if (!pendingPersonFocus || state.personId == null) return@LaunchedEffect
-        val target = when {
-            state.error != null -> selectedScopeFocus
-            state.results.isNotEmpty() -> firstResultFocus
-            !state.isSearching -> selectedScopeFocus
-            else -> return@LaunchedEffect
-        }
+        val target =
+            when {
+                state.error != null -> selectedScopeFocus
+                state.results.isNotEmpty() -> firstResultFocus
+                !state.isSearching -> selectedScopeFocus
+                else -> return@LaunchedEffect
+            }
         if (target === firstResultFocus) {
             withFrameNanos {}
         }
@@ -105,17 +106,19 @@ internal fun TvSearchScreen(
     val placeholder = searchScopePlaceholder(state.scope)
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .butterfinAmbientBackground(colors)
-            .padding(top = 16.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .butterfinAmbientBackground(colors)
+                .padding(top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 44.dp)
-                .focusGroup(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 44.dp)
+                    .focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -129,25 +132,28 @@ internal fun TvSearchScreen(
                 modifier = Modifier.width(460.dp),
             )
             TvActionButton(
-                label = stringResource(
-                    if (state.isSearching) R.string.search_submitting else R.string.search_submit,
-                ),
+                label =
+                    stringResource(
+                        if (state.isSearching) R.string.search_submitting else R.string.search_submit,
+                    ),
                 onClick = { dispatch(AppEvent.SubmitSearch(state.query)) },
                 enabled = !state.isSearching,
-                modifier = Modifier.focusProperties {
-                    up = FocusRequester.Cancel
-                    right = FocusRequester.Cancel
-                    down = selectedScopeFocus
-                },
+                modifier =
+                    Modifier.focusProperties {
+                        up = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                        down = selectedScopeFocus
+                    },
             )
         }
 
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 44.dp)
-                .focusRestorer(selectedScopeFocus)
-                .focusGroup(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 44.dp)
+                    .focusRestorer(selectedScopeFocus)
+                    .focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -156,11 +162,12 @@ internal fun TvSearchScreen(
                     label = searchScopeLabel(scope),
                     selected = state.scope == scope,
                     onClick = { dispatch(AppEvent.SearchScopeChange(scope)) },
-                    modifier = if (state.scope == scope) {
-                        Modifier.focusRequester(selectedScopeFocus)
-                    } else {
-                        Modifier
-                    },
+                    modifier =
+                        if (state.scope == scope) {
+                            Modifier.focusRequester(selectedScopeFocus)
+                        } else {
+                            Modifier
+                        },
                 )
             }
         }
@@ -171,17 +178,19 @@ internal fun TvSearchScreen(
                     text = state.error,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(horizontal = 44.dp),
+                    modifier =
+                        Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(horizontal = 44.dp),
                 )
             }
 
             state.isSearching && state.results.isEmpty() -> {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(color = colors.accent)
@@ -192,16 +201,18 @@ internal fun TvSearchScreen(
                 ProvideTvPivotScroll(parentFraction = 0.22f) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(6),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .focusRestorer(firstResultFocus),
-                        contentPadding = PaddingValues(
-                            start = 44.dp,
-                            end = 44.dp,
-                            top = 10.dp,
-                            bottom = 64.dp,
-                        ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .focusRestorer(firstResultFocus),
+                        contentPadding =
+                            PaddingValues(
+                                start = 44.dp,
+                                end = 44.dp,
+                                top = 10.dp,
+                                bottom = 64.dp,
+                            ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
@@ -224,20 +235,28 @@ internal fun TvSearchScreen(
             }
 
             state.hasSearched && state.query.isNotBlank() -> {
-                val emptyText = when (state.scope) {
-                    SearchScope.ALL -> stringResource(R.string.search_no_results_all, state.query.trim())
-                    SearchScope.MOVIES,
-                    SearchScope.SHOWS,
-                    SearchScope.EPISODES -> stringResource(
-                        R.string.search_no_results_scope,
-                        state.query.trim(),
-                        searchScopeLabel(state.scope),
-                    )
-                }
+                val emptyText =
+                    when (state.scope) {
+                        SearchScope.ALL -> {
+                            stringResource(R.string.search_no_results_all, state.query.trim())
+                        }
+
+                        SearchScope.MOVIES,
+                        SearchScope.SHOWS,
+                        SearchScope.EPISODES,
+                        -> {
+                            stringResource(
+                                R.string.search_no_results_scope,
+                                state.query.trim(),
+                                searchScopeLabel(state.scope),
+                            )
+                        }
+                    }
                 Column(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(horizontal = 44.dp, vertical = 24.dp),
+                    modifier =
+                        Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(horizontal = 44.dp, vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -256,22 +275,30 @@ internal fun TvSearchScreen(
             }
 
             else -> {
-                val prompt = when (state.scope) {
-                    SearchScope.ALL -> stringResource(R.string.search_prompt_all)
-                    SearchScope.MOVIES,
-                    SearchScope.SHOWS,
-                    SearchScope.EPISODES -> stringResource(
-                        R.string.search_prompt_scope,
-                        searchScopeLabel(state.scope),
-                    )
-                }
+                val prompt =
+                    when (state.scope) {
+                        SearchScope.ALL -> {
+                            stringResource(R.string.search_prompt_all)
+                        }
+
+                        SearchScope.MOVIES,
+                        SearchScope.SHOWS,
+                        SearchScope.EPISODES,
+                        -> {
+                            stringResource(
+                                R.string.search_prompt_scope,
+                                searchScopeLabel(state.scope),
+                            )
+                        }
+                    }
                 Text(
                     text = prompt,
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.mutedText,
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(horizontal = 44.dp, vertical = 24.dp),
+                    modifier =
+                        Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(horizontal = 44.dp, vertical = 24.dp),
                 )
             }
         }
@@ -300,42 +327,40 @@ private fun TvSearchInput(
         cursorBrush = SolidColor(colors.accent),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-        modifier = modifier
-            .height(40.dp)
-            .focusRequester(focusRequester)
-            .focusProperties {
-                left = FocusRequester.Cancel
-                up = FocusRequester.Cancel
-                down = downFocus
-            }
-            .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.type == KeyEventType.KeyDown &&
-                    keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
-                ) {
-                    downFocus.requestFocusSafely()
-                } else {
-                    false
-                }
-            }
-            .onFocusChanged { isFocused = it.isFocused },
+        modifier =
+            modifier
+                .height(40.dp)
+                .focusRequester(focusRequester)
+                .focusProperties {
+                    left = FocusRequester.Cancel
+                    up = FocusRequester.Cancel
+                    down = downFocus
+                }.onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type == KeyEventType.KeyDown &&
+                        keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                    ) {
+                        downFocus.requestFocusSafely()
+                    } else {
+                        false
+                    }
+                }.onFocusChanged { isFocused = it.isFocused },
         decorationBox = { innerTextField ->
             Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(shape)
-                    .background(
-                        if (isFocused) {
-                            colors.cardPlaceholder
-                        } else {
-                            colors.railSurface.copy(alpha = 0.86f)
-                        },
-                    )
-                    .border(
-                        width = if (isFocused) 2.dp else 1.dp,
-                        color = if (isFocused) colors.accent else colors.subtleBorder.copy(alpha = 0.85f),
-                        shape = shape,
-                    )
-                    .padding(horizontal = 16.dp),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .clip(shape)
+                        .background(
+                            if (isFocused) {
+                                colors.cardPlaceholder
+                            } else {
+                                colors.railSurface.copy(alpha = 0.86f)
+                            },
+                        ).border(
+                            width = if (isFocused) 2.dp else 1.dp,
+                            color = if (isFocused) colors.accent else colors.subtleBorder.copy(alpha = 0.85f),
+                            shape = shape,
+                        ).padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

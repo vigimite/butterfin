@@ -19,15 +19,15 @@ import kotlin.math.roundToInt
 internal class AnchorBoundsRef {
     var coordinates: LayoutCoordinates? = null
 
-    fun snapshot(): AnchorBounds? = coordinates
-        ?.takeIf { it.isAttached }
-        ?.boundsInRoot()
-        ?.takeIf { it.width > 0f && it.height > 0f }
-        ?.let { AnchorBounds(it.left, it.top, it.right, it.bottom) }
+    fun snapshot(): AnchorBounds? =
+        coordinates
+            ?.takeIf { it.isAttached }
+            ?.boundsInRoot()
+            ?.takeIf { it.width > 0f && it.height > 0f }
+            ?.let { AnchorBounds(it.left, it.top, it.right, it.bottom) }
 }
 
-internal fun Modifier.captureAnchorBounds(ref: AnchorBoundsRef): Modifier =
-    onPlaced { ref.coordinates = it }
+internal fun Modifier.captureAnchorBounds(ref: AnchorBoundsRef): Modifier = onPlaced { ref.coordinates = it }
 
 internal fun computeAnchoredMenuOffset(
     anchor: AnchorBounds?,
@@ -58,11 +58,12 @@ internal fun computeAnchoredMenuOffset(
 
     val rightX = anchor.right.roundToInt() + gapPx
     val leftX = anchor.left.roundToInt() - menuSize.width - gapPx
-    val rawX = when {
-        rightX + menuSize.width <= viewportSize.width - safeMarginPx -> rightX
-        leftX >= safeMarginPx -> leftX
-        else -> viewportSize.width - menuSize.width - safeMarginPx
-    }
+    val rawX =
+        when {
+            rightX + menuSize.width <= viewportSize.width - safeMarginPx -> rightX
+            leftX >= safeMarginPx -> leftX
+            else -> viewportSize.width - menuSize.width - safeMarginPx
+        }
     val rawY = anchor.top.roundToInt()
     return IntOffset(
         x = rawX.coerceIn(safeMarginPx, maxX),
@@ -88,38 +89,42 @@ internal fun AnchoredOverlayLayout(
     ) { measurables, constraints ->
         val viewportWidth = constraints.maxWidth
         val viewportHeight = constraints.maxHeight
-        val measurable = measurables.firstOrNull()
-            ?: return@Layout layout(viewportWidth, viewportHeight) {}
+        val measurable =
+            measurables.firstOrNull()
+                ?: return@Layout layout(viewportWidth, viewportHeight) {}
         val maxChildWidth = (viewportWidth - safeMarginPx * 2).coerceAtLeast(0)
         val maxChildHeight = (viewportHeight - safeMarginPx * 2).coerceAtLeast(0)
-        val placeable = measurable.measure(
-            Constraints(
-                minWidth = 0,
-                maxWidth = maxChildWidth,
-                minHeight = 0,
-                maxHeight = maxChildHeight,
-            ),
-        )
+        val placeable =
+            measurable.measure(
+                Constraints(
+                    minWidth = 0,
+                    maxWidth = maxChildWidth,
+                    minHeight = 0,
+                    maxHeight = maxChildHeight,
+                ),
+            )
         val viewportSize = IntSize(viewportWidth, viewportHeight)
         val menuSize = IntSize(placeable.width, placeable.height)
         layout(viewportWidth, viewportHeight) {
-            val localAnchor = anchorBounds?.let { bounds ->
-                val origin = coordinates?.takeIf { it.isAttached }?.positionInRoot() ?: Offset.Zero
-                AnchorBounds(
-                    left = bounds.left - origin.x,
-                    top = bounds.top - origin.y,
-                    right = bounds.right - origin.x,
-                    bottom = bounds.bottom - origin.y,
+            val localAnchor =
+                anchorBounds?.let { bounds ->
+                    val origin = coordinates?.takeIf { it.isAttached }?.positionInRoot() ?: Offset.Zero
+                    AnchorBounds(
+                        left = bounds.left - origin.x,
+                        top = bounds.top - origin.y,
+                        right = bounds.right - origin.x,
+                        bottom = bounds.bottom - origin.y,
+                    )
+                }
+            val offset =
+                computeAnchoredMenuOffset(
+                    anchor = localAnchor,
+                    menuSize = menuSize,
+                    viewportSize = viewportSize,
+                    gapPx = gapPx,
+                    safeMarginPx = safeMarginPx,
+                    preferVerticalPlacement = preferVerticalPlacement,
                 )
-            }
-            val offset = computeAnchoredMenuOffset(
-                anchor = localAnchor,
-                menuSize = menuSize,
-                viewportSize = viewportSize,
-                gapPx = gapPx,
-                safeMarginPx = safeMarginPx,
-                preferVerticalPlacement = preferVerticalPlacement,
-            )
             placeable.place(offset)
         }
     }

@@ -75,18 +75,20 @@ internal fun MobileSignInScreen(
     }
 
     Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .butterfinAmbientBackground(ButterfinTheme.colors),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .butterfinAmbientBackground(ButterfinTheme.colors),
         containerColor = Color.Transparent,
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             if (connection == null) {
@@ -193,13 +195,14 @@ private fun MobileServerConnectStep(
 
         if (state.discoveredServers.isEmpty()) {
             Text(
-                text = stringResource(
-                    if (state.isDiscovering) {
-                        R.string.sign_in_scanning_servers
-                    } else {
-                        R.string.sign_in_no_local_servers
-                    },
-                ),
+                text =
+                    stringResource(
+                        if (state.isDiscovering) {
+                            R.string.sign_in_scanning_servers
+                        } else {
+                            R.string.sign_in_no_local_servers
+                        },
+                    ),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.mutedText,
             )
@@ -233,9 +236,10 @@ private fun MobileDiscoveredServerTile(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -319,26 +323,32 @@ private fun MobileAccountSignInStep(
     }
 
     when (val mode = state.authMode) {
-        SignInAuthMode.Picker -> MobileAccountPickerContent(
-            connection = connection,
-            error = state.error,
-            dispatch = dispatch,
-        )
+        SignInAuthMode.Picker -> {
+            MobileAccountPickerContent(
+                connection = connection,
+                error = state.error,
+                dispatch = dispatch,
+            )
+        }
 
-        is SignInAuthMode.QuickConnect -> MobileQuickConnectContent(
-            mode = mode,
-            error = state.error,
-            dispatch = dispatch,
-        )
+        is SignInAuthMode.QuickConnect -> {
+            MobileQuickConnectContent(
+                mode = mode,
+                error = state.error,
+                dispatch = dispatch,
+            )
+        }
 
-        is SignInAuthMode.Password -> MobilePasswordSignInContent(
-            serverUrl = connection.serverUrl,
-            mode = mode,
-            isSubmitting = state.isSubmitting,
-            error = state.error,
-            canGoBackToPicker = state.hasAccountChoices,
-            dispatch = dispatch,
-        )
+        is SignInAuthMode.Password -> {
+            MobilePasswordSignInContent(
+                serverUrl = connection.serverUrl,
+                mode = mode,
+                isSubmitting = state.isSubmitting,
+                error = state.error,
+                canGoBackToPicker = state.hasAccountChoices,
+                dispatch = dispatch,
+            )
+        }
     }
 }
 
@@ -427,9 +437,10 @@ private fun MobilePublicUserTile(
         modifier = Modifier.width(104.dp),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 14.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -467,9 +478,10 @@ private fun MobileQuickConnectContent(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
@@ -507,12 +519,13 @@ private fun MobileQuickConnectContent(
                 }
             } else if (mode.session != null) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MOBILE_QUICK_CONNECT_CODE_SHAPE)
-                        .background(colors.background)
-                        .border(1.5.dp, colors.accent.copy(alpha = 0.65f), MOBILE_QUICK_CONNECT_CODE_SHAPE)
-                        .padding(vertical = 18.dp, horizontal = 16.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(MOBILE_QUICK_CONNECT_CODE_SHAPE)
+                            .background(colors.background)
+                            .border(1.5.dp, colors.accent.copy(alpha = 0.65f), MOBILE_QUICK_CONNECT_CODE_SHAPE)
+                            .padding(vertical = 18.dp, horizontal = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -531,13 +544,14 @@ private fun MobileQuickConnectContent(
                     color = Color.White.copy(alpha = 0.90f),
                 )
                 Text(
-                    text = stringResource(
-                        when {
-                            mode.isCompleting -> R.string.sign_in_submitting
-                            mode.isExpired -> R.string.sign_in_quick_connect_expired
-                            else -> R.string.sign_in_quick_connect_waiting
-                        },
-                    ),
+                    text =
+                        stringResource(
+                            when {
+                                mode.isCompleting -> R.string.sign_in_submitting
+                                mode.isExpired -> R.string.sign_in_quick_connect_expired
+                                else -> R.string.sign_in_quick_connect_waiting
+                            },
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (mode.isExpired) MaterialTheme.colorScheme.error else colors.accent,
                 )

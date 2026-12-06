@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use crate::domain::{
-    ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences,
-};
+use crate::domain::{ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences};
 
 pub(crate) trait LocalStore: Send + Sync {
     fn device_id(&self) -> Result<String, ButterfinError>;
