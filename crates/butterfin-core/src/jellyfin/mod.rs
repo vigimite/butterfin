@@ -31,7 +31,7 @@ use dto::{
 const HOME_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryImageAspectRatio";
 const LIBRARY_FIELDS: &str = "Overview,CommunityRating,OfficialRating";
 const EPISODE_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryImageAspectRatio";
-const PLAYBACK_FIELDS: &str = "Chapters,Trickplay";
+const PLAYBACK_FIELDS: &str = "Chapters,Trickplay,MediaSources";
 
 const RAIL_CONTINUE_WATCHING: &str = "continue-watching";
 const RAIL_NEXT_UP: &str = "next-up";
@@ -2405,6 +2405,26 @@ mod tests {
             "aac,mp3"
         );
 
+        let version_only_request = PlaybackRequest {
+            item_id: ItemId::parse("mov-1").unwrap(),
+            hdr: HdrCapabilities::SDR_ONLY,
+            audio_codecs: AudioCodecPreference::SafeFallback,
+            max_bitrate_bps: None,
+            media_source_id: Some(" src-4k ".into()),
+            audio_stream_index: None,
+            subtitle_selection: None,
+            force_burn_in_subtitles: false,
+            force_transcode: false,
+        };
+        let version_only_value = serde_json::to_value(build_android_playback_request(
+            "usr-1",
+            &version_only_request,
+        ))
+        .unwrap();
+        assert_eq!(version_only_value["MediaSourceId"], "src-4k");
+        assert!(version_only_value.get("AudioStreamIndex").is_none());
+        assert!(version_only_value.get("SubtitleStreamIndex").is_none());
+
         let override_request = PlaybackRequest {
             item_id: ItemId::parse("mov-1").unwrap(),
             hdr: HdrCapabilities::SDR_ONLY,
@@ -3255,18 +3275,18 @@ mod tests {
         );
         assert_eq!(
             build_item_url("https://jf.local", "usr-1", "mov-1", Some(PLAYBACK_FIELDS)),
-            "https://jf.local/Users/usr-1/Items/mov-1?Fields=Chapters%2CTrickplay"
+            "https://jf.local/Users/usr-1/Items/mov-1?Fields=Chapters%2CTrickplay%2CMediaSources"
         );
 
         let (next_up_url, next_up_query) =
             build_series_next_up_request("https://jf.local", "usr-1", "ser-1");
         assert_eq!(next_up_url, "https://jf.local/Shows/NextUp");
-        assert!(next_up_query.contains(&("Fields", "Chapters,Trickplay")));
+        assert!(next_up_query.contains(&("Fields", "Chapters,Trickplay,MediaSources")));
 
         let (episodes_url, episodes_query) =
             build_series_first_episode_request("https://jf.local", "usr-1", "ser-1");
         assert_eq!(episodes_url, "https://jf.local/Shows/ser-1/Episodes");
-        assert!(episodes_query.contains(&("Fields", "Chapters,Trickplay")));
+        assert!(episodes_query.contains(&("Fields", "Chapters,Trickplay,MediaSources")));
     }
 
     #[test]

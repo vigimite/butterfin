@@ -12,6 +12,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.ui.player.PlayerController
+import dev.butterfin.app.ui.player.PlayerPicker
 import dev.butterfin.app.ui.player.findMatchingAudioCandidate
 import dev.butterfin.app.ui.player.normalizeFormatLanguage
 import org.junit.Assert.assertEquals
@@ -26,12 +27,14 @@ import org.robolectric.annotation.Config
 import uniffi.butterfin_core.AudioCodec
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.MediaStreamInfo
+import uniffi.butterfin_core.MediaVersionOption
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SubtitleCodec
 import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleTrack
+import uniffi.butterfin_core.VideoResolutionTier
 
 @OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -1188,6 +1191,228 @@ class PlayerTrackSelectionTest {
             detachAllUnsupported()
         }
     }
+
+    @Test
+    fun selectMediaVersionNoOpsOnActiveSourceAndReloadsWithResetTracksOnDifferentSource() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val events = mutableListOf<AppEvent>()
+        val version4k =
+            MediaVersionOption(
+                id = "src-4k",
+                name = "4K HDR",
+                resolution = VideoResolutionTier.Uhd4k,
+                videoRange = "HDR10",
+                videoCodec = "HEVC",
+                container = "MKV",
+                bitrateBps = 24_500_000u,
+            )
+        val version1080p =
+            MediaVersionOption(
+                id = "src-1080p",
+                name = "1080p SDR",
+                resolution = VideoResolutionTier.Hd1080p,
+                videoRange = null,
+                videoCodec = "H264",
+                container = "MP4",
+                bitrateBps = 8_000_000u,
+            )
+        val subTrack =
+            SubtitleTrack(
+                index = 5u,
+                title = "English",
+                language = "ENG",
+                normalizedLanguage = "en",
+                codec = "SRT",
+                codecKind = SubtitleCodec.SRT,
+                mimeType = MimeTypes.APPLICATION_SUBRIP,
+                url = null,
+                isDefault = false,
+                isForced = false,
+                isText = true,
+                directPlaySupported = true,
+                delivery = SubtitleDelivery.EMBEDDED,
+            )
+        val initialPlan =
+            audioTestPlan(
+                sessionId = "session-version-1",
+                audioTracks =
+                    listOf(
+                        sampleAudioTrack(
+                            index = 2u,
+                            title = "English",
+                            language = "ENG",
+                            normalizedLanguage = "en",
+                            codec = "EAC3",
+                            codecKind = AudioCodec.EAC3,
+                            channels = 6u,
+                            isDefault = true,
+                        ),
+                    ),
+                selectedAudioIndex = 2u,
+                resumePositionMs = 95_000UL,
+                subtitleTracks = listOf(subTrack),
+                selectedSubtitle = SubtitleSelection.Track(5u),
+            ).copy(
+                mediaSourceId = "src-4k",
+                maxBitrateBps = 20_000_000u,
+                mediaVersions = listOf(version4k, version1080p),
+            )
+        val controller =
+            PlayerController(
+                context = context,
+                initialPlan = initialPlan,
+                dispatch = { events.add(it) },
+            )
+        val detach = controller.attach()
+        try {
+            controller.openPicker(PlayerPicker.Quality)
+            assertEquals(PlayerPicker.Quality, controller.hudState.activePicker)
+
+            controller.selectMediaVersion(version4k)
+            assertNull(controller.hudState.activePicker)
+            assertTrue(events.filterIsInstance<AppEvent.ReloadPlayback>().isEmpty())
+
+            controller.openPicker(PlayerPicker.Quality)
+            controller.selectMediaVersion(version1080p)
+            assertNull(controller.hudState.activePicker)
+
+            val reload = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
+            assertEquals("src-1080p", reload.mediaSourceId)
+            assertEquals(95_000L, reload.positionMs)
+            assertEquals(20_000_000u, reload.maxBitrateBps)
+            assertNull(reload.audioStreamIndex)
+            assertNull(reload.subtitleSelection)
+            assertFalse(reload.persistBitrate)
+            assertEquals(2u, reload.previousAudioStreamIndex)
+            assertEquals(SubtitleSelection.Track(5u), reload.previousSubtitleSelection)
+        } finally {
+            detach()
+        }
+    }
+
+    @Test
+    fun selectMediaVersionGuardsReloadingPreservesFallbackOnFailureAndResetsOnNewSource() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val events = mutableListOf<AppEvent>()
+        val version4k =
+            MediaVersionOption(
+                id = "src-4k",
+                name = "4K HDR",
+                resolution = VideoResolutionTier.Uhd4k,
+                videoRange = "HDR10",
+                videoCodec = "HEVC",
+                container = "MKV",
+                bitrateBps = 24_500_000u,
+            )
+        val version1080p =
+            MediaVersionOption(
+                id = "src-1080p",
+                name = "1080p SDR",
+                resolution = VideoResolutionTier.Hd1080p,
+                videoRange = null,
+                videoCodec = "H264",
+                container = "MP4",
+                bitrateBps = 8_000_000u,
+            )
+        val dtsTrack =
+            sampleAudioTrack(
+                index = 2u,
+                title = "English DTS",
+                language = "ENG",
+                normalizedLanguage = "en",
+                codec = "DTS",
+                codecKind = AudioCodec.DTS,
+                channels = 6u,
+                isDefault = true,
+            )
+        val initialPlan =
+            audioTestPlan(
+                sessionId = "session-fallback-v1",
+                audioTracks = listOf(dtsTrack),
+                selectedAudioIndex = 2u,
+                resumePositionMs = 60_000UL,
+            ).copy(
+                mediaSourceId = "src-4k",
+                mediaVersions = listOf(version4k, version1080p),
+            )
+        val controller =
+            PlayerController(
+                context = context,
+                initialPlan = initialPlan,
+                dispatch = { events.add(it) },
+            )
+        val detach = controller.attach()
+        try {
+            val unsupportedDtsGroup = audioGroup("g-dts", "2", MimeTypes.AUDIO_DTS, "en", 6)
+            controller.applyInitialTracksIfNeeded(
+                Tracks(listOf(audioTrackGroup(unsupportedDtsGroup, supported = false, selected = false))),
+            )
+            val initialFallback = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
+            assertTrue(initialFallback.forceSafeAudio)
+
+            events.clear()
+            controller.setReloading(true)
+            controller.openPicker(PlayerPicker.Quality)
+            controller.selectMediaVersion(version1080p)
+            assertNull(controller.hudState.activePicker)
+            assertTrue(events.filterIsInstance<AppEvent.ReloadPlayback>().isEmpty())
+
+            controller.setReloading(false)
+            controller.selectMediaVersion(version1080p)
+            val versionReload = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
+            assertEquals("src-1080p", versionReload.mediaSourceId)
+            assertNull(versionReload.audioStreamIndex)
+            assertNull(versionReload.subtitleSelection)
+
+            events.clear()
+            controller.retryPlayback()
+            val retryAfterFailedSwitch = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
+            assertEquals("src-4k", retryAfterFailedSwitch.mediaSourceId)
+            assertTrue(retryAfterFailedSwitch.forceSafeAudio)
+
+            val aacTrack =
+                sampleAudioTrack(
+                    index = 2u,
+                    title = "English AAC",
+                    language = "ENG",
+                    normalizedLanguage = "en",
+                    codec = "AAC",
+                    codecKind = AudioCodec.AAC,
+                    channels = 2u,
+                    isDefault = true,
+                )
+            val switchedPlan =
+                audioTestPlan(
+                    sessionId = "session-fallback-v2",
+                    audioTracks = listOf(aacTrack),
+                    selectedAudioIndex = 2u,
+                    resumePositionMs = 60_000UL,
+                ).copy(
+                    mediaSourceId = "src-1080p",
+                    streamUrl = "http://127.0.0.1:1/video-1080p.mp4",
+                    mediaVersions = listOf(version4k, version1080p),
+                )
+            events.clear()
+            controller.applyPlan(switchedPlan)
+
+            controller.retryPlayback()
+            val retryOnNewSource = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
+            assertEquals("src-1080p", retryOnNewSource.mediaSourceId)
+            assertFalse(retryOnNewSource.forceSafeAudio)
+
+            val newAacGroup = audioGroup("g-aac", "2", MimeTypes.AUDIO_AAC, "en", 2)
+            controller.applyInitialTracksIfNeeded(
+                Tracks(listOf(audioTrackGroup(newAacGroup, supported = true, selected = false))),
+            )
+            assertEquals(
+                listOf(0),
+                controller.player.trackSelectionParameters.overrides[newAacGroup]
+                    ?.trackIndices,
+            )
+        } finally {
+            detach()
+        }
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -1278,6 +1503,7 @@ private fun audioTestPlan(
         selectedSubtitle = selectedSubtitle,
         maxBitrateBps = null,
         bitrateOptions = emptyList(),
+        mediaVersions = emptyList(),
         mediaInfo =
             MediaStreamInfo(
                 container = "MKV",

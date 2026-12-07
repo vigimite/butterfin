@@ -2169,6 +2169,7 @@ private fun scrubTestPlan(
         selectedSubtitle = SubtitleSelection.Off,
         maxBitrateBps = null,
         bitrateOptions = emptyList(),
+        mediaVersions = emptyList(),
         mediaInfo =
             MediaStreamInfo(
                 container = "MKV",

@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -28,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +49,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import dev.butterfin.app.R
@@ -62,6 +68,7 @@ import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.PersonAvatar
 import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
+import dev.butterfin.app.ui.shared.mediaVersionSpecLine
 import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.playActionLabel
 import kotlinx.coroutines.launch
@@ -69,11 +76,14 @@ import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
+import uniffi.butterfin_core.MediaVersionOption
 import uniffi.butterfin_core.PersonCredit
 
 private val DETAIL_POSTER_SHAPE = RoundedCornerShape(12.dp)
 private val CAST_CARD_SHAPE = RoundedCornerShape(12.dp)
 private val GENRE_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = GENRE_PILL_SHAPE)
+private val VERSION_CHIP_SHAPE = RoundedCornerShape(10.dp)
+private val VERSION_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = VERSION_CHIP_SHAPE)
 
 @OptIn(ExperimentalFoundationApi::class)
 private val DETAIL_CACHE_WINDOW =
@@ -105,7 +115,17 @@ internal fun TvDetailScreen(
     val primaryFocus = remember(state.itemId) { FocusRequester() }
     val genresFocus = remember(state.itemId) { FocusRequester() }
     val firstGenreFocus = remember(state.itemId) { FocusRequester() }
+    val versionsFocus = remember(state.itemId) { FocusRequester() }
+    val selectedVersionFocus = remember(state.itemId) { FocusRequester() }
     var hasFocusedDetail by remember(state.itemId) { mutableStateOf(false) }
+    var chosenMediaSourceId by rememberSaveable(state.itemId) { mutableStateOf<String?>(null) }
+    val selectedMediaSourceId =
+        if (detail != null && detail.mediaVersions.size > 1) {
+            chosenMediaSourceId?.takeIf { id -> detail.mediaVersions.any { it.id == id } }
+                ?: detail.mediaVersions.first().id
+        } else {
+            null
+        }
 
     LaunchedEffect(state.itemId, detail?.id) {
         if (detail == null || hasFocusedDetail) return@LaunchedEffect
@@ -134,6 +154,7 @@ internal fun TvDetailScreen(
                         }
                     }
                 }
+            val hasMultipleVersions = detail.mediaVersions.size > 1
             val firstRailBelowHero =
                 when {
                     detail.cast.isNotEmpty() -> "cast"
@@ -141,6 +162,7 @@ internal fun TvDetailScreen(
                     detail.similar.isNotEmpty() -> "similar"
                     else -> null
                 }
+            val firstRailUpFocus = if (hasMultipleVersions) versionsFocus else primaryFocus
 
             TvBackdropScrim(
                 backdropUrl = detail.backdropUrl ?: detail.posterUrl,
@@ -157,12 +179,17 @@ internal fun TvDetailScreen(
                 item(key = "detail-hero", contentType = "hero") {
                     TvDetailHeroBlock(
                         detail = detail,
+                        selectedMediaSourceId = selectedMediaSourceId,
+                        onSelectVersion = { chosenMediaSourceId = it },
                         error = state.error,
                         isUpdatingPlayed = state.isUpdatingPlayed,
                         isUpdatingFavorite = state.isUpdatingFavorite,
+                        hasRailsBelowHero = firstRailBelowHero != null,
                         primaryFocus = primaryFocus,
                         genresFocus = genresFocus,
                         firstGenreFocus = firstGenreFocus,
+                        versionsFocus = versionsFocus,
+                        selectedVersionFocus = selectedVersionFocus,
                         onHeroFocused = scrollToHeroTop,
                         dispatch = dispatch,
                         modifier =
@@ -177,7 +204,7 @@ internal fun TvDetailScreen(
                         TvDetailCastSection(
                             itemId = detail.id,
                             actors = detail.cast,
-                            upFocus = if (firstRailBelowHero == "cast") primaryFocus else null,
+                            upFocus = if (firstRailBelowHero == "cast") firstRailUpFocus else null,
                             dispatch = dispatch,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -192,7 +219,7 @@ internal fun TvDetailScreen(
                             items = detail.extras,
                             forcePoster = false,
                             selectedItemId = selectedItemId,
-                            upFocus = if (firstRailBelowHero == "extras") primaryFocus else null,
+                            upFocus = if (firstRailBelowHero == "extras") firstRailUpFocus else null,
                             onCardClick = { card -> dispatch(AppEvent.CardClick(card)) },
                             onCardLongClick = { card, anchor ->
                                 dispatch(AppEvent.CardLongPress(card, anchor))
@@ -210,7 +237,7 @@ internal fun TvDetailScreen(
                             items = detail.similar,
                             forcePoster = true,
                             selectedItemId = selectedItemId,
-                            upFocus = if (firstRailBelowHero == "similar") primaryFocus else null,
+                            upFocus = if (firstRailBelowHero == "similar") firstRailUpFocus else null,
                             onCardClick = { card ->
                                 when (card.clickAction) {
                                     CardClickAction.OPEN_COLLECTION -> {
@@ -280,17 +307,23 @@ internal fun TvDetailScreen(
 @Composable
 private fun TvDetailHeroBlock(
     detail: ItemDetail,
+    selectedMediaSourceId: String?,
+    onSelectVersion: (String) -> Unit,
     error: String?,
     isUpdatingPlayed: Boolean,
     isUpdatingFavorite: Boolean,
+    hasRailsBelowHero: Boolean,
     primaryFocus: FocusRequester,
     genresFocus: FocusRequester,
     firstGenreFocus: FocusRequester,
+    versionsFocus: FocusRequester,
+    selectedVersionFocus: FocusRequester,
     onHeroFocused: () -> Unit,
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
+    val hasMultipleVersions = detail.mediaVersions.size > 1
     val genreShape = ClickableSurfaceDefaults.shape(shape = GENRE_PILL_SHAPE)
     val genreColors =
         ClickableSurfaceDefaults.colors(
@@ -447,13 +480,28 @@ private fun TvDetailHeroBlock(
 
             TvDetailActionRow(
                 detail = detail,
+                selectedMediaSourceId = selectedMediaSourceId,
                 isUpdatingPlayed = isUpdatingPlayed,
                 isUpdatingFavorite = isUpdatingFavorite,
                 primaryFocus = primaryFocus,
                 upFocus = if (detail.genres.isNotEmpty()) genresFocus else FocusRequester.Cancel,
+                downFocus = if (hasMultipleVersions) versionsFocus else null,
                 onActionRowFocused = onHeroFocused,
                 dispatch = dispatch,
             )
+
+            if (hasMultipleVersions) {
+                TvDetailVersionRow(
+                    versions = detail.mediaVersions,
+                    selectedMediaSourceId = selectedMediaSourceId,
+                    hasRailsBelowHero = hasRailsBelowHero,
+                    versionsFocus = versionsFocus,
+                    selectedVersionFocus = selectedVersionFocus,
+                    upFocus = primaryFocus,
+                    onHeroFocused = onHeroFocused,
+                    onSelectVersion = onSelectVersion,
+                )
+            }
 
             val overview = detail.overview
             if (!overview.isNullOrBlank()) {
@@ -477,20 +525,173 @@ private fun TvDetailHeroBlock(
 }
 
 @Composable
+private fun TvDetailVersionRow(
+    versions: List<MediaVersionOption>,
+    selectedMediaSourceId: String?,
+    hasRailsBelowHero: Boolean,
+    versionsFocus: FocusRequester,
+    selectedVersionFocus: FocusRequester,
+    upFocus: FocusRequester,
+    onHeroFocused: () -> Unit,
+    onSelectVersion: (String) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val versionShape = SelectableSurfaceDefaults.shape(shape = VERSION_CHIP_SHAPE)
+    val versionColors =
+        SelectableSurfaceDefaults.colors(
+            containerColor = colors.railSurface.copy(alpha = 0.82f),
+            contentColor = Color.White.copy(alpha = 0.88f),
+            selectedContainerColor = colors.accent.copy(alpha = 0.22f),
+            selectedContentColor = colors.accent,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+            focusedSelectedContainerColor = colors.accent,
+            focusedSelectedContentColor = colors.onAccent,
+        )
+    val versionScale =
+        SelectableSurfaceDefaults.scale(
+            focusedScale = 1.03f,
+            focusedSelectedScale = 1.03f,
+        )
+    val defaultBorder =
+        remember(colors.subtleBorder) {
+            Border(BorderStroke(1.dp, colors.subtleBorder), shape = VERSION_CHIP_SHAPE)
+        }
+    val selectedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.8f)), shape = VERSION_CHIP_SHAPE)
+        }
+    val versionBorder =
+        SelectableSurfaceDefaults.border(
+            border = defaultBorder,
+            selectedBorder = selectedBorder,
+            focusedBorder = VERSION_FOCUSED_BORDER,
+            focusedSelectedBorder = VERSION_FOCUSED_BORDER,
+        )
+    val versionGlow = SelectableSurfaceDefaults.glow()
+    val chipFocusModifier =
+        remember(upFocus, hasRailsBelowHero, onHeroFocused) {
+            Modifier
+                .focusProperties {
+                    up = upFocus
+                    if (!hasRailsBelowHero) {
+                        down = FocusRequester.Cancel
+                    }
+                }.onFocusChanged { focusState ->
+                    if (focusState.isFocused) {
+                        onHeroFocused()
+                    }
+                }
+        }
+    val selectedChipModifier =
+        remember(selectedVersionFocus, chipFocusModifier) {
+            Modifier
+                .focusRequester(selectedVersionFocus)
+                .then(chipFocusModifier)
+        }
+    val selectedIndex =
+        versions
+            .indexOfFirst { it.id == selectedMediaSourceId }
+            .let { if (it >= 0) it else 0 }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.detail_version),
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.mutedText,
+        )
+
+        LazyRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .focusRequester(versionsFocus)
+                    .focusRestorer(selectedVersionFocus)
+                    .focusGroup(),
+            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            itemsIndexed(
+                items = versions,
+                key = { _, version -> version.id },
+                contentType = { _, _ -> "version-chip" },
+            ) { index, version ->
+                val isSelected = version.id == selectedMediaSourceId
+                val specLine = mediaVersionSpecLine(version)
+                Surface(
+                    selected = isSelected,
+                    onClick = { onSelectVersion(version.id) },
+                    shape = versionShape,
+                    colors = versionColors,
+                    scale = versionScale,
+                    border = versionBorder,
+                    glow = versionGlow,
+                    modifier = if (index == selectedIndex) selectedChipModifier else chipFocusModifier,
+                ) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .widthIn(max = 280.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = ButterfinIcons.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = version.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!specLine.isNullOrBlank()) {
+                                Text(
+                                    text = specLine,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LocalContentColor.current.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TvDetailActionRow(
     detail: ItemDetail,
+    selectedMediaSourceId: String?,
     isUpdatingPlayed: Boolean,
     isUpdatingFavorite: Boolean,
     primaryFocus: FocusRequester,
     upFocus: FocusRequester,
+    downFocus: FocusRequester?,
     onActionRowFocused: () -> Unit,
     dispatch: (AppEvent) -> Unit,
 ) {
     val toggleState = remember(detail.id) { FocusedToggleState() }
     val actionFocusModifier =
-        remember(upFocus) {
+        remember(upFocus, downFocus) {
             Modifier.focusProperties {
                 up = upFocus
+                if (downFocus != null) {
+                    down = downFocus
+                }
             }
         }
     val trailerDescription = stringResource(R.string.action_trailer)
@@ -548,7 +749,15 @@ private fun TvDetailActionRow(
                         TvActionButton(
                             label = playActionLabel(detail.resumePositionMs),
                             icon = ButterfinIcons.Play,
-                            onClick = { dispatch(AppEvent.PlayItem(detail.id, true)) },
+                            onClick = {
+                                dispatch(
+                                    AppEvent.PlayItem(
+                                        itemId = detail.id,
+                                        resume = true,
+                                        mediaSourceId = selectedMediaSourceId,
+                                    ),
+                                )
+                            },
                             primary = true,
                             modifier =
                                 Modifier
@@ -562,7 +771,15 @@ private fun TvDetailActionRow(
                             TvActionButton(
                                 label = stringResource(R.string.action_start_over),
                                 icon = ButterfinIcons.Replay,
-                                onClick = { dispatch(AppEvent.PlayItem(detail.id, false)) },
+                                onClick = {
+                                    dispatch(
+                                        AppEvent.PlayItem(
+                                            itemId = detail.id,
+                                            resume = false,
+                                            mediaSourceId = selectedMediaSourceId,
+                                        ),
+                                    )
+                                },
                                 modifier = actionFocusModifier,
                             )
                         }

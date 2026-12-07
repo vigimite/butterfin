@@ -384,6 +384,8 @@ pub(super) struct RawMediaSource {
     #[serde(default)]
     pub(super) id: String,
     #[serde(default)]
+    pub(super) name: Option<String>,
+    #[serde(default)]
     pub(super) container: Option<String>,
     #[serde(default)]
     pub(super) bitrate: Option<u32>,

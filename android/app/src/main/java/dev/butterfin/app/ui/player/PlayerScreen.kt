@@ -760,6 +760,7 @@ internal fun PlayerScreenContent(
                 isTv = isTv,
                 anchorBounds = activePickerAnchor,
                 onSelectChapter = controller::seekToChapter,
+                onSelectVersion = controller::selectMediaVersion,
                 onSelectBitrate = controller::selectBitrate,
                 onSelectAudio = controller::selectAudioTrack,
                 onSelectSubtitle = controller::selectSubtitleTrack,

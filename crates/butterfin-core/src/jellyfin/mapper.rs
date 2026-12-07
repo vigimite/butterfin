@@ -7,10 +7,10 @@ use crate::domain::{
     CardBadge, EpisodeItem, FavoritesFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemMetadata,
     ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind,
     LibraryScanStatus, LibrarySummary, MediaBadges, MediaCard, MediaKind, MediaSegment,
-    MediaSegmentKind, MediaStreamInfo, PersonCredit, PlayMethod, PlaybackChapter, PlaybackPlan,
-    PublicUser, QuickConnectSession, SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec,
-    SubtitleDelivery, SubtitleMode, SubtitleSelection, SubtitleTrack, TrickplayTrack,
-    VideoResolutionTier,
+    MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit, PlayMethod,
+    PlaybackChapter, PlaybackPlan, PublicUser, QuickConnectSession, SeasonSummary, SeriesOverview,
+    ServerInfo, SubtitleCodec, SubtitleDelivery, SubtitleMode, SubtitleSelection, SubtitleTrack,
+    TrickplayTrack, VideoResolutionTier,
 };
 
 use super::client::append_query;
@@ -661,6 +661,7 @@ pub(super) fn map_item_detail(
         .first()
         .map(map_media_badges)
         .unwrap_or_default();
+    let media_versions = map_media_versions(&item.media_sources);
     let backdrop_url = resolve_image_url(base_url, &item, widths.backdrop_px, HERO_BACKDROP_SLOTS);
     let poster_url = resolve_image_url(base_url, &item, widths.poster_px, POSTER_CARD_SLOTS);
     let series_id = non_empty_trimmed(item.series_id.as_deref());
@@ -687,6 +688,7 @@ pub(super) fn map_item_detail(
         writers,
         cast,
         media_badges,
+        media_versions,
         kind,
         backdrop_url,
         poster_url,
@@ -795,8 +797,8 @@ fn person_initials(name: &str) -> String {
         .collect()
 }
 
-fn map_media_badges(source: &RawMediaSource) -> MediaBadges {
-    let video_stream = source
+fn primary_video_stream(source: &RawMediaSource) -> Option<&RawMediaStream> {
+    source
         .media_streams
         .iter()
         .filter(|s| s.stream_type == RawStreamType::Video)
@@ -806,7 +808,86 @@ fn map_media_badges(source: &RawMediaSource) -> MediaBadges {
                 .media_streams
                 .iter()
                 .find(|s| s.stream_type == RawStreamType::Video)
-        });
+        })
+}
+
+fn fallback_version_name(video_codec: Option<&str>, container: Option<&str>, id: &str) -> String {
+    match (video_codec, container) {
+        (Some(codec), Some(ext)) => format!("{codec} ({ext})"),
+        (Some(codec), None) => codec.to_string(),
+        (None, Some(ext)) => ext.to_string(),
+        (None, None) => id.to_string(),
+    }
+}
+
+fn map_media_versions(sources: &[RawMediaSource]) -> Vec<MediaVersionOption> {
+    let mut seen_ids = HashSet::with_capacity(sources.len());
+    sources
+        .iter()
+        .filter_map(|source| {
+            let id = non_empty_trimmed(Some(source.id.as_str()))?;
+            if !seen_ids.insert(id.clone()) {
+                return None;
+            }
+            let video_stream = primary_video_stream(source);
+            let resolution =
+                video_stream.and_then(|v| classify_video_resolution(v.width, v.height));
+            let video_range = video_stream.and_then(|v| {
+                normalize_video_range(v.video_range_type.as_deref(), v.video_range.as_deref())
+            });
+            let video_codec = video_stream.and_then(|v| non_empty_uppercase(v.codec.as_deref()));
+            let container = non_empty_uppercase(source.container.as_deref());
+            let bitrate_bps = source
+                .bitrate
+                .filter(|&b| b > 0)
+                .or_else(|| video_stream.and_then(|v| v.bit_rate).filter(|&b| b > 0));
+            let name = non_empty_trimmed(source.name.as_deref()).unwrap_or_else(|| {
+                fallback_version_name(video_codec.as_deref(), container.as_deref(), &id)
+            });
+            Some(MediaVersionOption {
+                id,
+                name,
+                resolution,
+                video_range,
+                video_codec,
+                container,
+                bitrate_bps,
+            })
+        })
+        .collect()
+}
+
+fn map_playback_media_versions(
+    item_sources: &[RawMediaSource],
+    info_sources: &[RawMediaSource],
+) -> Vec<MediaVersionOption> {
+    let info_versions = map_media_versions(info_sources);
+    if item_sources.is_empty() {
+        return info_versions;
+    }
+    let item_versions = map_media_versions(item_sources);
+    if item_versions.is_empty() {
+        return info_versions;
+    }
+    let mut info_by_id: HashMap<String, MediaVersionOption> = info_versions
+        .iter()
+        .cloned()
+        .map(|version| (version.id.clone(), version))
+        .collect();
+    let mut merged: Vec<MediaVersionOption> = item_versions
+        .into_iter()
+        .map(|version| info_by_id.remove(&version.id).unwrap_or(version))
+        .collect();
+    for version in info_versions {
+        if info_by_id.remove(&version.id).is_some() {
+            merged.push(version);
+        }
+    }
+    merged
+}
+
+fn map_media_badges(source: &RawMediaSource) -> MediaBadges {
+    let video_stream = primary_video_stream(source);
 
     let default_audio_index = source
         .default_audio_stream_index
@@ -988,13 +1069,15 @@ pub(super) fn map_playback_plan(
             reason: "no playable media source returned by server".into(),
         });
     }
+    let media_versions = map_playback_media_versions(&item.media_sources, &sources);
     let selected_index = ctx
         .media_source_id
         .map(str::trim)
         .filter(|id| !id.is_empty())
-        .and_then(|target_id| sources.iter().position(|s| s.id == target_id))
+        .and_then(|target_id| sources.iter().position(|s| s.id.trim() == target_id))
         .unwrap_or(0);
     let source = sources.swap_remove(selected_index);
+    let media_source_id = non_empty_trimmed(Some(source.id.as_str())).unwrap_or(source.id);
 
     let (stream_url, play_method, is_hls) = if source.supports_direct_play && !ctx.force_transcode {
         (
@@ -1002,7 +1085,7 @@ pub(super) fn map_playback_plan(
                 &format!("{}/Videos/{}/stream", ctx.base_url, item.id),
                 &[
                     ("Static", "true"),
-                    ("MediaSourceId", source.id.as_str()),
+                    ("MediaSourceId", media_source_id.as_str()),
                     ("DeviceId", ctx.device_id),
                 ],
             ),
@@ -1019,7 +1102,7 @@ pub(super) fn map_playback_plan(
             append_query(
                 &format!("{}/Videos/{}/stream.{ext}", ctx.base_url, item.id),
                 &[
-                    ("MediaSourceId", source.id.as_str()),
+                    ("MediaSourceId", media_source_id.as_str()),
                     ("DeviceId", ctx.device_id),
                 ],
             ),
@@ -1132,12 +1215,17 @@ pub(super) fn map_playback_plan(
         .run_time_ticks
         .or(item.run_time_ticks)
         .map(presentation::ticks_to_ms);
-    let trickplay = map_trickplay(ctx.base_url, &item.id, &source.id, item.trickplay.as_ref());
+    let trickplay = map_trickplay(
+        ctx.base_url,
+        &item.id,
+        &media_source_id,
+        item.trickplay.as_ref(),
+    );
     let chapters = map_chapters(ctx.base_url, &item.id, &item.chapters);
 
     Ok(PlaybackPlan {
         item_id: item.id.clone(),
-        media_source_id: source.id,
+        media_source_id,
         play_session_id: info.play_session_id,
         title,
         subtitle,
@@ -1155,6 +1243,7 @@ pub(super) fn map_playback_plan(
         selected_subtitle,
         max_bitrate_bps: ctx.max_bitrate_bps,
         bitrate_options,
+        media_versions,
         media_info,
         trickplay,
         chapters,
@@ -3290,17 +3379,40 @@ mod tests {
             "MediaSources": [
                 {
                     "Id": "src-1",
+                    "Name": "Dune - 4K HDR",
                     "Container": "mkv",
+                    "Bitrate": 24_500_000,
                     "SupportsDirectPlay": true,
                     "MediaStreams": [
+                        {
+                            "Index": 0,
+                            "Type": "Video",
+                            "Codec": "hevc",
+                            "Width": 3840,
+                            "Height": 2160,
+                            "VideoRange": "HDR",
+                            "VideoRangeType": "HDR10",
+                            "IsDefault": true
+                        },
                         { "Index": 1, "Type": "Audio", "Codec": "ac3", "Language": "eng" }
                     ]
                 },
                 {
                     "Id": "src-2",
+                    "Name": "Dune - 1080p SDR",
                     "Container": "mp4",
+                    "Bitrate": 8_000_000,
                     "SupportsDirectPlay": true,
                     "MediaStreams": [
+                        {
+                            "Index": 0,
+                            "Type": "Video",
+                            "Codec": "h264",
+                            "Width": 1920,
+                            "Height": 1080,
+                            "VideoRange": "SDR",
+                            "IsDefault": true
+                        },
                         { "Index": 2, "Type": "Audio", "Codec": "aac", "Language": "ger" }
                     ]
                 }
@@ -3310,7 +3422,7 @@ mod tests {
 
         let matched = map_playback_plan(
             PlaybackContext {
-                media_source_id: Some("src-2"),
+                media_source_id: Some(" src-2 "),
                 ..default_playback_context()
             },
             &item,
@@ -3325,6 +3437,29 @@ mod tests {
             matched.audio_tracks[0].normalized_language.as_deref(),
             Some("de")
         );
+        assert_eq!(
+            matched.media_versions,
+            vec![
+                MediaVersionOption {
+                    id: "src-1".into(),
+                    name: "Dune - 4K HDR".into(),
+                    resolution: Some(VideoResolutionTier::Uhd4k),
+                    video_range: Some("HDR10".into()),
+                    video_codec: Some("HEVC".into()),
+                    container: Some("MKV".into()),
+                    bitrate_bps: Some(24_500_000),
+                },
+                MediaVersionOption {
+                    id: "src-2".into(),
+                    name: "Dune - 1080p SDR".into(),
+                    resolution: Some(VideoResolutionTier::Hd1080p),
+                    video_range: None,
+                    video_codec: Some("H264".into()),
+                    container: Some("MP4".into()),
+                    bitrate_bps: Some(8_000_000),
+                },
+            ]
+        );
 
         let default_first = map_playback_plan(
             default_playback_context(),
@@ -3334,6 +3469,7 @@ mod tests {
         .unwrap();
         assert_eq!(default_first.media_source_id, "src-1");
         assert!(default_first.stream_url.contains("MediaSourceId=src-1"));
+        assert_eq!(default_first.media_versions.len(), 2);
 
         let missing_fallback = map_playback_plan(
             PlaybackContext {
@@ -3346,6 +3482,182 @@ mod tests {
         .unwrap();
         assert_eq!(missing_fallback.media_source_id, "src-1");
         assert!(missing_fallback.stream_url.contains("MediaSourceId=src-1"));
+    }
+
+    #[test]
+    fn maps_multi_version_options_on_detail_and_preserves_all_versions_when_playback_info_filters()
+    {
+        let item: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-2049",
+                "Name": "Blade Runner 2049",
+                "Type": "Movie",
+                "MediaSources": [
+                    {
+                        "Id": "  ",
+                        "Name": "Blank Id Ignored",
+                        "Container": "mkv"
+                    },
+                    {
+                        "Id": " src-4k ",
+                        "Name": "  Blade Runner - 4K DoVi  ",
+                        "Container": " mkv ",
+                        "Bitrate": 62_400_000,
+                        "MediaStreams": [
+                            {
+                                "Index": 0,
+                                "Type": "Video",
+                                "Codec": " hevc ",
+                                "Width": 3840,
+                                "Height": 1600,
+                                "VideoRange": "HDR",
+                                "VideoRangeType": "DOVIWithHDR10",
+                                "IsDefault": true
+                            }
+                        ]
+                    },
+                    {
+                        "Id": "src-4k",
+                        "Name": "Duplicate Id Ignored",
+                        "Container": "mp4"
+                    },
+                    {
+                        "Id": "src-1080p",
+                        "Name": "   ",
+                        "Container": "mp4",
+                        "Bitrate": 0,
+                        "MediaStreams": [
+                            {
+                                "Index": 0,
+                                "Type": "Video",
+                                "Codec": "h264",
+                                "Width": 1920,
+                                "Height": 800,
+                                "BitRate": 9_500_000,
+                                "VideoRange": "SDR"
+                            }
+                        ]
+                    },
+                    {
+                        "Id": "src-bare",
+                        "MediaStreams": []
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let filtered_playback_info: RawPlaybackInfoResponse = decode(
+            &json!({
+                "PlaySessionId": "sess-filtered",
+                "MediaSources": [
+                    {
+                        "Id": "src-1080p",
+                        "Name": "1080p SDR",
+                        "Container": "mp4",
+                        "Bitrate": 9_500_000,
+                        "SupportsDirectPlay": true,
+                        "MediaStreams": [
+                            {
+                                "Index": 0,
+                                "Type": "Video",
+                                "Codec": "h264",
+                                "Width": 1920,
+                                "Height": 800,
+                                "VideoRange": "SDR"
+                            }
+                        ]
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let plan = map_playback_plan(
+            PlaybackContext {
+                media_source_id: Some("src-1080p"),
+                ..default_playback_context()
+            },
+            &item,
+            filtered_playback_info,
+        )
+        .unwrap();
+        assert_eq!(plan.media_source_id, "src-1080p");
+        assert_eq!(
+            plan.media_versions,
+            vec![
+                MediaVersionOption {
+                    id: "src-4k".into(),
+                    name: "Blade Runner - 4K DoVi".into(),
+                    resolution: Some(VideoResolutionTier::Uhd4k),
+                    video_range: Some("DOVI".into()),
+                    video_codec: Some("HEVC".into()),
+                    container: Some("MKV".into()),
+                    bitrate_bps: Some(62_400_000),
+                },
+                MediaVersionOption {
+                    id: "src-1080p".into(),
+                    name: "1080p SDR".into(),
+                    resolution: Some(VideoResolutionTier::Hd1080p),
+                    video_range: None,
+                    video_codec: Some("H264".into()),
+                    container: Some("MP4".into()),
+                    bitrate_bps: Some(9_500_000),
+                },
+                MediaVersionOption {
+                    id: "src-bare".into(),
+                    name: "src-bare".into(),
+                    resolution: None,
+                    video_range: None,
+                    video_codec: None,
+                    container: None,
+                    bitrate_bps: None,
+                },
+            ]
+        );
+
+        let detail = map_item_detail(
+            "https://jf.local",
+            item,
+            Vec::new(),
+            Vec::new(),
+            None,
+            DisplayProfile::Tv.image_widths(),
+        );
+        assert_eq!(
+            detail.media_versions,
+            vec![
+                MediaVersionOption {
+                    id: "src-4k".into(),
+                    name: "Blade Runner - 4K DoVi".into(),
+                    resolution: Some(VideoResolutionTier::Uhd4k),
+                    video_range: Some("DOVI".into()),
+                    video_codec: Some("HEVC".into()),
+                    container: Some("MKV".into()),
+                    bitrate_bps: Some(62_400_000),
+                },
+                MediaVersionOption {
+                    id: "src-1080p".into(),
+                    name: "H264 (MP4)".into(),
+                    resolution: Some(VideoResolutionTier::Hd1080p),
+                    video_range: None,
+                    video_codec: Some("H264".into()),
+                    container: Some("MP4".into()),
+                    bitrate_bps: Some(9_500_000),
+                },
+                MediaVersionOption {
+                    id: "src-bare".into(),
+                    name: "src-bare".into(),
+                    resolution: None,
+                    video_range: None,
+                    video_codec: None,
+                    container: None,
+                    bitrate_bps: None,
+                },
+            ]
+        );
     }
 
     #[test]

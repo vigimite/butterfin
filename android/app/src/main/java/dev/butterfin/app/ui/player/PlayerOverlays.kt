@@ -57,10 +57,12 @@ import dev.butterfin.app.ui.shared.bitrateBpsLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.episodeCodeText
 import dev.butterfin.app.ui.shared.formatTimestampMs
+import dev.butterfin.app.ui.shared.mediaVersionSpecLine
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.MediaSegmentKind
+import uniffi.butterfin_core.MediaVersionOption
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackPlan
@@ -149,6 +151,22 @@ private data class PickerEntry(
     val onSelect: () -> Unit,
 )
 
+private sealed interface PickerListItem {
+    val key: String
+
+    data class SectionHeader(
+        override val key: String,
+        val title: String,
+    ) : PickerListItem
+
+    data class Option(
+        val entry: PickerEntry,
+    ) : PickerListItem {
+        override val key: String
+            get() = entry.key
+    }
+}
+
 @Composable
 internal fun PlayerPickerOverlay(
     picker: PlayerPicker,
@@ -160,6 +178,7 @@ internal fun PlayerPickerOverlay(
     selectedAspectMode: VideoAspectMode,
     isTv: Boolean,
     onSelectChapter: (PlaybackChapter) -> Unit,
+    onSelectVersion: (MediaVersionOption) -> Unit,
     onSelectBitrate: (BitrateOption) -> Unit,
     onSelectAudio: (AudioTrack) -> Unit,
     onSelectSubtitle: (SubtitleSelection) -> Unit,
@@ -170,10 +189,17 @@ internal fun PlayerPickerOverlay(
     anchorBounds: AnchorBounds? = null,
 ) {
     val colors = ButterfinTheme.colors
+    val hasMultipleVersions = plan.mediaVersions.size > 1
+    val qualityTitleRes =
+        if (hasMultipleVersions) {
+            R.string.player_version_and_quality
+        } else {
+            R.string.player_quality
+        }
     val title =
         when (picker) {
             PlayerPicker.Chapters -> stringResource(R.string.player_chapters)
-            PlayerPicker.Quality -> stringResource(R.string.player_quality)
+            PlayerPicker.Quality -> stringResource(qualityTitleRes)
             PlayerPicker.Audio -> stringResource(R.string.player_audio)
             PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles)
             PlayerPicker.Options -> stringResource(R.string.player_options)
@@ -203,6 +229,7 @@ internal fun PlayerPickerOverlay(
                 selectedSubtitle = selectedSubtitle,
                 isTv = isTv,
                 onSelectChapter = onSelectChapter,
+                onSelectVersion = onSelectVersion,
                 onSelectBitrate = onSelectBitrate,
                 onSelectAudio = onSelectAudio,
                 onSelectSubtitle = onSelectSubtitle,
@@ -215,9 +242,10 @@ internal fun PlayerPickerOverlay(
             when (picker) {
                 PlayerPicker.Chapters -> 400.dp
 
+                PlayerPicker.Quality -> if (hasMultipleVersions) 400.dp else 360.dp
+
                 PlayerPicker.Options -> 380.dp
 
-                PlayerPicker.Quality,
                 PlayerPicker.Audio,
                 PlayerPicker.Subtitles,
                 -> 360.dp
@@ -291,6 +319,7 @@ private fun StandardListPickerContent(
     selectedSubtitle: SubtitleSelection,
     isTv: Boolean,
     onSelectChapter: (PlaybackChapter) -> Unit,
+    onSelectVersion: (MediaVersionOption) -> Unit,
     onSelectBitrate: (BitrateOption) -> Unit,
     onSelectAudio: (AudioTrack) -> Unit,
     onSelectSubtitle: (SubtitleSelection) -> Unit,
@@ -304,29 +333,41 @@ private fun StandardListPickerContent(
             PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles_off)
             PlayerPicker.Options -> stringResource(R.string.player_options)
         }
-    val entries =
-        buildPickerEntries(
+    val items =
+        buildPickerListItems(
             picker = picker,
             plan = plan,
             activeChapterIndex = activeChapterIndex,
             selectedAudioIndex = selectedAudioIndex,
             selectedSubtitle = selectedSubtitle,
             onSelectChapter = onSelectChapter,
+            onSelectVersion = onSelectVersion,
             onSelectBitrate = onSelectBitrate,
             onSelectAudio = onSelectAudio,
             onSelectSubtitle = onSelectSubtitle,
         )
+    val firstFocusableIndex = items.indexOfFirst { it is PickerListItem.Option }
+    val lastFocusableIndex = items.indexOfLast { it is PickerListItem.Option }
     val initialFocusIndex =
-        remember(picker, entries.size) {
-            entries.indexOfFirst { it.selected }.let { if (it >= 0) it else 0 }
+        remember(picker, items.size) {
+            items
+                .indexOfFirst { it is PickerListItem.Option && it.entry.selected }
+                .takeIf { it >= 0 }
+                ?: firstFocusableIndex.coerceAtLeast(0)
+        }
+    val initialScrollIndex =
+        when {
+            initialFocusIndex <= 2 -> 0
+            items[initialFocusIndex - 1] is PickerListItem.SectionHeader -> initialFocusIndex - 1
+            else -> initialFocusIndex
         }
     val activeItemFocus = remember(picker) { FocusRequester() }
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialFocusIndex)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIndex)
 
-    LaunchedEffect(picker, entries.size) {
-        if (entries.isNotEmpty()) {
-            if (listState.firstVisibleItemIndex != initialFocusIndex) {
-                listState.scrollToItem(initialFocusIndex)
+    LaunchedEffect(picker, items.size) {
+        if (firstFocusableIndex >= 0) {
+            if (listState.firstVisibleItemIndex != initialScrollIndex) {
+                listState.scrollToItem(initialScrollIndex)
             }
             if (isTv && !activeItemFocus.requestFocusSafely()) {
                 withFrameNanos {}
@@ -335,7 +376,7 @@ private fun StandardListPickerContent(
         }
     }
 
-    if (entries.isEmpty()) {
+    if (firstFocusableIndex < 0) {
         Text(
             text = emptyText,
             style = MaterialTheme.typography.bodyMedium,
@@ -349,36 +390,62 @@ private fun StandardListPickerContent(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             itemsIndexed(
-                items = entries,
-                key = { _, entry -> entry.key },
-                contentType = { _, entry ->
-                    if (entry.imageUrl != null) "picker-option-thumb" else "picker-option"
+                items = items,
+                key = { _, item -> item.key },
+                contentType = { _, item ->
+                    when (item) {
+                        is PickerListItem.SectionHeader -> {
+                            "picker-section-header"
+                        }
+
+                        is PickerListItem.Option -> {
+                            if (item.entry.imageUrl != null) "picker-option-thumb" else "picker-option"
+                        }
+                    }
                 },
-            ) { index, entry ->
-                val isFirst = index == 0
-                val isLast = index == entries.lastIndex
-                PickerOptionRow(
-                    title = entry.title,
-                    detail = entry.detail,
-                    imageUrl = entry.imageUrl,
-                    selected = entry.selected,
-                    isTv = isTv,
-                    onClick = entry.onSelect,
-                    modifier =
-                        Modifier
-                            .then(
-                                if (index == initialFocusIndex) {
-                                    Modifier.focusRequester(activeItemFocus)
-                                } else {
-                                    Modifier
-                                },
-                            ).focusProperties {
-                                left = FocusRequester.Cancel
-                                right = FocusRequester.Cancel
-                                if (isFirst) up = FocusRequester.Cancel
-                                if (isLast) down = FocusRequester.Cancel
-                            },
-                )
+            ) { index, item ->
+                when (item) {
+                    is PickerListItem.SectionHeader -> {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.mutedText,
+                            modifier =
+                                Modifier.padding(
+                                    top = if (index == 0) 0.dp else 6.dp,
+                                    bottom = 2.dp,
+                                ),
+                        )
+                    }
+
+                    is PickerListItem.Option -> {
+                        val entry = item.entry
+                        val isFirst = index == firstFocusableIndex
+                        val isLast = index == lastFocusableIndex
+                        PickerOptionRow(
+                            title = entry.title,
+                            detail = entry.detail,
+                            imageUrl = entry.imageUrl,
+                            selected = entry.selected,
+                            isTv = isTv,
+                            onClick = entry.onSelect,
+                            modifier =
+                                Modifier
+                                    .then(
+                                        if (index == initialFocusIndex) {
+                                            Modifier.focusRequester(activeItemFocus)
+                                        } else {
+                                            Modifier
+                                        },
+                                    ).focusProperties {
+                                        left = FocusRequester.Cancel
+                                        right = FocusRequester.Cancel
+                                        if (isFirst) up = FocusRequester.Cancel
+                                        if (isLast) down = FocusRequester.Cancel
+                                    },
+                        )
+                    }
+                }
             }
         }
     }
@@ -1148,45 +1215,84 @@ private fun UpNextActionButton(
 }
 
 @Composable
-private fun buildPickerEntries(
+private fun buildPickerListItems(
     picker: PlayerPicker,
     plan: PlaybackPlan,
     activeChapterIndex: Int,
     selectedAudioIndex: UInt?,
     selectedSubtitle: SubtitleSelection,
     onSelectChapter: (PlaybackChapter) -> Unit,
+    onSelectVersion: (MediaVersionOption) -> Unit,
     onSelectBitrate: (BitrateOption) -> Unit,
     onSelectAudio: (AudioTrack) -> Unit,
     onSelectSubtitle: (SubtitleSelection) -> Unit,
-): List<PickerEntry> {
+): List<PickerListItem> {
     val separator = stringResource(R.string.metadata_separator)
     return when (picker) {
         PlayerPicker.Chapters -> {
             plan.chapters.mapIndexed { index, chapter ->
                 val startMs = chapter.startPositionMs.coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
-                PickerEntry(
-                    key = "c-${chapter.index}",
-                    title = chapterDisplayTitle(chapter, index + 1),
-                    detail = formatTimestampMs(startMs),
-                    imageUrl = chapter.imageUrl,
-                    selected = index == activeChapterIndex,
-                    onSelect = { onSelectChapter(chapter) },
+                PickerListItem.Option(
+                    PickerEntry(
+                        key = "c-${chapter.index}",
+                        title = chapterDisplayTitle(chapter, index + 1),
+                        detail = formatTimestampMs(startMs),
+                        imageUrl = chapter.imageUrl,
+                        selected = index == activeChapterIndex,
+                        onSelect = { onSelectChapter(chapter) },
+                    ),
                 )
             }
         }
 
         PlayerPicker.Quality -> {
             val sourceDetail = plan.mediaInfo.sourceBitrateBps?.let { bitrateBpsLabel(it.toLong()) }
-            plan.bitrateOptions.map { option ->
-                val label = bitrateOptionLabel(option)
-                val detail = if (option.maxBitrateBps == null) sourceDetail else null
-                PickerEntry(
-                    key = "q-${option.maxBitrateBps?.toLong() ?: -1L}",
-                    title = label,
-                    detail = detail,
-                    selected = option.maxBitrateBps == plan.maxBitrateBps,
-                    onSelect = { onSelectBitrate(option) },
-                )
+            val hasMultipleVersions = plan.mediaVersions.size > 1
+            buildList {
+                if (hasMultipleVersions) {
+                    add(
+                        PickerListItem.SectionHeader(
+                            key = "hdr-version",
+                            title = stringResource(R.string.player_version),
+                        ),
+                    )
+                    for (version in plan.mediaVersions) {
+                        add(
+                            PickerListItem.Option(
+                                PickerEntry(
+                                    key = "v-${version.id}",
+                                    title = version.name,
+                                    detail = mediaVersionSpecLine(version),
+                                    selected = version.id == plan.mediaSourceId,
+                                    onSelect = { onSelectVersion(version) },
+                                ),
+                            ),
+                        )
+                    }
+                    if (plan.bitrateOptions.isNotEmpty()) {
+                        add(
+                            PickerListItem.SectionHeader(
+                                key = "hdr-quality",
+                                title = stringResource(R.string.player_quality),
+                            ),
+                        )
+                    }
+                }
+                for (option in plan.bitrateOptions) {
+                    val label = bitrateOptionLabel(option)
+                    val detail = if (option.maxBitrateBps == null) sourceDetail else null
+                    add(
+                        PickerListItem.Option(
+                            PickerEntry(
+                                key = "q-${option.maxBitrateBps?.toLong() ?: -1L}",
+                                title = label,
+                                detail = detail,
+                                selected = option.maxBitrateBps == plan.maxBitrateBps,
+                                onSelect = { onSelectBitrate(option) },
+                            ),
+                        ),
+                    )
+                }
             }
         }
 
@@ -1211,12 +1317,14 @@ private fun buildPickerEntries(
                             add(ch)
                         }
                     }
-                PickerEntry(
-                    key = "a-${track.index}",
-                    title = primary,
-                    detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
-                    selected = track.index == selectedAudioIndex,
-                    onSelect = { onSelectAudio(track) },
+                PickerListItem.Option(
+                    PickerEntry(
+                        key = "a-${track.index}",
+                        title = primary,
+                        detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
+                        selected = track.index == selectedAudioIndex,
+                        onSelect = { onSelectAudio(track) },
+                    ),
                 )
             }
         }
@@ -1224,12 +1332,14 @@ private fun buildPickerEntries(
         PlayerPicker.Subtitles -> {
             buildList {
                 add(
-                    PickerEntry(
-                        key = "s-off",
-                        title = stringResource(R.string.player_subtitles_off),
-                        detail = null,
-                        selected = selectedSubtitle is SubtitleSelection.Off,
-                        onSelect = { onSelectSubtitle(SubtitleSelection.Off) },
+                    PickerListItem.Option(
+                        PickerEntry(
+                            key = "s-off",
+                            title = stringResource(R.string.player_subtitles_off),
+                            detail = null,
+                            selected = selectedSubtitle is SubtitleSelection.Off,
+                            onSelect = { onSelectSubtitle(SubtitleSelection.Off) },
+                        ),
                     ),
                 )
                 val forcedLabel = stringResource(R.string.player_subtitle_forced)
@@ -1258,12 +1368,14 @@ private fun buildPickerEntries(
                         }
                     val selection = SubtitleSelection.Track(track.index)
                     add(
-                        PickerEntry(
-                            key = "s-${track.index}",
-                            title = primary,
-                            detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
-                            selected = selectedSubtitle == selection,
-                            onSelect = { onSelectSubtitle(selection) },
+                        PickerListItem.Option(
+                            PickerEntry(
+                                key = "s-${track.index}",
+                                title = primary,
+                                detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
+                                selected = selectedSubtitle == selection,
+                                onSelect = { onSelectSubtitle(selection) },
+                            ),
                         ),
                     )
                 }

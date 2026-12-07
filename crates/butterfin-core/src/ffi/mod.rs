@@ -14,13 +14,14 @@ pub use crate::domain::{
     LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters, LibraryKind,
     LibraryPage, LibraryPageRequest, LibraryScanStatus, LibrarySortBy, LibrarySummary,
     LibraryViewPreferences, MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment,
-    MediaSegmentKind, MediaStreamInfo, PersonCredit, PlayMethod, PlaybackChapter, PlaybackEvent,
-    PlaybackOptions, PlaybackPlan, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind,
-    SavedAccount, SavedServer, SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences,
-    SeriesOverview, ServerConnectionInfo, ServerInfo, SessionSummary, SortOrder, StartupBehavior,
-    SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode,
-    SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
-    TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
+    MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit, PlayMethod,
+    PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, PublicUser, QuickConnectSession,
+    QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchScope, SeasonSummary,
+    SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerConnectionInfo, ServerInfo,
+    SessionSummary, SortOrder, StartupBehavior, SubtitleBackground, SubtitleCodec, SubtitleColor,
+    SubtitleDelivery, SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection,
+    SubtitleSize, SubtitleStyle, SubtitleTrack, TrickplayTrack, VideoResolutionTier,
+    WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]

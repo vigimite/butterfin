@@ -888,6 +888,7 @@ sealed interface AppEvent {
     data class PlayItem(
         val itemId: String,
         val resume: Boolean,
+        val mediaSourceId: String? = null,
     ) : AppEvent
 
     data class OpenSeries(
@@ -953,8 +954,9 @@ sealed interface AppEvent {
         val positionMs: Long,
         val maxBitrateBps: UInt?,
         val audioStreamIndex: UInt?,
-        val subtitleSelection: SubtitleSelection,
+        val subtitleSelection: SubtitleSelection?,
         val persistBitrate: Boolean,
+        val mediaSourceId: String? = currentPlan.mediaSourceId,
         val forceSafeAudio: Boolean = false,
         val forceBurnInSubtitles: Boolean = false,
         val forceTranscode: Boolean = false,

@@ -59,6 +59,7 @@ import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.MediaSegment
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
+import uniffi.butterfin_core.MediaVersionOption
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
@@ -362,12 +363,14 @@ internal class PlayerController(
             plan.playSessionId == activePlan.playSessionId &&
             plan.streamUrl == activePlan.streamUrl &&
             plan.itemId == activePlan.itemId &&
+            plan.mediaSourceId == activePlan.mediaSourceId &&
             hudState.playbackError == null &&
             player.playerError == null
         ) {
             return
         }
         val isSameItem = plan.itemId == activePlan.itemId
+        val isSameMediaSource = isSameItem && plan.mediaSourceId == activePlan.mediaSourceId
         val isEpisodeSwitch =
             !isSameItem && (
                 plan.itemId == activePlan.nextEpisode?.id ||
@@ -385,7 +388,7 @@ internal class PlayerController(
             } else {
                 VideoAspectMode.Fit
             }
-        if (!isSameItem) {
+        if (!isSameMediaSource) {
             safeAudioFallbackAttemptedForKey = null
             subtitleFallbackAttemptedForKey = null
             transcodeFallbackAttemptedForItem = null
@@ -945,6 +948,19 @@ internal class PlayerController(
             audioStreamIndex = hudState.selectedAudioIndex,
             subtitleSelection = hudState.selectedSubtitle,
             persistBitrate = true,
+        )
+    }
+
+    fun selectMediaVersion(version: MediaVersionOption) {
+        closePicker()
+        if (closed || isReloading || version.id == activePlan.mediaSourceId) return
+        reloadCurrent(
+            maxBitrateBps = activePlan.maxBitrateBps,
+            audioStreamIndex = null,
+            subtitleSelection = null,
+            persistBitrate = false,
+            mediaSourceId = version.id,
+            positionOverrideMs = retryPositionMs(),
         )
     }
 
@@ -1736,8 +1752,9 @@ internal class PlayerController(
     private fun reloadCurrent(
         maxBitrateBps: UInt?,
         audioStreamIndex: UInt?,
-        subtitleSelection: SubtitleSelection,
+        subtitleSelection: SubtitleSelection?,
         persistBitrate: Boolean,
+        mediaSourceId: String? = activePlan.mediaSourceId,
         forceSafeAudio: Boolean = false,
         forceBurnInSubtitles: Boolean = false,
         forceTranscode: Boolean = false,
@@ -1754,6 +1771,7 @@ internal class PlayerController(
                 audioStreamIndex = audioStreamIndex,
                 subtitleSelection = subtitleSelection,
                 persistBitrate = persistBitrate,
+                mediaSourceId = mediaSourceId,
                 forceSafeAudio = forceSafeAudio,
                 forceBurnInSubtitles = forceBurnInSubtitles,
                 forceTranscode = forceTranscode,

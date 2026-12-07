@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -24,6 +25,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -33,6 +35,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,12 +65,14 @@ import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.PersonAvatar
 import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
+import dev.butterfin.app.ui.shared.mediaVersionSpecLine
 import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.playActionLabel
 import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
+import uniffi.butterfin_core.MediaVersionOption
 import uniffi.butterfin_core.PersonCredit
 
 private val DETAIL_POSTER_SHAPE = RoundedCornerShape(10.dp)
@@ -79,8 +87,17 @@ internal fun MobileDetailScreen(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
+    val detail = detailState.detail
+    var chosenMediaSourceId by rememberSaveable(detailState.itemId) { mutableStateOf<String?>(null) }
+    val selectedMediaSourceId =
+        if (detail != null && detail.mediaVersions.size > 1) {
+            chosenMediaSourceId?.takeIf { id -> detail.mediaVersions.any { it.id == id } }
+                ?: detail.mediaVersions.first().id
+        } else {
+            null
+        }
     val barTitle =
-        detailState.detail?.title
+        detail?.title
             ?: detailState.titleHint
             ?: stringResource(R.string.detail_fallback_title)
 
@@ -107,7 +124,6 @@ internal fun MobileDetailScreen(
                     .fillMaxSize()
                     .padding(innerPadding),
         ) {
-            val detail = detailState.detail
             when {
                 detailState.isLoading && detail == null -> {
                     CircularProgressIndicator(
@@ -138,6 +154,8 @@ internal fun MobileDetailScreen(
                         item(key = "detail-header", contentType = "header") {
                             MobileDetailHeader(
                                 detail = detail,
+                                selectedMediaSourceId = selectedMediaSourceId,
+                                onSelectVersion = { chosenMediaSourceId = it },
                                 error = error,
                                 isOpeningPlayback = isOpeningPlayback,
                                 isUpdatingPlayed = detailState.isUpdatingPlayed,
@@ -223,6 +241,8 @@ internal fun MobileDetailScreen(
 @Composable
 private fun MobileDetailHeader(
     detail: ItemDetail,
+    selectedMediaSourceId: String?,
+    onSelectVersion: (String) -> Unit,
     error: String?,
     isOpeningPlayback: Boolean,
     isUpdatingPlayed: Boolean,
@@ -230,6 +250,7 @@ private fun MobileDetailHeader(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
+    val hasMultipleVersions = detail.mediaVersions.size > 1
 
     Column(modifier = Modifier.fillMaxWidth()) {
         if (detail.backdropUrl != null) {
@@ -367,11 +388,20 @@ private fun MobileDetailHeader(
 
             MobileDetailActionBar(
                 detail = detail,
+                selectedMediaSourceId = selectedMediaSourceId,
                 isOpeningPlayback = isOpeningPlayback,
                 isUpdatingPlayed = isUpdatingPlayed,
                 isUpdatingFavorite = isUpdatingFavorite,
                 dispatch = dispatch,
             )
+
+            if (hasMultipleVersions) {
+                MobileDetailVersionSelector(
+                    versions = detail.mediaVersions,
+                    selectedMediaSourceId = selectedMediaSourceId,
+                    onSelectVersion = onSelectVersion,
+                )
+            }
 
             val overview = detail.overview
             if (!overview.isNullOrBlank()) {
@@ -394,8 +424,81 @@ private fun MobileDetailHeader(
 }
 
 @Composable
+private fun MobileDetailVersionSelector(
+    versions: List<MediaVersionOption>,
+    selectedMediaSourceId: String?,
+    onSelectVersion: (String) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.detail_version),
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.mutedText,
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(
+                items = versions,
+                key = { it.id },
+                contentType = { "version-chip" },
+            ) { version ->
+                val isSelected = version.id == selectedMediaSourceId
+                val specLine = mediaVersionSpecLine(version)
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelectVersion(version.id) },
+                    leadingIcon =
+                        if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = ButterfinIcons.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    label = {
+                        Column(
+                            modifier =
+                                Modifier
+                                    .widthIn(max = 260.dp)
+                                    .padding(vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = version.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!specLine.isNullOrBlank()) {
+                                Text(
+                                    text = specLine,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) colors.accent.copy(alpha = 0.85f) else colors.mutedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MobileDetailActionBar(
     detail: ItemDetail,
+    selectedMediaSourceId: String?,
     isOpeningPlayback: Boolean,
     isUpdatingPlayed: Boolean,
     isUpdatingFavorite: Boolean,
@@ -472,7 +575,15 @@ private fun MobileDetailActionBar(
                 MediaKind.OTHER,
                 -> {
                     Button(
-                        onClick = { dispatch(AppEvent.PlayItem(detail.id, true)) },
+                        onClick = {
+                            dispatch(
+                                AppEvent.PlayItem(
+                                    itemId = detail.id,
+                                    resume = true,
+                                    mediaSourceId = selectedMediaSourceId,
+                                ),
+                            )
+                        },
                         enabled = !isOpeningPlayback,
                         modifier = Modifier.weight(1f),
                     ) {
@@ -549,7 +660,15 @@ private fun MobileDetailActionBar(
             ) {
                 if (showStartOver) {
                     FilledTonalButton(
-                        onClick = { dispatch(AppEvent.PlayItem(detail.id, false)) },
+                        onClick = {
+                            dispatch(
+                                AppEvent.PlayItem(
+                                    itemId = detail.id,
+                                    resume = false,
+                                    mediaSourceId = selectedMediaSourceId,
+                                ),
+                            )
+                        },
                         enabled = !isOpeningPlayback,
                     ) {
                         Icon(

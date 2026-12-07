@@ -1073,6 +1073,17 @@ pub struct MediaBadges {
     pub has_subtitles: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MediaVersionOption {
+    pub id: String,
+    pub name: String,
+    pub resolution: Option<VideoResolutionTier>,
+    pub video_range: Option<String>,
+    pub video_codec: Option<String>,
+    pub container: Option<String>,
+    pub bitrate_bps: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ItemDetail {
     pub id: String,
@@ -1086,6 +1097,7 @@ pub struct ItemDetail {
     pub writers: Vec<String>,
     pub cast: Vec<PersonCredit>,
     pub media_badges: MediaBadges,
+    pub media_versions: Vec<MediaVersionOption>,
     pub kind: MediaKind,
     pub backdrop_url: Option<String>,
     pub poster_url: Option<String>,
@@ -1294,6 +1306,7 @@ pub struct PlaybackPlan {
     pub selected_subtitle: SubtitleSelection,
     pub max_bitrate_bps: Option<u32>,
     pub bitrate_options: Vec<BitrateOption>,
+    pub media_versions: Vec<MediaVersionOption>,
     pub media_info: MediaStreamInfo,
     pub trickplay: Option<TrickplayTrack>,
     pub chapters: Vec<PlaybackChapter>,

@@ -352,7 +352,7 @@ class ButterfinViewModel(
             }
 
             is AppEvent.PlayItem -> {
-                playItem(event.itemId, event.resume)
+                playItem(event.itemId, event.resume, event.mediaSourceId)
             }
 
             is AppEvent.OpenSeries -> {
@@ -3560,6 +3560,7 @@ class ButterfinViewModel(
     private fun playItem(
         itemId: String,
         resume: Boolean,
+        mediaSourceId: String? = null,
     ) {
         val core = client ?: return
         if (currentReady()?.isOpeningPlayback == true) return
@@ -3579,7 +3580,7 @@ class ButterfinViewModel(
                                 resume = resume,
                                 startPositionMs = null,
                                 maxBitrateBps = null,
-                                mediaSourceId = null,
+                                mediaSourceId = mediaSourceId,
                                 audioStreamIndex = null,
                                 subtitleSelection = null,
                                 audioCodecs = audioCodecs,
@@ -3678,14 +3679,6 @@ class ButterfinViewModel(
             )
         }
         launchSlot(LoadSlot.PLAYBACK) {
-            reportPlaybackStoppedSilently(
-                core = core,
-                plan = event.currentPlan,
-                positionMs = event.positionMs,
-                audioStreamIndex = event.previousAudioStreamIndex,
-                subtitleSelection = event.previousSubtitleSelection,
-                expectedGeneration = expectedGeneration,
-            )
             if (event.persistBitrate) {
                 try {
                     val persisted =
@@ -3709,6 +3702,8 @@ class ButterfinViewModel(
                             detectSupportedAudioCodecs(getApplication())
                         }
                     }
+                val targetMediaSourceId = event.mediaSourceId ?: event.currentPlan.mediaSourceId
+                val isSwitchingMediaSource = targetMediaSourceId != event.currentPlan.mediaSourceId
                 val nextPlan =
                     withContext(Dispatchers.IO) {
                         core.resolvePlayback(
@@ -3717,9 +3712,9 @@ class ButterfinViewModel(
                                 resume = true,
                                 startPositionMs = event.positionMs.coerceAtLeast(0L).toULong(),
                                 maxBitrateBps = event.maxBitrateBps,
-                                mediaSourceId = event.currentPlan.mediaSourceId,
-                                audioStreamIndex = event.audioStreamIndex,
-                                subtitleSelection = event.subtitleSelection,
+                                mediaSourceId = targetMediaSourceId,
+                                audioStreamIndex = if (isSwitchingMediaSource) null else event.audioStreamIndex,
+                                subtitleSelection = if (isSwitchingMediaSource) null else event.subtitleSelection,
                                 audioCodecs = audioCodecs,
                                 forceBurnInSubtitles = event.forceBurnInSubtitles,
                                 forceTranscode = event.forceTranscode,
@@ -3727,6 +3722,16 @@ class ButterfinViewModel(
                         )
                     }
                 if (sessionGeneration != expectedGeneration) return@launchSlot
+                if (nextPlan.playSessionId != event.currentPlan.playSessionId) {
+                    reportPlaybackStoppedSilently(
+                        core = core,
+                        plan = event.currentPlan,
+                        positionMs = event.positionMs,
+                        audioStreamIndex = event.previousAudioStreamIndex,
+                        subtitleSelection = event.previousSubtitleSelection,
+                        expectedGeneration = expectedGeneration,
+                    )
+                }
                 updateReady { ready ->
                     val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
                     ready.copy(
@@ -3840,6 +3845,7 @@ class ButterfinViewModel(
         subtitleSelection: SubtitleSelection,
         expectedGeneration: Long,
     ) {
+        if (plan.playSessionId in closedPlaySessions) return
         markPlaySessionClosed(plan.playSessionId)
         cancelSlot(LoadSlot.PLAYBACK_REPORT)
         playbackReportMutex.withLock {

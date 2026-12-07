@@ -801,6 +801,7 @@ private fun subtitleTestPlan(
         selectedSubtitle = selectedSubtitle,
         maxBitrateBps = null,
         bitrateOptions = emptyList(),
+        mediaVersions = emptyList(),
         mediaInfo =
             MediaStreamInfo(
                 container = "MKV",

@@ -95,6 +95,7 @@ import dev.butterfin.app.state.SeriesState
 import dev.butterfin.app.state.SignInAuthMode
 import dev.butterfin.app.state.withItemFavorite
 import dev.butterfin.app.state.withItemPlayed
+import dev.butterfin.app.ui.mobile.MobileDetailScreen
 import dev.butterfin.app.ui.mobile.MobileRoot
 import dev.butterfin.app.ui.mobile.MobileSettingsScreen
 import dev.butterfin.app.ui.mobile.openExternalUrl
@@ -183,6 +184,7 @@ import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.MediaSegment
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
+import uniffi.butterfin_core.MediaVersionOption
 import uniffi.butterfin_core.PersonCredit
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
@@ -8786,7 +8788,376 @@ class TvFocusInvariantsTest {
             events,
         )
     }
+
+    @Test
+    fun tvDetailScreenHidesVersionSelectorForSingleVersionAndSwitchesVersionForMultiVersion() {
+        val events = mutableListOf<AppEvent>()
+        val versionHeading = composeRule.activity.getString(R.string.detail_version)
+        val playLabel = composeRule.activity.getString(R.string.action_play)
+        val startOverLabel = composeRule.activity.getString(R.string.action_start_over)
+        val trailerLabel = composeRule.activity.getString(R.string.action_trailer)
+        val singleVersionState =
+            sampleDetailState().let { base ->
+                base.copy(
+                    detail =
+                        base.detail!!.copy(
+                            mediaVersions = listOf(sampleMediaVersions().first()),
+                        ),
+                )
+            }
+        var state by mutableStateOf(singleVersionState)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvDetailScreen(
+                    state = state,
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(versionHeading).assertDoesNotExist()
+        composeRule.onNodeWithText(playLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.PlayItem("mov-1", true, null)), events)
+
+        events.clear()
+        val versions = sampleMediaVersions()
+        val multiVersionState =
+            sampleDetailState().let { base ->
+                base.copy(
+                    itemId = "mov-multi",
+                    detail =
+                        base.detail!!.copy(
+                            id = "mov-multi",
+                            canStartOver = true,
+                            resumePositionMs = 120_000UL,
+                            localTrailerId = "trl-multi",
+                            mediaVersions = versions,
+                        ),
+                )
+            }
+        composeRule.runOnIdle { state = multiVersionState }
+        composeRule.waitForIdle()
+
+        val resumeLabel = composeRule.activity.getString(R.string.action_resume, "2:00")
+        composeRule.onNodeWithText(versionHeading).assertIsDisplayed()
+        composeRule.onNodeWithText("Arrival - 4K HDR").assertIsDisplayed()
+        composeRule.onNodeWithText("4K · HDR10 · HEVC · 24.5 Mbps").assertIsDisplayed()
+        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsDisplayed()
+        composeRule.onNodeWithText("1080p · H264 · 8 Mbps").assertIsDisplayed()
+        composeRule.onNodeWithText(resumeLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 4K HDR").assertIsFocused().assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Amy Adams").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(resumeLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(startOverLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(trailerLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.PlayItem("mov-multi", true, "src-1080p"),
+                AppEvent.PlayItem("mov-multi", false, "src-1080p"),
+                AppEvent.PlayItem("trl-multi", false, null),
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun mobileDetailScreenHidesSingleVersionAndDispatchesSelectedMediaSourceId() {
+        val events = mutableListOf<AppEvent>()
+        val versionHeading = composeRule.activity.getString(R.string.detail_version)
+        val playLabel = composeRule.activity.getString(R.string.action_play)
+        val startOverLabel = composeRule.activity.getString(R.string.action_start_over)
+        var state by mutableStateOf(sampleDetailState())
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileDetailScreen(
+                    detailState = state,
+                    isOpeningPlayback = false,
+                    transientError = null,
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(versionHeading).assertDoesNotExist()
+        composeRule.onNodeWithText(playLabel).performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.PlayItem("mov-1", true, null)), events)
+
+        events.clear()
+        val multiState =
+            sampleDetailState().let { base ->
+                base.copy(
+                    itemId = "mov-mobile-multi",
+                    detail =
+                        base.detail!!.copy(
+                            id = "mov-mobile-multi",
+                            canStartOver = true,
+                            resumePositionMs = 60_000UL,
+                            mediaVersions = sampleMediaVersions(),
+                        ),
+                )
+            }
+        composeRule.runOnIdle { state = multiState }
+        composeRule.waitForIdle()
+
+        val resumeLabel = composeRule.activity.getString(R.string.action_resume, "1:00")
+        composeRule.onNodeWithText(versionHeading).assertIsDisplayed()
+        composeRule.onNodeWithText("Arrival - 4K HDR").assertIsSelected()
+        composeRule.onNodeWithText("Arrival - 1080p SDR").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsSelected()
+
+        composeRule.runOnIdle {
+            state = state.copy(detail = state.detail!!.copy(isFavorite = true))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsSelected()
+
+        composeRule.onNodeWithText(resumeLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(startOverLabel).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.PlayItem("mov-mobile-multi", true, "src-1080p"),
+                AppEvent.PlayItem("mov-mobile-multi", false, "src-1080p"),
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun playerQualityPickerShowsVersionSectionOnlyWhenMultiVersionAndDispatchesVersionSwitch() {
+        val events = mutableListOf<AppEvent>()
+        val qualityLabel = composeRule.activity.getString(R.string.player_quality)
+        val versionLabel = composeRule.activity.getString(R.string.player_version)
+        val versionAndQualityLabel = composeRule.activity.getString(R.string.player_version_and_quality)
+        val originalLabel = composeRule.activity.getString(R.string.quality_auto_original)
+        val bitrateOptions =
+            listOf(
+                BitrateOption(maxBitrateBps = null),
+                BitrateOption(maxBitrateBps = 10_000_000u),
+            )
+        var plan by mutableStateOf(
+            samplePlaybackPlan().copy(
+                mediaSourceId = "src-4k",
+                resumePositionMs = 45_000UL,
+                bitrateOptions = bitrateOptions,
+                mediaVersions = listOf(sampleMediaVersions().first()),
+            ),
+        )
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller =
+                    rememberPlayerController(
+                        plan = plan,
+                        isReloading = false,
+                        dispatch = { events.add(it) },
+                    )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(qualityLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(qualityLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(versionLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(originalLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            plan =
+                plan.copy(
+                    playSessionId = "session-multi-v",
+                    mediaVersions = sampleMediaVersions(),
+                )
+        }
+        composeRule.waitForIdle()
+        prepareReadyPlayingMedia(controllerRef, durationMs = 3_600_000L, positionMs = 45_000L)
+        events.clear()
+
+        composeRule.onNodeWithContentDescription(qualityLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(versionAndQualityLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(versionLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(qualityLabel).assertIsDisplayed()
+        composeRule.onNodeWithText("Arrival - 4K HDR").assertIsFocused().assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 4K HDR").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(originalLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        val reload = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
+        assertEquals("src-1080p", reload.mediaSourceId)
+        assertTrue(reload.positionMs >= 45_000L)
+        assertNull(reload.audioStreamIndex)
+        assertNull(reload.subtitleSelection)
+        assertFalse(reload.persistBitrate)
+        assertEquals(1u, reload.previousAudioStreamIndex)
+        assertEquals(SubtitleSelection.Off, reload.previousSubtitleSelection)
+    }
+
+    @Test
+    fun playerQualityPickerKeepsVersionHeaderAndFirstVersionVisibleWhenSecondVersionIsActive() {
+        val qualityLabel = composeRule.activity.getString(R.string.player_quality)
+        val versionLabel = composeRule.activity.getString(R.string.player_version)
+        val versionAndQualityLabel = composeRule.activity.getString(R.string.player_version_and_quality)
+        val fullBitrateLadder =
+            listOf(
+                BitrateOption(maxBitrateBps = null),
+                BitrateOption(maxBitrateBps = 40_000_000u),
+                BitrateOption(maxBitrateBps = 20_000_000u),
+                BitrateOption(maxBitrateBps = 15_000_000u),
+                BitrateOption(maxBitrateBps = 10_000_000u),
+                BitrateOption(maxBitrateBps = 8_000_000u),
+                BitrateOption(maxBitrateBps = 4_000_000u),
+                BitrateOption(maxBitrateBps = 2_000_000u),
+                BitrateOption(maxBitrateBps = 1_000_000u),
+            )
+        val plan =
+            samplePlaybackPlan().copy(
+                mediaSourceId = "src-1080p",
+                bitrateOptions = fullBitrateLadder,
+                mediaVersions = sampleMediaVersions(),
+            )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller =
+                    rememberPlayerController(
+                        plan = plan,
+                        isReloading = false,
+                        dispatch = {},
+                    )
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(qualityLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(versionAndQualityLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(versionLabel).assertIsDisplayed()
+        composeRule.onNodeWithText("Arrival - 4K HDR").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Arrival - 1080p SDR")
+            .assertIsDisplayed()
+            .assertIsFocused()
+            .assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 4K HDR").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 4K HDR").assertIsFocused()
+    }
 }
+
+private fun sampleMediaVersions(): List<MediaVersionOption> =
+    listOf(
+        MediaVersionOption(
+            id = "src-4k",
+            name = "Arrival - 4K HDR",
+            resolution = VideoResolutionTier.Uhd4k,
+            videoRange = "HDR10",
+            videoCodec = "HEVC",
+            container = "MKV",
+            bitrateBps = 24_500_000u,
+        ),
+        MediaVersionOption(
+            id = "src-1080p",
+            name = "Arrival - 1080p SDR",
+            resolution = VideoResolutionTier.Hd1080p,
+            videoRange = null,
+            videoCodec = "H264",
+            container = "MP4",
+            bitrateBps = 8_000_000u,
+        ),
+    )
 
 private fun samplePlaybackPlan(): PlaybackPlan =
     PlaybackPlan(
@@ -8833,6 +9204,7 @@ private fun samplePlaybackPlan(): PlaybackPlan =
         selectedSubtitle = SubtitleSelection.Off,
         maxBitrateBps = null,
         bitrateOptions = emptyList(),
+        mediaVersions = emptyList(),
         mediaInfo =
             MediaStreamInfo(
                 container = "MKV",
@@ -9024,6 +9396,7 @@ private fun sampleDetailState(): DetailState =
                         audioChannels = AudioChannelLayout.Surround51,
                         hasSubtitles = true,
                     ),
+                mediaVersions = emptyList(),
                 kind = MediaKind.MOVIE,
                 backdropUrl = null,
                 posterUrl = "http://127.0.0.1:1/poster.jpg",

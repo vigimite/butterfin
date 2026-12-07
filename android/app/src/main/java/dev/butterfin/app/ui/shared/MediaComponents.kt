@@ -77,6 +77,7 @@ import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaSegmentKind
+import uniffi.butterfin_core.MediaVersionOption
 import uniffi.butterfin_core.RailKind
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SegmentSkipMode
@@ -548,6 +549,24 @@ fun mediaBadgeLabels(badges: MediaBadges): List<String> =
             add(stringResource(R.string.badge_subtitles_cc))
         }
     }
+
+@Composable
+fun mediaVersionSpecLine(version: MediaVersionOption): String? {
+    val parts =
+        buildList {
+            videoResolutionBadge(version.resolution)?.let { add(it) }
+            version.videoRange?.takeIf { it.isNotBlank() }?.let { add(it) }
+            version.videoCodec?.takeIf { it.isNotBlank() }?.let { add(it) }
+            version.bitrateBps?.takeIf { it > 0u }?.let { add(bitrateBpsLabel(it.toLong())) }
+            if (isEmpty()) {
+                version.container?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+        }
+    return parts
+        .takeIf { it.isNotEmpty() }
+        ?.joinToString(stringResource(R.string.metadata_separator))
+        ?.takeIf { it != version.name }
+}
 
 @Composable
 fun crewCreditLine(
