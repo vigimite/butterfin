@@ -19,6 +19,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -185,6 +186,7 @@ import dev.butterfin.app.ui.tv.TvRoot
 import dev.butterfin.app.ui.tv.TvSeriesScreen
 import dev.butterfin.app.ui.tv.TvSettingsScreen
 import dev.butterfin.app.ui.tv.fallbackIdleBackdrops
+import dev.butterfin.app.ui.tv.rememberTvDetailListState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -2962,6 +2964,8 @@ class TvFocusInvariantsTest {
         val backLabel = composeRule.activity.getString(R.string.action_back)
         val submitLabel = composeRule.activity.getString(R.string.search_submit)
         val allScopeLabel = composeRule.activity.getString(R.string.search_scope_all)
+        val moviesScopeLabel = composeRule.activity.getString(R.string.search_scope_movies)
+        val showsScopeLabel = composeRule.activity.getString(R.string.search_scope_shows)
         val ready =
             ReadyState(
                 session =
@@ -2998,6 +3002,16 @@ class TvFocusInvariantsTest {
 
         composeRule.onNodeWithText(backLabel).assertDoesNotExist()
         composeRule.onNodeWithContentDescription(backLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(allScopeLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(moviesScopeLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(showsScopeLabel).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(composeRule.activity.getString(R.string.favorites_tab_episodes))
+            .assertDoesNotExist()
+        assertEquals(
+            listOf(SearchScope.ALL, SearchScope.MOVIES, SearchScope.SHOWS),
+            SearchScope.entries,
+        )
         composeRule.onNode(hasSetTextAction()).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
@@ -11060,6 +11074,193 @@ class TvFocusInvariantsTest {
 
         composeRule.onNodeWithTag(SYNC_ADJUSTER_OVERLAY_TEST_TAG).assertDoesNotExist()
         assertTrue(events.none { it is AppEvent.ClosePlayback })
+    }
+
+    @Test
+    fun tvDetailScreenPinsHeroAtTopOnEntryAcrossGenresAndVersionsAndScrollsDownAndBackToZero() {
+        val resumeLabel = composeRule.activity.getString(R.string.action_resume, "2:00")
+        val startOverLabel = composeRule.activity.getString(R.string.action_start_over)
+        lateinit var listState: LazyListState
+        val extraCard =
+            MediaCard(
+                id = "ext-1",
+                title = "Behind the Scenes",
+                subtitle = null,
+                metadata = ItemMetadata(year = null, runtimeMinutes = 14u, communityRating = null, officialRating = null),
+                overview = null,
+                badge = null,
+                kind = MediaKind.OTHER,
+                aspect = CardAspect.BACKDROP,
+                clickAction = CardClickAction.PLAY,
+                seriesId = null,
+                seriesName = null,
+                imageUrl = null,
+                backdropUrl = null,
+                progressFraction = null,
+                canResume = false,
+                isPlayed = false,
+                isFavorite = false,
+            )
+        val similarCard = sampleSearchCard("mov-2", "Interstellar")
+        val thirdVersion =
+            MediaVersionOption(
+                id = "src-720p",
+                name = "Arrival - 720p",
+                resolution = VideoResolutionTier.Hd720p,
+                videoRange = null,
+                videoCodec = "H264",
+                container = "MP4",
+                bitrateBps = 4_000_000u,
+            )
+        val longOverview =
+            "A linguist works with the military to communicate with alien lifeforms after twelve mysterious " +
+                "spacecraft appear around the world. As nations teeter on the verge of global war, she races " +
+                "against time to decipher their nonlinear written language and understand the purpose of their " +
+                "visit before irreversible choices are made. Along the way, her perception of memory, time, " +
+                "and loss begins to shift in profound and unexpected ways."
+        val richState =
+            sampleDetailState().let { base ->
+                base.copy(
+                    itemId = "mov-scroll",
+                    detail =
+                        base.detail!!.copy(
+                            id = "mov-scroll",
+                            overview = longOverview,
+                            genres = listOf("Sci-Fi", "Drama", "Mystery", "Thriller"),
+                            canStartOver = true,
+                            resumePositionMs = 120_000UL,
+                            localTrailerId = "trl-1",
+                            mediaVersions = sampleMediaVersions() + thirdVersion,
+                            extras = listOf(extraCard),
+                            similar = listOf(similarCard),
+                        ),
+                )
+            }
+
+        composeRule.setContent {
+            ButterfinTheme {
+                listState = rememberTvDetailListState(richState.itemId)
+                TvDetailScreen(
+                    state = richState,
+                    dispatch = {},
+                    listState = listState,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(resumeLabel).assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+        assertTrue(composeRule.onNodeWithText("Arrival").getUnclippedBoundsInRoot().top >= 0.dp)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Sci-Fi").assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Drama").assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Mystery").assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Drama").assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(resumeLabel).assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(startOverLabel).assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 4K HDR").assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 720p").assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 4K HDR").assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Amy Adams").assertIsFocused()
+        assertTrue(listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Behind the Scenes").assertIsFocused()
+        assertTrue(listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Interstellar").assertIsFocused()
+        assertTrue(listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Behind the Scenes").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Amy Adams").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 4K HDR").assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+        assertTrue(composeRule.onNodeWithText("Arrival").getUnclippedBoundsInRoot().top >= 0.dp)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(resumeLabel).assertIsFocused()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
     }
 
     @Test

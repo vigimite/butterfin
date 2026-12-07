@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,12 +26,12 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,7 +73,6 @@ import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.mediaVersionSpecLine
 import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.playActionLabel
-import kotlinx.coroutines.launch
 import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.MediaCard
@@ -84,6 +85,7 @@ private val CAST_CARD_SHAPE = RoundedCornerShape(12.dp)
 private val GENRE_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = GENRE_PILL_SHAPE)
 private val VERSION_CHIP_SHAPE = RoundedCornerShape(10.dp)
 private val VERSION_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = VERSION_CHIP_SHAPE)
+private const val DETAIL_PIVOT_FRACTION = 0.22f
 
 @OptIn(ExperimentalFoundationApi::class)
 private val DETAIL_CACHE_WINDOW =
@@ -105,10 +107,18 @@ private class FocusedToggleState {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+internal fun rememberTvDetailListState(itemId: String): LazyListState =
+    remember(itemId) {
+        LazyListState(cacheWindow = DETAIL_CACHE_WINDOW)
+    }
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 internal fun TvDetailScreen(
     state: DetailState,
     dispatch: (AppEvent) -> Unit,
     selectedItemId: String? = null,
+    listState: LazyListState? = null,
 ) {
     val colors = ButterfinTheme.colors
     val detail = state.detail
@@ -141,16 +151,29 @@ internal fun TvDetailScreen(
                 .then(if (detail == null) Modifier.background(colors.background) else Modifier),
     ) {
         if (detail != null) {
-            val listState =
-                remember(state.itemId) {
-                    LazyListState(cacheWindow = DETAIL_CACHE_WINDOW)
-                }
-            val coroutineScope = rememberCoroutineScope()
-            val scrollToHeroTop =
-                remember(listState, coroutineScope) {
-                    {
-                        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-                            coroutineScope.launch { listState.animateScrollToItem(0) }
+            val columnState = listState ?: rememberTvDetailListState(state.itemId)
+            val horizontalBringIntoView = LocalBringIntoViewSpec.current
+            val verticalBringIntoView =
+                remember(columnState) {
+                    object : BringIntoViewSpec {
+                        override fun calculateScrollDistance(
+                            offset: Float,
+                            size: Float,
+                            containerSize: Float,
+                        ): Float {
+                            val layoutInfo = columnState.layoutInfo
+                            val heroInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+                            if (heroInfo != null) {
+                                val heroBottom =
+                                    heroInfo.offset + layoutInfo.beforeContentPadding + heroInfo.size
+                                if (offset < heroBottom) {
+                                    return heroInfo.offset.toFloat()
+                                }
+                            }
+                            val target =
+                                (containerSize * DETAIL_PIVOT_FRACTION)
+                                    .coerceAtMost((containerSize - size).coerceAtLeast(0f))
+                            return offset - target
                         }
                     }
                 }
@@ -170,92 +193,111 @@ internal fun TvDetailScreen(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 72.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
+            CompositionLocalProvider(
+                LocalBringIntoViewSpec provides verticalBringIntoView,
             ) {
-                item(key = "detail-hero", contentType = "hero") {
-                    TvDetailHeroBlock(
-                        detail = detail,
-                        selectedMediaSourceId = selectedMediaSourceId,
-                        onSelectVersion = { chosenMediaSourceId = it },
-                        error = state.error,
-                        isUpdatingPlayed = state.isUpdatingPlayed,
-                        isUpdatingFavorite = state.isUpdatingFavorite,
-                        hasRailsBelowHero = firstRailBelowHero != null,
-                        primaryFocus = primaryFocus,
-                        genresFocus = genresFocus,
-                        firstGenreFocus = firstGenreFocus,
-                        versionsFocus = versionsFocus,
-                        selectedVersionFocus = selectedVersionFocus,
-                        onHeroFocused = scrollToHeroTop,
-                        dispatch = dispatch,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(start = 58.dp, end = 58.dp, top = 36.dp),
-                    )
-                }
-
-                if (detail.cast.isNotEmpty()) {
-                    item(key = "detail-cast", contentType = "cast") {
-                        TvDetailCastSection(
-                            itemId = detail.id,
-                            actors = detail.cast,
-                            upFocus = if (firstRailBelowHero == "cast") firstRailUpFocus else null,
-                            dispatch = dispatch,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                LazyColumn(
+                    state = columnState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 72.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    item(key = "detail-hero", contentType = "hero") {
+                        CompositionLocalProvider(
+                            LocalBringIntoViewSpec provides horizontalBringIntoView,
+                        ) {
+                            TvDetailHeroBlock(
+                                detail = detail,
+                                selectedMediaSourceId = selectedMediaSourceId,
+                                onSelectVersion = { chosenMediaSourceId = it },
+                                error = state.error,
+                                isUpdatingPlayed = state.isUpdatingPlayed,
+                                isUpdatingFavorite = state.isUpdatingFavorite,
+                                hasRailsBelowHero = firstRailBelowHero != null,
+                                primaryFocus = primaryFocus,
+                                genresFocus = genresFocus,
+                                firstGenreFocus = firstGenreFocus,
+                                versionsFocus = versionsFocus,
+                                selectedVersionFocus = selectedVersionFocus,
+                                dispatch = dispatch,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 58.dp, end = 58.dp, top = 28.dp),
+                            )
+                        }
                     }
-                }
 
-                if (detail.extras.isNotEmpty()) {
-                    item(key = "detail-extras", contentType = "extras") {
-                        TvDetailMediaRail(
-                            sectionKey = "${detail.id}-extras",
-                            heading = stringResource(R.string.detail_extras),
-                            items = detail.extras,
-                            forcePoster = false,
-                            selectedItemId = selectedItemId,
-                            upFocus = if (firstRailBelowHero == "extras") firstRailUpFocus else null,
-                            onCardClick = { card -> dispatch(AppEvent.CardClick(card)) },
-                            onCardLongClick = { card, anchor ->
-                                dispatch(AppEvent.CardLongPress(card, anchor))
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    if (detail.cast.isNotEmpty()) {
+                        item(key = "detail-cast", contentType = "cast") {
+                            CompositionLocalProvider(
+                                LocalBringIntoViewSpec provides horizontalBringIntoView,
+                            ) {
+                                TvDetailCastSection(
+                                    itemId = detail.id,
+                                    actors = detail.cast,
+                                    upFocus = if (firstRailBelowHero == "cast") firstRailUpFocus else null,
+                                    dispatch = dispatch,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
-                }
 
-                if (detail.similar.isNotEmpty()) {
-                    item(key = "detail-similar", contentType = "similar") {
-                        TvDetailMediaRail(
-                            sectionKey = "${detail.id}-similar",
-                            heading = stringResource(R.string.detail_more_like_this),
-                            items = detail.similar,
-                            forcePoster = true,
-                            selectedItemId = selectedItemId,
-                            upFocus = if (firstRailBelowHero == "similar") firstRailUpFocus else null,
-                            onCardClick = { card ->
-                                when (card.clickAction) {
-                                    CardClickAction.OPEN_COLLECTION -> {
-                                        dispatch(AppEvent.OpenCollection(card.id, card.title))
-                                    }
+                    if (detail.extras.isNotEmpty()) {
+                        item(key = "detail-extras", contentType = "extras") {
+                            CompositionLocalProvider(
+                                LocalBringIntoViewSpec provides horizontalBringIntoView,
+                            ) {
+                                TvDetailMediaRail(
+                                    sectionKey = "${detail.id}-extras",
+                                    heading = stringResource(R.string.detail_extras),
+                                    items = detail.extras,
+                                    forcePoster = false,
+                                    selectedItemId = selectedItemId,
+                                    upFocus = if (firstRailBelowHero == "extras") firstRailUpFocus else null,
+                                    onCardClick = { card -> dispatch(AppEvent.CardClick(card)) },
+                                    onCardLongClick = { card, anchor ->
+                                        dispatch(AppEvent.CardLongPress(card, anchor))
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
 
-                                    CardClickAction.PLAY,
-                                    CardClickAction.OPEN_SERIES,
-                                    -> {
-                                        dispatch(AppEvent.OpenDetail(card.id, card.title))
-                                    }
-                                }
-                            },
-                            onCardLongClick = { card, anchor ->
-                                dispatch(AppEvent.CardLongPress(card, anchor))
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    if (detail.similar.isNotEmpty()) {
+                        item(key = "detail-similar", contentType = "similar") {
+                            CompositionLocalProvider(
+                                LocalBringIntoViewSpec provides horizontalBringIntoView,
+                            ) {
+                                TvDetailMediaRail(
+                                    sectionKey = "${detail.id}-similar",
+                                    heading = stringResource(R.string.detail_more_like_this),
+                                    items = detail.similar,
+                                    forcePoster = true,
+                                    selectedItemId = selectedItemId,
+                                    upFocus = if (firstRailBelowHero == "similar") firstRailUpFocus else null,
+                                    onCardClick = { card ->
+                                        when (card.clickAction) {
+                                            CardClickAction.OPEN_COLLECTION -> {
+                                                dispatch(AppEvent.OpenCollection(card.id, card.title))
+                                            }
+
+                                            CardClickAction.PLAY,
+                                            CardClickAction.OPEN_SERIES,
+                                            -> {
+                                                dispatch(AppEvent.OpenDetail(card.id, card.title))
+                                            }
+                                        }
+                                    },
+                                    onCardLongClick = { card, anchor ->
+                                        dispatch(AppEvent.CardLongPress(card, anchor))
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -318,7 +360,6 @@ private fun TvDetailHeroBlock(
     firstGenreFocus: FocusRequester,
     versionsFocus: FocusRequester,
     selectedVersionFocus: FocusRequester,
-    onHeroFocused: () -> Unit,
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -344,16 +385,11 @@ private fun TvDetailHeroBlock(
         )
     val genreGlow = ClickableSurfaceDefaults.glow()
     val genreFocusModifier =
-        remember(primaryFocus, onHeroFocused) {
-            Modifier
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = primaryFocus
-                }.onFocusChanged { focusState ->
-                    if (focusState.isFocused) {
-                        onHeroFocused()
-                    }
-                }
+        remember(primaryFocus) {
+            Modifier.focusProperties {
+                up = FocusRequester.Cancel
+                down = primaryFocus
+            }
         }
 
     Row(
@@ -379,7 +415,7 @@ private fun TvDetailHeroBlock(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = detail.title,
@@ -407,7 +443,7 @@ private fun TvDetailHeroBlock(
                     style = MaterialTheme.typography.titleSmall,
                     fontStyle = FontStyle.Italic,
                     color = colors.mutedText,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -486,7 +522,6 @@ private fun TvDetailHeroBlock(
                 primaryFocus = primaryFocus,
                 upFocus = if (detail.genres.isNotEmpty()) genresFocus else FocusRequester.Cancel,
                 downFocus = if (hasMultipleVersions) versionsFocus else null,
-                onActionRowFocused = onHeroFocused,
                 dispatch = dispatch,
             )
 
@@ -498,7 +533,6 @@ private fun TvDetailHeroBlock(
                     versionsFocus = versionsFocus,
                     selectedVersionFocus = selectedVersionFocus,
                     upFocus = primaryFocus,
-                    onHeroFocused = onHeroFocused,
                     onSelectVersion = onSelectVersion,
                 )
             }
@@ -507,8 +541,10 @@ private fun TvDetailHeroBlock(
             if (!overview.isNullOrBlank()) {
                 Text(
                     text = overview,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.86f),
+                    maxLines = if (hasMultipleVersions) 3 else 4,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -518,6 +554,8 @@ private fun TvDetailHeroBlock(
                     text = crewLine,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.mutedText,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -532,7 +570,6 @@ private fun TvDetailVersionRow(
     versionsFocus: FocusRequester,
     selectedVersionFocus: FocusRequester,
     upFocus: FocusRequester,
-    onHeroFocused: () -> Unit,
     onSelectVersion: (String) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
@@ -570,18 +607,13 @@ private fun TvDetailVersionRow(
         )
     val versionGlow = SelectableSurfaceDefaults.glow()
     val chipFocusModifier =
-        remember(upFocus, hasRailsBelowHero, onHeroFocused) {
-            Modifier
-                .focusProperties {
-                    up = upFocus
-                    if (!hasRailsBelowHero) {
-                        down = FocusRequester.Cancel
-                    }
-                }.onFocusChanged { focusState ->
-                    if (focusState.isFocused) {
-                        onHeroFocused()
-                    }
+        remember(upFocus, hasRailsBelowHero) {
+            Modifier.focusProperties {
+                up = upFocus
+                if (!hasRailsBelowHero) {
+                    down = FocusRequester.Cancel
                 }
+            }
         }
     val selectedChipModifier =
         remember(selectedVersionFocus, chipFocusModifier) {
@@ -595,7 +627,7 @@ private fun TvDetailVersionRow(
             .let { if (it >= 0) it else 0 }
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             text = stringResource(R.string.detail_version),
@@ -635,7 +667,7 @@ private fun TvDetailVersionRow(
                         modifier =
                             Modifier
                                 .widthIn(max = 280.dp)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -681,7 +713,6 @@ private fun TvDetailActionRow(
     primaryFocus: FocusRequester,
     upFocus: FocusRequester,
     downFocus: FocusRequester?,
-    onActionRowFocused: () -> Unit,
     dispatch: (AppEvent) -> Unit,
 ) {
     val toggleState = remember(detail.id) { FocusedToggleState() }
@@ -705,13 +736,7 @@ private fun TvDetailActionRow(
         )
 
     Column(
-        modifier =
-            Modifier.onFocusChanged { focusState ->
-                if (focusState.hasFocus) {
-                    onActionRowFocused()
-                }
-            },
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         LazyRow(
             modifier =
@@ -915,7 +940,7 @@ private fun TvFocusedToggleCaption(
             null -> null
         }
     Box(
-        modifier = Modifier.height(18.dp),
+        modifier = Modifier.height(16.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         if (label != null) {

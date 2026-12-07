@@ -112,8 +112,13 @@ class SearchStateTest {
         assertFalse(cleared.hasSearched)
         assertTrue(cleared.results.isEmpty())
 
-        val scopedBlank = cleared.withScope(SearchScope.EPISODES)
-        assertEquals(SearchScope.EPISODES, scopedBlank.scope)
+        assertEquals(
+            listOf(SearchScope.ALL, SearchScope.MOVIES, SearchScope.SHOWS),
+            SearchScope.entries,
+        )
+
+        val scopedBlank = cleared.withScope(SearchScope.SHOWS)
+        assertEquals(SearchScope.SHOWS, scopedBlank.scope)
         assertNull(scopedBlank.personId)
         assertFalse(scopedBlank.isSearching)
 

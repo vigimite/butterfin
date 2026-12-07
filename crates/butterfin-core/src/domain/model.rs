@@ -1008,7 +1008,6 @@ pub enum SearchScope {
     All,
     Movies,
     Shows,
-    Episodes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1636,7 +1635,7 @@ mod tests {
             Err(ButterfinError::InvalidInput { .. })
         ));
         assert!(matches!(
-            SearchQuery::new("   \t\n  ", SearchScope::Episodes, 20),
+            SearchQuery::new("   \t\n  ", SearchScope::Shows, 20),
             Err(ButterfinError::InvalidInput { .. })
         ));
 

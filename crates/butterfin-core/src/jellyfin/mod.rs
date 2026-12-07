@@ -1611,10 +1611,9 @@ fn build_library_page_params(query: &LibraryQuery) -> Vec<(&'static str, String)
 
 fn search_include_item_types(scope: SearchScope) -> &'static str {
     match scope {
-        SearchScope::All => "Movie,Series,Episode",
+        SearchScope::All => "Movie,Series",
         SearchScope::Movies => "Movie",
         SearchScope::Shows => "Series",
-        SearchScope::Episodes => "Episode",
     }
 }
 
@@ -2782,10 +2781,9 @@ mod tests {
     #[test]
     fn builds_search_request_by_scope_without_parent_id() {
         let cases = [
-            (SearchScope::All, "Movie,Series,Episode"),
+            (SearchScope::All, "Movie,Series"),
             (SearchScope::Movies, "Movie"),
             (SearchScope::Shows, "Series"),
-            (SearchScope::Episodes, "Episode"),
         ];
         for (scope, expected_types) in cases {
             let (url, params) =
@@ -2807,10 +2805,9 @@ mod tests {
     #[test]
     fn builds_person_items_and_lookup_requests_with_min_char_threshold() {
         let cases = [
-            (SearchScope::All, "Movie,Series,Episode"),
+            (SearchScope::All, "Movie,Series"),
             (SearchScope::Movies, "Movie"),
             (SearchScope::Shows, "Series"),
-            (SearchScope::Episodes, "Episode"),
         ];
         for (scope, expected_types) in cases {
             let (url, params) = build_person_items_request(

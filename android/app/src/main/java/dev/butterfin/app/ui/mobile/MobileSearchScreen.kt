@@ -229,7 +229,6 @@ internal fun MobileSearchScreen(
 
                                 SearchScope.MOVIES,
                                 SearchScope.SHOWS,
-                                SearchScope.EPISODES,
                                 -> {
                                     stringResource(
                                         R.string.search_no_results_scope,
@@ -271,7 +270,6 @@ internal fun MobileSearchScreen(
 
                                 SearchScope.MOVIES,
                                 SearchScope.SHOWS,
-                                SearchScope.EPISODES,
                                 -> {
                                     stringResource(
                                         R.string.search_prompt_scope,

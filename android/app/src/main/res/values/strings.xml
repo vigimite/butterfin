@@ -178,7 +178,6 @@
     <string name="search_scope_all">All</string>
     <string name="search_scope_movies">Movies</string>
     <string name="search_scope_shows">Shows</string>
-    <string name="search_scope_episodes">Episodes</string>
     <string name="search_submit">Search</string>
     <string name="search_submitting">Searching…</string>
     <string name="search_no_results_all">No results for “%1$s”.</string>

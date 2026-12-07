@@ -236,7 +236,6 @@ internal fun TvLibraryScreen(
 
                                     SearchScope.MOVIES,
                                     SearchScope.SHOWS,
-                                    SearchScope.EPISODES,
                                     -> {
                                         stringResource(
                                             R.string.search_trigger_scope,

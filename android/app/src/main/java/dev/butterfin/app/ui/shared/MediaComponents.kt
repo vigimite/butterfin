@@ -437,7 +437,6 @@ fun searchScopeLabel(scope: SearchScope): String =
             SearchScope.ALL -> R.string.search_scope_all
             SearchScope.MOVIES -> R.string.search_scope_movies
             SearchScope.SHOWS -> R.string.search_scope_shows
-            SearchScope.EPISODES -> R.string.search_scope_episodes
         },
     )
 
@@ -448,7 +447,6 @@ fun searchScopePlaceholder(scope: SearchScope): String =
 
         SearchScope.MOVIES,
         SearchScope.SHOWS,
-        SearchScope.EPISODES,
         -> stringResource(R.string.search_trigger_scope, searchScopeLabel(scope))
     }
 
