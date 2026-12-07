@@ -601,6 +601,7 @@ private fun TvBrowseShell(
                             libraryScan = ready.libraryScan,
                             libraries = ready.home.libraries,
                             accountPin = ready.accountPin,
+                            serverEndpointsEditor = ready.serverEndpointsEditor,
                             lastCrashLog = ready.lastCrashLog,
                             aboutInfo = ready.aboutInfo,
                             autoFocusContent = autoFocusContent,

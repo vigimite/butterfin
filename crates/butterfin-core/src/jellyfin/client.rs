@@ -49,6 +49,28 @@ impl HttpClient {
         send_and_read(req).await
     }
 
+    pub(super) async fn get_text_with_timeout(
+        &self,
+        url: &str,
+        auth_header: Option<&str>,
+        timeout: Duration,
+    ) -> Result<String, ButterfinError> {
+        let mut req = self
+            .http
+            .get(url)
+            .header(ACCEPT, "application/json")
+            .timeout(timeout);
+        if let Some(auth) = auth_header {
+            req = req.header(AUTHORIZATION, parse_auth_header(auth)?);
+        }
+        match tokio::time::timeout(timeout, send_and_read(req)).await {
+            Ok(result) => result,
+            Err(_) => Err(ButterfinError::Network {
+                reason: format!("request timed out after {}ms", timeout.as_millis()),
+            }),
+        }
+    }
+
     pub(super) async fn get_text_with_query<V: AsRef<str>>(
         &self,
         url: &str,

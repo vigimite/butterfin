@@ -68,6 +68,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipeDown
@@ -115,6 +116,7 @@ import dev.butterfin.app.state.ProfilePinPrompt
 import dev.butterfin.app.state.ReadyState
 import dev.butterfin.app.state.SearchState
 import dev.butterfin.app.state.SeriesState
+import dev.butterfin.app.state.ServerEndpointsEditorState
 import dev.butterfin.app.state.SignInAuthMode
 import dev.butterfin.app.state.canCancelSignInToProfiles
 import dev.butterfin.app.state.resolveAccountPinStep
@@ -128,6 +130,7 @@ import dev.butterfin.app.ui.mobile.MOBILE_LIBRARY_PULL_REFRESH_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_PIN_DOTS_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_PIN_SHEET_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_PROFILE_LOCK_BADGE_TAG_PREFIX
+import dev.butterfin.app.ui.mobile.MOBILE_SERVER_ENDPOINTS_SHEET_TEST_TAG
 import dev.butterfin.app.ui.mobile.MobileDetailScreen
 import dev.butterfin.app.ui.mobile.MobileLibraryFilterSheet
 import dev.butterfin.app.ui.mobile.MobileLibraryScreen
@@ -166,6 +169,9 @@ import dev.butterfin.app.ui.shared.LibraryAlphabet
 import dev.butterfin.app.ui.shared.MEDIA_ARTWORK_PLACEHOLDER_TEST_TAG
 import dev.butterfin.app.ui.shared.MEDIA_ARTWORK_PLACEHOLDER_TITLE_TEST_TAG
 import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
+import dev.butterfin.app.ui.shared.SERVER_ENDPOINT_BADGE_TEST_TAG
+import dev.butterfin.app.ui.shared.SERVER_LOCAL_URL_FIELD_TEST_TAG
+import dev.butterfin.app.ui.shared.SERVER_REMOTE_URL_FIELD_TEST_TAG
 import dev.butterfin.app.ui.shared.formatQuickConnectCode
 import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
@@ -180,6 +186,7 @@ import dev.butterfin.app.ui.tv.TV_PIN_DOTS_TEST_TAG
 import dev.butterfin.app.ui.tv.TV_PIN_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.TV_PROFILE_CONTEXT_MENU_TEST_TAG
 import dev.butterfin.app.ui.tv.TV_PROFILE_LOCK_BADGE_TAG_PREFIX
+import dev.butterfin.app.ui.tv.TV_SERVER_ENDPOINTS_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.TV_SETTINGS_CATEGORY_DEBOUNCE_MS
 import dev.butterfin.app.ui.tv.TvBackdropScrim
 import dev.butterfin.app.ui.tv.TvCardCaptionMode
@@ -264,6 +271,7 @@ import uniffi.butterfin_core.SeasonSummary
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SeriesOverview
 import uniffi.butterfin_core.ServerConnectionInfo
+import uniffi.butterfin_core.ServerEndpointKind
 import uniffi.butterfin_core.ServerInfo
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
@@ -904,7 +912,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -1217,7 +1229,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -1601,7 +1617,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -1735,7 +1755,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -2446,7 +2470,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -2535,7 +2563,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -2596,7 +2628,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -2667,7 +2703,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -2876,7 +2916,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -2923,7 +2967,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -3039,7 +3087,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -3110,7 +3162,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -3172,7 +3228,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -4345,7 +4405,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -4673,7 +4737,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -4850,7 +4918,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -5052,7 +5124,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -5221,7 +5297,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -6355,7 +6435,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -6592,7 +6676,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -6874,7 +6962,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -6942,7 +7034,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
@@ -8286,7 +8382,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -8478,7 +8578,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-secret:usr-secret-999",
+                serverId = "srv-secret",
                 serverUrl = "https://secret.example.test:8096",
+                localUrl = null,
+                remoteUrl = "https://secret.example.test:8096",
+                activeEndpointKind = ServerEndpointKind.REMOTE,
                 serverName = "Private Home",
                 userId = "usr-secret-999",
                 username = "secret-alice",
@@ -8596,7 +8700,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -8783,7 +8891,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -8967,7 +9079,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -9560,7 +9676,11 @@ class TvFocusInvariantsTest {
                 session =
                     SessionSummary(
                         accountId = "srv-1:usr-1",
+                        serverId = "srv-1",
                         serverUrl = "https://jf.local",
+                        localUrl = "https://jf.local",
+                        remoteUrl = null,
+                        activeEndpointKind = ServerEndpointKind.LOCAL,
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "Alice Smith",
@@ -9655,6 +9775,9 @@ class TvFocusInvariantsTest {
                 serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
+                localUrl = "https://home.jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
             )
         var signInState by mutableStateOf(
             AppUiState.SignIn(
@@ -9757,7 +9880,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -9885,7 +10012,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -10408,7 +10539,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -10714,7 +10849,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -11070,7 +11209,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -11740,7 +11883,11 @@ class TvFocusInvariantsTest {
         var session by mutableStateOf(
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -12082,7 +12229,11 @@ class TvFocusInvariantsTest {
         var session by mutableStateOf(
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -12176,11 +12327,18 @@ class TvFocusInvariantsTest {
                 serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
+                localUrl = "https://home.jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
             )
         val lockedSession =
             SessionSummary(
                 accountId = lockedAccount.accountId,
+                serverId = lockedAccount.serverId,
                 serverUrl = lockedAccount.serverUrl,
+                localUrl = lockedAccount.serverUrl,
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = lockedAccount.serverName,
                 userId = lockedAccount.userId,
                 username = lockedAccount.username,
@@ -12627,7 +12785,11 @@ class TvFocusInvariantsTest {
         val session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
@@ -12885,6 +13047,352 @@ class TvFocusInvariantsTest {
         val seriesSelected = state.copy(selectedTab = FavoritesSection.Series)
         assertEquals(FavoritesSection.Series, seriesSelected.effectiveTab)
     }
+
+    @Test
+    fun tvSettingsAccountAndServerEndpointBadgeAndEditOverlayInvariant() {
+        val events = mutableListOf<AppEvent>()
+        var pendingSave: AppEvent.SaveServerEndpoints? = null
+        var session by mutableStateOf(
+            SessionSummary(
+                accountId = "srv-1:usr-1",
+                serverId = "srv-1",
+                serverUrl = "http://192.168.1.50:8096",
+                localUrl = "http://192.168.1.50:8096",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
+                serverName = "Home Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+                avatarUrl = null,
+                hasPin = false,
+            ),
+        )
+        var editor by mutableStateOf<ServerEndpointsEditorState?>(null)
+
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val localBadge = composeRule.activity.getString(R.string.settings_endpoint_local)
+        val remoteBadge = composeRule.activity.getString(R.string.settings_endpoint_remote)
+        val serverUrlsLabel = composeRule.activity.getString(R.string.settings_server_urls_label)
+        val bothConfiguredLabel = composeRule.activity.getString(R.string.settings_server_urls_both_configured)
+        val recheckLabel = composeRule.activity.getString(R.string.settings_server_recheck_connection)
+        val verifyLabel = composeRule.activity.getString(R.string.settings_server_urls_verify_label)
+        val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
+        val saveLabel = composeRule.activity.getString(R.string.action_save)
+        val savingLabel = composeRule.activity.getString(R.string.settings_server_urls_saving)
+        val mismatchMessage =
+            composeRule.activity.getString(R.string.settings_server_urls_error_mismatch_named, "Other Server")
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .focusRequester(railFocus)
+                                .focusable()
+                                .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = DEFAULT_APP_SETTINGS,
+                        bitrateOptions = listOf(BitrateOption(null)),
+                        seekIntervalOptions = listOf(10u),
+                        dispatch = { event ->
+                            events.add(event)
+                            when (event) {
+                                AppEvent.EditServerEndpoints -> {
+                                    editor =
+                                        ServerEndpointsEditorState(
+                                            serverId = session.serverId,
+                                            serverName = session.serverName,
+                                            localUrl = session.localUrl.orEmpty(),
+                                            remoteUrl = session.remoteUrl.orEmpty(),
+                                        )
+                                }
+
+                                AppEvent.DismissServerEndpointsEditor -> {
+                                    editor = null
+                                }
+
+                                is AppEvent.SaveServerEndpoints -> {
+                                    if (event.remoteUrl.contains("wrong")) {
+                                        editor = editor?.copy(error = mismatchMessage)
+                                    } else {
+                                        pendingSave = event
+                                        editor = editor?.copy(isSaving = true, error = null)
+                                    }
+                                }
+
+                                else -> Unit
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                        serverEndpointsEditor = editor,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        repeat(3) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(accountCategory).assertIsFocused()
+        composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SERVER_ENDPOINT_BADGE_TEST_TAG).assertIsDisplayed().assertTextEquals(localBadge)
+        composeRule.onNodeWithText(recheckLabel).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        repeat(5) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(serverUrlsLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(TV_SERVER_ENDPOINTS_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(SERVER_LOCAL_URL_FIELD_TEST_TAG).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SERVER_REMOTE_URL_FIELD_TEST_TAG).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SERVER_LOCAL_URL_FIELD_TEST_TAG).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_SERVER_ENDPOINTS_OVERLAY_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithText(serverUrlsLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_SERVER_ENDPOINTS_OVERLAY_TEST_TAG).assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag(SERVER_REMOTE_URL_FIELD_TEST_TAG)
+            .performTextReplacement("https://wrong.example.com")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(saveLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(mismatchMessage).assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag(SERVER_REMOTE_URL_FIELD_TEST_TAG)
+            .performTextReplacement("https://jellyfin.example.com")
+        composeRule.onNodeWithTag(SERVER_REMOTE_URL_FIELD_TEST_TAG).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(verifyLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(saveLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(TV_SERVER_ENDPOINTS_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithText(savingLabel).assertIsDisplayed().assertIsFocused()
+        val eventsWhileSaving = events.size
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_SERVER_ENDPOINTS_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithText(savingLabel).assertIsFocused()
+        assertEquals(eventsWhileSaving, events.size)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_SERVER_ENDPOINTS_OVERLAY_TEST_TAG).assertIsDisplayed()
+        assertEquals(eventsWhileSaving, events.size)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(savingLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(eventsWhileSaving, events.size)
+
+        val savedEvent = checkNotNull(pendingSave)
+        composeRule.runOnIdle {
+            session =
+                session.copy(
+                    serverUrl = savedEvent.remoteUrl,
+                    localUrl = savedEvent.localUrl,
+                    remoteUrl = savedEvent.remoteUrl,
+                    activeEndpointKind = ServerEndpointKind.REMOTE,
+                )
+            editor = null
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(TV_SERVER_ENDPOINTS_OVERLAY_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithText(serverUrlsLabel).assertIsFocused()
+        composeRule.onNodeWithText(bothConfiguredLabel).assertIsDisplayed()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(recheckLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("account-session")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SERVER_ENDPOINT_BADGE_TEST_TAG).assertIsDisplayed().assertTextEquals(remoteBadge)
+
+        assertTrue(
+            events.contains(
+                AppEvent.SaveServerEndpoints(
+                    localUrl = "http://192.168.1.50:8096",
+                    remoteUrl = "https://jellyfin.example.com",
+                    verifyConnectivity = false,
+                ),
+            ),
+        )
+        assertTrue(events.contains(AppEvent.RecheckServerEndpoint))
+    }
+
+    @Test
+    fun mobileSettingsAccountAndServerEndpointBadgeAndEditSheetInvariant() {
+        val events = mutableListOf<AppEvent>()
+        var pendingSave: AppEvent.SaveServerEndpoints? = null
+        var session by mutableStateOf(
+            SessionSummary(
+                accountId = "srv-1:usr-1",
+                serverId = "srv-1",
+                serverUrl = "https://jellyfin.example.com",
+                localUrl = "http://192.168.1.50:8096",
+                remoteUrl = "https://jellyfin.example.com",
+                activeEndpointKind = ServerEndpointKind.REMOTE,
+                serverName = "Home Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+                avatarUrl = null,
+                hasPin = false,
+            ),
+        )
+        var editor by mutableStateOf<ServerEndpointsEditorState?>(null)
+
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val localBadge = composeRule.activity.getString(R.string.settings_endpoint_local)
+        val remoteBadge = composeRule.activity.getString(R.string.settings_endpoint_remote)
+        val serverUrlsLabel = composeRule.activity.getString(R.string.settings_server_urls_label)
+        val recheckLabel = composeRule.activity.getString(R.string.settings_server_recheck_connection)
+        val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
+        val saveLabel = composeRule.activity.getString(R.string.action_save)
+        val savingLabel = composeRule.activity.getString(R.string.settings_server_urls_saving)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileSettingsScreen(
+                    session = session,
+                    settings = DEFAULT_APP_SETTINGS,
+                    bitrateOptions = listOf(BitrateOption(null)),
+                    seekIntervalOptions = listOf(10u),
+                    dispatch = { event ->
+                        events.add(event)
+                        when (event) {
+                            AppEvent.EditServerEndpoints -> {
+                                editor =
+                                    ServerEndpointsEditorState(
+                                        serverId = session.serverId,
+                                        serverName = session.serverName,
+                                        localUrl = session.localUrl.orEmpty(),
+                                        remoteUrl = session.remoteUrl.orEmpty(),
+                                    )
+                            }
+
+                            AppEvent.DismissServerEndpointsEditor -> {
+                                editor = null
+                            }
+
+                            is AppEvent.SaveServerEndpoints -> {
+                                pendingSave = event
+                                editor = editor?.copy(isSaving = true, error = null)
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                    serverEndpointsEditor = editor,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(accountCategory).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SERVER_ENDPOINT_BADGE_TEST_TAG).assertIsDisplayed().assertTextEquals(remoteBadge)
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("account-server-connection")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(recheckLabel).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(serverUrlsLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_SERVER_ENDPOINTS_SHEET_TEST_TAG).assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag(SERVER_LOCAL_URL_FIELD_TEST_TAG)
+            .performTextReplacement("http://192.168.1.99:8096")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(saveLabel).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(MOBILE_SERVER_ENDPOINTS_SHEET_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithText(cancelLabel).assertIsNotEnabled()
+        composeRule.onNodeWithText(savingLabel).assertIsNotEnabled()
+        composeRule.onNodeWithTag(MOBILE_SERVER_ENDPOINTS_SHEET_TEST_TAG).performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+        val sheetDialog = ShadowDialog.getLatestDialog() as? ComponentDialog
+        assertNotNull(sheetDialog)
+        composeRule.runOnUiThread { sheetDialog!!.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_SERVER_ENDPOINTS_SHEET_TEST_TAG).assertIsDisplayed()
+        assertTrue(events.none { it == AppEvent.DismissServerEndpointsEditor })
+
+        val savedEvent = checkNotNull(pendingSave)
+        composeRule.runOnIdle {
+            session =
+                session.copy(
+                    serverUrl = savedEvent.localUrl,
+                    localUrl = savedEvent.localUrl,
+                    remoteUrl = savedEvent.remoteUrl,
+                    activeEndpointKind = ServerEndpointKind.LOCAL,
+                )
+            editor = null
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(MOBILE_SERVER_ENDPOINTS_SHEET_TEST_TAG).assertDoesNotExist()
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("account-session")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SERVER_ENDPOINT_BADGE_TEST_TAG).assertIsDisplayed().assertTextEquals(localBadge)
+        assertTrue(events.contains(AppEvent.RecheckServerEndpoint))
+        assertTrue(
+            events.contains(
+                AppEvent.SaveServerEndpoints(
+                    localUrl = "http://192.168.1.99:8096",
+                    remoteUrl = "https://jellyfin.example.com",
+                    verifyConnectivity = true,
+                ),
+            ),
+        )
+    }
 }
 
 private fun sampleMediaVersions(): List<MediaVersionOption> =
@@ -13002,7 +13510,11 @@ private fun sampleLibraryReadyState(): ReadyState {
         session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",

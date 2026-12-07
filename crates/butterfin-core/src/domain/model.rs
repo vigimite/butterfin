@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use serde::{Deserialize, Serialize};
 
@@ -37,19 +38,197 @@ impl ServerUrl {
             });
         }
 
-        let authority = rest.split('/').next().unwrap_or("");
+        let split_idx = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (authority, suffix) = rest.split_at(split_idx);
         if authority.is_empty() || authority.starts_with(':') {
             return Err(ButterfinError::InvalidUrl {
                 reason: "expected a valid http:// or https:// host".into(),
             });
         }
+        let normalized_authority = if let Some((userinfo, host_port)) = authority.rsplit_once('@') {
+            if host_port.is_empty() || host_port.starts_with(':') {
+                return Err(ButterfinError::InvalidUrl {
+                    reason: "expected a valid http:// or https:// host".into(),
+                });
+            }
+            format!("{userinfo}@{}", host_port.to_ascii_lowercase())
+        } else {
+            authority.to_ascii_lowercase()
+        };
 
-        Ok(Self(format!("{scheme}://{rest}")))
+        Ok(Self(format!("{scheme}://{normalized_authority}{suffix}")))
     }
 
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ServerEndpointKind {
+    Local,
+    Remote,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ServerEndpoints {
+    pub(crate) local_url: Option<ServerUrl>,
+    pub(crate) remote_url: Option<ServerUrl>,
+    pub(crate) active_url: ServerUrl,
+    pub(crate) active_kind: ServerEndpointKind,
+}
+
+impl ServerEndpoints {
+    pub(crate) fn from_single(active_url: ServerUrl) -> Self {
+        let active_kind = classify_endpoint_kind(&active_url);
+        let (local_url, remote_url) = match active_kind {
+            ServerEndpointKind::Local => (Some(active_url.clone()), None),
+            ServerEndpointKind::Remote => (None, Some(active_url.clone())),
+        };
+        Self {
+            local_url,
+            remote_url,
+            active_url,
+            active_kind,
+        }
+    }
+
+    pub(crate) fn from_parts(
+        active_url: ServerUrl,
+        local_url: Option<ServerUrl>,
+        remote_url: Option<ServerUrl>,
+    ) -> Self {
+        let active_kind =
+            resolve_endpoint_kind(&active_url, local_url.as_ref(), remote_url.as_ref());
+        Self {
+            local_url,
+            remote_url,
+            active_url,
+            active_kind,
+        }
+    }
+
+    pub(crate) fn merge_sign_in(
+        active_url: ServerUrl,
+        existing_local: Option<&ServerUrl>,
+        existing_remote: Option<&ServerUrl>,
+    ) -> Self {
+        if existing_local == Some(&active_url) || existing_remote == Some(&active_url) {
+            return Self::from_parts(
+                active_url,
+                existing_local.cloned(),
+                existing_remote.cloned(),
+            );
+        }
+        let mut local_url = existing_local.cloned();
+        let mut remote_url = existing_remote.cloned();
+        match classify_endpoint_kind(&active_url) {
+            ServerEndpointKind::Local => local_url = Some(active_url.clone()),
+            ServerEndpointKind::Remote => remote_url = Some(active_url.clone()),
+        }
+        Self::from_parts(active_url, local_url, remote_url)
+    }
+}
+
+pub(crate) fn classify_endpoint_kind(url: &ServerUrl) -> ServerEndpointKind {
+    let Some(host) = extract_url_host(url.as_str()) else {
+        return ServerEndpointKind::Remote;
+    };
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return if is_local_ipv4(ip) {
+            ServerEndpointKind::Local
+        } else {
+            ServerEndpointKind::Remote
+        };
+    }
+    if let Ok(ip) = host.parse::<Ipv6Addr>() {
+        return if is_local_ipv6(ip) {
+            ServerEndpointKind::Local
+        } else {
+            ServerEndpointKind::Remote
+        };
+    }
+    let normalized = host.trim_end_matches('.').to_ascii_lowercase();
+    if normalized.is_empty() {
+        return ServerEndpointKind::Remote;
+    }
+    if normalized == "localhost"
+        || normalized.ends_with(".localhost")
+        || !normalized.contains('.')
+        || normalized.ends_with(".local")
+        || normalized.ends_with(".lan")
+        || normalized.ends_with(".home")
+        || normalized.ends_with(".internal")
+    {
+        ServerEndpointKind::Local
+    } else {
+        ServerEndpointKind::Remote
+    }
+}
+
+pub(crate) fn resolve_endpoint_kind(
+    active_url: &ServerUrl,
+    local_url: Option<&ServerUrl>,
+    remote_url: Option<&ServerUrl>,
+) -> ServerEndpointKind {
+    if local_url.is_some_and(|local| local == active_url) {
+        ServerEndpointKind::Local
+    } else if remote_url.is_some_and(|remote| remote == active_url) {
+        ServerEndpointKind::Remote
+    } else {
+        classify_endpoint_kind(active_url)
+    }
+}
+
+pub(crate) fn rewrite_url_base(url: &str, old_bases: &[&str], new_base: &str) -> Option<String> {
+    let new_base = new_base.trim_end_matches('/');
+    for &old_base in old_bases {
+        let old_base = old_base.trim_end_matches('/');
+        if old_base.is_empty() || old_base == new_base {
+            continue;
+        }
+        if let Some(rest) = url.strip_prefix(old_base)
+            && (rest.is_empty() || rest.starts_with('/') || rest.starts_with('?'))
+        {
+            return Some(format!("{new_base}{rest}"));
+        }
+    }
+    None
+}
+
+fn extract_url_host(raw: &str) -> Option<&str> {
+    let (_, after_scheme) = raw.split_once("://")?;
+    let authority = after_scheme.split(['/', '?', '#']).next()?;
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    if host_port.is_empty() {
+        return None;
+    }
+    if let Some(bracketed) = host_port.strip_prefix('[') {
+        let inner = bracketed.split(']').next()?;
+        let host = inner.split('%').next()?;
+        return (!host.is_empty()).then_some(host);
+    }
+    let host = host_port
+        .split_once(':')
+        .map_or(host_port, |(host, _)| host);
+    (!host.is_empty()).then_some(host)
+}
+
+fn is_local_ipv4(ip: Ipv4Addr) -> bool {
+    ip.is_private() || ip.is_loopback() || ip.is_link_local()
+}
+
+fn is_local_ipv6(ip: Ipv6Addr) -> bool {
+    if ip.is_loopback() {
+        return true;
+    }
+    if let Some(mapped) = ip.to_ipv4_mapped() {
+        return is_local_ipv4(mapped);
+    }
+    let first = ip.segments()[0];
+    (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -652,6 +831,9 @@ impl DisplayProfile {
 pub(crate) struct ActiveSession {
     pub(crate) account_id: String,
     pub(crate) server_url: ServerUrl,
+    pub(crate) local_url: Option<ServerUrl>,
+    pub(crate) remote_url: Option<ServerUrl>,
+    pub(crate) active_endpoint_kind: ServerEndpointKind,
     pub(crate) server_name: String,
     pub(crate) server_id: String,
     pub(crate) user_id: String,
@@ -666,10 +848,70 @@ impl ActiveSession {
         format!("{server_id}:{user_id}")
     }
 
+    pub(crate) fn has_dual_endpoints(&self) -> bool {
+        matches!(
+            (&self.local_url, &self.remote_url),
+            (Some(local), Some(remote)) if local != remote
+        )
+    }
+
+    pub(crate) fn alternate_endpoint(&self) -> Option<(ServerUrl, ServerEndpointKind)> {
+        if self.local_url.as_ref() == Some(&self.server_url) {
+            return self
+                .remote_url
+                .as_ref()
+                .filter(|remote| *remote != &self.server_url)
+                .cloned()
+                .map(|url| (url, ServerEndpointKind::Remote));
+        }
+        if self.remote_url.as_ref() == Some(&self.server_url) {
+            return self
+                .local_url
+                .as_ref()
+                .filter(|local| *local != &self.server_url)
+                .cloned()
+                .map(|url| (url, ServerEndpointKind::Local));
+        }
+        self.local_url
+            .as_ref()
+            .filter(|local| *local != &self.server_url)
+            .cloned()
+            .map(|url| (url, ServerEndpointKind::Local))
+            .or_else(|| {
+                self.remote_url
+                    .as_ref()
+                    .filter(|remote| *remote != &self.server_url)
+                    .cloned()
+                    .map(|url| (url, ServerEndpointKind::Remote))
+            })
+    }
+
+    pub(crate) fn with_active_url(&self, active_url: ServerUrl) -> Self {
+        let mut updated = self.clone();
+        let old_base = updated.server_url.as_str().to_string();
+        if let Some(ref avatar_url) = updated.avatar_url
+            && let Some(rewritten) =
+                rewrite_url_base(avatar_url, &[old_base.as_str()], active_url.as_str())
+        {
+            updated.avatar_url = Some(rewritten);
+        }
+        updated.active_endpoint_kind = resolve_endpoint_kind(
+            &active_url,
+            updated.local_url.as_ref(),
+            updated.remote_url.as_ref(),
+        );
+        updated.server_url = active_url;
+        updated
+    }
+
     pub(crate) fn summary(&self) -> SessionSummary {
         SessionSummary {
             account_id: self.account_id.clone(),
+            server_id: self.server_id.clone(),
             server_url: self.server_url.as_str().to_string(),
+            local_url: self.local_url.as_ref().map(|url| url.as_str().to_string()),
+            remote_url: self.remote_url.as_ref().map(|url| url.as_str().to_string()),
+            active_endpoint_kind: self.active_endpoint_kind,
             server_name: self.server_name.clone(),
             user_id: self.user_id.clone(),
             username: self.username.clone(),
@@ -682,7 +924,11 @@ impl ActiveSession {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SessionSummary {
     pub account_id: String,
+    pub server_id: String,
     pub server_url: String,
+    pub local_url: Option<String>,
+    pub remote_url: Option<String>,
+    pub active_endpoint_kind: ServerEndpointKind,
     pub server_name: String,
     pub user_id: String,
     pub username: String,
@@ -695,6 +941,9 @@ pub struct SavedServer {
     pub server_id: String,
     pub server_name: String,
     pub server_url: String,
+    pub local_url: Option<String>,
+    pub remote_url: Option<String>,
+    pub active_endpoint_kind: ServerEndpointKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1474,6 +1723,16 @@ mod tests {
         let upper_http = ServerUrl::parse("HTTP://192.168.1.50:8096/").unwrap();
         assert_eq!(upper_http.as_str(), "http://192.168.1.50:8096");
 
+        let mixed_host_and_path =
+            ServerUrl::parse("HTTPS://Media.Example.COM:8920/Jellyfin/").unwrap();
+        assert_eq!(
+            mixed_host_and_path.as_str(),
+            "https://media.example.com:8920/Jellyfin"
+        );
+
+        let mixed_ipv6 = ServerUrl::parse("HTTP://[FD12:AB::1]:8096/").unwrap();
+        assert_eq!(mixed_ipv6.as_str(), "http://[fd12:ab::1]:8096");
+
         assert!(ServerUrl::parse("").is_err());
         assert!(ServerUrl::parse("   ").is_err());
         assert!(ServerUrl::parse("ftp://media.local").is_err());
@@ -2063,5 +2322,120 @@ mod tests {
         assert_eq!(normalized.subtitle_mode, SubtitleMode::Smart);
         assert!(!normalized.remember_audio_selections);
         assert!(normalized.remember_subtitle_selections);
+    }
+
+    #[test]
+    fn classifies_local_and_remote_server_urls() {
+        let local_urls = [
+            "http://10.0.0.5:8096",
+            "http://172.16.0.1:8096",
+            "http://172.31.255.254:8096/jellyfin",
+            "http://192.168.1.50:8096",
+            "http://169.254.10.20:8096",
+            "http://127.0.0.1:8096",
+            "http://[::1]:8096",
+            "http://[fd12:3456:789a::1]:8096",
+            "http://[fc00::1]:8096",
+            "http://[fe80::1%eth0]:8096",
+            "http://[::ffff:192.168.1.50]:8096",
+            "http://localhost:8096",
+            "http://media.localhost:8096",
+            "https://jellyfin.local",
+            "https://jellyfin.local.",
+            "http://nas.lan:8096",
+            "https://tv.home",
+            "https://media.internal:8920",
+            "http://mediaserver:8096",
+        ];
+        for raw in local_urls {
+            let url = ServerUrl::parse(raw).unwrap();
+            assert_eq!(
+                classify_endpoint_kind(&url),
+                ServerEndpointKind::Local,
+                "expected Local for {raw}"
+            );
+        }
+
+        let remote_urls = [
+            "https://jellyfin.example.com",
+            "https://media.example.org:8920/jellyfin",
+            "http://172.15.0.1:8096",
+            "http://172.32.0.1:8096",
+            "http://100.64.0.5:8096",
+            "http://8.8.8.8:8096",
+            "http://[2001:db8::1]:8096",
+            "http://[::ffff:8.8.8.8]:8096",
+        ];
+        for raw in remote_urls {
+            let url = ServerUrl::parse(raw).unwrap();
+            assert_eq!(
+                classify_endpoint_kind(&url),
+                ServerEndpointKind::Remote,
+                "expected Remote for {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_configured_endpoint_kind_and_rewrites_url_bases() {
+        let split_local = ServerUrl::parse("https://lan.example.com").unwrap();
+        let tailscale_remote = ServerUrl::parse("http://100.64.1.2:8096").unwrap();
+
+        assert_eq!(
+            resolve_endpoint_kind(&split_local, Some(&split_local), Some(&tailscale_remote)),
+            ServerEndpointKind::Local
+        );
+        assert_eq!(
+            resolve_endpoint_kind(
+                &tailscale_remote,
+                Some(&split_local),
+                Some(&tailscale_remote)
+            ),
+            ServerEndpointKind::Remote
+        );
+
+        let merged =
+            ServerEndpoints::merge_sign_in(tailscale_remote.clone(), Some(&split_local), None);
+        assert_eq!(merged.local_url, Some(split_local.clone()));
+        assert_eq!(merged.remote_url, Some(tailscale_remote.clone()));
+        assert_eq!(merged.active_url, tailscale_remote);
+        assert_eq!(merged.active_kind, ServerEndpointKind::Remote);
+
+        let split_remote = ServerUrl::parse("https://public.example.com").unwrap();
+        let split_reauth = ServerEndpoints::merge_sign_in(
+            split_local.clone(),
+            Some(&split_local),
+            Some(&split_remote),
+        );
+        assert_eq!(split_reauth.local_url, Some(split_local.clone()));
+        assert_eq!(split_reauth.remote_url, Some(split_remote.clone()));
+        assert_eq!(split_reauth.active_url, split_local);
+        assert_eq!(split_reauth.active_kind, ServerEndpointKind::Local);
+
+        let vpn_local = ServerUrl::parse("http://192.168.1.50:8096").unwrap();
+        let vpn_remote = ServerUrl::parse("http://10.8.0.5:8096").unwrap();
+        let vpn_reauth =
+            ServerEndpoints::merge_sign_in(vpn_remote.clone(), Some(&vpn_local), Some(&vpn_remote));
+        assert_eq!(vpn_reauth.local_url, Some(vpn_local));
+        assert_eq!(vpn_reauth.remote_url, Some(vpn_remote.clone()));
+        assert_eq!(vpn_reauth.active_url, vpn_remote);
+        assert_eq!(vpn_reauth.active_kind, ServerEndpointKind::Remote);
+
+        assert_eq!(
+            rewrite_url_base(
+                "http://192.168.1.50:8096/Items/i1/Images/Primary?tag=abc",
+                &["http://192.168.1.50:8096"],
+                "https://jellyfin.example.com/jf",
+            ),
+            Some("https://jellyfin.example.com/jf/Items/i1/Images/Primary?tag=abc".into())
+        );
+        assert_eq!(
+            rewrite_url_base(
+                "http://192.168.1.50:80960/Items/i1",
+                &["http://192.168.1.50:8096"],
+                "https://jellyfin.example.com",
+            ),
+            None
+        );
     }
 }

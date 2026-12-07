@@ -15,6 +15,7 @@ import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.LibraryViewPreferences
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
+import uniffi.butterfin_core.ServerEndpointKind
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.WatchStatusFilter
@@ -227,7 +228,11 @@ private fun sampleReadyState(libraryPrefsById: Map<String, LibraryViewPreference
         session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",

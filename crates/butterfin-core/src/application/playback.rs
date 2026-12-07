@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::application::{LOCAL_PROBE_TIMEOUT, execute_with_failover};
 use crate::domain::{
     ButterfinError, DeviceIdentity, DisplayProfile, HdrCapabilities, ItemId, LocalStore,
     MediaServer, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
@@ -70,15 +71,24 @@ where
             force_burn_in_subtitles: options.force_burn_in_subtitles,
             force_transcode: options.force_transcode,
         };
-        let mut plan = self
-            .media_server
-            .playback(
-                &session,
-                &self.identity,
-                &request,
-                self.profile.image_widths(),
-            )
-            .await?;
+        let widths = self.profile.image_widths();
+        let (mut plan, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let request = &request;
+                async move {
+                    media_server
+                        .playback(&active_session, identity, request, widths)
+                        .await
+                }
+            },
+        )
+        .await?;
         plan.resume_position_ms = if let Some(pos) = options.start_position_ms {
             pos
         } else if !options.resume {
@@ -112,8 +122,23 @@ where
             subtitle_selection,
             event,
         };
-        self.media_server
-            .report_playback(&session, &self.identity, &report)
-            .await
+        execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let report = &report;
+                async move {
+                    media_server
+                        .report_playback(&active_session, identity, report)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(())
     }
 }

@@ -18,10 +18,10 @@ pub use crate::domain::{
     MediaVersionOption, PersonCredit, PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions,
     PlaybackPlan, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SavedAccount,
     SavedServer, SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences,
-    SeriesOverview, ServerConnectionInfo, ServerInfo, SessionSummary, SortOrder, StartupBehavior,
-    SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode,
-    SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
-    TimeFormatPreference, TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
+    SeriesOverview, ServerConnectionInfo, ServerEndpointKind, ServerInfo, SessionSummary,
+    SortOrder, StartupBehavior, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery,
+    SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
+    SubtitleTrack, TimeFormatPreference, TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -147,6 +147,34 @@ impl ButterfinClient {
 
     pub async fn server_info(&self) -> Result<ServerInfo, ButterfinError> {
         self.auth.server_info().await
+    }
+
+    pub async fn update_server_endpoints(
+        &self,
+        server_id: String,
+        local_url: Option<String>,
+        remote_url: Option<String>,
+        verify_connectivity: bool,
+    ) -> Result<SavedServer, ButterfinError> {
+        let updated = self
+            .auth
+            .update_server_endpoints(
+                &server_id,
+                local_url.as_deref(),
+                remote_url.as_deref(),
+                verify_connectivity,
+            )
+            .await?;
+        self.clear_caches()?;
+        Ok(updated)
+    }
+
+    pub async fn recheck_server_endpoint(&self) -> Result<Option<SessionSummary>, ButterfinError> {
+        let (summary, changed) = self.auth.recheck_server_endpoint().await?;
+        if changed {
+            self.clear_caches()?;
+        }
+        Ok(summary)
     }
 
     pub async fn connect_server(
@@ -558,6 +586,18 @@ mod tests {
             client.remove_server("   ".into()).await,
             Err(ButterfinError::InvalidInput { .. })
         ));
+        assert!(matches!(
+            client
+                .update_server_endpoints(
+                    "srv-1".into(),
+                    Some("http://192.168.1.50:8096".into()),
+                    None,
+                    false,
+                )
+                .await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert_eq!(client.recheck_server_endpoint().await.unwrap(), None);
         assert_eq!(client.cached_home().unwrap(), None);
         assert!(client.library_view_preferences().unwrap().is_empty());
         assert_eq!(

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::application::{LOCAL_PROBE_TIMEOUT, execute_with_failover};
 use crate::domain::presentation::{
     AUDIO_OFFSET_MAX_MS, AUDIO_OFFSET_MIN_MS, MAX_IDLE_TIMEOUT_MINUTES, MAX_SEEK_INTERVAL_SECONDS,
     MIN_IDLE_TIMEOUT_MINUTES, MIN_SEEK_INTERVAL_SECONDS, is_valid_audio_offset_ms,
@@ -102,9 +103,23 @@ where
         &self,
     ) -> Result<LanguagePreferences, ButterfinError> {
         let session = self.store.require_session()?;
-        self.media_server
-            .user_language_preferences(&session, &self.identity)
-            .await
+        let (prefs, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                async move {
+                    media_server
+                        .user_language_preferences(&active_session, identity)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(prefs)
     }
 
     pub(crate) async fn update_user_language_preferences(
@@ -113,9 +128,24 @@ where
     ) -> Result<LanguagePreferences, ButterfinError> {
         let session = self.store.require_session()?;
         let normalized = preferences.normalized();
-        self.media_server
-            .update_user_language_preferences(&session, &self.identity, &normalized)
-            .await
+        let (updated, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let normalized = &normalized;
+                async move {
+                    media_server
+                        .update_user_language_preferences(&active_session, identity, normalized)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(updated)
     }
 
     pub(crate) async fn available_languages(&self) -> Result<Vec<LanguageOption>, ButterfinError> {
@@ -128,10 +158,18 @@ where
             }
             cache.generation
         };
-        let languages = self
-            .media_server
-            .languages(&session, &self.identity)
-            .await?;
+        let (languages, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                async move { media_server.languages(&active_session, identity).await }
+            },
+        )
+        .await?;
         {
             let mut cache = self.lock_languages_cache()?;
             if cache.generation == generation {

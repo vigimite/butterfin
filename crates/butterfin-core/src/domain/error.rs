@@ -16,4 +16,10 @@ pub enum ButterfinError {
     Decode { reason: String },
     #[error("storage error: {reason}")]
     Storage { reason: String },
+    #[error("server identity mismatch: expected {expected_server_id}, got {actual_server_id}")]
+    ServerMismatch {
+        expected_server_id: String,
+        actual_server_id: String,
+        actual_server_name: String,
+    },
 }

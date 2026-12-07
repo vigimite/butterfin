@@ -12,6 +12,7 @@ import uniffi.butterfin_core.FavoritesFeed
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
+import uniffi.butterfin_core.ServerEndpointKind
 import uniffi.butterfin_core.SessionSummary
 
 class FavoritesStateTest {
@@ -205,7 +206,11 @@ private fun sampleFavoritesReadyState(favorites: FavoritesState): ReadyState =
         session =
             SessionSummary(
                 accountId = "srv-1:usr-1",
+                serverId = "srv-1",
                 serverUrl = "https://jf.local",
+                localUrl = "https://jf.local",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",

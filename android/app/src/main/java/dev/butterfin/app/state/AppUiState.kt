@@ -463,6 +463,20 @@ data class AccountPinState(
     val errorNonce: Int = 0,
 )
 
+@Immutable
+data class ServerEndpointsEditorState(
+    val serverId: String,
+    val serverName: String,
+    val localUrl: String,
+    val remoteUrl: String,
+    val isSaving: Boolean = false,
+    val error: String? = null,
+)
+
+internal fun SessionSummary.hasDualEndpoints(): Boolean = !localUrl.isNullOrBlank() && !remoteUrl.isNullOrBlank() && localUrl != remoteUrl
+
+internal fun canDismissServerEndpointsEditor(editor: ServerEndpointsEditorState?): Boolean = editor != null && !editor.isSaving
+
 enum class AccountPinFlow {
     Set,
     Change,
@@ -580,6 +594,7 @@ data class ReadyState(
     val languageSettings: LanguageSettingsState = LanguageSettingsState(),
     val libraryScan: LibraryScanState = LibraryScanState(),
     val accountPin: AccountPinState? = null,
+    val serverEndpointsEditor: ServerEndpointsEditorState? = null,
     val bitrateOptions: List<BitrateOption> = emptyList(),
     val seekIntervalOptions: List<UInt> = emptyList(),
     val idleTimeoutOptions: List<IdleTimeoutOption> = emptyList(),
@@ -784,6 +799,20 @@ data class ReadyState(
             null,
             -> SearchScope.ALL
         }
+
+    fun withSyncedSession(latest: SessionSummary): Pair<ReadyState, Boolean> {
+        if (latest.accountId != session.accountId || latest == session) {
+            return this to false
+        }
+        val endpointFlipped = latest.serverUrl != session.serverUrl
+        val updated =
+            copy(
+                session = latest,
+                cachedLibrariesById = if (endpointFlipped) emptyMap() else cachedLibrariesById,
+                favorites = if (endpointFlipped) favorites.copy(isStale = true) else favorites,
+            )
+        return updated to endpointFlipped
+    }
 }
 
 @Immutable
@@ -850,11 +879,13 @@ sealed interface AppUiState {
                 if (savedServers.isEmpty()) return discoveredServers
                 val savedIds = savedServers.mapTo(HashSet()) { it.serverId }
                 val savedUrls =
-                    savedServers.mapTo(HashSet()) {
-                        it.serverUrl
-                            .trim()
-                            .trimEnd('/')
-                            .lowercase(Locale.ROOT)
+                    savedServers.flatMapTo(HashSet()) { server ->
+                        listOfNotNull(server.serverUrl, server.localUrl, server.remoteUrl).map { url ->
+                            url
+                                .trim()
+                                .trimEnd('/')
+                                .lowercase(Locale.ROOT)
+                        }
                     }
                 return discoveredServers.filterNot { server ->
                     server.id in savedIds ||
@@ -909,6 +940,18 @@ sealed interface AppEvent {
     ) : AppEvent
 
     data object DismissAccountPinFlow : AppEvent
+
+    data object EditServerEndpoints : AppEvent
+
+    data object DismissServerEndpointsEditor : AppEvent
+
+    data class SaveServerEndpoints(
+        val localUrl: String,
+        val remoteUrl: String,
+        val verifyConnectivity: Boolean,
+    ) : AppEvent
+
+    data object RecheckServerEndpoint : AppEvent
 
     data object OpenAddAccount : AppEvent
 

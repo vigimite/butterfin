@@ -2,6 +2,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use crate::application::{
+    LOCAL_PROBE_TIMEOUT, REMOTE_FAILOVER_PROBE_TIMEOUT, execute_with_failover,
+};
 use crate::domain::pin::{self, StoredAccountPin};
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DiscoveredServer, LocalStore, MediaServer,
@@ -26,6 +29,7 @@ pub(crate) struct AuthService<M, S> {
     pin_attempts: Mutex<HashMap<String, PinAttemptState>>,
     pin_backoff_base: Duration,
     logout_timeout: Duration,
+    local_probe_timeout: Duration,
 }
 
 impl<M, S> AuthService<M, S>
@@ -50,12 +54,19 @@ where
             pin_attempts: Mutex::new(HashMap::new()),
             pin_backoff_base,
             logout_timeout: DEFAULT_LOGOUT_TIMEOUT,
+            local_probe_timeout: LOCAL_PROBE_TIMEOUT,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn with_logout_timeout(mut self, logout_timeout: Duration) -> Self {
         self.logout_timeout = logout_timeout;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_local_probe_timeout(mut self, local_probe_timeout: Duration) -> Self {
+        self.local_probe_timeout = local_probe_timeout;
         self
     }
 
@@ -154,8 +165,172 @@ where
     }
 
     pub(crate) async fn server_info(&self) -> Result<ServerInfo, ButterfinError> {
-        let session = self.store.session()?.ok_or(ButterfinError::NotSignedIn)?;
-        self.media_server.ping(&session.server_url).await
+        let session = self.store.require_session()?;
+        let (info, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            self.local_probe_timeout,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                async move { media_server.ping(&active_session.server_url).await }
+            },
+        )
+        .await?;
+        Ok(info)
+    }
+
+    pub(crate) async fn recheck_server_endpoint(
+        &self,
+    ) -> Result<(Option<SessionSummary>, bool), ButterfinError> {
+        let Some(session) = self.store.session()? else {
+            return Ok((None, false));
+        };
+        if !session.has_dual_endpoints() {
+            return Ok((Some(session.summary()), false));
+        }
+        let (Some(local_url), Some(remote_url)) = (&session.local_url, &session.remote_url) else {
+            return Ok((Some(session.summary()), false));
+        };
+
+        let target_url = match self
+            .media_server
+            .probe(local_url, self.local_probe_timeout)
+            .await
+        {
+            Ok(info) if info.id == session.server_id => local_url,
+            Ok(_) | Err(_) => remote_url,
+        };
+
+        if target_url == &session.server_url {
+            let current = self.store.session()?.map(|active| active.summary());
+            return Ok((current, false));
+        }
+
+        let updated = self
+            .store
+            .set_active_server_url(&session.server_id, target_url)?;
+        let changed = updated.as_ref().is_some_and(|active| {
+            active.server_id == session.server_id && active.server_url != session.server_url
+        });
+        Ok((updated.map(|active| active.summary()), changed))
+    }
+
+    pub(crate) async fn update_server_endpoints(
+        &self,
+        server_id: &str,
+        local_url: Option<&str>,
+        remote_url: Option<&str>,
+        verify_connectivity: bool,
+    ) -> Result<SavedServer, ButterfinError> {
+        let server_id = server_id.trim();
+        if server_id.is_empty() {
+            return Err(ButterfinError::InvalidInput {
+                reason: "server ID cannot be empty".into(),
+            });
+        }
+        let Some(existing) = self.store.saved_server(server_id)? else {
+            return Err(ButterfinError::InvalidInput {
+                reason: format!("unknown server: {server_id}"),
+            });
+        };
+
+        let local = parse_optional_server_url(local_url)?;
+        let remote = parse_optional_server_url(remote_url)?;
+        if local.is_none() && remote.is_none() {
+            return Err(ButterfinError::InvalidInput {
+                reason: "at least one server URL is required".into(),
+            });
+        }
+        if local.is_some() && local == remote {
+            return Err(ButterfinError::InvalidInput {
+                reason: "local and remote server URLs must be different".into(),
+            });
+        }
+
+        let active_url = if verify_connectivity {
+            self.verify_and_select_endpoint(server_id, local.as_ref(), remote.as_ref())
+                .await?
+        } else {
+            select_unverified_active_endpoint(&existing, local.as_ref(), remote.as_ref())?
+        };
+
+        self.store
+            .update_server_endpoints(server_id, local.as_ref(), remote.as_ref(), &active_url)
+    }
+
+    async fn verify_and_select_endpoint(
+        &self,
+        expected_server_id: &str,
+        local: Option<&ServerUrl>,
+        remote: Option<&ServerUrl>,
+    ) -> Result<ServerUrl, ButterfinError> {
+        match (local, remote) {
+            (Some(local_url), Some(remote_url)) => {
+                let (local_res, remote_res) = tokio::join!(
+                    self.probe_matching_server(
+                        expected_server_id,
+                        local_url,
+                        Some(self.local_probe_timeout),
+                    ),
+                    self.probe_matching_server(
+                        expected_server_id,
+                        remote_url,
+                        Some(REMOTE_FAILOVER_PROBE_TIMEOUT),
+                    ),
+                );
+                match (local_res, remote_res) {
+                    (Ok(()), Ok(())) => Ok(local_url.clone()),
+                    (Ok(()), Err(ButterfinError::Network { .. })) => Ok(local_url.clone()),
+                    (Err(ButterfinError::Network { .. }), Ok(())) => Ok(remote_url.clone()),
+                    (Ok(()), Err(err)) | (Err(err), Ok(())) => Err(err),
+                    (Err(local_err), Err(remote_err)) => {
+                        if matches!(local_err, ButterfinError::ServerMismatch { .. }) {
+                            Err(local_err)
+                        } else if matches!(remote_err, ButterfinError::ServerMismatch { .. }) {
+                            Err(remote_err)
+                        } else if !matches!(local_err, ButterfinError::Network { .. }) {
+                            Err(local_err)
+                        } else {
+                            Err(remote_err)
+                        }
+                    }
+                }
+            }
+            (Some(local_url), None) => {
+                self.probe_matching_server(expected_server_id, local_url, None)
+                    .await?;
+                Ok(local_url.clone())
+            }
+            (None, Some(remote_url)) => {
+                self.probe_matching_server(expected_server_id, remote_url, None)
+                    .await?;
+                Ok(remote_url.clone())
+            }
+            (None, None) => Err(ButterfinError::InvalidInput {
+                reason: "at least one server URL is required".into(),
+            }),
+        }
+    }
+
+    async fn probe_matching_server(
+        &self,
+        expected_server_id: &str,
+        server_url: &ServerUrl,
+        timeout: Option<Duration>,
+    ) -> Result<(), ButterfinError> {
+        let info = match timeout {
+            Some(limit) => self.media_server.probe(server_url, limit).await?,
+            None => self.media_server.ping(server_url).await?,
+        };
+        if info.id != expected_server_id {
+            return Err(ButterfinError::ServerMismatch {
+                expected_server_id: expected_server_id.to_string(),
+                actual_server_id: info.id,
+                actual_server_name: info.server_name,
+            });
+        }
+        Ok(())
     }
 
     pub(crate) async fn connect_server(
@@ -222,7 +397,8 @@ where
             .await?;
         self.store.save_session(&session)?;
         self.clear_pin_attempts(&session.account_id)?;
-        Ok(session.summary())
+        let saved = self.store.session()?.unwrap_or(session);
+        Ok(saved.summary())
     }
 
     pub(crate) async fn sign_in(
@@ -245,7 +421,8 @@ where
             .await?;
         self.store.save_session(&session)?;
         self.clear_pin_attempts(&session.account_id)?;
-        Ok(session.summary())
+        let saved = self.store.session()?.unwrap_or(session);
+        Ok(saved.summary())
     }
 
     pub(crate) async fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError> {
@@ -401,10 +578,45 @@ fn classify_logout_result(result: Result<(), ButterfinError>) -> LogoutOutcome {
             | ButterfinError::InvalidUrl { .. }
             | ButterfinError::InvalidInput { .. }
             | ButterfinError::NotSignedIn
-            | ButterfinError::Storage { .. },
+            | ButterfinError::Storage { .. }
+            | ButterfinError::ServerMismatch { .. },
         ) => LogoutOutcome::Done,
         Err(ButterfinError::Network { .. }) => LogoutOutcome::Unreachable,
     }
+}
+
+fn parse_optional_server_url(raw: Option<&str>) -> Result<Option<ServerUrl>, ButterfinError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    ServerUrl::parse(trimmed).map(Some)
+}
+
+fn select_unverified_active_endpoint(
+    existing: &SavedServer,
+    local: Option<&ServerUrl>,
+    remote: Option<&ServerUrl>,
+) -> Result<ServerUrl, ButterfinError> {
+    if let Some(local_url) = local
+        && local_url.as_str() == existing.server_url
+    {
+        return Ok(local_url.clone());
+    }
+    if let Some(remote_url) = remote
+        && remote_url.as_str() == existing.server_url
+    {
+        return Ok(remote_url.clone());
+    }
+    local
+        .or(remote)
+        .cloned()
+        .ok_or_else(|| ButterfinError::InvalidInput {
+            reason: "at least one server URL is required".into(),
+        })
 }
 
 fn require_account_id(account_id: &str) -> Result<&str, ButterfinError> {

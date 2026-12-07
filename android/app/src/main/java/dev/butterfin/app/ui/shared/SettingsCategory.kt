@@ -1,12 +1,37 @@
 package dev.butterfin.app.ui.shared
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AccountPinFlow
 import dev.butterfin.app.state.AccountPinStep
+import dev.butterfin.app.state.hasDualEndpoints
+import uniffi.butterfin_core.ServerEndpointKind
+import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.StartupBehavior
+
+internal const val SERVER_ENDPOINT_BADGE_TEST_TAG = "server-endpoint-badge"
+internal const val SERVER_LOCAL_URL_FIELD_TEST_TAG = "server-local-url-field"
+internal const val SERVER_REMOTE_URL_FIELD_TEST_TAG = "server-remote-url-field"
+private val ENDPOINT_BADGE_SHAPE = RoundedCornerShape(999.dp)
 
 internal enum class SettingsCategory {
     Playback,
@@ -14,6 +39,76 @@ internal enum class SettingsCategory {
     Appearance,
     AccountAndServer,
     About,
+}
+
+@Composable
+internal fun serverEndpointKindLabel(kind: ServerEndpointKind): String =
+    stringResource(
+        when (kind) {
+            ServerEndpointKind.LOCAL -> R.string.settings_endpoint_local
+            ServerEndpointKind.REMOTE -> R.string.settings_endpoint_remote
+        },
+    )
+
+@Composable
+internal fun serverEndpointsConfigSummary(session: SessionSummary): String =
+    stringResource(
+        when {
+            session.hasDualEndpoints() -> R.string.settings_server_urls_both_configured
+
+            !session.localUrl.isNullOrBlank() -> R.string.settings_server_urls_local_only
+
+            !session.remoteUrl.isNullOrBlank() -> R.string.settings_server_urls_remote_only
+
+            else ->
+                when (session.activeEndpointKind) {
+                    ServerEndpointKind.LOCAL -> R.string.settings_server_urls_local_only
+                    ServerEndpointKind.REMOTE -> R.string.settings_server_urls_remote_only
+                }
+        },
+    )
+
+@Composable
+internal fun ServerEndpointBadge(
+    kind: ServerEndpointKind,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val label = serverEndpointKindLabel(kind)
+    val isLocal = kind == ServerEndpointKind.LOCAL
+    val containerColor =
+        if (isLocal) colors.accent.copy(alpha = 0.18f) else colors.cardPlaceholder
+    val borderColor =
+        if (isLocal) colors.accent.copy(alpha = 0.55f) else colors.subtleBorder
+    val contentColor =
+        if (isLocal) colors.accent else Color.White.copy(alpha = 0.90f)
+    val textStyle =
+        remember(contentColor) {
+            TextStyle(
+                color = contentColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 14.sp,
+            )
+        }
+
+    Box(
+        modifier =
+            modifier
+                .testTag(SERVER_ENDPOINT_BADGE_TEST_TAG)
+                .semantics(mergeDescendants = true) {}
+                .clip(ENDPOINT_BADGE_SHAPE)
+                .background(containerColor)
+                .border(1.dp, borderColor, ENDPOINT_BADGE_SHAPE)
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text = label,
+            style = textStyle,
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable

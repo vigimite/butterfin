@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::time::Duration;
 
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed,
@@ -14,6 +15,12 @@ pub(crate) trait MediaServer: Send + Sync {
     fn ping(
         &self,
         server_url: &ServerUrl,
+    ) -> impl Future<Output = Result<ServerInfo, ButterfinError>> + Send;
+
+    fn probe(
+        &self,
+        server_url: &ServerUrl,
+        timeout: Duration,
     ) -> impl Future<Output = Result<ServerInfo, ButterfinError>> + Send;
 
     fn quick_connect_enabled(

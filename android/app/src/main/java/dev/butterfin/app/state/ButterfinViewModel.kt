@@ -92,6 +92,7 @@ import uniffi.butterfin_core.bitratePresets
 import uniffi.butterfin_core.coreVersion
 import uniffi.butterfin_core.idleTimeoutPresets
 import uniffi.butterfin_core.seekIntervalPresets
+import java.util.Locale
 
 private const val TAG = "ButterfinViewModel"
 private const val LIBRARY_PAGE_SIZE: UInt = 120u
@@ -174,6 +175,8 @@ private enum class LoadSlot {
     LIBRARY_SCAN,
     SERVER_INFO,
     ACCOUNT_PIN,
+    SERVER_ENDPOINTS,
+    RECHECK_ENDPOINT,
     ;
 
     fun isReadyFetchSlot(): Boolean =
@@ -195,6 +198,8 @@ private enum class LoadSlot {
             LIBRARY_SCAN,
             SERVER_INFO,
             ACCOUNT_PIN,
+            SERVER_ENDPOINTS,
+            RECHECK_ENDPOINT,
             -> true
 
             PROFILE_ACTION,
@@ -291,6 +296,26 @@ class ButterfinViewModel(
 
             AppEvent.DismissAccountPinFlow -> {
                 dismissAccountPinFlow()
+            }
+
+            AppEvent.EditServerEndpoints -> {
+                openServerEndpointsEditor()
+            }
+
+            AppEvent.DismissServerEndpointsEditor -> {
+                dismissServerEndpointsEditor()
+            }
+
+            is AppEvent.SaveServerEndpoints -> {
+                saveServerEndpoints(
+                    localUrl = event.localUrl,
+                    remoteUrl = event.remoteUrl,
+                    verifyConnectivity = event.verifyConnectivity,
+                )
+            }
+
+            AppEvent.RecheckServerEndpoint -> {
+                recheckServerEndpoint()
             }
 
             AppEvent.OpenAddAccount -> {
@@ -574,8 +599,13 @@ class ButterfinViewModel(
         if (isAppForegrounded) return
         isAppForegrounded = true
         val current = _state.value
-        if (current is AppUiState.Ready && current.ready.currentDestination == AppDestination.Settings) {
-            loadLibraryScanAvailability()
+        if (current is AppUiState.Ready) {
+            if (current.ready.session.hasDualEndpoints()) {
+                recheckServerEndpoint()
+            }
+            if (current.ready.currentDestination == AppDestination.Settings) {
+                loadLibraryScanAvailability()
+            }
         } else if (shouldResumeQuickConnectPolling(isAppForegrounded = true, state = current)) {
             resumeQuickConnectPolling()
         }
@@ -715,7 +745,10 @@ class ButterfinViewModel(
                         savedLibraryPrefs = snapshot.libraryPrefs,
                     ),
                 )
-            refreshHome(clearError = snapshot.cacheError == null)
+            refreshHome(
+                clearError = snapshot.cacheError == null,
+                recheckEndpointFirst = activeSession.hasDualEndpoints(),
+            )
         }
     }
 
@@ -2361,6 +2394,7 @@ class ButterfinViewModel(
         activeSettings: AppSettings,
         currentSlot: LoadSlot?,
         expectedGeneration: Long,
+        recheckEndpointFirst: Boolean = false,
     ) {
         val cacheSnapshot =
             withContext(Dispatchers.IO) {
@@ -2382,7 +2416,10 @@ class ButterfinViewModel(
                     savedLibraryPrefs = cacheSnapshot.libraryPrefs,
                 ),
             )
-        refreshHome(clearError = cacheSnapshot.cacheError == null)
+        refreshHome(
+            clearError = cacheSnapshot.cacheError == null,
+            recheckEndpointFirst = recheckEndpointFirst && session.hasDualEndpoints(),
+        )
     }
 
     private fun openProfilePicker() {
@@ -2534,6 +2571,7 @@ class ButterfinViewModel(
                     activeSettings = preservedSettings,
                     currentSlot = LoadSlot.PROFILE_ACTION,
                     expectedGeneration = nextGeneration,
+                    recheckEndpointFirst = true,
                 )
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
@@ -3369,6 +3407,7 @@ class ButterfinViewModel(
         cancelSlot(LoadSlot.SEARCH)
         cancelSlot(LoadSlot.PLAYBACK)
         cancelSlot(LoadSlot.ACCOUNT_PIN)
+        cancelSlot(LoadSlot.SERVER_ENDPOINTS)
         if (nav != NavDestination.Settings) {
             pauseLibraryScanPolling()
         }
@@ -3379,6 +3418,7 @@ class ButterfinViewModel(
                         .copy(
                             backStack = listOf(AppDestination.Home),
                             accountPin = null,
+                            serverEndpointsEditor = null,
                             contextMenu = null,
                             transientError = null,
                         ).pruneOffStackStates()
@@ -3395,6 +3435,7 @@ class ButterfinViewModel(
                         .copy(
                             backStack = listOf(AppDestination.Favorites),
                             accountPin = null,
+                            serverEndpointsEditor = null,
                             contextMenu = null,
                             transientError = null,
                         ).pruneOffStackStates()
@@ -3414,11 +3455,13 @@ class ButterfinViewModel(
                             .copy(
                                 backStack = listOf(AppDestination.Settings),
                                 accountPin = null,
+                                serverEndpointsEditor = null,
                                 contextMenu = null,
                                 transientError = null,
                             ).pruneOffStackStates(),
                     )
                 }
+                syncActiveSessionSummary()
                 loadSettingsMetadata()
                 loadLanguageSettings()
                 loadLibraryScanAvailability()
@@ -3433,7 +3476,7 @@ class ButterfinViewModel(
                 val target = ready.libraryState(nav.libraryId, nav.name)
                 updateReady { current ->
                     current
-                        .copy(accountPin = null)
+                        .copy(accountPin = null, serverEndpointsEditor = null)
                         .openLibrary(
                             libraryId = nav.libraryId,
                             name = nav.name,
@@ -3506,9 +3549,207 @@ class ButterfinViewModel(
         }
     }
 
+    private fun openServerEndpointsEditor() {
+        val ready = currentReady() ?: return
+        if (ready.serverEndpointsEditor?.isSaving == true) return
+        val session = ready.session
+        updateReady {
+            it.copy(
+                serverEndpointsEditor =
+                    ServerEndpointsEditorState(
+                        serverId = session.serverId,
+                        serverName = session.serverName,
+                        localUrl = session.localUrl.orEmpty(),
+                        remoteUrl = session.remoteUrl.orEmpty(),
+                    ),
+                transientError = null,
+            )
+        }
+    }
+
+    private fun dismissServerEndpointsEditor() {
+        if (!canDismissServerEndpointsEditor(currentReady()?.serverEndpointsEditor)) return
+        cancelSlot(LoadSlot.SERVER_ENDPOINTS)
+        updateReady { ready ->
+            if (ready.serverEndpointsEditor == null) {
+                ready
+            } else {
+                ready.copy(serverEndpointsEditor = null)
+            }
+        }
+    }
+
+    private fun saveServerEndpoints(
+        localUrl: String,
+        remoteUrl: String,
+        verifyConnectivity: Boolean,
+    ) {
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        val editor = ready.serverEndpointsEditor ?: return
+        if (editor.isSaving) return
+        val app = getApplication<Application>()
+        val trimmedLocal = localUrl.trim()
+        val trimmedRemote = remoteUrl.trim()
+        val validationError =
+            resolveServerEndpointsValidationError(
+                app = app,
+                localUrl = trimmedLocal,
+                remoteUrl = trimmedRemote,
+            )
+        if (validationError != null) {
+            updateReady { current ->
+                current.copy(
+                    serverEndpointsEditor =
+                        current.serverEndpointsEditor?.copy(
+                            localUrl = localUrl,
+                            remoteUrl = remoteUrl,
+                            isSaving = false,
+                            error = validationError,
+                        ),
+                )
+            }
+            return
+        }
+
+        cancelSlot(LoadSlot.RECHECK_ENDPOINT)
+        val expectedGeneration = sessionGeneration
+        updateReady { current ->
+            current.copy(
+                serverEndpointsEditor =
+                    current.serverEndpointsEditor?.copy(
+                        localUrl = localUrl,
+                        remoteUrl = remoteUrl,
+                        isSaving = true,
+                        error = null,
+                    ),
+            )
+        }
+
+        launchSlot(LoadSlot.SERVER_ENDPOINTS) {
+            try {
+                val updatedSession =
+                    withContext(Dispatchers.IO) {
+                        core.updateServerEndpoints(
+                            serverId = editor.serverId,
+                            localUrl = trimmedLocal.ifEmpty { null },
+                            remoteUrl = trimmedRemote.ifEmpty { null },
+                            verifyConnectivity = verifyConnectivity,
+                        )
+                        core.activeSession()
+                    }
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                    return@launchSlot
+                }
+                var endpointFlipped = false
+                updateReady { current ->
+                    val (synced, flipped) =
+                        if (updatedSession != null) {
+                            current.withSyncedSession(updatedSession)
+                        } else {
+                            current to false
+                        }
+                    endpointFlipped = flipped
+                    synced.copy(serverEndpointsEditor = null)
+                }
+                if (endpointFlipped) {
+                    refreshAfterEndpointFlip()
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                    return@launchSlot
+                }
+                val message = formatServerEndpointsError(app, e)
+                updateReady { current ->
+                    current.copy(
+                        serverEndpointsEditor =
+                            current.serverEndpointsEditor?.copy(
+                                isSaving = false,
+                                error = message,
+                            ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun recheckServerEndpoint() {
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        if (!ready.session.hasDualEndpoints()) return
+        val expectedGeneration = sessionGeneration
+        launchSlot(LoadSlot.RECHECK_ENDPOINT) {
+            val updated =
+                try {
+                    withContext(Dispatchers.IO) {
+                        core.recheckServerEndpoint()
+                    }
+                } catch (t: Throwable) {
+                    val e = t.asCoreErrorOrRethrow()
+                    Log.w(TAG, "Failed to recheck server endpoint: ${e.displayMessage()}")
+                    return@launchSlot
+                }
+            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                return@launchSlot
+            }
+            if (updated == null) return@launchSlot
+            applySyncedSession(updated)
+        }
+    }
+
+    private fun syncActiveSessionSummaryIfDual() {
+        if (currentReady()?.session?.hasDualEndpoints() == true) {
+            syncActiveSessionSummary()
+        }
+    }
+
+    private fun syncActiveSessionSummary() {
+        val core = client ?: return
+        if (currentReady() == null) return
+        if (jobs[LoadSlot.RECHECK_ENDPOINT]?.isActive == true) return
+        val expectedGeneration = sessionGeneration
+        launchSlot(LoadSlot.RECHECK_ENDPOINT) {
+            val latest =
+                try {
+                    withContext(Dispatchers.IO) { core.activeSession() }
+                } catch (t: Throwable) {
+                    val e = t.asCoreErrorOrRethrow()
+                    Log.w(TAG, "Failed to sync active session summary: ${e.displayMessage()}")
+                    return@launchSlot
+                }
+            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                return@launchSlot
+            }
+            if (latest == null) return@launchSlot
+            applySyncedSession(latest)
+        }
+    }
+
+    private fun applySyncedSession(latest: SessionSummary) {
+        var endpointFlipped = false
+        updateReady { current ->
+            val (synced, flipped) = current.withSyncedSession(latest)
+            endpointFlipped = flipped
+            synced
+        }
+        if (endpointFlipped) {
+            refreshAfterEndpointFlip()
+        }
+    }
+
+    private fun refreshAfterEndpointFlip() {
+        refreshHome(clearError = true)
+        refreshActiveBackStack(reloadSeriesOverview = true)
+        if (currentReady()?.currentDestination is AppDestination.Library) {
+            refreshLibrary()
+        }
+    }
+
     private fun refreshHome(
         clearError: Boolean = true,
         silent: Boolean = false,
+        recheckEndpointFirst: Boolean = false,
     ) {
         val core = client ?: return
         if (currentReady() == null) return
@@ -3525,10 +3766,39 @@ class ButterfinViewModel(
                     )
                 }
             }
+            var recheckedSession: SessionSummary? = null
             try {
-                val feed = withContext(Dispatchers.IO) { core.refreshHome() }
+                val (feed, latestSession) =
+                    withContext(Dispatchers.IO) {
+                        if (recheckEndpointFirst) {
+                            recheckedSession =
+                                try {
+                                    core.recheckServerEndpoint()
+                                } catch (t: Throwable) {
+                                    val e = t.asCoreErrorOrRethrow()
+                                    Log.w(TAG, "Failed to recheck server endpoint: ${e.displayMessage()}")
+                                    null
+                                }
+                        }
+                        val loadedFeed = core.refreshHome()
+                        val currentSession =
+                            try {
+                                core.activeSession()
+                            } catch (t: Throwable) {
+                                val e = t.asCoreErrorOrRethrow()
+                                Log.w(TAG, "Failed to read active session: ${e.displayMessage()}")
+                                recheckedSession
+                            }
+                        loadedFeed to currentSession
+                    }
                 if (sessionGeneration != expectedGeneration) return@launchSlot
-                updateReady { ready ->
+                updateReady { current ->
+                    val (synced, _) =
+                        if (latestSession != null) {
+                            current.withSyncedSession(latestSession)
+                        } else {
+                            current to false
+                        }
                     val nextHome =
                         HomeState(
                             libraries = feed.libraries,
@@ -3543,19 +3813,29 @@ class ButterfinViewModel(
                                 acc.withItemResumeCleared(pendingId)
                             }
                         }
-                    ready.copy(home = adjustedHome)
+                    synced.copy(home = adjustedHome)
                 }
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
                 if (sessionGeneration != expectedGeneration) return@launchSlot
+                val updated = recheckedSession
                 if (silent) {
+                    if (updated != null) {
+                        updateReady { current -> current.withSyncedSession(updated).first }
+                    }
                     Log.w(TAG, "Silent home refresh failed: ${e.displayMessage()}")
                 } else {
-                    updateReady {
-                        it.copy(
+                    updateReady { current ->
+                        val (synced, _) =
+                            if (updated != null) {
+                                current.withSyncedSession(updated)
+                            } else {
+                                current to false
+                            }
+                        synced.copy(
                             home =
-                                it.home.copy(
+                                synced.home.copy(
                                     isRefreshing = false,
                                     error = e.displayMessage(),
                                 ),
@@ -3632,6 +3912,7 @@ class ButterfinViewModel(
                         favorites = if (hasPendingMutations) loaded.copy(isStale = true) else loaded,
                     )
                 }
+                syncActiveSessionSummaryIfDual()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
@@ -3990,6 +4271,7 @@ class ButterfinViewModel(
                         ),
                     )
                 }
+                syncActiveSessionSummaryIfDual()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
@@ -4070,6 +4352,7 @@ class ButterfinViewModel(
                         ),
                     )
                 }
+                syncActiveSessionSummaryIfDual()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
@@ -4135,6 +4418,7 @@ class ButterfinViewModel(
                             ),
                     )
                 }
+                syncActiveSessionSummaryIfDual()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
@@ -4215,6 +4499,7 @@ class ButterfinViewModel(
                             ),
                     )
                 }
+                syncActiveSessionSummaryIfDual()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
@@ -4282,6 +4567,7 @@ class ButterfinViewModel(
                             ),
                     )
                 }
+                syncActiveSessionSummaryIfDual()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
@@ -4348,6 +4634,7 @@ class ButterfinViewModel(
                             ),
                     )
                 }
+                syncActiveSessionSummaryIfDual()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
@@ -4409,6 +4696,7 @@ class ButterfinViewModel(
                             ),
                     )
                 }
+                syncActiveSessionSummaryIfDual()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
@@ -4797,6 +5085,7 @@ class ButterfinViewModel(
                         ),
                 )
             }
+            syncActiveSessionSummaryIfDual()
         } catch (t: Throwable) {
             val e = t.asCoreErrorOrRethrow()
             if (!currentCoroutineContext().isActive) return
@@ -4860,6 +5149,7 @@ class ButterfinViewModel(
                         transientError = null,
                     )
                 }
+                syncActiveSessionSummaryIfDual()
             } catch (cancelled: CancellationException) {
                 if (sessionGeneration == expectedGeneration) {
                     updateReady { ready ->
@@ -5205,6 +5495,7 @@ class ButterfinViewModel(
     private fun refreshActiveBackStack(
         excludeDetailId: String? = null,
         refreshResumableLibrary: Boolean = false,
+        reloadSeriesOverview: Boolean = false,
     ) {
         val ready = currentReady() ?: return
         val topDetail =
@@ -5222,7 +5513,10 @@ class ButterfinViewModel(
                 .filterIsInstance<AppDestination.Series>()
                 .firstOrNull()
         if (topSeries != null) {
-            refreshSeriesSilently(topSeries.seriesId)
+            refreshSeriesSilently(
+                seriesId = topSeries.seriesId,
+                forceOverviewReload = reloadSeriesOverview,
+            )
         }
 
         val topCollection =
@@ -5306,13 +5600,16 @@ class ButterfinViewModel(
         }
     }
 
-    private fun refreshSeriesSilently(seriesId: String) {
+    private fun refreshSeriesSilently(
+        seriesId: String,
+        forceOverviewReload: Boolean = false,
+    ) {
         val core = client ?: return
         val current = currentReady()?.seriesById?.get(seriesId) ?: return
         if (current.isLoading || current.isLoadingSeason) return
         val expectedGeneration = sessionGeneration
         val selectedSeasonId = current.overview?.selectedSeasonId
-        if (selectedSeasonId != null) {
+        if (selectedSeasonId != null && !forceOverviewReload) {
             launchSlot(LoadSlot.SEASON) {
                 try {
                     val episodes =
@@ -5345,7 +5642,20 @@ class ButterfinViewModel(
         } else {
             launchSlot(LoadSlot.SERIES) {
                 try {
-                    val overview = withContext(Dispatchers.IO) { core.seriesOverview(seriesId) }
+                    val overview =
+                        withContext(Dispatchers.IO) {
+                            val loaded = core.seriesOverview(seriesId)
+                            if (
+                                selectedSeasonId != null &&
+                                selectedSeasonId != loaded.selectedSeasonId &&
+                                loaded.seasons.any { it.id == selectedSeasonId }
+                            ) {
+                                val episodes = core.seasonEpisodes(seriesId, selectedSeasonId)
+                                loaded.copy(selectedSeasonId = selectedSeasonId, episodes = episodes)
+                            } else {
+                                loaded
+                            }
+                        }
                     if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                     updateReady { ready ->
                         val existing = ready.seriesById[seriesId] ?: return@updateReady ready
@@ -5492,7 +5802,80 @@ private fun ButterfinException.isTransientQuickConnectError(): Boolean =
         is ButterfinException.Decode,
         is ButterfinException.NotSignedIn,
         is ButterfinException.Storage,
+        is ButterfinException.ServerMismatch,
         -> false
+    }
+
+internal fun resolveServerEndpointsValidationError(
+    app: Application,
+    localUrl: String,
+    remoteUrl: String,
+): String? {
+    val trimmedLocal = localUrl.trim()
+    val trimmedRemote = remoteUrl.trim()
+    if (trimmedLocal.isEmpty() && trimmedRemote.isEmpty()) {
+        return app.getString(R.string.settings_server_urls_error_both_empty)
+    }
+    if (
+        trimmedLocal.isNotEmpty() &&
+        trimmedRemote.isNotEmpty() &&
+        normalizeEndpointUrlForComparison(trimmedLocal) == normalizeEndpointUrlForComparison(trimmedRemote)
+    ) {
+        return app.getString(R.string.settings_server_urls_error_duplicate)
+    }
+    return null
+}
+
+private fun normalizeEndpointUrlForComparison(raw: String): String {
+    val trimmed = raw.trim().trimEnd('/')
+    val schemeIndex = trimmed.indexOf("://")
+    if (schemeIndex < 0) return trimmed
+    val scheme = trimmed.substring(0, schemeIndex).lowercase(Locale.ROOT)
+    val rest = trimmed.substring(schemeIndex + 3)
+    val suffixIndex = rest.indexOfAny(charArrayOf('/', '?', '#')).let { if (it < 0) rest.length else it }
+    val authority = rest.substring(0, suffixIndex)
+    val suffix = rest.substring(suffixIndex)
+    val atIndex = authority.lastIndexOf('@')
+    val normalizedAuthority =
+        if (atIndex >= 0) {
+            authority.substring(0, atIndex + 1) + authority.substring(atIndex + 1).lowercase(Locale.ROOT)
+        } else {
+            authority.lowercase(Locale.ROOT)
+        }
+    return "$scheme://$normalizedAuthority$suffix"
+}
+
+internal fun formatServerEndpointsError(
+    app: Application,
+    error: Throwable,
+): String =
+    when (error) {
+        is ButterfinException.ServerMismatch -> {
+            val serverName = error.actualServerName.trim()
+            if (serverName.isNotEmpty()) {
+                app.getString(R.string.settings_server_urls_error_mismatch_named, serverName)
+            } else {
+                app.getString(R.string.settings_server_urls_error_mismatch)
+            }
+        }
+
+        is ButterfinException.InvalidUrl -> {
+            app.getString(R.string.settings_server_urls_error_invalid_url)
+        }
+
+        is ButterfinException.Network -> {
+            app.getString(R.string.settings_server_urls_error_unreachable)
+        }
+
+        is ButterfinException.InvalidInput,
+        is ButterfinException.Auth,
+        is ButterfinException.NotSignedIn,
+        is ButterfinException.Http,
+        is ButterfinException.Decode,
+        is ButterfinException.Storage,
+        -> error.displayMessage()
+
+        else -> error.displayMessage()
     }
 
 internal fun shouldPollLibraryScan(
@@ -5711,6 +6094,7 @@ internal fun ReadyState.normalizedForSuspend(): ReadyState {
     if (
         !isOpeningPlayback &&
         accountPin == null &&
+        serverEndpointsEditor == null &&
         contextMenu == null &&
         nextHome === home &&
         nextFavorites === favorites &&
@@ -5729,6 +6113,7 @@ internal fun ReadyState.normalizedForSuspend(): ReadyState {
     return copy(
         isOpeningPlayback = false,
         accountPin = null,
+        serverEndpointsEditor = null,
         contextMenu = null,
         home = nextHome,
         favorites = nextFavorites,

@@ -544,6 +544,7 @@ private fun MobileTabbedScaffold(
                         libraryScan = ready.libraryScan,
                         libraries = ready.home.libraries,
                         accountPin = ready.accountPin,
+                        serverEndpointsEditor = ready.serverEndpointsEditor,
                         lastCrashLog = ready.lastCrashLog,
                         aboutInfo = ready.aboutInfo,
                     )

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::domain::{
     ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences, SavedAccount,
-    SavedServer, StoredAccountPin,
+    SavedServer, ServerUrl, StoredAccountPin,
 };
 
 pub(crate) trait LocalStore: Send + Sync {
@@ -10,10 +10,23 @@ pub(crate) trait LocalStore: Send + Sync {
     fn session(&self) -> Result<Option<ActiveSession>, ButterfinError>;
     fn saved_accounts(&self) -> Result<Vec<SavedAccount>, ButterfinError>;
     fn saved_servers(&self) -> Result<Vec<SavedServer>, ButterfinError>;
+    fn saved_server(&self, server_id: &str) -> Result<Option<SavedServer>, ButterfinError>;
     fn account_session(&self, account_id: &str) -> Result<Option<ActiveSession>, ButterfinError>;
     fn account_pin(&self, account_id: &str) -> Result<Option<StoredAccountPin>, ButterfinError>;
     fn save_session(&self, session: &ActiveSession) -> Result<(), ButterfinError>;
     fn set_active_account(&self, account_id: &str) -> Result<ActiveSession, ButterfinError>;
+    fn update_server_endpoints(
+        &self,
+        server_id: &str,
+        local_url: Option<&ServerUrl>,
+        remote_url: Option<&ServerUrl>,
+        active_url: &ServerUrl,
+    ) -> Result<SavedServer, ButterfinError>;
+    fn set_active_server_url(
+        &self,
+        server_id: &str,
+        active_url: &ServerUrl,
+    ) -> Result<Option<ActiveSession>, ButterfinError>;
     fn set_account_pin(
         &self,
         account_id: &str,

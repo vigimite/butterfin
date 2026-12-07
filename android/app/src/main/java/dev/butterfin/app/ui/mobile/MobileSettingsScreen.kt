@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,15 +28,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,10 +60,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -67,6 +77,8 @@ import dev.butterfin.app.state.AccountPinStep
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryScanState
+import dev.butterfin.app.state.ServerEndpointsEditorState
+import dev.butterfin.app.state.hasDualEndpoints
 import dev.butterfin.app.ui.player.SubtitleStylePreviewBox
 import dev.butterfin.app.ui.player.subtitleBackgroundLabel
 import dev.butterfin.app.ui.player.subtitleColorLabel
@@ -87,7 +99,10 @@ import dev.butterfin.app.ui.shared.DebugDiagnosticsLabels
 import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
+import dev.butterfin.app.ui.shared.SERVER_LOCAL_URL_FIELD_TEST_TAG
+import dev.butterfin.app.ui.shared.SERVER_REMOTE_URL_FIELD_TEST_TAG
 import dev.butterfin.app.ui.shared.SUBTITLE_MODES
+import dev.butterfin.app.ui.shared.ServerEndpointBadge
 import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.TIME_FORMAT_PREFERENCES
 import dev.butterfin.app.ui.shared.UserAvatar
@@ -117,6 +132,7 @@ import dev.butterfin.app.ui.shared.projectLinkLabel
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
+import dev.butterfin.app.ui.shared.serverEndpointsConfigSummary
 import dev.butterfin.app.ui.shared.settingsCategoryIcon
 import dev.butterfin.app.ui.shared.settingsCategoryLabel
 import dev.butterfin.app.ui.shared.startupBehaviorDescription
@@ -151,6 +167,7 @@ private val MOBILE_LANGUAGE_ROW_SHAPE = RoundedCornerShape(10.dp)
 private val MOBILE_HUB_PADDING = PaddingValues(16.dp)
 private val MOBILE_SUBSCREEN_PADDING = PaddingValues(16.dp)
 private const val COPIED_FEEDBACK_DURATION_MS = 2_500L
+internal const val MOBILE_SERVER_ENDPOINTS_SHEET_TEST_TAG = "mobile-server-endpoints-sheet"
 
 private sealed interface MobileSettingsSheet {
     data object Bitrate : MobileSettingsSheet
@@ -192,6 +209,7 @@ internal fun MobileSettingsScreen(
     libraryScan: LibraryScanState = LibraryScanState(),
     libraries: List<LibrarySummary> = emptyList(),
     accountPin: AccountPinState? = null,
+    serverEndpointsEditor: ServerEndpointsEditorState? = null,
     lastCrashLog: String? = null,
     aboutInfo: AppAboutInfo? = null,
 ) {
@@ -284,6 +302,22 @@ internal fun MobileSettingsScreen(
             onSubmitPin = { pin -> dispatch(AppEvent.SubmitAccountPin(pin)) },
             onDismiss = { dispatch(AppEvent.DismissAccountPinFlow) },
             onForgotPin = onForgotPin,
+        )
+    }
+
+    if (serverEndpointsEditor != null) {
+        MobileServerEndpointsSheet(
+            editor = serverEndpointsEditor,
+            onSave = { localUrl, remoteUrl, verifyConnectivity ->
+                dispatch(
+                    AppEvent.SaveServerEndpoints(
+                        localUrl = localUrl,
+                        remoteUrl = remoteUrl,
+                        verifyConnectivity = verifyConnectivity,
+                    ),
+                )
+            },
+            onDismiss = { dispatch(AppEvent.DismissServerEndpointsEditor) },
         )
     }
 }
@@ -928,10 +962,27 @@ private fun LazyListScope.mobileAccountAndServerCategoryItems(
                     label = stringResource(R.string.settings_server_label),
                     value = session.serverName,
                 )
-                MobileMetadataField(
-                    label = stringResource(R.string.settings_server_url_label),
-                    value = session.serverUrl,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val colors = ButterfinTheme.colors
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_server_url_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.mutedText,
+                        )
+                        ServerEndpointBadge(kind = session.activeEndpointKind)
+                    }
+                    Text(
+                        text = session.serverUrl,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             MobileSettingsRowDivider()
             MobileSettingsActionRow(
@@ -1011,6 +1062,41 @@ private fun LazyListScope.mobileAccountAndServerCategoryItems(
                         onClick = { onOpenSheet(MobileSettingsSheet.RescanLibrary) },
                     )
                 }
+            }
+        }
+    }
+
+    item(key = "account-server-connection", contentType = "settings-group") {
+        val notSetLabel = stringResource(R.string.settings_server_urls_not_set)
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_server_connection)) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                MobileMetadataField(
+                    label = stringResource(R.string.settings_server_local_url_label),
+                    value = session.localUrl ?: notSetLabel,
+                )
+                MobileMetadataField(
+                    label = stringResource(R.string.settings_server_remote_url_label),
+                    value = session.remoteUrl ?: notSetLabel,
+                )
+            }
+            MobileSettingsRowDivider()
+            MobileSettingsSelectRow(
+                title = stringResource(R.string.settings_server_urls_label),
+                value = serverEndpointsConfigSummary(session),
+                onClick = { dispatch(AppEvent.EditServerEndpoints) },
+            )
+            if (session.hasDualEndpoints()) {
+                MobileSettingsRowDivider()
+                MobileSettingsActionRow(
+                    title = stringResource(R.string.settings_server_recheck_connection),
+                    onClick = { dispatch(AppEvent.RecheckServerEndpoint) },
+                )
             }
         }
     }
@@ -1724,6 +1810,153 @@ private fun MobileOpenSourceLicensesDialog(onDismiss: () -> Unit) {
             }
         },
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MobileServerEndpointsSheet(
+    editor: ServerEndpointsEditorState,
+    onSave: (localUrl: String, remoteUrl: String, verifyConnectivity: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val currentIsSaving by rememberUpdatedState(editor.isSaving)
+    val sheetState =
+        rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { target -> target != SheetValue.Hidden || !currentIsSaving },
+        )
+    var localUrl by rememberSaveable(editor.serverId) { mutableStateOf(editor.localUrl) }
+    var remoteUrl by rememberSaveable(editor.serverId) { mutableStateOf(editor.remoteUrl) }
+    var verifyConnectivity by rememberSaveable(editor.serverId) { mutableStateOf(true) }
+
+    val submit = {
+        if (!editor.isSaving) {
+            onSave(localUrl, remoteUrl, verifyConnectivity)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = {
+            if (!currentIsSaving) {
+                onDismiss()
+            }
+        },
+        sheetState = sheetState,
+        sheetGesturesEnabled = !editor.isSaving,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !editor.isSaving),
+        containerColor = colors.railSurface,
+        contentColor = Color.White,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(MOBILE_SERVER_ENDPOINTS_SHEET_TEST_TAG)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_server_urls_dialog_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+                Text(
+                    text = editor.serverName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.mutedText,
+                )
+            }
+
+            OutlinedTextField(
+                value = localUrl,
+                onValueChange = { localUrl = it },
+                label = { Text(stringResource(R.string.settings_server_local_url_label)) },
+                placeholder = { Text(stringResource(R.string.settings_server_local_url_placeholder)) },
+                singleLine = true,
+                enabled = !editor.isSaving,
+                keyboardOptions =
+                    KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Next,
+                    ),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(SERVER_LOCAL_URL_FIELD_TEST_TAG),
+            )
+
+            OutlinedTextField(
+                value = remoteUrl,
+                onValueChange = { remoteUrl = it },
+                label = { Text(stringResource(R.string.settings_server_remote_url_label)) },
+                placeholder = { Text(stringResource(R.string.settings_server_remote_url_placeholder)) },
+                singleLine = true,
+                enabled = !editor.isSaving,
+                keyboardOptions =
+                    KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                    ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(SERVER_REMOTE_URL_FIELD_TEST_TAG),
+            )
+
+            MobileSettingsToggleRow(
+                title = stringResource(R.string.settings_server_urls_verify_label),
+                subtitle = stringResource(R.string.settings_server_urls_verify_desc),
+                checked = verifyConnectivity,
+                onCheckedChange = { checked ->
+                    if (!editor.isSaving) {
+                        verifyConnectivity = checked
+                    }
+                },
+            )
+
+            if (editor.error != null) {
+                Text(
+                    text = editor.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = {
+                        if (!editor.isSaving) {
+                            onDismiss()
+                        }
+                    },
+                    enabled = !editor.isSaving,
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+                Button(
+                    onClick = submit,
+                    enabled = !editor.isSaving,
+                ) {
+                    Text(
+                        stringResource(
+                            if (editor.isSaving) R.string.settings_server_urls_saving else R.string.action_save,
+                        ),
+                    )
+                }
+            }
+        }
+    }
 }
 
 internal fun openExternalUrl(

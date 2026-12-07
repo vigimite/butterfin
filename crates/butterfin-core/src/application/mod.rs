@@ -1,3 +1,8 @@
+use std::future::Future;
+use std::time::Duration;
+
+use crate::domain::{ActiveSession, ButterfinError, LocalStore, MediaServer, ServerEndpointKind};
+
 mod auth;
 mod catalog;
 mod playback;
@@ -7,6 +12,66 @@ pub(crate) use auth::AuthService;
 pub(crate) use catalog::CatalogService;
 pub(crate) use playback::PlaybackService;
 pub(crate) use settings::SettingsService;
+
+pub(crate) const LOCAL_PROBE_TIMEOUT: Duration = Duration::from_millis(700);
+pub(crate) const REMOTE_FAILOVER_PROBE_TIMEOUT: Duration = Duration::from_millis(3_000);
+
+pub(crate) async fn execute_with_failover<M, S, T, F, Fut>(
+    media_server: &M,
+    store: &S,
+    session: ActiveSession,
+    local_probe_timeout: Duration,
+    mut operation: F,
+) -> Result<(T, ActiveSession), ButterfinError>
+where
+    M: MediaServer,
+    S: LocalStore,
+    F: FnMut(ActiveSession) -> Fut,
+    Fut: Future<Output = Result<T, ButterfinError>>,
+{
+    match operation(session.clone()).await {
+        Ok(value) => Ok((value, session)),
+        Err(err) => match err {
+            ButterfinError::Network { .. } => {
+                if let Some(latest) = store.session()?
+                    && latest.account_id == session.account_id
+                    && latest.server_id == session.server_id
+                    && latest.server_url != session.server_url
+                {
+                    let value = operation(latest.clone()).await?;
+                    return Ok((value, latest));
+                }
+
+                let Some((alternate_url, alternate_kind)) = session.alternate_endpoint() else {
+                    return Err(err);
+                };
+                let probe_timeout = match alternate_kind {
+                    ServerEndpointKind::Local => local_probe_timeout,
+                    ServerEndpointKind::Remote => REMOTE_FAILOVER_PROBE_TIMEOUT,
+                };
+                match media_server.probe(&alternate_url, probe_timeout).await {
+                    Ok(info) if info.id == session.server_id => {
+                        let updated_session = store
+                            .set_active_server_url(&session.server_id, &alternate_url)?
+                            .filter(|current| current.account_id == session.account_id)
+                            .unwrap_or_else(|| session.with_active_url(alternate_url));
+                        let value = operation(updated_session.clone()).await?;
+                        Ok((value, updated_session))
+                    }
+                    Ok(_) | Err(_) => Err(err),
+                }
+            }
+            ButterfinError::InvalidUrl { .. }
+            | ButterfinError::InvalidInput { .. }
+            | ButterfinError::Auth { .. }
+            | ButterfinError::NotSignedIn
+            | ButterfinError::Http { .. }
+            | ButterfinError::Decode { .. }
+            | ButterfinError::Storage { .. }
+            | ButterfinError::ServerMismatch { .. } => Err(err),
+        },
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -25,11 +90,39 @@ mod tests {
         MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo, PlayMethod,
         PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser,
         QuickConnectSession, QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchQuery,
-        SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo,
-        ServerUrl, SortOrder, StartupBehavior, StoredAccountPin, SubtitleBackground, SubtitleColor,
-        SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize,
-        SubtitleStyle, TimeFormatPreference, WatchStatusFilter,
+        SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerEndpointKind,
+        ServerEndpoints, ServerInfo, ServerUrl, SortOrder, StartupBehavior, StoredAccountPin,
+        SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitleMode, SubtitlePosition,
+        SubtitleSelection, SubtitleSize, SubtitleStyle, TimeFormatPreference, WatchStatusFilter,
+        resolve_endpoint_kind, rewrite_url_base,
     };
+
+    fn make_test_session(
+        server_id: &str,
+        server_name: &str,
+        server_url: &str,
+        user_id: &str,
+        username: &str,
+        avatar_url: Option<&str>,
+        access_token: &str,
+    ) -> ActiveSession {
+        let parsed = ServerUrl::parse(server_url).unwrap();
+        let endpoints = ServerEndpoints::from_single(parsed);
+        ActiveSession {
+            account_id: ActiveSession::account_id_for(server_id, user_id),
+            server_url: endpoints.active_url,
+            local_url: endpoints.local_url,
+            remote_url: endpoints.remote_url,
+            active_endpoint_kind: endpoints.active_kind,
+            server_name: server_name.into(),
+            server_id: server_id.into(),
+            user_id: user_id.into(),
+            username: username.into(),
+            avatar_url: avatar_url.map(str::to_owned),
+            access_token: access_token.into(),
+            has_pin: false,
+        }
+    }
 
     #[derive(Default)]
     struct FakeStore {
@@ -111,6 +204,15 @@ mod tests {
             Ok(entries.into_iter().map(|(_, server)| server).collect())
         }
 
+        fn saved_server(&self, server_id: &str) -> Result<Option<SavedServer>, ButterfinError> {
+            Ok(self
+                .servers
+                .lock()
+                .unwrap()
+                .get(server_id)
+                .map(|(server, _)| server.clone()))
+        }
+
         fn account_session(
             &self,
             account_id: &str,
@@ -127,6 +229,15 @@ mod tests {
             let mut resolved = session.clone();
             resolved.server_name = server.server_name.clone();
             resolved.server_url = ServerUrl::parse(&server.server_url)?;
+            resolved.local_url = server
+                .local_url
+                .as_deref()
+                .and_then(|raw| ServerUrl::parse(raw).ok());
+            resolved.remote_url = server
+                .remote_url
+                .as_deref()
+                .and_then(|raw| ServerUrl::parse(raw).ok());
+            resolved.active_endpoint_kind = server.active_endpoint_kind;
             resolved.has_pin = pins.contains_key(account_id);
             Ok(Some(resolved))
         }
@@ -145,18 +256,40 @@ mod tests {
 
         fn save_session(&self, session: &ActiveSession) -> Result<(), ButterfinError> {
             let ts = self.next_timestamp();
+            let merged = {
+                let servers = self.servers.lock().unwrap();
+                let existing = servers.get(&session.server_id).map(|(server, _)| server);
+                let existing_local = existing
+                    .and_then(|server| server.local_url.as_deref())
+                    .and_then(|raw| ServerUrl::parse(raw).ok());
+                let existing_remote = existing
+                    .and_then(|server| server.remote_url.as_deref())
+                    .and_then(|raw| ServerUrl::parse(raw).ok());
+                ServerEndpoints::merge_sign_in(
+                    session.server_url.clone(),
+                    existing_local.as_ref(),
+                    existing_remote.as_ref(),
+                )
+            };
             self.servers.lock().unwrap().insert(
                 session.server_id.clone(),
                 (
                     SavedServer {
                         server_id: session.server_id.clone(),
                         server_name: session.server_name.clone(),
-                        server_url: session.server_url.as_str().to_string(),
+                        server_url: merged.active_url.as_str().to_string(),
+                        local_url: merged.local_url.as_ref().map(|u| u.as_str().to_string()),
+                        remote_url: merged.remote_url.as_ref().map(|u| u.as_str().to_string()),
+                        active_endpoint_kind: merged.active_kind,
                     },
                     ts,
                 ),
             );
             let mut stored = session.clone();
+            stored.server_url = merged.active_url;
+            stored.local_url = merged.local_url;
+            stored.remote_url = merged.remote_url;
+            stored.active_endpoint_kind = merged.active_kind;
             stored.has_pin = false;
             self.accounts
                 .lock()
@@ -182,6 +315,87 @@ mod tests {
             }
             *self.active_account_id.lock().unwrap() = Some(session.account_id.clone());
             Ok(session)
+        }
+
+        fn update_server_endpoints(
+            &self,
+            server_id: &str,
+            local_url: Option<&ServerUrl>,
+            remote_url: Option<&ServerUrl>,
+            active_url: &ServerUrl,
+        ) -> Result<SavedServer, ButterfinError> {
+            let mut servers = self.servers.lock().unwrap();
+            let Some((server, _)) = servers.get_mut(server_id) else {
+                return Err(ButterfinError::InvalidInput {
+                    reason: format!("unknown server: {server_id}"),
+                });
+            };
+            let old_url = server.server_url.clone();
+            server.server_url = active_url.as_str().to_string();
+            server.local_url = local_url.map(|u| u.as_str().to_string());
+            server.remote_url = remote_url.map(|u| u.as_str().to_string());
+            server.active_endpoint_kind = resolve_endpoint_kind(active_url, local_url, remote_url);
+            let saved = server.clone();
+            drop(servers);
+
+            if old_url != active_url.as_str() {
+                let mut accounts = self.accounts.lock().unwrap();
+                for (session, _) in accounts.values_mut() {
+                    if session.server_id == server_id
+                        && let Some(ref avatar) = session.avatar_url
+                        && let Some(rewritten) =
+                            rewrite_url_base(avatar, &[old_url.as_str()], active_url.as_str())
+                    {
+                        session.avatar_url = Some(rewritten);
+                    }
+                }
+            }
+            Ok(saved)
+        }
+
+        fn set_active_server_url(
+            &self,
+            server_id: &str,
+            active_url: &ServerUrl,
+        ) -> Result<Option<ActiveSession>, ButterfinError> {
+            let old_url = {
+                let mut servers = self.servers.lock().unwrap();
+                let Some((server, _)) = servers.get_mut(server_id) else {
+                    return Ok(None);
+                };
+                let target = active_url.as_str();
+                let configured = server.server_url == target
+                    || server.local_url.as_deref() == Some(target)
+                    || server.remote_url.as_deref() == Some(target);
+                let old = server.server_url.clone();
+                if configured && server.server_url != target {
+                    let local = server
+                        .local_url
+                        .as_deref()
+                        .and_then(|raw| ServerUrl::parse(raw).ok());
+                    let remote = server
+                        .remote_url
+                        .as_deref()
+                        .and_then(|raw| ServerUrl::parse(raw).ok());
+                    server.server_url = target.to_string();
+                    server.active_endpoint_kind =
+                        resolve_endpoint_kind(active_url, local.as_ref(), remote.as_ref());
+                }
+                old
+            };
+            if old_url != active_url.as_str() {
+                let mut accounts = self.accounts.lock().unwrap();
+                for (session, _) in accounts.values_mut() {
+                    if session.server_id == server_id
+                        && let Some(ref avatar) = session.avatar_url
+                        && let Some(rewritten) =
+                            rewrite_url_base(avatar, &[old_url.as_str()], active_url.as_str())
+                    {
+                        session.avatar_url = Some(rewritten);
+                    }
+                }
+            }
+            self.session()
         }
 
         fn set_account_pin(
@@ -363,6 +577,13 @@ mod tests {
     struct FakeServer {
         discovered: Mutex<Vec<DiscoveredServer>>,
         ping_error: Mutex<Option<ButterfinError>>,
+        ping_overrides: Mutex<HashMap<String, Result<ServerInfo, ButterfinError>>>,
+        probe_overrides: Mutex<HashMap<String, Result<ServerInfo, ButterfinError>>>,
+        probe_calls: Mutex<Vec<(String, Duration)>>,
+        request_errors_by_url: Mutex<HashMap<String, ButterfinError>>,
+        home_urls: Mutex<Vec<String>>,
+        playback_urls: Mutex<Vec<String>>,
+        language_pref_urls: Mutex<Vec<String>>,
         auth_overrides: Mutex<HashMap<(String, String), ActiveSession>>,
         logout_calls: Mutex<Vec<(String, String, String)>>,
         logout_error: Mutex<Option<ButterfinError>>,
@@ -411,6 +632,15 @@ mod tests {
         }
 
         async fn ping(&self, server_url: &ServerUrl) -> Result<ServerInfo, ButterfinError> {
+            if let Some(result) = self
+                .ping_overrides
+                .lock()
+                .unwrap()
+                .get(server_url.as_str())
+                .cloned()
+            {
+                return result;
+            }
             if let Some(err) = self.ping_error.lock().unwrap().clone() {
                 return Err(err);
             }
@@ -421,6 +651,27 @@ mod tests {
                 product_name: "Jellyfin Server".into(),
                 startup_wizard_completed: true,
             })
+        }
+
+        async fn probe(
+            &self,
+            server_url: &ServerUrl,
+            timeout: Duration,
+        ) -> Result<ServerInfo, ButterfinError> {
+            self.probe_calls
+                .lock()
+                .unwrap()
+                .push((server_url.as_str().to_string(), timeout));
+            if let Some(result) = self
+                .probe_overrides
+                .lock()
+                .unwrap()
+                .get(server_url.as_str())
+                .cloned()
+            {
+                return result;
+            }
+            self.ping(server_url).await
         }
 
         async fn quick_connect_enabled(
@@ -480,17 +731,15 @@ mod tests {
             _identity: &DeviceIdentity,
             secret: &str,
         ) -> Result<ActiveSession, ButterfinError> {
-            Ok(ActiveSession {
-                account_id: ActiveSession::account_id_for("srv-1", "usr-qc"),
-                server_url: server_url.clone(),
-                server_name: "Home Jellyfin".into(),
-                server_id: "srv-1".into(),
-                user_id: "usr-qc".into(),
-                username: format!("qc-{secret}"),
-                avatar_url: None,
-                access_token: "tok-qc".into(),
-                has_pin: false,
-            })
+            Ok(make_test_session(
+                "srv-1",
+                "Home Jellyfin",
+                server_url.as_str(),
+                "usr-qc",
+                &format!("qc-{secret}"),
+                None,
+                "tok-qc",
+            ))
         }
 
         async fn authenticate(
@@ -509,17 +758,15 @@ mod tests {
             {
                 return Ok(custom);
             }
-            Ok(ActiveSession {
-                account_id: ActiveSession::account_id_for("srv-1", "usr-1"),
-                server_url: server_url.clone(),
-                server_name: "Home Jellyfin".into(),
-                server_id: "srv-1".into(),
-                user_id: "usr-1".into(),
-                username: username.to_string(),
-                avatar_url: None,
-                access_token: "tok-123".into(),
-                has_pin: false,
-            })
+            Ok(make_test_session(
+                "srv-1",
+                "Home Jellyfin",
+                server_url.as_str(),
+                "usr-1",
+                username,
+                None,
+                "tok-123",
+            ))
         }
 
         async fn logout(
@@ -551,10 +798,23 @@ mod tests {
 
         async fn home(
             &self,
-            _session: &ActiveSession,
+            session: &ActiveSession,
             _identity: &DeviceIdentity,
             widths: ImageWidths,
         ) -> Result<HomeFeed, ButterfinError> {
+            self.home_urls
+                .lock()
+                .unwrap()
+                .push(session.server_url.as_str().to_string());
+            if let Some(err) = self
+                .request_errors_by_url
+                .lock()
+                .unwrap()
+                .get(session.server_url.as_str())
+                .cloned()
+            {
+                return Err(err);
+            }
             self.home_widths.lock().unwrap().push(widths);
             if let Some(started) = self.home_started.lock().unwrap().take() {
                 started.send(()).unwrap();
@@ -820,11 +1080,24 @@ mod tests {
 
         async fn playback(
             &self,
-            _session: &ActiveSession,
+            session: &ActiveSession,
             _identity: &DeviceIdentity,
             request: &PlaybackRequest,
             widths: ImageWidths,
         ) -> Result<PlaybackPlan, ButterfinError> {
+            self.playback_urls
+                .lock()
+                .unwrap()
+                .push(session.server_url.as_str().to_string());
+            if let Some(err) = self
+                .request_errors_by_url
+                .lock()
+                .unwrap()
+                .get(session.server_url.as_str())
+                .cloned()
+            {
+                return Err(err);
+            }
             self.playback_requests.lock().unwrap().push(request.clone());
             self.playback_widths.lock().unwrap().push(widths);
             Ok(self
@@ -874,9 +1147,22 @@ mod tests {
 
         async fn user_language_preferences(
             &self,
-            _session: &ActiveSession,
+            session: &ActiveSession,
             _identity: &DeviceIdentity,
         ) -> Result<LanguagePreferences, ButterfinError> {
+            self.language_pref_urls
+                .lock()
+                .unwrap()
+                .push(session.server_url.as_str().to_string());
+            if let Some(err) = self
+                .request_errors_by_url
+                .lock()
+                .unwrap()
+                .get(session.server_url.as_str())
+                .cloned()
+            {
+                return Err(err);
+            }
             Ok(self.language_prefs.lock().unwrap().clone())
         }
 
@@ -1031,39 +1317,33 @@ mod tests {
             DisplayProfile::Tv,
         );
 
-        let alice = ActiveSession {
-            account_id: ActiveSession::account_id_for("srv-1", "usr-1"),
-            server_url: ServerUrl::parse("https://home.local").unwrap(),
-            server_name: "Home".into(),
-            server_id: "srv-1".into(),
-            user_id: "usr-1".into(),
-            username: "Alice".into(),
-            avatar_url: Some("https://home.local/Users/usr-1/Images/Primary?tag=a1".into()),
-            access_token: "tok-alice".into(),
-            has_pin: false,
-        };
-        let bob = ActiveSession {
-            account_id: ActiveSession::account_id_for("srv-1", "usr-2"),
-            server_url: ServerUrl::parse("https://home.local").unwrap(),
-            server_name: "Home".into(),
-            server_id: "srv-1".into(),
-            user_id: "usr-2".into(),
-            username: "Bob".into(),
-            avatar_url: None,
-            access_token: "tok-bob".into(),
-            has_pin: false,
-        };
-        let carol = ActiveSession {
-            account_id: ActiveSession::account_id_for("srv-2", "usr-3"),
-            server_url: ServerUrl::parse("https://cabin.local").unwrap(),
-            server_name: "Cabin".into(),
-            server_id: "srv-2".into(),
-            user_id: "usr-3".into(),
-            username: "Carol".into(),
-            avatar_url: Some("https://cabin.local/Users/usr-3/Images/Primary?tag=c1".into()),
-            access_token: "tok-carol".into(),
-            has_pin: false,
-        };
+        let alice = make_test_session(
+            "srv-1",
+            "Home",
+            "https://home.local",
+            "usr-1",
+            "Alice",
+            Some("https://home.local/Users/usr-1/Images/Primary?tag=a1"),
+            "tok-alice",
+        );
+        let bob = make_test_session(
+            "srv-1",
+            "Home",
+            "https://home.local",
+            "usr-2",
+            "Bob",
+            None,
+            "tok-bob",
+        );
+        let carol = make_test_session(
+            "srv-2",
+            "Cabin",
+            "https://cabin.local",
+            "usr-3",
+            "Carol",
+            Some("https://cabin.local/Users/usr-3/Images/Primary?tag=c1"),
+            "tok-carol",
+        );
         {
             let mut overrides = server.auth_overrides.lock().unwrap();
             overrides.insert(("https://home.local".into(), "Alice".into()), alice.clone());
@@ -1664,17 +1944,15 @@ mod tests {
         assert_eq!(server.library_filter_requests.lock().unwrap().len(), 3);
 
         store
-            .save_session(&ActiveSession {
-                account_id: ActiveSession::account_id_for("srv-1", "usr-2"),
-                server_url: ServerUrl::parse("https://jf.local").unwrap(),
-                server_name: "Home".into(),
-                server_id: "srv-1".into(),
-                user_id: "usr-2".into(),
-                username: "bob".into(),
-                avatar_url: None,
-                access_token: "tok-456".into(),
-                has_pin: false,
-            })
+            .save_session(&make_test_session(
+                "srv-1",
+                "Home",
+                "https://jf.local",
+                "usr-2",
+                "bob",
+                None,
+                "tok-456",
+            ))
             .unwrap();
         let bob_filters = catalog
             .library_filters("lib-1".into(), LibraryKind::Movies)
@@ -1684,17 +1962,15 @@ mod tests {
         assert_eq!(server.library_filter_requests.lock().unwrap().len(), 4);
 
         store
-            .save_session(&ActiveSession {
-                account_id: ActiveSession::account_id_for("srv-2", "usr-1"),
-                server_url: ServerUrl::parse("https://jf.local").unwrap(),
-                server_name: "Other".into(),
-                server_id: "srv-2".into(),
-                user_id: "usr-1".into(),
-                username: "alice".into(),
-                avatar_url: None,
-                access_token: "tok-789".into(),
-                has_pin: false,
-            })
+            .save_session(&make_test_session(
+                "srv-2",
+                "Other",
+                "https://jf.local",
+                "usr-1",
+                "alice",
+                None,
+                "tok-789",
+            ))
             .unwrap();
         let other_server_filters = catalog
             .library_filters("lib-1".into(), LibraryKind::Movies)
@@ -1843,32 +2119,28 @@ mod tests {
         assert_eq!(loaded.get("lib-shows"), Some(&saved_shows));
 
         store
-            .save_session(&ActiveSession {
-                account_id: ActiveSession::account_id_for("srv-1", "usr-2"),
-                server_url: ServerUrl::parse("https://jf.local").unwrap(),
-                server_name: "Home".into(),
-                server_id: "srv-1".into(),
-                user_id: "usr-2".into(),
-                username: "bob".into(),
-                avatar_url: None,
-                access_token: "tok-456".into(),
-                has_pin: false,
-            })
+            .save_session(&make_test_session(
+                "srv-1",
+                "Home",
+                "https://jf.local",
+                "usr-2",
+                "bob",
+                None,
+                "tok-456",
+            ))
             .unwrap();
         assert!(catalog.library_view_preferences().unwrap().is_empty());
 
         store
-            .save_session(&ActiveSession {
-                account_id: ActiveSession::account_id_for("srv-2", "usr-1"),
-                server_url: ServerUrl::parse("https://jf.local").unwrap(),
-                server_name: "Other".into(),
-                server_id: "srv-2".into(),
-                user_id: "usr-1".into(),
-                username: "alice".into(),
-                avatar_url: None,
-                access_token: "tok-789".into(),
-                has_pin: false,
-            })
+            .save_session(&make_test_session(
+                "srv-2",
+                "Other",
+                "https://jf.local",
+                "usr-1",
+                "alice",
+                None,
+                "tok-789",
+            ))
             .unwrap();
         assert!(catalog.library_view_preferences().unwrap().is_empty());
 
@@ -2495,34 +2767,30 @@ mod tests {
         assert_eq!(server.can_scan_requests.lock().unwrap().len(), 1);
 
         store
-            .save_session(&ActiveSession {
-                account_id: ActiveSession::account_id_for("srv-1", "usr-2"),
-                server_url: ServerUrl::parse("https://jf.local").unwrap(),
-                server_name: "Home".into(),
-                server_id: "srv-1".into(),
-                user_id: "usr-2".into(),
-                username: "bob".into(),
-                avatar_url: None,
-                access_token: "tok-456".into(),
-                has_pin: false,
-            })
+            .save_session(&make_test_session(
+                "srv-1",
+                "Home",
+                "https://jf.local",
+                "usr-2",
+                "bob",
+                None,
+                "tok-456",
+            ))
             .unwrap();
         *server.can_scan.lock().unwrap() = false;
         assert!(!catalog.can_scan_libraries().await.unwrap());
         assert_eq!(server.can_scan_requests.lock().unwrap().len(), 2);
 
         store
-            .save_session(&ActiveSession {
-                account_id: ActiveSession::account_id_for("srv-2", "usr-1"),
-                server_url: ServerUrl::parse("https://jf.local").unwrap(),
-                server_name: "Other".into(),
-                server_id: "srv-2".into(),
-                user_id: "usr-1".into(),
-                username: "alice".into(),
-                avatar_url: None,
-                access_token: "tok-789".into(),
-                has_pin: false,
-            })
+            .save_session(&make_test_session(
+                "srv-2",
+                "Other",
+                "https://jf.local",
+                "usr-1",
+                "alice",
+                None,
+                "tok-789",
+            ))
             .unwrap();
         *server.can_scan.lock().unwrap() = true;
         assert!(catalog.can_scan_libraries().await.unwrap());
@@ -2607,28 +2875,24 @@ mod tests {
             std::time::Duration::from_millis(50),
         );
 
-        let alice = ActiveSession {
-            account_id: ActiveSession::account_id_for("srv-1", "usr-1"),
-            server_url: ServerUrl::parse("https://home.local").unwrap(),
-            server_name: "Home".into(),
-            server_id: "srv-1".into(),
-            user_id: "usr-1".into(),
-            username: "Alice".into(),
-            avatar_url: None,
-            access_token: "tok-alice".into(),
-            has_pin: false,
-        };
-        let bob = ActiveSession {
-            account_id: ActiveSession::account_id_for("srv-1", "usr-2"),
-            server_url: ServerUrl::parse("https://home.local").unwrap(),
-            server_name: "Home".into(),
-            server_id: "srv-1".into(),
-            user_id: "usr-2".into(),
-            username: "Bob".into(),
-            avatar_url: None,
-            access_token: "tok-bob".into(),
-            has_pin: false,
-        };
+        let alice = make_test_session(
+            "srv-1",
+            "Home",
+            "https://home.local",
+            "usr-1",
+            "Alice",
+            None,
+            "tok-alice",
+        );
+        let bob = make_test_session(
+            "srv-1",
+            "Home",
+            "https://home.local",
+            "usr-2",
+            "Bob",
+            None,
+            "tok-bob",
+        );
         {
             let mut overrides = server.auth_overrides.lock().unwrap();
             overrides.insert(("https://home.local".into(), "Alice".into()), alice.clone());
@@ -2799,17 +3063,15 @@ mod tests {
         ] {
             server.auth_overrides.lock().unwrap().insert(
                 ("https://slow.local".into(), name.into()),
-                ActiveSession {
-                    account_id: ActiveSession::account_id_for("srv-slow", user_id),
-                    server_url: ServerUrl::parse("https://slow.local").unwrap(),
-                    server_name: "Slow".into(),
-                    server_id: "srv-slow".into(),
-                    user_id: user_id.into(),
-                    username: name.into(),
-                    avatar_url: None,
-                    access_token: token.into(),
-                    has_pin: false,
-                },
+                make_test_session(
+                    "srv-slow",
+                    "Slow",
+                    "https://slow.local",
+                    user_id,
+                    name,
+                    None,
+                    token,
+                ),
             );
             auth.sign_in("https://slow.local", name, "pw")
                 .await
@@ -2846,5 +3108,381 @@ mod tests {
         assert!(started_hang.elapsed() < std::time::Duration::from_millis(300));
         assert_eq!(hang_auth.session().unwrap(), None);
         assert!(hang_auth.saved_accounts().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn update_server_endpoints_validates_urls_and_rejects_server_id_mismatch() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+
+        auth.sign_in("http://192.168.1.50:8096", "alice", "pw")
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            auth.update_server_endpoints(" ", Some("http://192.168.1.50:8096"), None, false)
+                .await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            auth.update_server_endpoints("unknown", Some("http://192.168.1.50:8096"), None, false)
+                .await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            auth.update_server_endpoints("srv-1", Some("   "), None, false)
+                .await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            auth.update_server_endpoints("srv-1", Some("not-a-url"), None, false)
+                .await,
+            Err(ButterfinError::InvalidUrl { .. })
+        ));
+        assert!(matches!(
+            auth.update_server_endpoints(
+                "srv-1",
+                Some("http://192.168.1.50:8096"),
+                Some("http://192.168.1.50:8096/"),
+                false,
+            )
+            .await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        server.ping_overrides.lock().unwrap().insert(
+            "https://wrong.example.com".into(),
+            Ok(ServerInfo {
+                id: "srv-other".into(),
+                server_name: "Other Jellyfin".into(),
+                version: "10.11.0".into(),
+                product_name: "Jellyfin Server".into(),
+                startup_wizard_completed: true,
+            }),
+        );
+        let mismatch = auth
+            .update_server_endpoints(
+                "srv-1",
+                Some("http://192.168.1.50:8096"),
+                Some("https://wrong.example.com"),
+                true,
+            )
+            .await;
+        assert_eq!(
+            mismatch,
+            Err(ButterfinError::ServerMismatch {
+                expected_server_id: "srv-1".into(),
+                actual_server_id: "srv-other".into(),
+                actual_server_name: "Other Jellyfin".into(),
+            })
+        );
+
+        server.probe_overrides.lock().unwrap().insert(
+            "http://192.168.1.50:8096".into(),
+            Err(ButterfinError::Network {
+                reason: "lan unreachable".into(),
+            }),
+        );
+        server.ping_overrides.lock().unwrap().insert(
+            "https://jellyfin.example.com".into(),
+            Ok(ServerInfo {
+                id: "srv-1".into(),
+                server_name: "Home Jellyfin".into(),
+                version: "10.11.0".into(),
+                product_name: "Jellyfin Server".into(),
+                startup_wizard_completed: true,
+            }),
+        );
+        server.probe_calls.lock().unwrap().clear();
+        let saved = auth
+            .update_server_endpoints(
+                "srv-1",
+                Some("http://192.168.1.50:8096"),
+                Some("https://jellyfin.example.com"),
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            server.probe_calls.lock().unwrap().as_slice(),
+            &[
+                ("http://192.168.1.50:8096".to_string(), LOCAL_PROBE_TIMEOUT),
+                (
+                    "https://jellyfin.example.com".to_string(),
+                    REMOTE_FAILOVER_PROBE_TIMEOUT,
+                ),
+            ]
+        );
+        assert_eq!(saved.server_url, "https://jellyfin.example.com");
+        assert_eq!(saved.local_url.as_deref(), Some("http://192.168.1.50:8096"));
+        assert_eq!(
+            saved.remote_url.as_deref(),
+            Some("https://jellyfin.example.com")
+        );
+        assert_eq!(saved.active_endpoint_kind, ServerEndpointKind::Remote);
+        assert_eq!(auth.saved_accounts().unwrap().len(), 1);
+        assert_eq!(auth.saved_servers().unwrap().len(), 1);
+
+        server.probe_calls.lock().unwrap().clear();
+        let unverified = auth
+            .update_server_endpoints(
+                "srv-1",
+                Some("http://192.168.1.99:8096"),
+                Some("https://jellyfin.example.com"),
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(server.probe_calls.lock().unwrap().is_empty());
+        assert_eq!(unverified.server_url, "https://jellyfin.example.com");
+        assert_eq!(
+            unverified.local_url.as_deref(),
+            Some("http://192.168.1.99:8096")
+        );
+    }
+
+    #[tokio::test]
+    async fn recheck_server_endpoint_skips_single_url_and_handles_lan_probe_and_failover() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity())
+            .with_local_probe_timeout(Duration::from_millis(650));
+
+        auth.sign_in("http://192.168.1.50:8096", "alice", "pw")
+            .await
+            .unwrap();
+
+        let (single_summary, changed) = auth.recheck_server_endpoint().await.unwrap();
+        assert!(!changed);
+        assert_eq!(
+            single_summary.unwrap().server_url,
+            "http://192.168.1.50:8096"
+        );
+        assert!(server.probe_calls.lock().unwrap().is_empty());
+
+        auth.update_server_endpoints(
+            "srv-1",
+            Some("http://192.168.1.50:8096"),
+            Some("https://jellyfin.example.com"),
+            false,
+        )
+        .await
+        .unwrap();
+
+        server.probe_overrides.lock().unwrap().insert(
+            "http://192.168.1.50:8096".into(),
+            Err(ButterfinError::Network {
+                reason: "timeout".into(),
+            }),
+        );
+        let (remote_summary, changed) = auth.recheck_server_endpoint().await.unwrap();
+        assert!(changed);
+        let remote_summary = remote_summary.unwrap();
+        assert_eq!(remote_summary.server_url, "https://jellyfin.example.com");
+        assert_eq!(
+            remote_summary.active_endpoint_kind,
+            ServerEndpointKind::Remote
+        );
+        assert_eq!(
+            server.probe_calls.lock().unwrap().as_slice(),
+            &[(
+                "http://192.168.1.50:8096".to_string(),
+                Duration::from_millis(650)
+            )]
+        );
+
+        server.probe_overrides.lock().unwrap().insert(
+            "http://192.168.1.50:8096".into(),
+            Ok(ServerInfo {
+                id: "srv-friends-house".into(),
+                server_name: "Friend Server".into(),
+                version: "10.11.0".into(),
+                product_name: "Jellyfin Server".into(),
+                startup_wizard_completed: true,
+            }),
+        );
+        let (still_remote, changed) = auth.recheck_server_endpoint().await.unwrap();
+        assert!(!changed);
+        assert_eq!(
+            still_remote.unwrap().server_url,
+            "https://jellyfin.example.com"
+        );
+
+        server.probe_overrides.lock().unwrap().insert(
+            "http://192.168.1.50:8096".into(),
+            Ok(ServerInfo {
+                id: "srv-1".into(),
+                server_name: "Home".into(),
+                version: "10.11.0".into(),
+                product_name: "Jellyfin Server".into(),
+                startup_wizard_completed: true,
+            }),
+        );
+        let (back_local, changed) = auth.recheck_server_endpoint().await.unwrap();
+        assert!(changed);
+        let back_local = back_local.unwrap();
+        assert_eq!(back_local.server_url, "http://192.168.1.50:8096");
+        assert_eq!(back_local.active_endpoint_kind, ServerEndpointKind::Local);
+    }
+
+    #[tokio::test]
+    async fn network_errors_automatically_fail_over_to_verified_alternate_endpoint() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let catalog = CatalogService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+        );
+        let playback = PlaybackService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+            HdrCapabilities::SDR_ONLY,
+        );
+        let settings =
+            SettingsService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+
+        auth.sign_in("http://192.168.1.50:8096", "alice", "pw")
+            .await
+            .unwrap();
+        auth.update_server_endpoints(
+            "srv-1",
+            Some("http://192.168.1.50:8096"),
+            Some("https://jellyfin.example.com"),
+            false,
+        )
+        .await
+        .unwrap();
+
+        server.request_errors_by_url.lock().unwrap().insert(
+            "http://192.168.1.50:8096".into(),
+            ButterfinError::Network {
+                reason: "left home wifi".into(),
+            },
+        );
+        catalog.refresh_home().await.unwrap();
+        assert_eq!(
+            server.home_urls.lock().unwrap().as_slice(),
+            &[
+                "http://192.168.1.50:8096".to_string(),
+                "https://jellyfin.example.com".to_string(),
+            ]
+        );
+        assert_eq!(
+            auth.session().unwrap().unwrap().server_url,
+            "https://jellyfin.example.com"
+        );
+        assert_eq!(
+            auth.session().unwrap().unwrap().active_endpoint_kind,
+            ServerEndpointKind::Remote
+        );
+
+        server.request_errors_by_url.lock().unwrap().clear();
+        server.request_errors_by_url.lock().unwrap().insert(
+            "https://jellyfin.example.com".into(),
+            ButterfinError::Network {
+                reason: "remote down".into(),
+            },
+        );
+        playback
+            .resolve("mov-1".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            server.playback_urls.lock().unwrap().as_slice(),
+            &[
+                "https://jellyfin.example.com".to_string(),
+                "http://192.168.1.50:8096".to_string(),
+            ]
+        );
+        assert_eq!(
+            auth.session().unwrap().unwrap().server_url,
+            "http://192.168.1.50:8096"
+        );
+
+        server.request_errors_by_url.lock().unwrap().clear();
+        server.request_errors_by_url.lock().unwrap().insert(
+            "http://192.168.1.50:8096".into(),
+            ButterfinError::Auth {
+                reason: "expired".into(),
+            },
+        );
+        server.probe_calls.lock().unwrap().clear();
+        assert!(matches!(
+            settings.user_language_preferences().await,
+            Err(ButterfinError::Auth { .. })
+        ));
+        assert!(server.probe_calls.lock().unwrap().is_empty());
+
+        server.request_errors_by_url.lock().unwrap().insert(
+            "http://192.168.1.50:8096".into(),
+            ButterfinError::Network {
+                reason: "offline".into(),
+            },
+        );
+        server.probe_overrides.lock().unwrap().insert(
+            "https://jellyfin.example.com".into(),
+            Ok(ServerInfo {
+                id: "srv-different".into(),
+                server_name: "Wrong".into(),
+                version: "10.11.0".into(),
+                product_name: "Jellyfin Server".into(),
+                startup_wizard_completed: true,
+            }),
+        );
+        assert!(matches!(
+            settings.user_language_preferences().await,
+            Err(ButterfinError::Network { .. })
+        ));
+        assert_eq!(
+            auth.session().unwrap().unwrap().server_url,
+            "http://192.168.1.50:8096"
+        );
+    }
+
+    #[tokio::test]
+    async fn refresh_home_does_not_overwrite_home_cache_after_concurrent_endpoint_flip() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let catalog = Arc::new(CatalogService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+        ));
+
+        auth.sign_in("http://192.168.1.50:8096", "alice", "pw")
+            .await
+            .unwrap();
+        auth.update_server_endpoints(
+            "srv-1",
+            Some("http://192.168.1.50:8096"),
+            Some("https://jellyfin.example.com"),
+            false,
+        )
+        .await
+        .unwrap();
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        *server.home_started.lock().unwrap() = Some(started_tx);
+        *server.home_release.lock().unwrap() = Some(release_rx);
+
+        let catalog_task = Arc::clone(&catalog);
+        let refresh_handle = tokio::spawn(async move { catalog_task.refresh_home().await });
+
+        started_rx.await.unwrap();
+        let remote = ServerUrl::parse("https://jellyfin.example.com").unwrap();
+        store.set_active_server_url("srv-1", &remote).unwrap();
+        release_tx.send(()).unwrap();
+
+        refresh_handle.await.unwrap().unwrap();
+        assert_eq!(catalog.cached_home().unwrap(), None);
     }
 }

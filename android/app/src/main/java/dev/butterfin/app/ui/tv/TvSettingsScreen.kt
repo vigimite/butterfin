@@ -25,6 +25,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -45,6 +48,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -54,6 +58,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
@@ -70,6 +76,8 @@ import dev.butterfin.app.state.AccountPinStep
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryScanState
+import dev.butterfin.app.state.ServerEndpointsEditorState
+import dev.butterfin.app.state.hasDualEndpoints
 import dev.butterfin.app.ui.player.SubtitleStylePreviewBox
 import dev.butterfin.app.ui.player.subtitleBackgroundLabel
 import dev.butterfin.app.ui.player.subtitleColorLabel
@@ -89,7 +97,10 @@ import dev.butterfin.app.ui.shared.DATE_FORMAT_PREFERENCES
 import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
+import dev.butterfin.app.ui.shared.SERVER_LOCAL_URL_FIELD_TEST_TAG
+import dev.butterfin.app.ui.shared.SERVER_REMOTE_URL_FIELD_TEST_TAG
 import dev.butterfin.app.ui.shared.SUBTITLE_MODES
+import dev.butterfin.app.ui.shared.ServerEndpointBadge
 import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.TIME_FORMAT_PREFERENCES
 import dev.butterfin.app.ui.shared.UserAvatar
@@ -118,6 +129,7 @@ import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
+import dev.butterfin.app.ui.shared.serverEndpointsConfigSummary
 import dev.butterfin.app.ui.shared.settingsCategoryIcon
 import dev.butterfin.app.ui.shared.settingsCategoryLabel
 import dev.butterfin.app.ui.shared.startupBehaviorDescription
@@ -143,11 +155,13 @@ import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSize
 import uniffi.butterfin_core.TimeFormatPreference
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.material3.Text as M3Text
 
 private val CATEGORY_ITEM_SHAPE = RoundedCornerShape(10.dp)
 private val CATEGORY_INDICATOR_SHAPE = RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)
 private val LICENSES_DIALOG_SHAPE = RoundedCornerShape(14.dp)
 private val LICENSES_ROW_SHAPE = RoundedCornerShape(10.dp)
+private val SERVER_ENDPOINTS_DIALOG_SHAPE = RoundedCornerShape(14.dp)
 private val ACCENT_SWATCH_DEFAULT_BORDER =
     Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)), shape = CircleShape)
 private val ACCENT_SWATCH_SELECTED_BORDER =
@@ -163,6 +177,7 @@ private val MATCH_FRAME_RATE_MODES: List<MatchFrameRateMode> =
         MatchFrameRateMode.ALWAYS,
     )
 internal const val OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG = "tv-open-source-licenses-overlay"
+internal const val TV_SERVER_ENDPOINTS_OVERLAY_TEST_TAG = "tv-server-endpoints-overlay"
 internal const val TV_SETTINGS_CATEGORY_DEBOUNCE_MS = 100L
 
 private sealed interface TvSettingsOverlay {
@@ -214,6 +229,7 @@ private class TvSettingsFocusTargets {
     val changePin: FocusRequester = FocusRequester()
     val removePin: FocusRequester = FocusRequester()
     val rescanLibrary: FocusRequester = FocusRequester()
+    val serverUrls: FocusRequester = FocusRequester()
     val openSourceLicenses: FocusRequester = FocusRequester()
 }
 
@@ -231,6 +247,7 @@ internal fun TvSettingsScreen(
     libraryScan: LibraryScanState = LibraryScanState(),
     libraries: List<LibrarySummary> = emptyList(),
     accountPin: AccountPinState? = null,
+    serverEndpointsEditor: ServerEndpointsEditorState? = null,
     lastCrashLog: String? = null,
     aboutInfo: AppAboutInfo? = null,
     autoFocusContent: Boolean = true,
@@ -242,6 +259,7 @@ internal fun TvSettingsScreen(
     var isDetailPaneFocused by remember { mutableStateOf(false) }
     var activeOverlay by remember { mutableStateOf<TvSettingsOverlay?>(null) }
     var lastPinFlow by remember { mutableStateOf<AccountPinFlow?>(null) }
+    var hadServerEndpointsEditor by remember { mutableStateOf(false) }
 
     val detailPaneFocus = remember(selectedCategory) { FocusRequester() }
     val hasFocusableDetailFor: (SettingsCategory) -> Boolean = { category ->
@@ -375,13 +393,30 @@ internal fun TvSettingsScreen(
         }
     }
 
-    BackHandler(enabled = isDetailPaneFocused && !hasVisibleOverlay && accountPin == null) {
+    LaunchedEffect(serverEndpointsEditor != null) {
+        if (serverEndpointsEditor != null) {
+            hadServerEndpointsEditor = true
+        } else if (hadServerEndpointsEditor) {
+            hadServerEndpointsEditor = false
+            if (!requestFocusWithRetry(focusTargets.serverUrls)) {
+                activeCategoryFocus.requestFocusSafely()
+            }
+        }
+    }
+
+    BackHandler(
+        enabled =
+            isDetailPaneFocused &&
+                !hasVisibleOverlay &&
+                accountPin == null &&
+                serverEndpointsEditor == null,
+    ) {
         isDetailPaneFocused = false
         activeCategoryFocus.requestFocusSafely()
     }
 
     LaunchedEffect(Unit) {
-        if (autoFocusContent && accountPin == null) {
+        if (autoFocusContent && accountPin == null && serverEndpointsEditor == null) {
             initialFocus.requestFocusSafely()
         }
     }
@@ -500,6 +535,22 @@ internal fun TvSettingsScreen(
                 onSubmitPin = { pin -> dispatch(AppEvent.SubmitAccountPin(pin)) },
                 onDismiss = { dispatch(AppEvent.DismissAccountPinFlow) },
                 onForgotPin = onForgotPin,
+            )
+        }
+
+        if (serverEndpointsEditor != null) {
+            TvServerEndpointsOverlay(
+                editor = serverEndpointsEditor,
+                onSave = { localUrl, remoteUrl, verifyConnectivity ->
+                    dispatch(
+                        AppEvent.SaveServerEndpoints(
+                            localUrl = localUrl,
+                            remoteUrl = remoteUrl,
+                            verifyConnectivity = verifyConnectivity,
+                        ),
+                    )
+                },
+                onDismiss = { dispatch(AppEvent.DismissServerEndpointsEditor) },
             )
         }
     }
@@ -1238,11 +1289,30 @@ private fun LazyListScope.tvAccountAndServerCategoryItems(
                     value = session.serverName,
                     modifier = Modifier.weight(1f),
                 )
-                TvMetadataField(
-                    label = stringResource(R.string.settings_server_url_label),
-                    value = session.serverUrl,
+                Column(
                     modifier = Modifier.weight(1.3f),
-                )
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val colors = ButterfinTheme.colors
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_server_url_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.mutedText,
+                        )
+                        ServerEndpointBadge(kind = session.activeEndpointKind)
+                    }
+                    Text(
+                        text = session.serverUrl,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             TvSettingsRowDivider()
             TvSettingsActionRow(
@@ -1331,6 +1401,45 @@ private fun LazyListScope.tvAccountAndServerCategoryItems(
                         modifier = leftToCategory.focusRequester(focusTargets.rescanLibrary),
                     )
                 }
+            }
+        }
+    }
+
+    item(key = "account-server-connection", contentType = "settings-group") {
+        val notSetLabel = stringResource(R.string.settings_server_urls_not_set)
+        TvSettingsGroupCard(title = stringResource(R.string.settings_group_server_connection)) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                TvMetadataField(
+                    label = stringResource(R.string.settings_server_local_url_label),
+                    value = session.localUrl ?: notSetLabel,
+                    modifier = Modifier.weight(1f),
+                )
+                TvMetadataField(
+                    label = stringResource(R.string.settings_server_remote_url_label),
+                    value = session.remoteUrl ?: notSetLabel,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            TvSettingsRowDivider()
+            TvSettingsSelectRow(
+                title = stringResource(R.string.settings_server_urls_label),
+                value = serverEndpointsConfigSummary(session),
+                onClick = { dispatch(AppEvent.EditServerEndpoints) },
+                modifier = leftToCategory.focusRequester(focusTargets.serverUrls),
+            )
+            if (session.hasDualEndpoints()) {
+                TvSettingsRowDivider()
+                TvSettingsActionRow(
+                    title = stringResource(R.string.settings_server_recheck_connection),
+                    onClick = { dispatch(AppEvent.RecheckServerEndpoint) },
+                    modifier = leftToCategory,
+                )
             }
         }
     }
@@ -2024,6 +2133,238 @@ internal fun TvOpenSourceLicensesOverlay(onDismiss: () -> Unit) {
                             .focusRequester(closeFocus)
                             .focusProperties {
                                 left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvServerEndpointsOverlay(
+    editor: ServerEndpointsEditorState,
+    onSave: (localUrl: String, remoteUrl: String, verifyConnectivity: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    var localUrl by remember(editor.serverId) { mutableStateOf(editor.localUrl) }
+    var remoteUrl by remember(editor.serverId) { mutableStateOf(editor.remoteUrl) }
+    var verifyConnectivity by remember(editor.serverId) { mutableStateOf(true) }
+
+    val localFocus = remember { FocusRequester() }
+    val remoteFocus = remember { FocusRequester() }
+    val verifyFocus = remember { FocusRequester() }
+    val cancelFocus = remember { FocusRequester() }
+    val saveFocus = remember { FocusRequester() }
+
+    val submit = {
+        if (!editor.isSaving) {
+            saveFocus.requestFocusSafely()
+            onSave(localUrl, remoteUrl, verifyConnectivity)
+        }
+    }
+    val savingAlpha = if (editor.isSaving) 0.55f else 1f
+
+    BackHandler(enabled = true) {
+        if (!editor.isSaving) {
+            onDismiss()
+        }
+    }
+
+    LaunchedEffect(editor.serverId) {
+        requestFocusWithRetry(localFocus)
+    }
+
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.60f))
+                .padding(horizontal = 48.dp, vertical = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .width(520.dp)
+                    .testTag(TV_SERVER_ENDPOINTS_OVERLAY_TEST_TAG)
+                    .clip(SERVER_ENDPOINTS_DIALOG_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.96f))
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), SERVER_ENDPOINTS_DIALOG_SHAPE)
+                    .focusGroup()
+                    .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_server_urls_dialog_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = editor.serverName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            OutlinedTextField(
+                value = localUrl,
+                onValueChange = { localUrl = it },
+                label = { M3Text(stringResource(R.string.settings_server_local_url_label)) },
+                placeholder = { M3Text(stringResource(R.string.settings_server_local_url_placeholder)) },
+                singleLine = true,
+                enabled = !editor.isSaving,
+                keyboardOptions =
+                    KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Next,
+                    ),
+                keyboardActions = KeyboardActions(onNext = { remoteFocus.requestFocusSafely() }),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(SERVER_LOCAL_URL_FIELD_TEST_TAG)
+                        .focusRequester(localFocus)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                            down = remoteFocus
+                        }.onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type == KeyEventType.KeyDown) {
+                                when (keyEvent.nativeKeyEvent.keyCode) {
+                                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                                        remoteFocus.requestFocusSafely()
+                                        true
+                                    }
+
+                                    AndroidKeyEvent.KEYCODE_DPAD_UP -> true
+
+                                    else -> false
+                                }
+                            } else {
+                                false
+                            }
+                        },
+            )
+
+            OutlinedTextField(
+                value = remoteUrl,
+                onValueChange = { remoteUrl = it },
+                label = { M3Text(stringResource(R.string.settings_server_remote_url_label)) },
+                placeholder = { M3Text(stringResource(R.string.settings_server_remote_url_placeholder)) },
+                singleLine = true,
+                enabled = !editor.isSaving,
+                keyboardOptions =
+                    KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                    ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(SERVER_REMOTE_URL_FIELD_TEST_TAG)
+                        .focusRequester(remoteFocus)
+                        .focusProperties {
+                            up = localFocus
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                            down = verifyFocus
+                        }.onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type == KeyEventType.KeyDown) {
+                                when (keyEvent.nativeKeyEvent.keyCode) {
+                                    AndroidKeyEvent.KEYCODE_DPAD_UP -> {
+                                        localFocus.requestFocusSafely()
+                                        true
+                                    }
+
+                                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                                        verifyFocus.requestFocusSafely()
+                                        true
+                                    }
+
+                                    else -> false
+                                }
+                            } else {
+                                false
+                            }
+                        },
+            )
+
+            TvSettingsToggleRow(
+                title = stringResource(R.string.settings_server_urls_verify_label),
+                subtitle = stringResource(R.string.settings_server_urls_verify_desc),
+                checked = verifyConnectivity,
+                onCheckedChange = { checked ->
+                    if (!editor.isSaving) {
+                        verifyConnectivity = checked
+                    }
+                },
+                modifier =
+                    Modifier
+                        .graphicsLayer { alpha = savingAlpha }
+                        .focusRequester(verifyFocus)
+                        .focusProperties {
+                            up = if (editor.isSaving) FocusRequester.Cancel else remoteFocus
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                            down = saveFocus
+                        },
+            )
+
+            if (editor.error != null) {
+                Text(
+                    text = editor.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+            ) {
+                TvActionButton(
+                    label = stringResource(R.string.action_cancel),
+                    onClick = {
+                        if (!editor.isSaving) {
+                            onDismiss()
+                        }
+                    },
+                    primary = false,
+                    modifier =
+                        Modifier
+                            .graphicsLayer { alpha = savingAlpha }
+                            .focusRequester(cancelFocus)
+                            .focusProperties {
+                                up = verifyFocus
+                                left = FocusRequester.Cancel
+                                right = saveFocus
+                                down = FocusRequester.Cancel
+                            },
+                )
+                TvActionButton(
+                    label =
+                        stringResource(
+                            if (editor.isSaving) R.string.settings_server_urls_saving else R.string.action_save,
+                        ),
+                    onClick = submit,
+                    primary = true,
+                    modifier =
+                        Modifier
+                            .graphicsLayer { alpha = savingAlpha }
+                            .focusRequester(saveFocus)
+                            .focusProperties {
+                                up = verifyFocus
+                                left = cancelFocus
                                 right = FocusRequester.Cancel
                                 down = FocusRequester.Cancel
                             },

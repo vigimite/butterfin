@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::application::{LOCAL_PROBE_TIMEOUT, execute_with_failover};
 use crate::domain::presentation::MAX_IDLE_BACKDROPS;
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DisplayProfile, EpisodeItem, FavoritesFeed,
@@ -67,16 +68,28 @@ where
 
     pub(crate) async fn refresh_home(&self) -> Result<HomeFeed, ButterfinError> {
         let session = self.store.require_session()?;
-        let feed = self
-            .media_server
-            .home(&session, &self.identity, self.profile.image_widths())
-            .await?;
+        let widths = self.profile.image_widths();
+        let (feed, used_session) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                async move { media_server.home(&active_session, identity, widths).await }
+            },
+        )
+        .await?;
         if self
             .store
-            .account_session(&session.account_id)?
-            .is_some_and(|current| current.access_token == session.access_token)
+            .account_session(&used_session.account_id)?
+            .is_some_and(|current| {
+                current.access_token == used_session.access_token
+                    && current.server_url == used_session.server_url
+            })
         {
-            let key = self.home_cache_key(&session);
+            let key = self.home_cache_key(&used_session);
             self.store.save_home_cache(&key, &feed)?;
         }
         Ok(feed)
@@ -87,14 +100,24 @@ where
         unwatched_only: bool,
     ) -> Result<FavoritesFeed, ButterfinError> {
         let session = self.store.require_session()?;
-        self.media_server
-            .favorites(
-                &session,
-                &self.identity,
-                unwatched_only,
-                self.profile.image_widths(),
-            )
-            .await
+        let widths = self.profile.image_widths();
+        let (feed, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                async move {
+                    media_server
+                        .favorites(&active_session, identity, unwatched_only, widths)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(feed)
     }
 
     pub(crate) async fn idle_backdrops(
@@ -103,14 +126,24 @@ where
     ) -> Result<Vec<IdleBackdropItem>, ButterfinError> {
         let session = self.store.require_session()?;
         let clamped_limit = limit.clamp(1, MAX_IDLE_BACKDROPS);
-        self.media_server
-            .idle_backdrops(
-                &session,
-                &self.identity,
-                clamped_limit,
-                self.profile.image_widths(),
-            )
-            .await
+        let widths = self.profile.image_widths();
+        let (items, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                async move {
+                    media_server
+                        .idle_backdrops(&active_session, identity, clamped_limit, widths)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(items)
     }
 
     pub(crate) async fn library_page(
@@ -119,14 +152,25 @@ where
     ) -> Result<LibraryPage, ButterfinError> {
         let session = self.store.require_session()?;
         let query = LibraryQuery::new(request)?;
-        self.media_server
-            .library_page(
-                &session,
-                &self.identity,
-                &query,
-                self.profile.image_widths(),
-            )
-            .await
+        let widths = self.profile.image_widths();
+        let (page, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let query = &query;
+                async move {
+                    media_server
+                        .library_page(&active_session, identity, query, widths)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(page)
     }
 
     pub(crate) async fn library_filters(
@@ -149,10 +193,23 @@ where
             }
             cache.filter_options_generation
         };
-        let options = self
-            .media_server
-            .library_filters(&session, &self.identity, &library_id, library_kind)
-            .await?;
+        let (options, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let library_id = &library_id;
+                async move {
+                    media_server
+                        .library_filters(&active_session, identity, library_id, library_kind)
+                        .await
+                }
+            },
+        )
+        .await?;
         {
             let mut cache = self.lock_caches()?;
             if cache.filter_options_generation == generation {
@@ -168,14 +225,25 @@ where
     ) -> Result<Vec<MediaCard>, ButterfinError> {
         let session = self.store.require_session()?;
         let collection_id = ItemId::parse(collection_id)?;
-        self.media_server
-            .collection_items(
-                &session,
-                &self.identity,
-                &collection_id,
-                self.profile.image_widths(),
-            )
-            .await
+        let widths = self.profile.image_widths();
+        let (items, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let collection_id = &collection_id;
+                async move {
+                    media_server
+                        .collection_items(&active_session, identity, collection_id, widths)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(items)
     }
 
     pub(crate) async fn genre_items(
@@ -185,14 +253,25 @@ where
     ) -> Result<Vec<MediaCard>, ButterfinError> {
         let session = self.store.require_session()?;
         let query = GenreQuery::new(genre, limit)?;
-        self.media_server
-            .genre_items(
-                &session,
-                &self.identity,
-                &query,
-                self.profile.image_widths(),
-            )
-            .await
+        let widths = self.profile.image_widths();
+        let (items, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let query = &query;
+                async move {
+                    media_server
+                        .genre_items(&active_session, identity, query, widths)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(items)
     }
 
     pub(crate) async fn can_scan_libraries(&self) -> Result<bool, ButterfinError> {
@@ -205,10 +284,22 @@ where
             }
             cache.can_scan_generation
         };
-        let can_scan = self
-            .media_server
-            .can_scan_libraries(&session, &self.identity)
-            .await?;
+        let (can_scan, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                async move {
+                    media_server
+                        .can_scan_libraries(&active_session, identity)
+                        .await
+                }
+            },
+        )
+        .await?;
         {
             let mut cache = self.lock_caches()?;
             if cache.can_scan_generation == generation {
@@ -224,18 +315,46 @@ where
     ) -> Result<(), ButterfinError> {
         let session = self.store.require_session()?;
         let library_id = library_id.map(ItemId::parse).transpose()?;
-        self.media_server
-            .trigger_library_scan(&session, &self.identity, library_id.as_ref())
-            .await?;
+        execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let library_id = library_id.as_ref();
+                async move {
+                    media_server
+                        .trigger_library_scan(&active_session, identity, library_id)
+                        .await
+                }
+            },
+        )
+        .await?;
         self.clear_filter_options_cache()?;
         Ok(())
     }
 
     pub(crate) async fn library_scan_status(&self) -> Result<LibraryScanStatus, ButterfinError> {
         let session = self.store.require_session()?;
-        self.media_server
-            .library_scan_status(&session, &self.identity)
-            .await
+        let (status, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                async move {
+                    media_server
+                        .library_scan_status(&active_session, identity)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(status)
     }
 
     fn clear_filter_options_cache(&self) -> Result<(), ButterfinError> {
@@ -284,14 +403,25 @@ where
     ) -> Result<SeriesOverview, ButterfinError> {
         let session = self.store.require_session()?;
         let series_id = ItemId::parse(series_id)?;
-        self.media_server
-            .series(
-                &session,
-                &self.identity,
-                &series_id,
-                self.profile.image_widths(),
-            )
-            .await
+        let widths = self.profile.image_widths();
+        let (overview, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let series_id = &series_id;
+                async move {
+                    media_server
+                        .series(&active_session, identity, series_id, widths)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(overview)
     }
 
     pub(crate) async fn season_episodes(
@@ -302,28 +432,50 @@ where
         let session = self.store.require_session()?;
         let series_id = ItemId::parse(series_id)?;
         let season_id = ItemId::parse(season_id)?;
-        self.media_server
-            .season_episodes(
-                &session,
-                &self.identity,
-                &series_id,
-                &season_id,
-                self.profile.image_widths(),
-            )
-            .await
+        let widths = self.profile.image_widths();
+        let (episodes, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let series_id = &series_id;
+                let season_id = &season_id;
+                async move {
+                    media_server
+                        .season_episodes(&active_session, identity, series_id, season_id, widths)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(episodes)
     }
 
     pub(crate) async fn item_detail(&self, item_id: String) -> Result<ItemDetail, ButterfinError> {
         let session = self.store.require_session()?;
         let item_id = ItemId::parse(item_id)?;
-        self.media_server
-            .detail(
-                &session,
-                &self.identity,
-                &item_id,
-                self.profile.image_widths(),
-            )
-            .await
+        let widths = self.profile.image_widths();
+        let (detail, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let item_id = &item_id;
+                async move {
+                    media_server
+                        .detail(&active_session, identity, item_id, widths)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(detail)
     }
 
     pub(crate) async fn set_played(
@@ -333,9 +485,24 @@ where
     ) -> Result<(), ButterfinError> {
         let session = self.store.require_session()?;
         let item_id = ItemId::parse(item_id)?;
-        self.media_server
-            .set_played(&session, &self.identity, &item_id, played)
-            .await
+        execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let item_id = &item_id;
+                async move {
+                    media_server
+                        .set_played(&active_session, identity, item_id, played)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(())
     }
 
     pub(crate) async fn set_favorite(
@@ -345,9 +512,24 @@ where
     ) -> Result<(), ButterfinError> {
         let session = self.store.require_session()?;
         let item_id = ItemId::parse(item_id)?;
-        self.media_server
-            .set_favorite(&session, &self.identity, &item_id, favorite)
-            .await
+        execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let item_id = &item_id;
+                async move {
+                    media_server
+                        .set_favorite(&active_session, identity, item_id, favorite)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(())
     }
 
     pub(crate) async fn clear_resume_progress(
@@ -356,9 +538,24 @@ where
     ) -> Result<(), ButterfinError> {
         let session = self.store.require_session()?;
         let item_id = ItemId::parse(item_id)?;
-        self.media_server
-            .clear_resume_progress(&session, &self.identity, &item_id)
-            .await
+        execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let item_id = &item_id;
+                async move {
+                    media_server
+                        .clear_resume_progress(&active_session, identity, item_id)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(())
     }
 
     pub(crate) async fn search(
@@ -373,14 +570,25 @@ where
         }
         let session = self.store.require_session()?;
         let search_query = SearchQuery::new(trimmed, scope, limit)?;
-        self.media_server
-            .search(
-                &session,
-                &self.identity,
-                &search_query,
-                self.profile.image_widths(),
-            )
-            .await
+        let widths = self.profile.image_widths();
+        let (items, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let search_query = &search_query;
+                async move {
+                    media_server
+                        .search(&active_session, identity, search_query, widths)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(items)
     }
 
     pub(crate) async fn search_by_person(
@@ -391,14 +599,25 @@ where
     ) -> Result<Vec<MediaCard>, ButterfinError> {
         let session = self.store.require_session()?;
         let search_query = SearchQuery::by_person(person_id, scope, limit)?;
-        self.media_server
-            .search(
-                &session,
-                &self.identity,
-                &search_query,
-                self.profile.image_widths(),
-            )
-            .await
+        let widths = self.profile.image_widths();
+        let (items, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let search_query = &search_query;
+                async move {
+                    media_server
+                        .search(&active_session, identity, search_query, widths)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(items)
     }
 
     fn home_cache_key(&self, session: &ActiveSession) -> String {

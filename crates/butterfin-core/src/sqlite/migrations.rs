@@ -1,6 +1,6 @@
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
-use crate::domain::ButterfinError;
+use crate::domain::{ButterfinError, ServerEndpointKind, ServerUrl, classify_endpoint_kind};
 
 use super::storage_err;
 
@@ -56,6 +56,11 @@ const MIGRATIONS: &[Migration] = &[
         version: 9,
         sql: include_str!("migrations/0009_unified_continue_watching.sql"),
         hook: None,
+    },
+    Migration {
+        version: 10,
+        sql: include_str!("migrations/0010_dual_server_urls.sql"),
+        hook: Some(backfill_server_endpoints),
     },
 ];
 
@@ -121,6 +126,51 @@ fn migration_err(version: u32, err: rusqlite::Error) -> ButterfinError {
     ButterfinError::Storage {
         reason: format!("migration v{version}: {err}"),
     }
+}
+
+fn backfill_server_endpoints(tx: &Transaction<'_>) -> Result<(), ButterfinError> {
+    let rows: Vec<(String, String)> = {
+        let mut stmt = tx
+            .prepare("SELECT server_id, server_url FROM servers")
+            .map_err(|err| migration_err(10, err))?;
+        let mapped = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|err| migration_err(10, err))?;
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| migration_err(10, err))?
+    };
+
+    let mut update_local = tx
+        .prepare(
+            "UPDATE servers SET server_url = ?1, local_url = ?1, remote_url = NULL WHERE server_id = ?2",
+        )
+        .map_err(|err| migration_err(10, err))?;
+    let mut update_remote = tx
+        .prepare(
+            "UPDATE servers SET server_url = ?1, local_url = NULL, remote_url = ?1 WHERE server_id = ?2",
+        )
+        .map_err(|err| migration_err(10, err))?;
+
+    for (server_id, raw_url) in rows {
+        let Ok(parsed) = ServerUrl::parse(&raw_url) else {
+            continue;
+        };
+        match classify_endpoint_kind(&parsed) {
+            ServerEndpointKind::Local => {
+                update_local
+                    .execute(params![parsed.as_str(), server_id])
+                    .map_err(|err| migration_err(10, err))?;
+            }
+            ServerEndpointKind::Remote => {
+                update_remote
+                    .execute(params![parsed.as_str(), server_id])
+                    .map_err(|err| migration_err(10, err))?;
+            }
+        }
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

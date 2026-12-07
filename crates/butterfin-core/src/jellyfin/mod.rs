@@ -19,8 +19,8 @@ use crate::domain::{
     LibraryScanStatus, LibrarySortBy, LibrarySummary, MediaCard, MediaRail, MediaSegment,
     MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport, PlaybackRequest,
     PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SearchQuery, SearchScope,
-    SearchTarget, SeriesOverview, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
-    WatchStatusFilter,
+    SearchTarget, SeriesOverview, ServerEndpoints, ServerInfo, ServerUrl, SortOrder,
+    SubtitleSelection, WatchStatusFilter,
 };
 
 use client::{HttpClient, append_query, build_auth_header};
@@ -241,7 +241,8 @@ fn map_sign_in_forbidden(err: ButterfinError) -> ButterfinError {
         | ButterfinError::NotSignedIn
         | ButterfinError::Network { .. }
         | ButterfinError::Decode { .. }
-        | ButterfinError::Storage { .. }) => err,
+        | ButterfinError::Storage { .. }
+        | ButterfinError::ServerMismatch { .. }) => err,
     }
 }
 
@@ -253,6 +254,19 @@ impl MediaServer for JellyfinServer {
     async fn ping(&self, server_url: &ServerUrl) -> Result<ServerInfo, ButterfinError> {
         let url = format!("{}/System/Info/Public", server_url.as_str());
         let body = self.client.get_text(&url, None).await?;
+        Ok(mapper::map_server_info(decode(&body)?))
+    }
+
+    async fn probe(
+        &self,
+        server_url: &ServerUrl,
+        timeout: Duration,
+    ) -> Result<ServerInfo, ButterfinError> {
+        let url = format!("{}/System/Info/Public", server_url.as_str());
+        let body = self
+            .client
+            .get_text_with_timeout(&url, None, timeout)
+            .await?;
         Ok(mapper::map_server_info(decode(&body)?))
     }
 
@@ -994,9 +1008,13 @@ fn build_active_session(
         &parsed.user.id,
         parsed.user.primary_image_tag.as_deref(),
     );
+    let endpoints = ServerEndpoints::from_single(server_url.clone());
     ActiveSession {
         account_id,
-        server_url: server_url.clone(),
+        server_url: endpoints.active_url,
+        local_url: endpoints.local_url,
+        remote_url: endpoints.remote_url,
+        active_endpoint_kind: endpoints.active_kind,
         server_name: public_info.server_name,
         server_id,
         user_id: parsed.user.id,
@@ -4857,9 +4875,14 @@ mod tests {
     #[test]
     fn builds_sessions_logout_request_with_auth_header() {
         let identity = DeviceIdentity::new("dev-1".into(), "Shield TV".into());
+        let endpoints =
+            ServerEndpoints::from_single(ServerUrl::parse("https://jf.local/media/").unwrap());
         let session = ActiveSession {
             account_id: ActiveSession::account_id_for("srv-1", "usr-1"),
-            server_url: ServerUrl::parse("https://jf.local/media/").unwrap(),
+            server_url: endpoints.active_url,
+            local_url: endpoints.local_url,
+            remote_url: endpoints.remote_url,
+            active_endpoint_kind: endpoints.active_kind,
             server_name: "Home".into(),
             server_id: "srv-1".into(),
             user_id: "usr-1".into(),

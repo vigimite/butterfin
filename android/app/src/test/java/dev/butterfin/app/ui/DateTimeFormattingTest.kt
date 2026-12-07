@@ -78,6 +78,7 @@ import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.ServerEndpointKind
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.TimeFormatPreference
@@ -923,7 +924,11 @@ class DateTimeFormattingTest {
     private fun sampleSession(): SessionSummary =
         SessionSummary(
             accountId = "srv-1:usr-1",
+            serverId = "srv-1",
             serverUrl = "https://jf.local",
+            localUrl = "https://jf.local",
+            remoteUrl = null,
+            activeEndpointKind = ServerEndpointKind.LOCAL,
             serverName = "Jellyfin",
             userId = "usr-1",
             username = "alice",

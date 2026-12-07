@@ -1,11 +1,13 @@
 package dev.butterfin.app.state
 
+import android.app.Application
 import android.content.Context
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.test.core.app.ApplicationProvider
+import dev.butterfin.app.R
 import dev.butterfin.app.ui.player.PlaybackLoopMode
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.resolvePlaybackLoopMode
@@ -24,9 +26,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import uniffi.butterfin_core.ButterfinException
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.CardClickAction
+import uniffi.butterfin_core.DiscoveredServer
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
 import uniffi.butterfin_core.ItemDetail
@@ -42,8 +46,10 @@ import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.QuickConnectSession
 import uniffi.butterfin_core.RailKind
+import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.SeriesOverview
 import uniffi.butterfin_core.ServerConnectionInfo
+import uniffi.butterfin_core.ServerEndpointKind
 import uniffi.butterfin_core.ServerInfo
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SubtitleMode
@@ -561,6 +567,14 @@ class LifecycleAndStatePerfTest {
                         completedRecently = false,
                     ),
                 accountPin = AccountPinState(flow = AccountPinFlow.Set, step = AccountPinStep.EnterNew),
+                serverEndpointsEditor =
+                    ServerEndpointsEditorState(
+                        serverId = "srv-1",
+                        serverName = "Jellyfin",
+                        localUrl = "http://192.168.1.50:8096",
+                        remoteUrl = "https://jellyfin.example.com",
+                        isSaving = true,
+                    ),
                 backStack = listOf(AppDestination.Home, AppDestination.Player(plan = plan, isReloading = true)),
                 home =
                     HomeState(
@@ -625,6 +639,7 @@ class LifecycleAndStatePerfTest {
         val suspended = busy.normalizedForSuspend()
         assertFalse(suspended.isOpeningPlayback)
         assertNull(suspended.accountPin)
+        assertNull(suspended.serverEndpointsEditor)
         assertNull(suspended.contextMenu)
         assertFalse(suspended.home.isRefreshing)
         assertEquals(busy.home.rails, suspended.home.rails)
@@ -858,12 +873,192 @@ class LifecycleAndStatePerfTest {
             detach()
         }
     }
+
+    @Test
+    fun serverEndpointValidationErrorsDeduplicationAndDualEndpointDetection() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+
+        val singleLocal = sampleSession()
+        assertFalse(singleLocal.hasDualEndpoints())
+
+        val dual =
+            singleLocal.copy(
+                serverUrl = "https://jellyfin.example.com",
+                localUrl = "http://192.168.1.50:8096",
+                remoteUrl = "https://jellyfin.example.com",
+                activeEndpointKind = ServerEndpointKind.REMOTE,
+            )
+        assertTrue(dual.hasDualEndpoints())
+
+        assertEquals(
+            app.getString(R.string.settings_server_urls_error_both_empty),
+            resolveServerEndpointsValidationError(app, "  ", ""),
+        )
+        assertEquals(
+            app.getString(R.string.settings_server_urls_error_duplicate),
+            resolveServerEndpointsValidationError(
+                app,
+                "http://192.168.1.50:8096/",
+                "HTTP://192.168.1.50:8096",
+            ),
+        )
+        assertEquals(
+            app.getString(R.string.settings_server_urls_error_duplicate),
+            resolveServerEndpointsValidationError(
+                app,
+                "HTTPS://Jellyfin.Example.COM/Jellyfin/",
+                "https://jellyfin.example.com/Jellyfin",
+            ),
+        )
+        assertNull(
+            resolveServerEndpointsValidationError(
+                app,
+                "https://jellyfin.example.com/Jellyfin",
+                "https://jellyfin.example.com/jellyfin",
+            ),
+        )
+        assertNull(
+            resolveServerEndpointsValidationError(
+                app,
+                "http://192.168.1.50:8096",
+                "https://jellyfin.example.com",
+            ),
+        )
+
+        val editor =
+            ServerEndpointsEditorState(
+                serverId = "srv-1",
+                serverName = "Home",
+                localUrl = "http://192.168.1.50:8096",
+                remoteUrl = "https://jellyfin.example.com",
+            )
+        assertFalse(canDismissServerEndpointsEditor(null))
+        assertTrue(canDismissServerEndpointsEditor(editor))
+        assertFalse(canDismissServerEndpointsEditor(editor.copy(isSaving = true)))
+
+        assertEquals(
+            app.getString(R.string.settings_server_urls_error_mismatch_named, "Other Server"),
+            formatServerEndpointsError(
+                app,
+                ButterfinException.ServerMismatch("srv-1", "srv-2", "Other Server"),
+            ),
+        )
+        assertEquals(
+            app.getString(R.string.settings_server_urls_error_mismatch),
+            formatServerEndpointsError(
+                app,
+                ButterfinException.ServerMismatch("srv-1", "srv-2", " "),
+            ),
+        )
+        assertEquals(
+            app.getString(R.string.settings_server_urls_error_invalid_url),
+            formatServerEndpointsError(app, ButterfinException.InvalidUrl("bad scheme")),
+        )
+        assertEquals(
+            app.getString(R.string.settings_server_urls_error_unreachable),
+            formatServerEndpointsError(app, ButterfinException.Network("timeout")),
+        )
+
+        val signIn =
+            AppUiState.SignIn(
+                savedServers =
+                    listOf(
+                        SavedServer(
+                            serverId = "srv-1",
+                            serverName = "Home",
+                            serverUrl = "https://jellyfin.example.com",
+                            localUrl = "http://192.168.1.50:8096",
+                            remoteUrl = "https://jellyfin.example.com",
+                            activeEndpointKind = ServerEndpointKind.REMOTE,
+                        ),
+                    ),
+                discoveredServers =
+                    listOf(
+                        DiscoveredServer(
+                            id = "srv-other-id",
+                            name = "Home LAN",
+                            url = "http://192.168.1.50:8096/",
+                        ),
+                        DiscoveredServer(
+                            id = "srv-2",
+                            name = "Studio",
+                            url = "http://192.168.1.60:8096",
+                        ),
+                    ),
+            )
+        assertEquals(listOf("srv-2"), signIn.uniqueDiscoveredServers.map { it.id })
+    }
+
+    @Test
+    fun withSyncedSessionInvalidatesCachesOnlyOnEndpointFlip() {
+        val localSession =
+            sampleSession().copy(
+                serverUrl = "http://192.168.1.50:8096",
+                localUrl = "http://192.168.1.50:8096",
+                remoteUrl = "https://jellyfin.example.com",
+                activeEndpointKind = ServerEndpointKind.LOCAL,
+            )
+        val cachedLibrary =
+            LibraryState(
+                libraryId = "lib-movies",
+                name = "Movies",
+                items = listOf(sampleCard(id = "mov-1", title = "Arrival")),
+                totalCount = 1u,
+            )
+        val ready =
+            ReadyState(
+                session = localSession,
+                cachedLibrariesById = mapOf(cachedLibrary.libraryId to cachedLibrary),
+                favorites = FavoritesState(isStale = false),
+                serverEndpointsEditor =
+                    ServerEndpointsEditorState(
+                        serverId = localSession.serverId,
+                        serverName = localSession.serverName,
+                        localUrl = localSession.localUrl.orEmpty(),
+                        remoteUrl = localSession.remoteUrl.orEmpty(),
+                    ),
+            )
+
+        val (unchanged, unchangedFlipped) = ready.withSyncedSession(localSession)
+        assertSame(ready, unchanged)
+        assertFalse(unchangedFlipped)
+
+        val (otherAccount, otherFlipped) =
+            ready.withSyncedSession(localSession.copy(accountId = "srv-1:usr-2", serverUrl = "https://jellyfin.example.com"))
+        assertSame(ready, otherAccount)
+        assertFalse(otherFlipped)
+
+        val renamedSameUrl = localSession.copy(serverName = "Updated Home")
+        val (metadataUpdated, metadataFlipped) = ready.withSyncedSession(renamedSameUrl)
+        assertFalse(metadataFlipped)
+        assertEquals(renamedSameUrl, metadataUpdated.session)
+        assertEquals(ready.cachedLibrariesById, metadataUpdated.cachedLibrariesById)
+        assertFalse(metadataUpdated.favorites.isStale)
+
+        val remoteSession =
+            localSession.copy(
+                serverUrl = "https://jellyfin.example.com",
+                activeEndpointKind = ServerEndpointKind.REMOTE,
+            )
+        val (flippedState, endpointFlipped) = ready.withSyncedSession(remoteSession)
+        assertTrue(endpointFlipped)
+        assertEquals(remoteSession, flippedState.session)
+        assertTrue(flippedState.cachedLibrariesById.isEmpty())
+        assertTrue(flippedState.favorites.isStale)
+
+        val suspended = ready.normalizedForSuspend()
+        assertNull(suspended.serverEndpointsEditor)
+    }
 }
 
 private fun sampleSession(): SessionSummary =
     SessionSummary(
         accountId = "srv-1:usr-1",
+        serverId = "srv-1",
         serverUrl = "https://jf.local",
+        localUrl = "https://jf.local",
+        remoteUrl = null,
+        activeEndpointKind = ServerEndpointKind.LOCAL,
         serverName = "Jellyfin",
         userId = "usr-1",
         username = "alice",

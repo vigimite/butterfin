@@ -16,9 +16,10 @@ use crate::domain::presentation::{
 use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, AudioNormalizationMode, ButterfinError,
     DateFormatPreference, HomeFeed, LibraryViewPreferences, LocalStore, MatchFrameRateMode,
-    SavedAccount, SavedServer, SegmentSkipMode, SegmentSkipPreferences, ServerUrl, StartupBehavior,
-    StoredAccountPin, SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition,
-    SubtitleSize, SubtitleStyle, TimeFormatPreference,
+    SavedAccount, SavedServer, SegmentSkipMode, SegmentSkipPreferences, ServerEndpoints, ServerUrl,
+    StartupBehavior, StoredAccountPin, SubtitleBackground, SubtitleColor, SubtitleEdge,
+    SubtitlePosition, SubtitleSize, SubtitleStyle, TimeFormatPreference, resolve_endpoint_kind,
+    rewrite_url_base,
 };
 
 const DEVICE_ID_KEY: &str = "device_id";
@@ -89,6 +90,53 @@ impl SqliteStore {
         self.state.lock().map_err(|_| ButterfinError::Storage {
             reason: "database lock poisoned".into(),
         })
+    }
+
+    fn rewrite_home_cache_unlocked(
+        &self,
+        server_id: &str,
+        new_base: &str,
+        snapshot: HomeCacheRewriteSnapshot,
+    ) -> Result<(), ButterfinError> {
+        if snapshot.rows.is_empty() {
+            return Ok(());
+        }
+        let rewritten = prepare_rewritten_home_cache_entries(snapshot, new_base)?;
+        if rewritten.is_empty() {
+            return Ok(());
+        }
+
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        let current_url: Option<String> = tx
+            .query_row(
+                "SELECT server_url FROM servers WHERE server_id = ?1",
+                params![server_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage_err)?;
+        if current_url.as_deref() != Some(new_base) {
+            return Ok(());
+        }
+        {
+            let mut update_stmt = tx
+                .prepare_cached(
+                    "UPDATE home_cache
+                     SET payload_json = ?1
+                     WHERE cache_key = ?2 AND payload_json = ?3",
+                )
+                .map_err(storage_err)?;
+            for (cache_key, original_json, updated_json) in rewritten {
+                update_stmt
+                    .execute(params![updated_json, cache_key, original_json])
+                    .map_err(storage_err)?;
+            }
+        }
+        tx.commit().map_err(storage_err)
     }
 }
 
@@ -167,21 +215,34 @@ impl LocalStore for SqliteStore {
         let mut stmt = state
             .conn
             .prepare_cached(
-                "SELECT server_id, server_name, server_url
+                "SELECT server_id, server_name, server_url, local_url, remote_url
                  FROM servers
                  ORDER BY last_used_at DESC, server_name ASC, server_id ASC",
             )
             .map_err(storage_err)?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(SavedServer {
-                    server_id: row.get(0)?,
-                    server_name: row.get(1)?,
-                    server_url: row.get(2)?,
-                })
-            })
+        let raw_rows = stmt
+            .query_map([], read_saved_server_row)
+            .map_err(storage_err)?
+            .collect::<Result<Vec<_>, _>>()
             .map_err(storage_err)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(storage_err)
+        raw_rows.into_iter().map(row_to_saved_server).collect()
+    }
+
+    fn saved_server(&self, server_id: &str) -> Result<Option<SavedServer>, ButterfinError> {
+        let state = self.lock()?;
+        let mut stmt = state
+            .conn
+            .prepare_cached(
+                "SELECT server_id, server_name, server_url, local_url, remote_url
+                 FROM servers
+                 WHERE server_id = ?1",
+            )
+            .map_err(storage_err)?;
+        let row = stmt
+            .query_row(params![server_id], read_saved_server_row)
+            .optional()
+            .map_err(storage_err)?;
+        row.map(row_to_saved_server).transpose()
     }
 
     fn account_session(&self, account_id: &str) -> Result<Option<ActiveSession>, ButterfinError> {
@@ -219,59 +280,100 @@ impl LocalStore for SqliteStore {
     }
 
     fn save_session(&self, session: &ActiveSession) -> Result<(), ButterfinError> {
-        let mut state = self.lock()?;
-        let tx = state
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+        let pending_home_rewrite = {
+            let mut state = self.lock()?;
+            let tx = state
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage_err)?;
+            let now = next_last_used_at(&tx)?;
+
+            let existing_server = load_saved_server_row(&tx, &session.server_id)?;
+            let existing_local = existing_server
+                .as_ref()
+                .and_then(|row| parse_optional_stored_url(row.local_url.as_deref()));
+            let existing_remote = existing_server
+                .as_ref()
+                .and_then(|row| parse_optional_stored_url(row.remote_url.as_deref()));
+            let merged = ServerEndpoints::merge_sign_in(
+                session.server_url.clone(),
+                existing_local.as_ref(),
+                existing_remote.as_ref(),
+            );
+
+            tx.execute(
+                "INSERT INTO servers (server_id, server_url, local_url, remote_url, server_name, last_used_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(server_id) DO UPDATE SET
+                    server_url = excluded.server_url,
+                    local_url = excluded.local_url,
+                    remote_url = excluded.remote_url,
+                    server_name = excluded.server_name,
+                    last_used_at = excluded.last_used_at",
+                params![
+                    session.server_id,
+                    merged.active_url.as_str(),
+                    merged.local_url.as_ref().map(ServerUrl::as_str),
+                    merged.remote_url.as_ref().map(ServerUrl::as_str),
+                    session.server_name,
+                    now,
+                ],
+            )
             .map_err(storage_err)?;
-        let now = next_last_used_at(&tx)?;
 
-        tx.execute(
-            "INSERT INTO servers (server_id, server_url, server_name, last_used_at)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(server_id) DO UPDATE SET
-                server_url = excluded.server_url,
-                server_name = excluded.server_name,
-                last_used_at = excluded.last_used_at",
-            params![
-                session.server_id,
-                session.server_url.as_str(),
-                session.server_name,
-                now,
-            ],
-        )
-        .map_err(storage_err)?;
+            let pending_rewrite = if let Some(ref prev) = existing_server
+                && prev.server_url != merged.active_url.as_str()
+            {
+                Some(rewrite_avatars_and_snapshot_home_cache(
+                    &tx,
+                    &session.server_id,
+                    prev,
+                    merged.active_url.as_str(),
+                )?)
+            } else {
+                None
+            };
 
-        tx.execute(
-            "INSERT INTO accounts
-                (account_id, server_id, user_id, username, avatar_url, access_token, last_used_at, pin_hash, pin_salt)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL)
-             ON CONFLICT(server_id, user_id) DO UPDATE SET
-                account_id = excluded.account_id,
-                username = excluded.username,
-                avatar_url = excluded.avatar_url,
-                access_token = excluded.access_token,
-                last_used_at = excluded.last_used_at,
-                pin_hash = NULL,
-                pin_salt = NULL",
-            params![
-                session.account_id,
-                session.server_id,
-                session.user_id,
-                session.username,
-                session.avatar_url,
-                session.access_token,
-                now,
-            ],
-        )
-        .map_err(storage_err)?;
+            tx.execute(
+                "INSERT INTO accounts
+                    (account_id, server_id, user_id, username, avatar_url, access_token, last_used_at, pin_hash, pin_salt)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL)
+                 ON CONFLICT(server_id, user_id) DO UPDATE SET
+                    account_id = excluded.account_id,
+                    username = excluded.username,
+                    avatar_url = excluded.avatar_url,
+                    access_token = excluded.access_token,
+                    last_used_at = excluded.last_used_at,
+                    pin_hash = NULL,
+                    pin_salt = NULL",
+                params![
+                    session.account_id,
+                    session.server_id,
+                    session.user_id,
+                    session.username,
+                    session.avatar_url,
+                    session.access_token,
+                    now,
+                ],
+            )
+            .map_err(storage_err)?;
 
-        upsert_meta(&tx, ACTIVE_ACCOUNT_ID_KEY, &session.account_id)?;
-        tx.commit().map_err(storage_err)?;
+            upsert_meta(&tx, ACTIVE_ACCOUNT_ID_KEY, &session.account_id)?;
+            tx.commit().map_err(storage_err)?;
 
-        let mut stored = session.clone();
-        stored.has_pin = false;
-        state.cached_session = Some(Some(stored));
+            let mut stored = session.clone();
+            stored.server_url = merged.active_url.clone();
+            stored.local_url = merged.local_url;
+            stored.remote_url = merged.remote_url;
+            stored.active_endpoint_kind = merged.active_kind;
+            stored.has_pin = false;
+            state.cached_session = Some(Some(stored));
+            pending_rewrite.map(|snapshot| (merged.active_url, snapshot))
+        };
+
+        if let Some((active_url, snapshot)) = pending_home_rewrite {
+            self.rewrite_home_cache_unlocked(&session.server_id, active_url.as_str(), snapshot)?;
+        }
         Ok(())
     }
 
@@ -303,6 +405,122 @@ impl LocalStore for SqliteStore {
 
         state.cached_session = Some(Some(session.clone()));
         Ok(session)
+    }
+
+    fn update_server_endpoints(
+        &self,
+        server_id: &str,
+        local_url: Option<&ServerUrl>,
+        remote_url: Option<&ServerUrl>,
+        active_url: &ServerUrl,
+    ) -> Result<SavedServer, ButterfinError> {
+        let (saved, pending_rewrite) = {
+            let mut state = self.lock()?;
+            let tx = state
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage_err)?;
+            let Some(existing) = load_saved_server_row(&tx, server_id)? else {
+                return Err(ButterfinError::InvalidInput {
+                    reason: format!("unknown server: {server_id}"),
+                });
+            };
+
+            tx.execute(
+                "UPDATE servers
+                 SET server_url = ?1, local_url = ?2, remote_url = ?3
+                 WHERE server_id = ?4",
+                params![
+                    active_url.as_str(),
+                    local_url.map(ServerUrl::as_str),
+                    remote_url.map(ServerUrl::as_str),
+                    server_id,
+                ],
+            )
+            .map_err(storage_err)?;
+
+            let pending_rewrite = if existing.server_url != active_url.as_str() {
+                Some(rewrite_avatars_and_snapshot_home_cache(
+                    &tx,
+                    server_id,
+                    &existing,
+                    active_url.as_str(),
+                )?)
+            } else {
+                None
+            };
+            tx.commit().map_err(storage_err)?;
+
+            if matches!(
+                &state.cached_session,
+                Some(Some(active)) if active.server_id == server_id
+            ) {
+                let refreshed = load_active_session(&state.conn)?;
+                state.cached_session = Some(refreshed);
+            }
+
+            let active_endpoint_kind = resolve_endpoint_kind(active_url, local_url, remote_url);
+            (
+                SavedServer {
+                    server_id: existing.server_id,
+                    server_name: existing.server_name,
+                    server_url: active_url.as_str().to_string(),
+                    local_url: local_url.map(|url| url.as_str().to_string()),
+                    remote_url: remote_url.map(|url| url.as_str().to_string()),
+                    active_endpoint_kind,
+                },
+                pending_rewrite,
+            )
+        };
+
+        if let Some(snapshot) = pending_rewrite {
+            self.rewrite_home_cache_unlocked(server_id, active_url.as_str(), snapshot)?;
+        }
+        Ok(saved)
+    }
+
+    fn set_active_server_url(
+        &self,
+        server_id: &str,
+        active_url: &ServerUrl,
+    ) -> Result<Option<ActiveSession>, ButterfinError> {
+        let (active, pending_rewrite) = {
+            let mut state = self.lock()?;
+            let tx = state
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage_err)?;
+            let Some(existing) = load_saved_server_row(&tx, server_id)? else {
+                return Ok(None);
+            };
+
+            let target = active_url.as_str();
+            let is_configured = existing.server_url == target
+                || existing.local_url.as_deref() == Some(target)
+                || existing.remote_url.as_deref() == Some(target);
+            let pending_rewrite = if is_configured && existing.server_url != target {
+                tx.execute(
+                    "UPDATE servers SET server_url = ?1 WHERE server_id = ?2",
+                    params![target, server_id],
+                )
+                .map_err(storage_err)?;
+                Some(rewrite_avatars_and_snapshot_home_cache(
+                    &tx, server_id, &existing, target,
+                )?)
+            } else {
+                None
+            };
+            tx.commit().map_err(storage_err)?;
+
+            let active = load_active_session(&state.conn)?;
+            state.cached_session = Some(active.clone());
+            (active, pending_rewrite)
+        };
+
+        if let Some(snapshot) = pending_rewrite {
+            self.rewrite_home_cache_unlocked(server_id, active_url.as_str(), snapshot)?;
+        }
+        Ok(active)
     }
 
     fn set_account_pin(
@@ -731,9 +949,173 @@ impl LocalStore for SqliteStore {
     }
 }
 
+struct SavedServerRow {
+    server_id: String,
+    server_name: String,
+    server_url: String,
+    local_url: Option<String>,
+    remote_url: Option<String>,
+}
+
+fn read_saved_server_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SavedServerRow> {
+    Ok(SavedServerRow {
+        server_id: row.get(0)?,
+        server_name: row.get(1)?,
+        server_url: row.get(2)?,
+        local_url: row.get(3)?,
+        remote_url: row.get(4)?,
+    })
+}
+
+fn load_saved_server_row(
+    conn: &Connection,
+    server_id: &str,
+) -> Result<Option<SavedServerRow>, ButterfinError> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT server_id, server_name, server_url, local_url, remote_url
+             FROM servers
+             WHERE server_id = ?1",
+        )
+        .map_err(storage_err)?;
+    stmt.query_row(params![server_id], read_saved_server_row)
+        .optional()
+        .map_err(storage_err)
+}
+
+fn parse_optional_stored_url(raw: Option<&str>) -> Option<ServerUrl> {
+    raw.and_then(|value| ServerUrl::parse(value).ok())
+}
+
+fn row_to_saved_server(row: SavedServerRow) -> Result<SavedServer, ButterfinError> {
+    let active_url = parse_stored_server_url(&row.server_url)?;
+    let local_url = parse_optional_stored_url(row.local_url.as_deref());
+    let remote_url = parse_optional_stored_url(row.remote_url.as_deref());
+    let active_endpoint_kind =
+        resolve_endpoint_kind(&active_url, local_url.as_ref(), remote_url.as_ref());
+    Ok(SavedServer {
+        server_id: row.server_id,
+        server_name: row.server_name,
+        server_url: active_url.as_str().to_string(),
+        local_url: local_url.map(|url| url.as_str().to_string()),
+        remote_url: remote_url.map(|url| url.as_str().to_string()),
+        active_endpoint_kind,
+    })
+}
+
+struct HomeCacheRewriteSnapshot {
+    old_bases: Vec<String>,
+    rows: Vec<(String, String)>,
+}
+
+fn rewrite_avatars_and_snapshot_home_cache(
+    conn: &Connection,
+    server_id: &str,
+    previous: &SavedServerRow,
+    new_base: &str,
+) -> Result<HomeCacheRewriteSnapshot, ButterfinError> {
+    let mut old_bases: Vec<String> = Vec::with_capacity(3);
+    old_bases.push(previous.server_url.clone());
+    if let Some(ref local) = previous.local_url
+        && !old_bases.contains(local)
+    {
+        old_bases.push(local.clone());
+    }
+    if let Some(ref remote) = previous.remote_url
+        && !old_bases.contains(remote)
+    {
+        old_bases.push(remote.clone());
+    }
+    let old_base_refs: Vec<&str> = old_bases.iter().map(String::as_str).collect();
+
+    let account_avatars: Vec<(String, String)> = {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT account_id, avatar_url
+                 FROM accounts
+                 WHERE server_id = ?1 AND avatar_url IS NOT NULL",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![server_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(storage_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(storage_err)?
+    };
+    for (account_id, avatar_url) in account_avatars {
+        if let Some(rewritten) = rewrite_url_base(&avatar_url, &old_base_refs, new_base) {
+            conn.execute(
+                "UPDATE accounts SET avatar_url = ?1 WHERE account_id = ?2",
+                params![rewritten, account_id],
+            )
+            .map_err(storage_err)?;
+        }
+    }
+
+    let prefix_start = format!("{server_id}:");
+    let prefix_end = format!("{server_id};");
+    let rows: Vec<(String, String)> = {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT cache_key, payload_json
+                 FROM home_cache
+                 WHERE cache_key >= ?1 AND cache_key < ?2",
+            )
+            .map_err(storage_err)?;
+        let mapped = stmt
+            .query_map(params![prefix_start, prefix_end], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(storage_err)?;
+        mapped.collect::<Result<Vec<_>, _>>().map_err(storage_err)?
+    };
+
+    Ok(HomeCacheRewriteSnapshot { old_bases, rows })
+}
+
+fn prepare_rewritten_home_cache_entries(
+    snapshot: HomeCacheRewriteSnapshot,
+    new_base: &str,
+) -> Result<Vec<(String, String, String)>, ButterfinError> {
+    let old_base_refs: Vec<&str> = snapshot.old_bases.iter().map(String::as_str).collect();
+    let mut updates = Vec::new();
+    for (cache_key, payload_json) in snapshot.rows {
+        let Ok(mut feed) = serde_json::from_str::<HomeFeed>(&payload_json) else {
+            continue;
+        };
+        let mut changed = false;
+        for rail in &mut feed.rails {
+            for card in &mut rail.items {
+                if let Some(ref image_url) = card.image_url
+                    && let Some(rewritten) = rewrite_url_base(image_url, &old_base_refs, new_base)
+                {
+                    card.image_url = Some(rewritten);
+                    changed = true;
+                }
+                if let Some(ref backdrop_url) = card.backdrop_url
+                    && let Some(rewritten) =
+                        rewrite_url_base(backdrop_url, &old_base_refs, new_base)
+                {
+                    card.backdrop_url = Some(rewritten);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let updated_json =
+                serde_json::to_string(&feed).map_err(|e| ButterfinError::Storage {
+                    reason: format!("serialize rewritten home cache: {e}"),
+                })?;
+            updates.push((cache_key, payload_json, updated_json));
+        }
+    }
+    Ok(updates)
+}
+
 struct AccountSessionRow {
     account_id: String,
     server_url: String,
+    local_url: Option<String>,
+    remote_url: Option<String>,
     server_name: String,
     server_id: String,
     user_id: String,
@@ -753,21 +1135,30 @@ fn read_account_session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Account
     Ok(AccountSessionRow {
         account_id: row.get(0)?,
         server_url: row.get(1)?,
-        server_name: row.get(2)?,
-        server_id: row.get(3)?,
-        user_id: row.get(4)?,
-        username: row.get(5)?,
-        avatar_url: row.get(6)?,
-        access_token: row.get(7)?,
-        pin_hash: row.get(8)?,
-        pin_salt: row.get(9)?,
+        local_url: row.get(2)?,
+        remote_url: row.get(3)?,
+        server_name: row.get(4)?,
+        server_id: row.get(5)?,
+        user_id: row.get(6)?,
+        username: row.get(7)?,
+        avatar_url: row.get(8)?,
+        access_token: row.get(9)?,
+        pin_hash: row.get(10)?,
+        pin_salt: row.get(11)?,
     })
 }
 
 fn row_to_active_session(row: AccountSessionRow, server_url: ServerUrl) -> ActiveSession {
+    let local_url = parse_optional_stored_url(row.local_url.as_deref());
+    let remote_url = parse_optional_stored_url(row.remote_url.as_deref());
+    let active_endpoint_kind =
+        resolve_endpoint_kind(&server_url, local_url.as_ref(), remote_url.as_ref());
     ActiveSession {
         account_id: row.account_id,
         server_url,
+        local_url,
+        remote_url,
+        active_endpoint_kind,
         server_name: row.server_name,
         server_id: row.server_id,
         user_id: row.user_id,
@@ -790,6 +1181,8 @@ fn load_active_session(conn: &Connection) -> Result<Option<ActiveSession>, Butte
             "SELECT
                 a.account_id,
                 s.server_url,
+                s.local_url,
+                s.remote_url,
                 s.server_name,
                 a.server_id,
                 a.user_id,
@@ -827,6 +1220,8 @@ fn load_account_session(
             "SELECT
                 a.account_id,
                 s.server_url,
+                s.local_url,
+                s.remote_url,
                 s.server_name,
                 a.server_id,
                 a.user_id,
@@ -863,6 +1258,8 @@ fn load_server_sessions(
             "SELECT
                 a.account_id,
                 s.server_url,
+                s.local_url,
+                s.remote_url,
                 s.server_name,
                 a.server_id,
                 a.user_id,
@@ -1203,9 +1600,14 @@ mod tests {
     }
 
     fn sample_session() -> ActiveSession {
+        let server_url = ServerUrl::parse("https://jellyfin.example.com").unwrap();
+        let endpoints = ServerEndpoints::from_single(server_url);
         ActiveSession {
             account_id: ActiveSession::account_id_for("srv-1", "usr-1"),
-            server_url: ServerUrl::parse("https://jellyfin.example.com").unwrap(),
+            server_url: endpoints.active_url,
+            local_url: endpoints.local_url,
+            remote_url: endpoints.remote_url,
+            active_endpoint_kind: endpoints.active_kind,
             server_name: "Home".into(),
             server_id: "srv-1".into(),
             user_id: "usr-1".into(),
@@ -1225,9 +1627,14 @@ mod tests {
         avatar_url: Option<&str>,
         access_token: &str,
     ) -> ActiveSession {
+        let parsed = ServerUrl::parse(server_url).unwrap();
+        let endpoints = ServerEndpoints::from_single(parsed);
         ActiveSession {
             account_id: ActiveSession::account_id_for(server_id, user_id),
-            server_url: ServerUrl::parse(server_url).unwrap(),
+            server_url: endpoints.active_url,
+            local_url: endpoints.local_url,
+            remote_url: endpoints.remote_url,
+            active_endpoint_kind: endpoints.active_kind,
             server_name: server_name.into(),
             server_id: server_id.into(),
             user_id: user_id.into(),
@@ -1585,6 +1992,9 @@ mod tests {
                 server_id: "srv-1".into(),
                 server_name: "Home".into(),
                 server_url: "https://jellyfin.example.com".into(),
+                local_url: None,
+                remote_url: Some("https://jellyfin.example.com".into()),
+                active_endpoint_kind: crate::domain::ServerEndpointKind::Remote,
             }]
         );
         assert_eq!(
@@ -2176,9 +2586,14 @@ mod tests {
         };
 
         let store1 = SqliteStore::open(data_dir).unwrap();
+        let server_url = ServerUrl::parse("https://jellyfin.example.com").unwrap();
+        let endpoints = ServerEndpoints::from_single(server_url);
         let session = ActiveSession {
             account_id: ActiveSession::account_id_for("srv:1", "usr:a"),
-            server_url: ServerUrl::parse("https://jellyfin.example.com").unwrap(),
+            server_url: endpoints.active_url,
+            local_url: endpoints.local_url,
+            remote_url: endpoints.remote_url,
+            active_endpoint_kind: endpoints.active_kind,
             server_name: "Home".into(),
             server_id: "srv:1".into(),
             user_id: "usr:a".into(),
@@ -2988,5 +3403,336 @@ mod tests {
             Some(feed.clone())
         );
         assert_eq!(store.home_cache("cap-srv:usr-last:tv").unwrap(), Some(feed));
+    }
+
+    #[test]
+    fn migrating_v9_db_backfills_local_and_remote_urls_preserving_accounts_pins_and_caches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let db_path = tmp.path().join("butterfin.db");
+        let saved_prefs = LibraryViewPreferences {
+            sort_by: LibrarySortBy::ReleaseDate,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters::default(),
+        };
+        let prefs_json = serde_json::to_string(&saved_prefs).unwrap();
+        let feed = sample_home_feed();
+        let feed_json = serde_json::to_string(&feed).unwrap();
+        let stored_pin = crate::domain::pin::hash_pin("2468").unwrap();
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO meta (key, value) VALUES
+                     ('device_id', 'v9-dev-id'),
+                     ('active_account_id', 'srv-lan:usr-1');
+                 CREATE TABLE servers (
+                     server_id TEXT PRIMARY KEY,
+                     server_url TEXT NOT NULL,
+                     server_name TEXT NOT NULL,
+                     last_used_at INTEGER NOT NULL
+                 );
+                 INSERT INTO servers (server_id, server_url, server_name, last_used_at)
+                 VALUES
+                     ('srv-lan', 'HTTP://192.168.1.50:8096/', 'Home LAN', 200),
+                     ('srv-pub', 'HTTPS://Jellyfin.Example.COM/Jellyfin/', 'Public', 100);
+                 CREATE TABLE accounts (
+                     account_id TEXT PRIMARY KEY,
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     username TEXT NOT NULL,
+                     avatar_url TEXT,
+                     access_token TEXT NOT NULL,
+                     last_used_at INTEGER NOT NULL,
+                     pin_hash TEXT,
+                     pin_salt TEXT
+                 );
+                 CREATE TABLE home_cache (
+                     cache_key TEXT PRIMARY KEY,
+                     payload_json TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE library_view_preferences (
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     library_id TEXT NOT NULL,
+                     payload_json TEXT NOT NULL,
+                     PRIMARY KEY (server_id, user_id, library_id)
+                 );
+                 PRAGMA user_version = 9;",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO accounts
+                     (account_id, server_id, user_id, username, avatar_url, access_token, last_used_at, pin_hash, pin_salt)
+                 VALUES
+                     ('srv-lan:usr-1', 'srv-lan', 'usr-1', 'alice', 'http://192.168.1.50:8096/Users/usr-1/Images/Primary?tag=a1', 'tok-1', 200, ?1, ?2)",
+                params![stored_pin.hash_hex, stored_pin.salt_hex],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO home_cache (cache_key, payload_json, updated_at) VALUES (?1, ?2, ?3)",
+                params!["srv-lan:usr-1:tv:320x560x1280", feed_json, 200_i64],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO library_view_preferences (server_id, user_id, library_id, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params!["srv-lan", "usr-1", "lib-mov", prefs_json],
+            )
+            .unwrap();
+        }
+
+        let store = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(
+            read_user_version(&store.lock().unwrap().conn),
+            migrations::LATEST_VERSION
+        );
+        assert_eq!(store.device_id().unwrap(), "v9-dev-id");
+
+        let servers = store.saved_servers().unwrap();
+        assert_eq!(
+            servers,
+            vec![
+                SavedServer {
+                    server_id: "srv-lan".into(),
+                    server_name: "Home LAN".into(),
+                    server_url: "http://192.168.1.50:8096".into(),
+                    local_url: Some("http://192.168.1.50:8096".into()),
+                    remote_url: None,
+                    active_endpoint_kind: crate::domain::ServerEndpointKind::Local,
+                },
+                SavedServer {
+                    server_id: "srv-pub".into(),
+                    server_name: "Public".into(),
+                    server_url: "https://jellyfin.example.com/Jellyfin".into(),
+                    local_url: None,
+                    remote_url: Some("https://jellyfin.example.com/Jellyfin".into()),
+                    active_endpoint_kind: crate::domain::ServerEndpointKind::Remote,
+                },
+            ]
+        );
+
+        let session = store.session().unwrap().unwrap();
+        assert_eq!(session.server_url.as_str(), "http://192.168.1.50:8096");
+        assert_eq!(
+            session.local_url.as_ref().map(ServerUrl::as_str),
+            Some("http://192.168.1.50:8096")
+        );
+        assert_eq!(session.remote_url, None);
+        assert_eq!(
+            session.active_endpoint_kind,
+            crate::domain::ServerEndpointKind::Local
+        );
+        assert!(session.has_pin);
+        assert_eq!(
+            store.account_pin("srv-lan:usr-1").unwrap(),
+            Some(stored_pin)
+        );
+        assert_eq!(
+            store.home_cache("srv-lan:usr-1:tv:320x560x1280").unwrap(),
+            Some(feed)
+        );
+        assert_eq!(
+            store
+                .library_view_preferences("srv-lan", "usr-1")
+                .unwrap()
+                .get("lib-mov"),
+            Some(&saved_prefs)
+        );
+    }
+
+    #[test]
+    fn endpoint_updates_and_switches_keep_cached_session_and_cached_urls_coherent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(tmp.path().to_str().unwrap()).unwrap();
+
+        let local = ServerUrl::parse("http://192.168.1.50:8096").unwrap();
+        let remote = ServerUrl::parse("https://jellyfin.example.com").unwrap();
+        let alice = make_session(
+            "srv-1",
+            "Home",
+            local.as_str(),
+            "usr-1",
+            "alice",
+            Some("http://192.168.1.50:8096/Users/usr-1/Images/Primary?tag=a1"),
+            "tok-a",
+        );
+        store.save_session(&alice).unwrap();
+
+        let mut feed = sample_home_feed();
+        feed.rails[0].items[0].image_url =
+            Some("http://192.168.1.50:8096/Items/item-1/Images/Primary".into());
+        feed.rails[0].items[0].backdrop_url =
+            Some("http://192.168.1.50:8096/Items/item-1/Images/Backdrop".into());
+        store
+            .save_home_cache("srv-1:usr-1:tv:320x560x1280", &feed)
+            .unwrap();
+
+        let warmed = store.session().unwrap().unwrap();
+        assert_eq!(warmed.server_url, local);
+        assert_eq!(
+            warmed.active_endpoint_kind,
+            crate::domain::ServerEndpointKind::Local
+        );
+
+        let updated_server = store
+            .update_server_endpoints("srv-1", Some(&local), Some(&remote), &remote)
+            .unwrap();
+        assert_eq!(updated_server.server_url, remote.as_str());
+        assert_eq!(
+            updated_server.active_endpoint_kind,
+            crate::domain::ServerEndpointKind::Remote
+        );
+
+        let after_update = store.session().unwrap().unwrap();
+        assert_eq!(after_update.server_url, remote);
+        assert_eq!(after_update.local_url.as_ref(), Some(&local));
+        assert_eq!(after_update.remote_url.as_ref(), Some(&remote));
+        assert_eq!(
+            after_update.active_endpoint_kind,
+            crate::domain::ServerEndpointKind::Remote
+        );
+        assert_eq!(
+            after_update.avatar_url.as_deref(),
+            Some("https://jellyfin.example.com/Users/usr-1/Images/Primary?tag=a1")
+        );
+
+        let rewritten_feed = store
+            .home_cache("srv-1:usr-1:tv:320x560x1280")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            rewritten_feed.rails[0].items[0].image_url.as_deref(),
+            Some("https://jellyfin.example.com/Items/item-1/Images/Primary")
+        );
+        assert_eq!(
+            rewritten_feed.rails[0].items[0].backdrop_url.as_deref(),
+            Some("https://jellyfin.example.com/Items/item-1/Images/Backdrop")
+        );
+
+        let switched = store
+            .set_active_server_url("srv-1", &local)
+            .unwrap()
+            .unwrap();
+        assert_eq!(switched.server_url, local);
+        assert_eq!(
+            switched.active_endpoint_kind,
+            crate::domain::ServerEndpointKind::Local
+        );
+        assert_eq!(
+            switched.avatar_url.as_deref(),
+            Some("http://192.168.1.50:8096/Users/usr-1/Images/Primary?tag=a1")
+        );
+        assert_eq!(store.session().unwrap(), Some(switched));
+
+        let unconfigured = ServerUrl::parse("https://stale.example.com").unwrap();
+        let unchanged = store
+            .set_active_server_url("srv-1", &unconfigured)
+            .unwrap()
+            .unwrap();
+        assert_eq!(unchanged.server_url, local);
+
+        let bob = make_session(
+            "srv-1",
+            "Home",
+            remote.as_str(),
+            "usr-2",
+            "bob",
+            Some("https://jellyfin.example.com/Users/usr-2/Images/Primary?tag=b1"),
+            "tok-b",
+        );
+        store.save_session(&bob).unwrap();
+        let bob_session = store.session().unwrap().unwrap();
+        assert_eq!(bob_session.server_url, remote);
+        assert_eq!(bob_session.local_url.as_ref(), Some(&local));
+        assert_eq!(bob_session.remote_url.as_ref(), Some(&remote));
+        assert_eq!(
+            bob_session.active_endpoint_kind,
+            crate::domain::ServerEndpointKind::Remote
+        );
+        assert_eq!(store.saved_servers().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn reauth_preserves_split_dns_and_vpn_dual_endpoints_without_wiping_alternate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(tmp.path().to_str().unwrap()).unwrap();
+
+        let split_local = ServerUrl::parse("https://lan.example.com").unwrap();
+        let split_remote = ServerUrl::parse("https://public.example.com").unwrap();
+        let alice_split = make_session(
+            "srv-split",
+            "Split DNS",
+            split_local.as_str(),
+            "usr-1",
+            "alice",
+            None,
+            "tok-1",
+        );
+        store.save_session(&alice_split).unwrap();
+        store
+            .update_server_endpoints(
+                "srv-split",
+                Some(&split_local),
+                Some(&split_remote),
+                &split_local,
+            )
+            .unwrap();
+
+        let bob_split = make_session(
+            "srv-split",
+            "Split DNS",
+            split_local.as_str(),
+            "usr-2",
+            "bob",
+            None,
+            "tok-2",
+        );
+        store.save_session(&bob_split).unwrap();
+        let split_after = store.session().unwrap().unwrap();
+        assert_eq!(split_after.server_url, split_local);
+        assert_eq!(split_after.local_url.as_ref(), Some(&split_local));
+        assert_eq!(split_after.remote_url.as_ref(), Some(&split_remote));
+        assert_eq!(
+            split_after.active_endpoint_kind,
+            crate::domain::ServerEndpointKind::Local
+        );
+
+        let vpn_local = ServerUrl::parse("http://192.168.1.50:8096").unwrap();
+        let vpn_remote = ServerUrl::parse("http://10.8.0.5:8096").unwrap();
+        let alice_vpn = make_session(
+            "srv-vpn",
+            "Home VPN",
+            vpn_local.as_str(),
+            "usr-1",
+            "alice",
+            None,
+            "tok-3",
+        );
+        store.save_session(&alice_vpn).unwrap();
+        store
+            .update_server_endpoints("srv-vpn", Some(&vpn_local), Some(&vpn_remote), &vpn_remote)
+            .unwrap();
+
+        let bob_vpn = make_session(
+            "srv-vpn",
+            "Home VPN",
+            vpn_remote.as_str(),
+            "usr-2",
+            "bob",
+            None,
+            "tok-4",
+        );
+        store.save_session(&bob_vpn).unwrap();
+        let vpn_after = store.session().unwrap().unwrap();
+        assert_eq!(vpn_after.server_url, vpn_remote);
+        assert_eq!(vpn_after.local_url.as_ref(), Some(&vpn_local));
+        assert_eq!(vpn_after.remote_url.as_ref(), Some(&vpn_remote));
+        assert_eq!(
+            vpn_after.active_endpoint_kind,
+            crate::domain::ServerEndpointKind::Remote
+        );
     }
 }
