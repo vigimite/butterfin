@@ -1208,16 +1208,8 @@ pub(super) fn map_playback_plan(
         .or_else(|| {
             source
                 .default_subtitle_stream_index
-                .map(|idx| match u32::try_from(idx) {
-                    Ok(index) => SubtitleSelection::Track { index },
-                    Err(_) => SubtitleSelection::Off,
-                })
-        })
-        .or_else(|| {
-            subtitle_tracks
-                .iter()
-                .find(|t| t.is_default)
-                .map(|t| SubtitleSelection::Track { index: t.index })
+                .and_then(|idx| u32::try_from(idx).ok())
+                .map(|index| SubtitleSelection::Track { index })
         })
         .unwrap_or(SubtitleSelection::Off);
 
@@ -3114,6 +3106,62 @@ mod tests {
         .unwrap();
         assert_eq!(server_off_plan.selected_subtitle, SubtitleSelection::Off);
 
+        let server_null_json = json!({
+            "PlaySessionId": "sess-null",
+            "MediaSources": [{
+                "Id": "src-null",
+                "Container": "mkv",
+                "SupportsDirectPlay": true,
+                "DefaultSubtitleStreamIndex": null,
+                "MediaStreams": [
+                    {
+                        "Index": 3,
+                        "Type": "Subtitle",
+                        "Codec": "subrip",
+                        "Language": "eng",
+                        "IsDefault": true
+                    }
+                ]
+            }]
+        })
+        .to_string();
+        let server_null_plan = map_playback_plan(
+            default_playback_context(),
+            &item,
+            decode(&server_null_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(server_null_plan.selected_subtitle, SubtitleSelection::Off);
+
+        let server_omitted_json = json!({
+            "PlaySessionId": "sess-omitted",
+            "MediaSources": [{
+                "Id": "src-omitted",
+                "Container": "mkv",
+                "SupportsDirectPlay": true,
+                "MediaStreams": [
+                    {
+                        "Index": 3,
+                        "Type": "Subtitle",
+                        "Codec": "subrip",
+                        "Language": "eng",
+                        "IsDefault": true
+                    }
+                ]
+            }]
+        })
+        .to_string();
+        let server_omitted_plan = map_playback_plan(
+            default_playback_context(),
+            &item,
+            decode(&server_omitted_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            server_omitted_plan.selected_subtitle,
+            SubtitleSelection::Off
+        );
+
         let server_default_json = json!({
             "PlaySessionId": "sess-default-sub",
             "MediaSources": [{
@@ -3133,6 +3181,16 @@ mod tests {
             }]
         })
         .to_string();
+        let server_default_plan = map_playback_plan(
+            default_playback_context(),
+            &item,
+            decode(&server_default_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            server_default_plan.selected_subtitle,
+            SubtitleSelection::Track { index: 3 }
+        );
         let explicit_off_plan = map_playback_plan(
             PlaybackContext {
                 subtitle_selection: Some(SubtitleSelection::Off),
