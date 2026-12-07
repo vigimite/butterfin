@@ -1,6 +1,7 @@
 package dev.butterfin.app.ui.mobile
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,7 +49,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -71,7 +70,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.butterfin.app.R
@@ -91,17 +89,16 @@ import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.WatchStatusFilter
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 internal const val MOBILE_LIBRARY_FILTER_ROW_TEST_TAG = "mobile-library-filter-row"
 internal const val MOBILE_LIBRARY_PULL_REFRESH_TEST_TAG = "mobile-library-pull-refresh"
+internal const val MOBILE_LIBRARY_ALPHABET_BUBBLE_TEST_TAG = "mobile-library-alphabet-bubble"
 private val ALPHABET_RAIL_WIDTH = 28.dp
 private val ALPHABET_RAIL_VERTICAL_PADDING = 4.dp
 private val ALPHABET_MIN_SLOT_HEIGHT = 12.dp
 private val ALPHABET_COMPACT_TEXT_THRESHOLD = 16.dp
 private val ALPHABET_SCROLLABLE_SLOT_HEIGHT = 20.dp
-private val ALPHABET_BUBBLE_SIZE = 48.dp
-private val ALPHABET_BUBBLE_MARGIN = 8.dp
+private val ALPHABET_BUBBLE_SIZE = 72.dp
 private val ALPHABET_LETTER_SHAPE = RoundedCornerShape(6.dp)
 private val ALPHABET_BASE_TEXT_STYLE = TextStyle(fontSize = 11.sp, lineHeight = 12.sp)
 private val ALPHABET_COMPACT_TEXT_STYLE = TextStyle(fontSize = 10.sp, lineHeight = 11.sp)
@@ -115,19 +112,9 @@ private enum class MobileLibrarySheet {
 private class AlphabetScrubState {
     var letter by mutableStateOf<String?>(null)
         private set
-    var yPx by mutableFloatStateOf(0f)
-        private set
-    var railHeightPx by mutableFloatStateOf(0f)
-        private set
 
-    fun update(
-        letter: String,
-        yPx: Float,
-        railHeightPx: Float,
-    ) {
+    fun update(letter: String) {
         this.letter = letter
-        this.yPx = yPx
-        this.railHeightPx = railHeightPx
     }
 
     fun clear() {
@@ -495,7 +482,7 @@ internal fun MobileLibraryScreen(
 
             MobileAlphabetPreviewBubble(
                 scrubState = scrubState,
-                modifier = Modifier.align(Alignment.TopEnd),
+                modifier = Modifier.align(Alignment.Center),
             )
         }
     }
@@ -546,7 +533,6 @@ private fun MobileAlphabetJumpRail(
     val currentOnSelectLetter = rememberUpdatedState(onSelectLetter)
     val railDescription = stringResource(R.string.library_alphabet_rail_desc)
     val density = LocalDensity.current
-    val railPaddingPx = with(density) { ALPHABET_RAIL_VERTICAL_PADDING.toPx() }
     val fontScale = density.fontScale.coerceAtLeast(1f)
     val fitAllMinHeight = ALPHABET_MIN_SLOT_HEIGHT * fontScale * LibraryAlphabet.size
     val scrollableSlotHeight = ALPHABET_SCROLLABLE_SLOT_HEIGHT * fontScale
@@ -580,22 +566,17 @@ private fun MobileAlphabetJumpRail(
                     Modifier
                         .fillMaxSize()
                         .semantics { contentDescription = railDescription }
-                        .pointerInput(scrubState, railPaddingPx) {
+                        .pointerInput(scrubState) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 if (size.height <= 0) return@awaitEachGesture
                                 down.consume()
-                                val totalHeightPx = size.height.toFloat() + railPaddingPx * 2f
                                 val startY = down.position.y
                                 val touchSlop = viewConfiguration.touchSlop
                                 var targetLetter =
                                     LibraryAlphabet[alphabetLetterIndexForOffset(startY, size.height)]
                                 var hasDragged = false
-                                scrubState.update(
-                                    letter = targetLetter,
-                                    yPx = startY.coerceIn(0f, size.height.toFloat()) + railPaddingPx,
-                                    railHeightPx = totalHeightPx,
-                                )
+                                scrubState.update(targetLetter)
                                 var pointerId = down.id
                                 var completedNormally = false
                                 try {
@@ -620,11 +601,7 @@ private fun MobileAlphabetJumpRail(
                                             hasDragged = true
                                         }
                                         targetLetter = nextLetter
-                                        scrubState.update(
-                                            letter = targetLetter,
-                                            yPx = y.coerceIn(0f, size.height.toFloat()) + railPaddingPx,
-                                            railHeightPx = totalHeightPx,
-                                        )
+                                        scrubState.update(targetLetter)
                                         change.consume()
                                     }
                                 } finally {
@@ -753,31 +730,35 @@ private fun MobileAlphabetPreviewBubble(
 ) {
     val letter = scrubState.letter ?: return
     val colors = ButterfinTheme.colors
+    val density = LocalDensity.current
     val bubbleDescription = stringResource(R.string.library_alphabet_jump_to_letter, letter)
+    val letterStyle =
+        remember(density) {
+            TextStyle(
+                fontSize = with(density) { 34.dp.toSp() },
+                lineHeight = with(density) { 42.dp.toSp() },
+                fontWeight = FontWeight.Bold,
+            )
+        }
 
     Box(
         modifier =
             modifier
-                .padding(end = ALPHABET_RAIL_WIDTH + 10.dp)
-                .offset {
-                    val bubblePx = ALPHABET_BUBBLE_SIZE.roundToPx()
-                    val marginPx = ALPHABET_BUBBLE_MARGIN.roundToPx()
-                    val maxTop = (scrubState.railHeightPx.roundToInt() - bubblePx - marginPx).coerceAtLeast(marginPx)
-                    val top = (scrubState.yPx.roundToInt() - bubblePx / 2).coerceIn(marginPx, maxTop)
-                    IntOffset(x = 0, y = top)
-                }.size(ALPHABET_BUBBLE_SIZE)
+                .size(ALPHABET_BUBBLE_SIZE)
                 .clip(CircleShape)
-                .background(colors.accent)
+                .background(colors.railSurface.copy(alpha = 0.94f))
+                .border(1.5.dp, colors.accent, CircleShape)
+                .testTag(MOBILE_LIBRARY_ALPHABET_BUBBLE_TEST_TAG)
                 .semantics { contentDescription = bubbleDescription },
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = letter,
-            color = colors.onAccent,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
+            color = colors.accent,
+            style = letterStyle,
+            textAlign = TextAlign.Center,
             maxLines = 1,
-            softWrap = false,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -855,6 +836,7 @@ private fun MobileBrowseGridScreen(
                 .fillMaxSize()
                 .butterfinAmbientBackground(colors),
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
                 colors =

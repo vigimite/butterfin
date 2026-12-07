@@ -150,7 +150,7 @@ internal fun PlayerSubtitleOverlay(
 
     val density = LocalDensity.current
     val baseBottomMargin = if (compact) 8.dp else subtitleBottomMargin(style.position, isTv)
-    val hudBottomClearance = if (isTv) 152.dp else 184.dp
+    val hudBottomClearance = if (isTv) 152.dp else 116.dp
     val effectiveBottomClearance =
         when {
             hudVisible -> hudBottomClearance

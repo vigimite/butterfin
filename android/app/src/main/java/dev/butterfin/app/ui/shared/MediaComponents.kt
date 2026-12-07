@@ -106,6 +106,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.material3.Icon as M3Icon
+import androidx.compose.material3.LocalContentColor as M3LocalContentColor
 import androidx.compose.material3.MaterialTheme as M3MaterialTheme
 import androidx.compose.material3.Typography as M3Typography
 import androidx.compose.material3.darkColorScheme as m3DarkColorScheme
@@ -1165,7 +1166,9 @@ fun ButterfinTheme(
                 secondaryContainer = colors.accent.copy(alpha = 0.22f),
                 onSecondaryContainer = colors.accent,
                 background = colors.background,
+                onBackground = Color.White,
                 surface = colors.railSurface,
+                onSurface = Color.White,
                 surfaceContainer = colors.railSurface,
                 outline = colors.subtleBorder,
             )
@@ -1182,7 +1185,10 @@ fun ButterfinTheme(
                 border = colors.subtleBorder,
             )
         }
-    CompositionLocalProvider(LocalButterfinColors provides colors) {
+    CompositionLocalProvider(
+        LocalButterfinColors provides colors,
+        M3LocalContentColor provides Color.White,
+    ) {
         M3MaterialTheme(
             colorScheme = m3Scheme,
             typography = BUTTERFIN_M3_TYPOGRAPHY,

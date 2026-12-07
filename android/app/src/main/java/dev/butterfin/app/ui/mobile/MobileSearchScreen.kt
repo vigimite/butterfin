@@ -76,6 +76,7 @@ internal fun MobileSearchScreen(
                 .fillMaxSize()
                 .butterfinAmbientBackground(colors),
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
                 colors =

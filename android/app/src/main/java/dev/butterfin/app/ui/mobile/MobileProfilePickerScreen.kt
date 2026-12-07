@@ -97,6 +97,7 @@ internal fun MobileProfilePickerScreen(
                 .fillMaxSize()
                 .butterfinAmbientBackground(colors),
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             if (state.canCancel) {
                 TopAppBar(

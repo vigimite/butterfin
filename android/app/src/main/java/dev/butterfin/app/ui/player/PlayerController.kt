@@ -1145,6 +1145,7 @@ internal data class UpNextState(
 internal data class PlayerHudState(
     val isPlaying: Boolean,
     val isBuffering: Boolean,
+    val playWhenReady: Boolean = true,
     val isScrubbing: Boolean = false,
     val playbackError: String? = null,
     val showHud: Boolean = true,
@@ -2826,6 +2827,15 @@ internal class PlayerController(
                         Player.STATE_IDLE,
                         Player.STATE_BUFFERING,
                         -> Unit
+                    }
+                }
+
+                override fun onPlayWhenReadyChanged(
+                    playWhenReady: Boolean,
+                    reason: Int,
+                ) {
+                    if (hudState.playWhenReady != playWhenReady) {
+                        hudState = hudState.copy(playWhenReady = playWhenReady)
                     }
                 }
 

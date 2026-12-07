@@ -85,6 +85,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioOutput
@@ -7691,7 +7692,7 @@ class TvFocusInvariantsTest {
 
     @OptIn(UnstableApi::class)
     @Test
-    fun mobilePlayerBottomHudCentersTransportAndSwitcherRowsInPortraitAndLandscape() {
+    fun mobilePlayerCentersTransportAndSingleRowSwitchersInPortraitAndLandscape() {
         val seekBackLabel = composeRule.activity.getString(R.string.player_seek_back, 10)
         val playLabel = composeRule.activity.getString(R.string.action_play)
         val seekForwardLabel = composeRule.activity.getString(R.string.player_seek_forward, 30)
@@ -7714,6 +7715,7 @@ class TvFocusInvariantsTest {
             )
         var containerWidth by mutableStateOf(360.dp)
         var containerHeight by mutableStateOf(520.dp)
+        lateinit var controllerRef: PlayerController
 
         composeRule.setContent {
             ButterfinTheme {
@@ -7725,6 +7727,7 @@ class TvFocusInvariantsTest {
                             dispatch = {},
                             isTv = false,
                         )
+                    controllerRef = controller
                     PlayerScreenContent(
                         plan = plan,
                         controller = controller,
@@ -7736,9 +7739,29 @@ class TvFocusInvariantsTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            controllerRef.player.playWhenReady = false
+            controllerRef.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 120_000L)
+            controllerRef.player.prepare()
+        }
+        val readyDeadline = System.nanoTime() + Duration.ofSeconds(3).toNanos()
+        while (System.nanoTime() < readyDeadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            var ready = false
+            composeRule.runOnUiThread {
+                ready = controllerRef.player.playbackState == Player.STATE_READY && !controllerRef.hudState.isBuffering
+            }
+            if (ready) break
+            Thread.sleep(5L)
+        }
+        composeRule.waitForIdle()
 
-        fun assertCenteredTwoRowHud(expectedWidthDp: Float) {
+        fun assertCenteredMobileHud(
+            expectedWidthDp: Float,
+            expectedHeightDp: Float,
+        ) {
             val expectedCenterX = expectedWidthDp / 2f
+            val expectedCenterY = expectedHeightDp / 2f
             val seekBack = composeRule.onNodeWithContentDescription(seekBackLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
             val play = composeRule.onNodeWithContentDescription(playLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
             val seekForward = composeRule.onNodeWithContentDescription(seekForwardLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -7750,11 +7773,13 @@ class TvFocusInvariantsTest {
 
             val transportCenterX = (seekBack.left.value + seekForward.right.value) / 2f
             val playCenterX = (play.left.value + play.right.value) / 2f
+            val playCenterY = (play.top.value + play.bottom.value) / 2f
             val switcherCenterX = (chapters.left.value + options.right.value) / 2f
             val audioCenterX = (audio.left.value + audio.right.value) / 2f
 
             assertTrue(abs(transportCenterX - expectedCenterX) <= 1.5f)
             assertTrue(abs(playCenterX - expectedCenterX) <= 1.5f)
+            assertTrue(abs(playCenterY - expectedCenterY) <= 1.5f)
             assertTrue(abs(switcherCenterX - expectedCenterX) <= 1.5f)
             assertTrue(abs(audioCenterX - expectedCenterX) <= 1.5f)
 
@@ -7769,7 +7794,7 @@ class TvFocusInvariantsTest {
             assertTrue(abs(chapters.top.value - options.top.value) <= 1f)
         }
 
-        assertCenteredTwoRowHud(360f)
+        assertCenteredMobileHud(360f, 520f)
 
         composeRule.runOnIdle {
             containerWidth = 800.dp
@@ -7777,7 +7802,7 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        assertCenteredTwoRowHud(800f)
+        assertCenteredMobileHud(800f, 360f)
     }
 
     @OptIn(UnstableApi::class)

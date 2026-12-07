@@ -356,6 +356,7 @@ private fun MobileTabbedScaffold(
                 .fillMaxSize()
                 .butterfinAmbientBackground(colors),
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
                 colors =

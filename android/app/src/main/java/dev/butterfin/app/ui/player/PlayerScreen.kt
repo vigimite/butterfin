@@ -158,9 +158,23 @@ private val BOTTOM_HUD_SCRIM_BRUSH =
     Brush.verticalGradient(
         colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f)),
     )
+private val MOBILE_HUD_SCRIM_COLOR = Color.Black.copy(alpha = 0.28f)
+private val MOBILE_CENTER_SECONDARY_FILL = Color.Black.copy(alpha = 0.44f)
+private val MOBILE_CENTER_SECONDARY_BORDER = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
+private val MOBILE_SUBTLE_ICON_TINT = Color.White.copy(alpha = 0.86f)
+internal const val MOBILE_PLAYER_HUD_SCRIM_TEST_TAG = "mobile-player-hud-scrim"
+internal const val MOBILE_PLAYER_CENTER_CONTROLS_TEST_TAG = "mobile-player-center-controls"
+internal const val PLAYER_BOTTOM_HUD_TEST_TAG = "player-bottom-hud"
+internal const val PLAYER_BUFFERING_INDICATOR_TEST_TAG = "player-buffering-indicator"
 internal const val PLAYER_OPTIONS_BADGE_TEST_TAG = "player-options-badge"
 internal const val PLAYER_ENDS_AT_TEST_TAG = "player-ends-at"
 private val OPTIONS_BADGE_SHAPE = RoundedCornerShape(999.dp)
+
+private enum class MobileButtonTone {
+    Standard,
+    CenterOverlay,
+    Subtle,
+}
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -667,6 +681,28 @@ internal fun PlayerScreenContent(
             modifier = Modifier.fillMaxSize(),
         )
 
+        val isBuffering = hudState.isBuffering || isReloading
+        val showMobileHudScrim =
+            !isTv &&
+                showHud &&
+                activePicker == null &&
+                playerRemoteSubtitleSearch == null
+        val showMobileCenterTransport =
+            showMobileHudScrim &&
+                displayedPlaybackError == null &&
+                !hudState.isScrubbing &&
+                !(showUpNext && upNextState.isPlaybackEnded)
+
+        if (showMobileHudScrim) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(MOBILE_HUD_SCRIM_COLOR)
+                        .testTag(MOBILE_PLAYER_HUD_SCRIM_TEST_TAG),
+            )
+        }
+
         if (!isTv && !inPip && !touchLocked) {
             MobilePlayerGestureLayer(
                 isPlaying = hudState.isPlaying,
@@ -714,9 +750,12 @@ internal fun PlayerScreenContent(
             HiddenHudFocusSink()
         }
 
-        if (!inPip && (hudState.isBuffering || isReloading) && displayedPlaybackError == null) {
+        if (!inPip && isBuffering && displayedPlaybackError == null && !showMobileCenterTransport) {
             CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center),
+                modifier =
+                    Modifier
+                        .align(Alignment.Center)
+                        .testTag(PLAYER_BUFFERING_INDICATOR_TEST_TAG),
                 color = colors.accent,
             )
         }
@@ -782,6 +821,25 @@ internal fun PlayerScreenContent(
                 modifier = Modifier.align(Alignment.TopCenter),
             )
 
+            if (showMobileCenterTransport) {
+                MobileCenterTransportControls(
+                    hasPrevious = plan.previousEpisode != null,
+                    hasNext = plan.nextEpisode != null,
+                    isPlaying = hudState.isPlaying,
+                    playWhenReady = hudState.playWhenReady,
+                    isBuffering = hudState.isBuffering,
+                    isReloading = isReloading,
+                    seekBackSeconds = seekBackSeconds,
+                    seekForwardSeconds = seekForwardSeconds,
+                    onPreviousEpisode = controller::switchToPreviousEpisode,
+                    onSeekBack = controller::seekBack,
+                    onTogglePlayPause = controller::togglePlayPause,
+                    onSeekForward = controller::seekForward,
+                    onNextEpisode = controller::switchToNextEpisode,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+
             PlayerBottomHud(
                 plan = plan,
                 hudState = hudState,
@@ -817,10 +875,16 @@ internal fun PlayerScreenContent(
             )
         }
 
-        val displayedUpNext = upNextState.takeIf { showUpNext }
+        val displayedUpNext = upNextState?.takeIf { showUpNext && (isTv || !showHud || it.isPlaybackEnded) }
         val displayedSegment = activeSegment.takeIf { showSkipPill }
         val displayedNotice = autoSkippedNotice.takeIf { showAutoSkippedNotice }
         if (displayedUpNext != null || displayedSegment != null || displayedNotice != null) {
+            val mobileShowHudBottomClearance =
+                if (reloadError != null && hudState.playbackError == null) {
+                    116.dp + 44.dp
+                } else {
+                    116.dp
+                }
             val bottomEndOverlayModifier =
                 Modifier
                     .align(Alignment.BottomEnd)
@@ -840,7 +904,7 @@ internal fun PlayerScreenContent(
                             when {
                                 isTv && showHud -> 168.dp
                                 isTv -> 44.dp
-                                showHud -> 184.dp
+                                showHud -> mobileShowHudBottomClearance
                                 else -> 24.dp
                             },
                     )
@@ -1528,6 +1592,153 @@ internal fun PlayerEndsAtLabel(
 }
 
 @Composable
+private fun MobileCenterTransportControls(
+    hasPrevious: Boolean,
+    hasNext: Boolean,
+    isPlaying: Boolean,
+    playWhenReady: Boolean,
+    isBuffering: Boolean,
+    isReloading: Boolean,
+    seekBackSeconds: Int,
+    seekForwardSeconds: Int,
+    onPreviousEpisode: () -> Unit,
+    onSeekBack: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekForward: () -> Unit,
+    onNextEpisode: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val showEpisodeSlots = hasPrevious || hasNext
+    val controlsEnabled = !isReloading
+    val playPauseLabel =
+        stringResource(
+            if (isPlaying || (isBuffering && playWhenReady)) {
+                R.string.action_pause
+            } else {
+                R.string.action_play
+            },
+        )
+
+    Row(
+        modifier = modifier.testTag(MOBILE_PLAYER_CENTER_CONTROLS_TEST_TAG),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showEpisodeSlots) {
+            if (hasPrevious) {
+                PlayerIconButton(
+                    icon = ButterfinIcons.SkipPrevious,
+                    contentDescription = stringResource(R.string.player_previous_episode),
+                    isTv = false,
+                    enabled = controlsEnabled,
+                    mobileTone = MobileButtonTone.CenterOverlay,
+                    size = 44.dp,
+                    iconSize = 24.dp,
+                    onClick = onPreviousEpisode,
+                )
+            } else {
+                Spacer(Modifier.size(44.dp))
+            }
+        }
+        PlayerIconButton(
+            icon = ButterfinIcons.SeekBack,
+            contentDescription = stringResource(R.string.player_seek_back, seekBackSeconds),
+            isTv = false,
+            enabled = controlsEnabled,
+            mobileTone = MobileButtonTone.CenterOverlay,
+            badgeLabel = seekBackSeconds.toString(),
+            size = 48.dp,
+            iconSize = 30.dp,
+            onClick = onSeekBack,
+        )
+        if (isReloading) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(MOBILE_CENTER_SECONDARY_FILL)
+                        .border(MOBILE_CENTER_SECONDARY_BORDER, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    color = colors.accent,
+                    strokeWidth = 3.dp,
+                    modifier =
+                        Modifier
+                            .size(32.dp)
+                            .testTag(PLAYER_BUFFERING_INDICATOR_TEST_TAG),
+                )
+            }
+        } else if (isBuffering) {
+            M3Surface(
+                onClick = onTogglePlayPause,
+                shape = CircleShape,
+                color = MOBILE_CENTER_SECONDARY_FILL,
+                contentColor = colors.accent,
+                border = MOBILE_CENTER_SECONDARY_BORDER,
+                modifier =
+                    Modifier
+                        .size(64.dp)
+                        .semantics { contentDescription = playPauseLabel },
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        color = colors.accent,
+                        strokeWidth = 3.dp,
+                        modifier =
+                            Modifier
+                                .size(32.dp)
+                                .testTag(PLAYER_BUFFERING_INDICATOR_TEST_TAG),
+                    )
+                }
+            }
+        } else {
+            PlayerIconButton(
+                icon = if (isPlaying) ButterfinIcons.Pause else ButterfinIcons.Play,
+                contentDescription = playPauseLabel,
+                isTv = false,
+                primary = true,
+                size = 64.dp,
+                iconSize = 34.dp,
+                onClick = onTogglePlayPause,
+            )
+        }
+        PlayerIconButton(
+            icon = ButterfinIcons.SeekForward,
+            contentDescription = stringResource(R.string.player_seek_forward, seekForwardSeconds),
+            isTv = false,
+            enabled = controlsEnabled,
+            mobileTone = MobileButtonTone.CenterOverlay,
+            badgeLabel = seekForwardSeconds.toString(),
+            size = 48.dp,
+            iconSize = 30.dp,
+            onClick = onSeekForward,
+        )
+        if (showEpisodeSlots) {
+            if (hasNext) {
+                PlayerIconButton(
+                    icon = ButterfinIcons.SkipNext,
+                    contentDescription = stringResource(R.string.player_next_episode),
+                    isTv = false,
+                    enabled = controlsEnabled,
+                    mobileTone = MobileButtonTone.CenterOverlay,
+                    size = 44.dp,
+                    iconSize = 24.dp,
+                    onClick = onNextEpisode,
+                )
+            } else {
+                Spacer(Modifier.size(44.dp))
+            }
+        }
+    }
+}
+
+@Composable
 private fun PlayerBottomHud(
     plan: PlaybackPlan,
     hudState: PlayerHudState,
@@ -1570,7 +1781,7 @@ private fun PlayerBottomHud(
     val hasChapters = plan.chapters.isNotEmpty()
     val firstSwitcherFocus = if (hasChapters) chaptersFocus else qualityFocus
     val horizontalPad = if (isTv) 48.dp else 16.dp
-    val bottomPad = if (isTv) 32.dp else 18.dp
+    val bottomPad = if (isTv) 32.dp else 14.dp
     val hasActiveSubtitles =
         when (hudState.selectedSubtitle) {
             SubtitleSelection.Off -> false
@@ -1587,6 +1798,7 @@ private fun PlayerBottomHud(
         modifier =
             modifier
                 .fillMaxWidth()
+                .testTag(PLAYER_BOTTOM_HUD_TEST_TAG)
                 .background(BOTTOM_HUD_SCRIM_BRUSH)
                 .then(
                     if (isTv) {
@@ -1600,10 +1812,10 @@ private fun PlayerBottomHud(
                 ).padding(
                     start = horizontalPad,
                     end = horizontalPad,
-                    top = if (isTv) 44.dp else 32.dp,
+                    top = if (isTv) 44.dp else 28.dp,
                     bottom = bottomPad,
                 ),
-        verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 6.dp),
     ) {
         if (reloadError != null && hudState.playbackError == null) {
             Box(
@@ -1644,89 +1856,10 @@ private fun PlayerBottomHud(
             onTimelineActivate = onTimelineActivate,
         )
 
-        val transportControls: @Composable (Modifier) -> Unit = { rowModifier ->
-            Row(
-                modifier = rowModifier,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (plan.previousEpisode != null) {
-                    PlayerIconButton(
-                        icon = ButterfinIcons.SkipPrevious,
-                        contentDescription = stringResource(R.string.player_previous_episode),
-                        isTv = isTv,
-                        onClick = onPreviousEpisode,
-                        modifier = Modifier.focusProperties { up = timelineFocus },
-                    )
-                }
-                val seekIconSize = if (isTv) 30.dp else 26.dp
-                PlayerIconButton(
-                    icon = ButterfinIcons.SeekBack,
-                    contentDescription = stringResource(R.string.player_seek_back, seekBackSeconds),
-                    isTv = isTv,
-                    badgeLabel = seekBackSeconds.toString(),
-                    iconSize = seekIconSize,
-                    onClick = onSeekBack,
-                    modifier = Modifier.focusProperties { up = timelineFocus },
-                )
-                PlayerIconButton(
-                    icon = if (hudState.isPlaying) ButterfinIcons.Pause else ButterfinIcons.Play,
-                    contentDescription =
-                        stringResource(
-                            if (hudState.isPlaying) R.string.action_pause else R.string.action_play,
-                        ),
-                    isTv = isTv,
-                    primary = true,
-                    size = if (isTv) 52.dp else 44.dp,
-                    iconSize = if (isTv) 28.dp else 24.dp,
-                    onClick = onTogglePlayPause,
-                    modifier =
-                        Modifier
-                            .focusRequester(playPauseFocus)
-                            .focusProperties { up = timelineFocus },
-                )
-                val hasNext = plan.nextEpisode != null
-                PlayerIconButton(
-                    icon = ButterfinIcons.SeekForward,
-                    contentDescription = stringResource(R.string.player_seek_forward, seekForwardSeconds),
-                    isTv = isTv,
-                    badgeLabel = seekForwardSeconds.toString(),
-                    iconSize = seekIconSize,
-                    onClick = onSeekForward,
-                    modifier =
-                        if (!hasNext) {
-                            Modifier
-                                .focusRequester(lastTransportFocus)
-                                .focusProperties {
-                                    up = timelineFocus
-                                    right = firstSwitcherFocus
-                                }
-                        } else {
-                            Modifier.focusProperties { up = timelineFocus }
-                        },
-                )
-                if (hasNext) {
-                    PlayerIconButton(
-                        icon = ButterfinIcons.SkipNext,
-                        contentDescription = stringResource(R.string.player_next_episode),
-                        isTv = isTv,
-                        onClick = onNextEpisode,
-                        modifier =
-                            Modifier
-                                .focusRequester(lastTransportFocus)
-                                .focusProperties {
-                                    up = timelineFocus
-                                    right = firstSwitcherFocus
-                                },
-                    )
-                }
-            }
-        }
-
         val switcherControls: @Composable (Modifier) -> Unit = { rowModifier ->
             Row(
                 modifier = rowModifier,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (hasChapters) {
@@ -1734,6 +1867,7 @@ private fun PlayerBottomHud(
                         icon = ButterfinIcons.Chapters,
                         contentDescription = stringResource(R.string.player_chapters),
                         isTv = isTv,
+                        mobileTone = MobileButtonTone.Subtle,
                         highlighted = hudState.activePicker == PlayerPicker.Chapters,
                         onClick = { onOpenPicker(PlayerPicker.Chapters, chaptersAnchor.snapshot()) },
                         modifier =
@@ -1751,6 +1885,7 @@ private fun PlayerBottomHud(
                     icon = ButterfinIcons.Quality,
                     contentDescription = stringResource(R.string.player_quality),
                     isTv = isTv,
+                    mobileTone = MobileButtonTone.Subtle,
                     active = plan.maxBitrateBps != null,
                     highlighted = hudState.activePicker == PlayerPicker.Quality,
                     onClick = { onOpenPicker(PlayerPicker.Quality, qualityAnchor.snapshot()) },
@@ -1768,6 +1903,7 @@ private fun PlayerBottomHud(
                     icon = ButterfinIcons.AudioTrack,
                     contentDescription = stringResource(R.string.player_audio),
                     isTv = isTv,
+                    mobileTone = MobileButtonTone.Subtle,
                     active =
                         hudState.audioNormalizationMode != AudioNormalizationMode.OFF ||
                             hudState.audioOffsetMs != 0,
@@ -1787,6 +1923,7 @@ private fun PlayerBottomHud(
                     icon = ButterfinIcons.Subtitles,
                     contentDescription = stringResource(R.string.player_subtitles),
                     isTv = isTv,
+                    mobileTone = MobileButtonTone.Subtle,
                     active = hasActiveSubtitles,
                     highlighted = hudState.activePicker == PlayerPicker.Subtitles,
                     onClick = { onOpenPicker(PlayerPicker.Subtitles, subtitlesAnchor.snapshot()) },
@@ -1808,6 +1945,7 @@ private fun PlayerBottomHud(
                         icon = ButterfinIcons.PlaybackOptions,
                         contentDescription = stringResource(R.string.player_options),
                         isTv = isTv,
+                        mobileTone = MobileButtonTone.Subtle,
                         active = optionsBadge != null,
                         highlighted = hudState.activePicker == PlayerPicker.Options,
                         onClick = { onOpenPicker(PlayerPicker.Options, optionsAnchor.snapshot()) },
@@ -1841,16 +1979,88 @@ private fun PlayerBottomHud(
 
         if (isTv) {
             Box(modifier = Modifier.fillMaxWidth()) {
-                transportControls(Modifier.align(Alignment.Center))
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (plan.previousEpisode != null) {
+                        PlayerIconButton(
+                            icon = ButterfinIcons.SkipPrevious,
+                            contentDescription = stringResource(R.string.player_previous_episode),
+                            isTv = true,
+                            onClick = onPreviousEpisode,
+                            modifier = Modifier.focusProperties { up = timelineFocus },
+                        )
+                    }
+                    PlayerIconButton(
+                        icon = ButterfinIcons.SeekBack,
+                        contentDescription = stringResource(R.string.player_seek_back, seekBackSeconds),
+                        isTv = true,
+                        badgeLabel = seekBackSeconds.toString(),
+                        iconSize = 30.dp,
+                        onClick = onSeekBack,
+                        modifier = Modifier.focusProperties { up = timelineFocus },
+                    )
+                    PlayerIconButton(
+                        icon = if (hudState.isPlaying) ButterfinIcons.Pause else ButterfinIcons.Play,
+                        contentDescription =
+                            stringResource(
+                                if (hudState.isPlaying) R.string.action_pause else R.string.action_play,
+                            ),
+                        isTv = true,
+                        primary = true,
+                        size = 52.dp,
+                        iconSize = 28.dp,
+                        onClick = onTogglePlayPause,
+                        modifier =
+                            Modifier
+                                .focusRequester(playPauseFocus)
+                                .focusProperties { up = timelineFocus },
+                    )
+                    val hasNext = plan.nextEpisode != null
+                    PlayerIconButton(
+                        icon = ButterfinIcons.SeekForward,
+                        contentDescription = stringResource(R.string.player_seek_forward, seekForwardSeconds),
+                        isTv = true,
+                        badgeLabel = seekForwardSeconds.toString(),
+                        iconSize = 30.dp,
+                        onClick = onSeekForward,
+                        modifier =
+                            if (!hasNext) {
+                                Modifier
+                                    .focusRequester(lastTransportFocus)
+                                    .focusProperties {
+                                        up = timelineFocus
+                                        right = firstSwitcherFocus
+                                    }
+                            } else {
+                                Modifier.focusProperties { up = timelineFocus }
+                            },
+                    )
+                    if (hasNext) {
+                        PlayerIconButton(
+                            icon = ButterfinIcons.SkipNext,
+                            contentDescription = stringResource(R.string.player_next_episode),
+                            isTv = true,
+                            onClick = onNextEpisode,
+                            modifier =
+                                Modifier
+                                    .focusRequester(lastTransportFocus)
+                                    .focusProperties {
+                                        up = timelineFocus
+                                        right = firstSwitcherFocus
+                                    },
+                        )
+                    }
+                }
                 switcherControls(Modifier.align(Alignment.CenterEnd))
             }
         } else {
-            Column(
+            Box(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                transportControls(Modifier)
                 switcherControls(Modifier)
             }
         }
@@ -2239,6 +2449,8 @@ private fun PlayerIconButton(
     isTv: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    mobileTone: MobileButtonTone = MobileButtonTone.Standard,
     primary: Boolean = false,
     active: Boolean = false,
     highlighted: Boolean = false,
@@ -2249,14 +2461,15 @@ private fun PlayerIconButton(
     val colors = ButterfinTheme.colors
     val density = LocalDensity.current
     val isCompactBadge = badgeLabel != null && badgeLabel.length >= 3
+    val largeSeekBadge = isTv || iconSize >= 30.dp
     val badgeStyle =
         if (badgeLabel != null) {
-            remember(density, isTv, isCompactBadge) {
+            remember(density, largeSeekBadge, isCompactBadge) {
                 val sizeSp =
                     with(density) {
                         when {
-                            isTv && isCompactBadge -> 8.dp.toSp()
-                            isTv -> 9.5.dp.toSp()
+                            largeSeekBadge && isCompactBadge -> 8.dp.toSp()
+                            largeSeekBadge -> 9.5.dp.toSp()
                             isCompactBadge -> 7.dp.toSp()
                             else -> 8.dp.toSp()
                         }
@@ -2270,7 +2483,7 @@ private fun PlayerIconButton(
         } else {
             null
         }
-    val badgeTopPadding = if (isTv) 2.5.dp else 2.dp
+    val badgeTopPadding = if (largeSeekBadge) 2.5.dp else 2.dp
     if (isTv) {
         val containerColor =
             when {
@@ -2290,6 +2503,7 @@ private fun PlayerIconButton(
             }
         Surface(
             onClick = onClick,
+            enabled = enabled,
             shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
             colors =
                 ClickableSurfaceDefaults.colors(
@@ -2337,30 +2551,58 @@ private fun PlayerIconButton(
         }
     } else {
         val emphasized = active || highlighted
+        val isSubtle =
+            when (mobileTone) {
+                MobileButtonTone.Subtle -> true
+
+                MobileButtonTone.Standard,
+                MobileButtonTone.CenterOverlay,
+                -> false
+            }
+        val defaultContainerColor =
+            when (mobileTone) {
+                MobileButtonTone.Standard -> Color.White.copy(alpha = 0.14f)
+                MobileButtonTone.CenterOverlay -> MOBILE_CENTER_SECONDARY_FILL
+                MobileButtonTone.Subtle -> Color.Transparent
+            }
+        val defaultBorder =
+            when (mobileTone) {
+                MobileButtonTone.CenterOverlay -> MOBILE_CENTER_SECONDARY_BORDER
+
+                MobileButtonTone.Standard,
+                MobileButtonTone.Subtle,
+                -> null
+            }
         val containerColor =
             when {
                 primary -> colors.accent
-                highlighted -> colors.accent.copy(alpha = 0.30f)
-                active -> colors.accent.copy(alpha = 0.22f)
-                else -> Color.White.copy(alpha = 0.14f)
+                highlighted -> colors.accent.copy(alpha = if (isSubtle) 0.22f else 0.30f)
+                active -> colors.accent.copy(alpha = if (isSubtle) 0.16f else 0.22f)
+                else -> defaultContainerColor
             }
         val contentColor =
             when {
                 primary -> colors.onAccent
                 emphasized -> colors.accent
+                isSubtle -> MOBILE_SUBTLE_ICON_TINT
                 else -> Color.White
             }
+        val border =
+            when {
+                primary -> null
+                highlighted -> BorderStroke(if (isSubtle) 1.dp else 1.5.dp, colors.accent)
+                active -> BorderStroke(1.dp, colors.accent.copy(alpha = if (isSubtle) 0.48f else 0.65f))
+                else -> defaultBorder
+            }
+        val effectiveContentColor =
+            if (enabled) contentColor else contentColor.copy(alpha = 0.42f)
         M3Surface(
             onClick = onClick,
+            enabled = enabled,
             shape = CircleShape,
             color = containerColor,
-            contentColor = contentColor,
-            border =
-                when {
-                    highlighted && !primary -> BorderStroke(1.5.dp, colors.accent)
-                    active && !primary -> BorderStroke(1.dp, colors.accent.copy(alpha = 0.65f))
-                    else -> null
-                },
+            contentColor = effectiveContentColor,
+            border = border,
             modifier = modifier.size(size),
         ) {
             Box(

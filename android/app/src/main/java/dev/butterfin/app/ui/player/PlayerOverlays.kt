@@ -149,6 +149,7 @@ internal const val SYNC_ADJUSTER_OVERLAY_TEST_TAG = "player-sync-adjuster-overla
 internal const val SYNC_ADJUSTER_STEPPER_TEST_TAG = "player-sync-adjuster-stepper"
 internal const val SYNC_ADJUSTER_DISMISS_SCRIM_TEST_TAG = "player-sync-adjuster-dismiss-scrim"
 internal const val PLAYER_SEARCH_SUBTITLES_ROW_TEST_TAG = "player-search-subtitles-row"
+internal const val PLAYER_STATS_OVERLAY_TEST_TAG = "player-stats-overlay"
 
 internal enum class PlayerPicker {
     Chapters,
@@ -1935,7 +1936,8 @@ internal fun StatsForNerdsOverlay(
     Column(
         modifier =
             modifier
-                .width(if (isTv) 320.dp else 264.dp)
+                .width(if (isTv) 320.dp else 220.dp)
+                .testTag(PLAYER_STATS_OVERLAY_TEST_TAG)
                 .clip(STATS_CARD_SHAPE)
                 .background(colors.railSurface.copy(alpha = 0.88f))
                 .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), STATS_CARD_SHAPE)

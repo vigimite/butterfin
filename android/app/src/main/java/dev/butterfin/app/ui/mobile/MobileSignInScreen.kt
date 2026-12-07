@@ -86,6 +86,7 @@ internal fun MobileSignInScreen(
                 .fillMaxSize()
                 .butterfinAmbientBackground(ButterfinTheme.colors),
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
     ) { innerPadding ->
         Column(
             modifier =
