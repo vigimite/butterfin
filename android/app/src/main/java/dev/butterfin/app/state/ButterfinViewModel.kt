@@ -60,6 +60,7 @@ import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.LibraryPageRequest
 import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.LibraryViewPreferences
+import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.PlaybackEvent
@@ -281,6 +282,10 @@ class ButterfinViewModel(
 
             is AppEvent.SetStartupBehavior -> {
                 setStartupBehavior(event.behavior)
+            }
+
+            is AppEvent.SetMatchFrameRateMode -> {
+                setMatchFrameRateMode(event.mode)
             }
 
             is AppEvent.SelectNav -> {
@@ -1245,6 +1250,13 @@ class ButterfinViewModel(
             isUnchanged = { it.startupBehavior == behavior },
             optimistic = { it.copy(startupBehavior = behavior) },
             persist = { it.setStartupBehavior(behavior) },
+        )
+
+    private fun setMatchFrameRateMode(mode: MatchFrameRateMode) =
+        updateSetting(
+            isUnchanged = { it.matchFrameRateMode == mode },
+            optimistic = { it.copy(matchFrameRateMode = mode) },
+            persist = { it.setMatchFrameRateMode(mode) },
         )
 
     private fun updateSetting(

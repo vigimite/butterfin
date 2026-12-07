@@ -92,6 +92,7 @@ import dev.butterfin.app.ui.shared.captureAnchorBounds
 import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SegmentSkipPreferences
@@ -122,6 +123,7 @@ fun PlayerScreen(
     subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE,
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
     autoPlayNextEpisode: Boolean = true,
+    matchFrameRateMode: MatchFrameRateMode = MatchFrameRateMode.OFF,
     onPlaybackActiveChanged: (Boolean) -> Unit = {},
     isInPictureInPictureMode: Boolean = false,
     shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
@@ -137,6 +139,8 @@ fun PlayerScreen(
             seekForwardSeconds = seekForwardSeconds,
             segmentSkipPreferences = segmentSkipPreferences,
             autoPlayNextEpisode = autoPlayNextEpisode,
+            isTv = isTv,
+            matchFrameRateMode = matchFrameRateMode,
             onPlaybackActiveChanged = onPlaybackActiveChanged,
             shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
         )

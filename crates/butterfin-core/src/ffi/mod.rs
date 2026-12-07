@@ -13,8 +13,8 @@ pub use crate::domain::{
     HomeFeed, IdleBackdropItem, IdleTimeoutOption, ItemDetail, ItemMetadata, ItemSubtitle,
     LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters, LibraryKind,
     LibraryPage, LibraryPageRequest, LibraryScanStatus, LibrarySortBy, LibrarySummary,
-    LibraryViewPreferences, MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment,
-    MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit, PlayMethod,
+    LibraryViewPreferences, MatchFrameRateMode, MediaBadges, MediaCard, MediaKind, MediaRail,
+    MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit, PlayMethod,
     PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, PublicUser, QuickConnectSession,
     QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchScope, SeasonSummary,
     SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerConnectionInfo, ServerInfo,
@@ -235,6 +235,13 @@ impl ButterfinClient {
         behavior: StartupBehavior,
     ) -> Result<AppSettings, ButterfinError> {
         self.settings.set_startup_behavior(behavior)
+    }
+
+    pub fn set_match_frame_rate_mode(
+        &self,
+        mode: MatchFrameRateMode,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_match_frame_rate_mode(mode)
     }
 
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
@@ -555,6 +562,13 @@ mod tests {
                 .startup_behavior,
             StartupBehavior::ShowProfilePicker
         );
+        assert_eq!(
+            client
+                .set_match_frame_rate_mode(MatchFrameRateMode::Always)
+                .unwrap()
+                .match_frame_rate_mode,
+            MatchFrameRateMode::Always
+        );
         assert_eq!(bitrate_presets().first().unwrap().max_bitrate_bps, None);
         assert_eq!(seek_interval_presets(), vec![5, 10, 15, 20, 30, 45, 60]);
         assert_eq!(
@@ -580,6 +594,7 @@ mod tests {
                 auto_play_next_episode: false,
                 idle_timeout_minutes: Some(10),
                 startup_behavior: StartupBehavior::ShowProfilePicker,
+                match_frame_rate_mode: MatchFrameRateMode::Always,
             }
         );
     }

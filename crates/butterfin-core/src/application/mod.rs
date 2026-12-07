@@ -21,13 +21,14 @@ mod tests {
         IdleBackdropItem, ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle,
         LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters, LibraryKind,
         LibraryPage, LibraryPageRequest, LibraryQuery, LibraryScanStatus, LibrarySortBy,
-        LibrarySummary, LibraryViewPreferences, LocalStore, MediaBadges, MediaCard, MediaKind,
-        MediaRail, MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
-        PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser, QuickConnectSession,
-        QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchQuery, SearchScope,
-        SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo, ServerUrl, SortOrder,
-        StartupBehavior, SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitleMode,
-        SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, WatchStatusFilter,
+        LibrarySummary, LibraryViewPreferences, LocalStore, MatchFrameRateMode, MediaBadges,
+        MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent,
+        PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser,
+        QuickConnectSession, QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchQuery,
+        SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo,
+        ServerUrl, SortOrder, StartupBehavior, SubtitleBackground, SubtitleColor, SubtitleEdge,
+        SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
+        WatchStatusFilter,
     };
 
     #[derive(Default)]
@@ -1930,6 +1931,7 @@ mod tests {
                 auto_play_next_episode: true,
                 idle_timeout_minutes: Some(5),
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
+                match_frame_rate_mode: MatchFrameRateMode::Off,
             }
         );
 
@@ -1946,6 +1948,7 @@ mod tests {
                 auto_play_next_episode: true,
                 idle_timeout_minutes: Some(5),
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
+                match_frame_rate_mode: MatchFrameRateMode::Off,
             }
         );
 
@@ -1962,6 +1965,7 @@ mod tests {
                 auto_play_next_episode: true,
                 idle_timeout_minutes: Some(5),
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
+                match_frame_rate_mode: MatchFrameRateMode::Off,
             }
         );
 
@@ -1984,6 +1988,7 @@ mod tests {
                 auto_play_next_episode: true,
                 idle_timeout_minutes: Some(5),
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
+                match_frame_rate_mode: MatchFrameRateMode::Off,
             }
         );
 
@@ -2074,6 +2079,27 @@ mod tests {
             StartupBehavior::AutoSignInLastUser
         );
         assert_eq!(service.get().unwrap(), auto_sign_in);
+
+        let seamless = service
+            .set_match_frame_rate_mode(MatchFrameRateMode::SeamlessOnly)
+            .unwrap();
+        assert_eq!(
+            seamless.match_frame_rate_mode,
+            MatchFrameRateMode::SeamlessOnly
+        );
+        assert_eq!(service.get().unwrap(), seamless);
+
+        let always = service
+            .set_match_frame_rate_mode(MatchFrameRateMode::Always)
+            .unwrap();
+        assert_eq!(always.match_frame_rate_mode, MatchFrameRateMode::Always);
+        assert_eq!(service.get().unwrap(), always);
+
+        let off = service
+            .set_match_frame_rate_mode(MatchFrameRateMode::Off)
+            .unwrap();
+        assert_eq!(off.match_frame_rate_mode, MatchFrameRateMode::Off);
+        assert_eq!(service.get().unwrap(), off);
     }
 
     #[tokio::test]

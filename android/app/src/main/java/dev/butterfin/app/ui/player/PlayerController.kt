@@ -42,6 +42,7 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -56,6 +57,7 @@ import uniffi.butterfin_core.AdjacentEpisode
 import uniffi.butterfin_core.AudioCodec
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.MediaSegment
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
@@ -70,6 +72,7 @@ import uniffi.butterfin_core.SubtitleCodec
 import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleTrack
+import java.lang.ref.WeakReference
 import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.roundToLong
@@ -272,6 +275,10 @@ internal class PlayerController(
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
     autoPlayNextEpisode: Boolean = true,
+    private val isTv: Boolean = false,
+    matchFrameRateMode: MatchFrameRateMode = MatchFrameRateMode.OFF,
+    private val displayRefreshRateController: DisplayRefreshRateController =
+        DisplayRefreshRateController(WeakReference(context.findActivity())::get),
     private val onPlaybackActiveChanged: (Boolean) -> Unit = {},
 ) {
     private val appContext: Context = context.applicationContext
@@ -327,6 +334,8 @@ internal class PlayerController(
     private var seekForwardMs: Long = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
     private var segmentSkipPreferences: SegmentSkipPreferences = segmentSkipPreferences
     private var autoPlayNextEpisode: Boolean = autoPlayNextEpisode
+    private var matchFrameRateMode: MatchFrameRateMode = matchFrameRateMode
+    private var lastVideoFrameRateHz: Float? = null
     private val handledSegmentIds = mutableSetOf<String>()
     private var dismissedUpNextForSession: String? = null
     private var reportedStart: Boolean = false
@@ -356,6 +365,7 @@ internal class PlayerController(
 
     init {
         subtitleCues.videoAspectRatio = initialPlan.mediaInfo.aspectRatioOrNull()
+        applyMatchFrameRateConfiguration()
     }
 
     fun applyPlan(plan: PlaybackPlan) {
@@ -392,6 +402,10 @@ internal class PlayerController(
             safeAudioFallbackAttemptedForKey = null
             subtitleFallbackAttemptedForKey = null
             transcodeFallbackAttemptedForItem = null
+        }
+        lastVideoFrameRateHz = null
+        if (!isSameItem && !isEpisodeSwitch) {
+            displayRefreshRateController.restore()
         }
         activePlan = plan
         reportedStart = false
@@ -507,8 +521,67 @@ internal class PlayerController(
 
     internal fun onLifecycleStop(suppressAutoPause: Boolean) {
         isLifecycleStarted = false
+        displayRefreshRateController.restore()
         if (!suppressAutoPause) {
             pauseIfPlaying()
+        }
+    }
+
+    internal fun onLifecycleResume() {
+        if (isLifecycleStarted) {
+            reapplyDisplayRefreshRateIfActive()
+        }
+    }
+
+    fun updateMatchFrameRateMode(mode: MatchFrameRateMode) {
+        if (closed || matchFrameRateMode == mode) return
+        val previousMode = matchFrameRateMode
+        matchFrameRateMode = mode
+        applyMatchFrameRateConfiguration(
+            forceApply = previousMode == MatchFrameRateMode.SEAMLESS_ONLY && mode == MatchFrameRateMode.ALWAYS,
+        )
+    }
+
+    internal fun onVideoFrameRateChanged(frameRateHz: Float) {
+        if (closed) return
+        lastVideoFrameRateHz = frameRateHz.takeIf { it.isFinite() && it > 0f }
+        if (!isTv || matchFrameRateMode != MatchFrameRateMode.ALWAYS || !isLifecycleStarted) return
+        displayRefreshRateController.applyForVideoFrameRate(matchFrameRateMode, frameRateHz)
+    }
+
+    private fun applyMatchFrameRateConfiguration(forceApply: Boolean = false) {
+        if (closed) return
+        val effectiveMode = if (isTv) matchFrameRateMode else MatchFrameRateMode.OFF
+        when (effectiveMode) {
+            MatchFrameRateMode.OFF -> {
+                player.videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+                displayRefreshRateController.restore()
+            }
+
+            MatchFrameRateMode.SEAMLESS_ONLY -> {
+                player.videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+                displayRefreshRateController.restore()
+            }
+
+            MatchFrameRateMode.ALWAYS -> {
+                val frameRateHz = lastVideoFrameRateHz
+                if (isLifecycleStarted && frameRateHz != null) {
+                    displayRefreshRateController.applyForVideoFrameRate(
+                        mode = effectiveMode,
+                        frameRateHz = frameRateHz,
+                        forceApply = forceApply,
+                    )
+                }
+                player.videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+            }
+        }
+    }
+
+    private fun reapplyDisplayRefreshRateIfActive() {
+        if (!isTv || closed || !isLifecycleStarted || matchFrameRateMode != MatchFrameRateMode.ALWAYS) return
+        val frameRateHz = lastVideoFrameRateHz ?: return
+        if (player.isPlaying || player.playWhenReady) {
+            displayRefreshRateController.applyForVideoFrameRate(matchFrameRateMode, frameRateHz)
         }
     }
 
@@ -579,12 +652,20 @@ internal class PlayerController(
             setActiveSegmentIfChanged(null)
             clearUpNextIfPresent()
         } else {
+            if (hudState.playbackError != null || player.playerError != null) {
+                displayRefreshRateController.restore()
+            }
             evaluateSegments()
         }
     }
 
     internal fun setLifecycleStarted(started: Boolean) {
         isLifecycleStarted = started
+        if (started) {
+            reapplyDisplayRefreshRateIfActive()
+        } else {
+            displayRefreshRateController.restore()
+        }
     }
 
     internal fun tickUpNextCountdown() {
@@ -1142,6 +1223,7 @@ internal class PlayerController(
     fun finish() {
         if (closed) return
         closed = true
+        displayRefreshRateController.restore()
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
         swallowKeyCodeUntilUp = null
@@ -1303,6 +1385,9 @@ internal class PlayerController(
                 override fun onIsPlayingChanged(playing: Boolean) {
                     hudState = hudState.copy(isPlaying = playing)
                     notifyPlaybackActive(playing)
+                    if (playing) {
+                        reapplyDisplayRefreshRateIfActive()
+                    }
                     if (!playing && !player.playWhenReady) {
                         clearSpeedHoldBoost()
                     }
@@ -1366,6 +1451,14 @@ internal class PlayerController(
 
         val analyticsListener =
             object : AnalyticsListener {
+                override fun onVideoInputFormatChanged(
+                    eventTime: AnalyticsListener.EventTime,
+                    format: Format,
+                    decoderReuseEvaluation: DecoderReuseEvaluation?,
+                ) {
+                    onVideoFrameRateChanged(format.frameRate)
+                }
+
                 override fun onVideoDecoderInitialized(
                     eventTime: AnalyticsListener.EventTime,
                     decoderName: String,
@@ -1414,20 +1507,24 @@ internal class PlayerController(
         }
         return {
             val finalPos = currentPositionMs()
-            player.removeAnalyticsListener(analyticsListener)
-            player.removeListener(playerListener)
-            player.release()
-            notifyPlaybackActive(false)
-            if (!closed) {
-                closed = true
-                dispatch(
-                    AppEvent.ClosePlayback(
-                        plan = activePlan,
-                        finalPositionMs = finalPos,
-                        audioStreamIndex = hudState.selectedAudioIndex,
-                        subtitleSelection = hudState.selectedSubtitle,
-                    ),
-                )
+            try {
+                displayRefreshRateController.restore()
+            } finally {
+                player.removeAnalyticsListener(analyticsListener)
+                player.removeListener(playerListener)
+                player.release()
+                notifyPlaybackActive(false)
+                if (!closed) {
+                    closed = true
+                    dispatch(
+                        AppEvent.ClosePlayback(
+                            plan = activePlan,
+                            finalPositionMs = finalPos,
+                            audioStreamIndex = hudState.selectedAudioIndex,
+                            subtitleSelection = hudState.selectedSubtitle,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -1496,6 +1593,8 @@ internal class PlayerController(
                 forceTranscode = true,
                 positionOverrideMs = retryPositionMs(),
             )
+        } else {
+            displayRefreshRateController.restore()
         }
     }
 
@@ -2176,6 +2275,8 @@ internal fun rememberPlayerController(
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
     autoPlayNextEpisode: Boolean = true,
+    isTv: Boolean = false,
+    matchFrameRateMode: MatchFrameRateMode = MatchFrameRateMode.OFF,
     onPlaybackActiveChanged: (Boolean) -> Unit = {},
     shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
 ): PlayerController {
@@ -2195,6 +2296,8 @@ internal fun rememberPlayerController(
                 seekForwardSeconds = seekForwardSeconds,
                 segmentSkipPreferences = segmentSkipPreferences,
                 autoPlayNextEpisode = autoPlayNextEpisode,
+                isTv = isTv,
+                matchFrameRateMode = matchFrameRateMode,
                 onPlaybackActiveChanged = { playing -> currentOnPlaybackActiveChanged.value(playing) },
             )
         }
@@ -2209,6 +2312,10 @@ internal fun rememberPlayerController(
 
     LaunchedEffect(controller, autoPlayNextEpisode) {
         controller.updateAutoPlayNextEpisode(autoPlayNextEpisode)
+    }
+
+    LaunchedEffect(controller, matchFrameRateMode) {
+        controller.updateMatchFrameRateMode(matchFrameRateMode)
     }
 
     LaunchedEffect(controller, plan) {
@@ -2238,6 +2345,10 @@ internal fun rememberPlayerController(
                         controller.setLifecycleStarted(true)
                     }
 
+                    Lifecycle.Event.ON_RESUME -> {
+                        controller.onLifecycleResume()
+                    }
+
                     Lifecycle.Event.ON_STOP -> {
                         controller.onLifecycleStop(
                             suppressAutoPause = currentShouldSuppressAutoPauseOnStop.value(),
@@ -2245,7 +2356,6 @@ internal fun rememberPlayerController(
                     }
 
                     Lifecycle.Event.ON_CREATE,
-                    Lifecycle.Event.ON_RESUME,
                     Lifecycle.Event.ON_PAUSE,
                     Lifecycle.Event.ON_DESTROY,
                     Lifecycle.Event.ON_ANY,
@@ -2778,6 +2888,6 @@ private fun isHorizontalDpadKeyCode(keyCode: Int): Boolean =
 private tailrec fun Context.findActivity(): Activity? =
     when (this) {
         is Activity -> this
-        is ContextWrapper -> baseContext.findActivity()
+        is ContextWrapper -> baseContext?.findActivity()
         else -> null
     }

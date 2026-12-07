@@ -15,9 +15,9 @@ use crate::domain::presentation::{
 };
 use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences,
-    LocalStore, SavedAccount, SavedServer, SegmentSkipMode, SegmentSkipPreferences, ServerUrl,
-    StartupBehavior, SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition,
-    SubtitleSize, SubtitleStyle,
+    LocalStore, MatchFrameRateMode, SavedAccount, SavedServer, SegmentSkipMode,
+    SegmentSkipPreferences, ServerUrl, StartupBehavior, SubtitleBackground, SubtitleColor,
+    SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
 };
 
 const DEVICE_ID_KEY: &str = "device_id";
@@ -40,6 +40,7 @@ const AUTO_PLAY_NEXT_EPISODE_KEY: &str = "auto_play_next_episode";
 const IDLE_TIMEOUT_MINUTES_KEY: &str = "idle_timeout_minutes";
 const IDLE_TIMEOUT_OFF_VALUE: &str = "off";
 const STARTUP_BEHAVIOR_KEY: &str = "startup_behavior";
+const MATCH_FRAME_RATE_MODE_KEY: &str = "match_frame_rate_mode";
 
 pub(crate) struct SqliteStore {
     conn: Mutex<Connection>,
@@ -407,6 +408,9 @@ impl LocalStore for SqliteStore {
         let startup_behavior = meta_value(&conn, STARTUP_BEHAVIOR_KEY)?
             .and_then(|raw| StartupBehavior::from_key(&raw))
             .unwrap_or_default();
+        let match_frame_rate_mode = meta_value(&conn, MATCH_FRAME_RATE_MODE_KEY)?
+            .and_then(|raw| MatchFrameRateMode::from_key(&raw))
+            .unwrap_or_default();
         Ok(AppSettings {
             accent,
             max_bitrate_bps,
@@ -417,6 +421,7 @@ impl LocalStore for SqliteStore {
             auto_play_next_episode,
             idle_timeout_minutes,
             startup_behavior,
+            match_frame_rate_mode,
         })
     }
 
@@ -513,6 +518,11 @@ impl LocalStore for SqliteStore {
             &tx,
             STARTUP_BEHAVIOR_KEY,
             settings.startup_behavior.as_key(),
+        )?;
+        upsert_meta(
+            &tx,
+            MATCH_FRAME_RATE_MODE_KEY,
+            settings.match_frame_rate_mode.as_key(),
         )?;
 
         tx.commit().map_err(storage_err)
@@ -1026,6 +1036,7 @@ mod tests {
                 auto_play_next_episode: true,
                 idle_timeout_minutes: Some(DEFAULT_IDLE_TIMEOUT_MINUTES),
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
+                match_frame_rate_mode: MatchFrameRateMode::Off,
             }
         );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
@@ -1315,6 +1326,7 @@ mod tests {
             auto_play_next_episode: false,
             idle_timeout_minutes: Some(10),
             startup_behavior: StartupBehavior::ShowProfilePicker,
+            match_frame_rate_mode: MatchFrameRateMode::SeamlessOnly,
         };
         let feed = sample_home_feed();
         store.save_session(&session).unwrap();
@@ -1447,6 +1459,7 @@ mod tests {
             auto_play_next_episode: false,
             idle_timeout_minutes: None,
             startup_behavior: StartupBehavior::ShowProfilePicker,
+            match_frame_rate_mode: MatchFrameRateMode::Always,
         };
         store1.save_settings(&custom).unwrap();
         store1.remove_account(&session.account_id).unwrap();
@@ -1464,6 +1477,15 @@ mod tests {
             .optional()
             .unwrap();
         assert_eq!(idle_off_row.as_deref(), Some(IDLE_TIMEOUT_OFF_VALUE));
+        let frame_rate_row: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![MATCH_FRAME_RATE_MODE_KEY],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(frame_rate_row.as_deref(), Some("always"));
         drop(conn);
 
         let cleared_bitrate = AppSettings {
@@ -1488,6 +1510,7 @@ mod tests {
             auto_play_next_episode: true,
             idle_timeout_minutes: Some(15),
             startup_behavior: StartupBehavior::AutoSignInLastUser,
+            match_frame_rate_mode: MatchFrameRateMode::SeamlessOnly,
         };
         store2.save_settings(&cleared_bitrate).unwrap();
         drop(store2);
@@ -1533,6 +1556,7 @@ mod tests {
         upsert_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, "maybe").unwrap();
         upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "never").unwrap();
         upsert_meta(&conn, STARTUP_BEHAVIOR_KEY, "always_ask").unwrap();
+        upsert_meta(&conn, MATCH_FRAME_RATE_MODE_KEY, "auto").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1546,6 +1570,7 @@ mod tests {
         upsert_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, "").unwrap();
         upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "0").unwrap();
         upsert_meta(&conn, STARTUP_BEHAVIOR_KEY, "").unwrap();
+        upsert_meta(&conn, MATCH_FRAME_RATE_MODE_KEY, "").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1567,6 +1592,7 @@ mod tests {
         upsert_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, "  FALSE \n").unwrap();
         upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "  OFF \n").unwrap();
         upsert_meta(&conn, STARTUP_BEHAVIOR_KEY, "  SHOW_PROFILE_PICKER \n").unwrap();
+        upsert_meta(&conn, MATCH_FRAME_RATE_MODE_KEY, "  SEAMLESS_ONLY \n").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1575,6 +1601,10 @@ mod tests {
         assert_eq!(
             reopened.settings().unwrap().startup_behavior,
             StartupBehavior::ShowProfilePicker
+        );
+        assert_eq!(
+            reopened.settings().unwrap().match_frame_rate_mode,
+            MatchFrameRateMode::SeamlessOnly
         );
     }
 

@@ -332,6 +332,7 @@ private fun TvReadyContent(
                 subtitleStyle = ready.settings.subtitleStyle,
                 segmentSkipPreferences = ready.settings.segmentSkipPreferences,
                 autoPlayNextEpisode = ready.settings.autoPlayNextEpisode,
+                matchFrameRateMode = ready.settings.matchFrameRateMode,
                 onPlaybackActiveChanged = onPlaybackActiveChanged,
             )
         } else {

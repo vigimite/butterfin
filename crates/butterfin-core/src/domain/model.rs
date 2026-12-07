@@ -424,6 +424,33 @@ impl StartupBehavior {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MatchFrameRateMode {
+    #[default]
+    Off,
+    SeamlessOnly,
+    Always,
+}
+
+impl MatchFrameRateMode {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::SeamlessOnly => "seamless_only",
+            Self::Always => "always",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" => Some(Self::Off),
+            "seamless_only" => Some(Self::SeamlessOnly),
+            "always" => Some(Self::Always),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct AppSettings {
     pub accent: AccentPalette,
@@ -435,6 +462,7 @@ pub struct AppSettings {
     pub auto_play_next_episode: bool,
     pub idle_timeout_minutes: Option<u32>,
     pub startup_behavior: StartupBehavior,
+    pub match_frame_rate_mode: MatchFrameRateMode,
 }
 
 impl Default for AppSettings {
@@ -449,6 +477,7 @@ impl Default for AppSettings {
             auto_play_next_episode: true,
             idle_timeout_minutes: Some(DEFAULT_IDLE_TIMEOUT_MINUTES),
             startup_behavior: StartupBehavior::default(),
+            match_frame_rate_mode: MatchFrameRateMode::default(),
         }
     }
 }
@@ -1641,6 +1670,7 @@ mod tests {
                 auto_play_next_episode: true,
                 idle_timeout_minutes: Some(DEFAULT_IDLE_TIMEOUT_MINUTES),
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
+                match_frame_rate_mode: MatchFrameRateMode::Off,
             }
         );
     }
@@ -1664,6 +1694,30 @@ mod tests {
             StartupBehavior::default(),
             StartupBehavior::AutoSignInLastUser
         );
+    }
+
+    #[test]
+    fn match_frame_rate_mode_keys_round_trip_and_reject_unknown() {
+        let all = [
+            MatchFrameRateMode::Off,
+            MatchFrameRateMode::SeamlessOnly,
+            MatchFrameRateMode::Always,
+        ];
+        for mode in all {
+            assert_eq!(MatchFrameRateMode::from_key(mode.as_key()), Some(mode));
+        }
+
+        assert_eq!(
+            MatchFrameRateMode::from_key("  SEAMLESS_ONLY \n"),
+            Some(MatchFrameRateMode::SeamlessOnly)
+        );
+        assert_eq!(
+            MatchFrameRateMode::from_key(" ALWAYS "),
+            Some(MatchFrameRateMode::Always)
+        );
+        assert_eq!(MatchFrameRateMode::from_key("auto"), None);
+        assert_eq!(MatchFrameRateMode::from_key(""), None);
+        assert_eq!(MatchFrameRateMode::default(), MatchFrameRateMode::Off);
     }
 
     #[test]

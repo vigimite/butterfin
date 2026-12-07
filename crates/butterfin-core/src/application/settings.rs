@@ -7,8 +7,8 @@ use crate::domain::presentation::{
 };
 use crate::domain::{
     AccentPalette, AppSettings, ButterfinError, DeviceIdentity, LanguageOption,
-    LanguagePreferences, LocalStore, MediaServer, SegmentSkipPreferences, StartupBehavior,
-    SubtitleStyle,
+    LanguagePreferences, LocalStore, MatchFrameRateMode, MediaServer, SegmentSkipPreferences,
+    StartupBehavior, SubtitleStyle,
 };
 
 type LanguagesCacheKey = (String, String);
@@ -176,6 +176,13 @@ where
         behavior: StartupBehavior,
     ) -> Result<AppSettings, ButterfinError> {
         self.update(|settings| settings.startup_behavior = behavior)
+    }
+
+    pub(crate) fn set_match_frame_rate_mode(
+        &self,
+        mode: MatchFrameRateMode,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.update(|settings| settings.match_frame_rate_mode = mode)
     }
 
     fn update(&self, mutate: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, ButterfinError> {

@@ -177,6 +177,7 @@ import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.LibraryViewPreferences
+import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
@@ -834,6 +835,7 @@ class TvFocusInvariantsTest {
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                matchFrameRateMode = MatchFrameRateMode.OFF,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -900,8 +902,10 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
+        repeat(2) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
         composeRule.onNodeWithText(seekBackLabel).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -1161,6 +1165,7 @@ class TvFocusInvariantsTest {
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                matchFrameRateMode = MatchFrameRateMode.OFF,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -1209,7 +1214,7 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        repeat(3) {
+        repeat(4) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
@@ -1555,6 +1560,7 @@ class TvFocusInvariantsTest {
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                matchFrameRateMode = MatchFrameRateMode.OFF,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -1608,7 +1614,7 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        repeat(4) {
+        repeat(5) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
@@ -1697,6 +1703,7 @@ class TvFocusInvariantsTest {
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                matchFrameRateMode = MatchFrameRateMode.OFF,
             ),
         )
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
@@ -4643,6 +4650,7 @@ class TvFocusInvariantsTest {
                                 autoPlayNextEpisode = true,
                                 idleTimeoutMinutes = 5u,
                                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                                matchFrameRateMode = MatchFrameRateMode.OFF,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -4830,6 +4838,7 @@ class TvFocusInvariantsTest {
                                 autoPlayNextEpisode = true,
                                 idleTimeoutMinutes = 5u,
                                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                                matchFrameRateMode = MatchFrameRateMode.OFF,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -5029,6 +5038,7 @@ class TvFocusInvariantsTest {
                             autoPlayNextEpisode = true,
                             idleTimeoutMinutes = 5u,
                             startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                            matchFrameRateMode = MatchFrameRateMode.OFF,
                         ),
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
@@ -5213,6 +5223,7 @@ class TvFocusInvariantsTest {
                                 autoPlayNextEpisode = true,
                                 idleTimeoutMinutes = 5u,
                                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                                matchFrameRateMode = MatchFrameRateMode.OFF,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -6324,6 +6335,7 @@ class TvFocusInvariantsTest {
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                matchFrameRateMode = MatchFrameRateMode.OFF,
             ),
         )
         val appearanceCategory = composeRule.activity.getString(R.string.settings_category_appearance)
@@ -7514,6 +7526,7 @@ class TvFocusInvariantsTest {
                                 autoPlayNextEpisode = true,
                                 idleTimeoutMinutes = 5u,
                                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                                matchFrameRateMode = MatchFrameRateMode.OFF,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -7703,6 +7716,7 @@ class TvFocusInvariantsTest {
                             autoPlayNextEpisode = true,
                             idleTimeoutMinutes = 5u,
                             startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                            matchFrameRateMode = MatchFrameRateMode.OFF,
                         ),
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
@@ -7781,6 +7795,7 @@ class TvFocusInvariantsTest {
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                matchFrameRateMode = MatchFrameRateMode.OFF,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -7929,7 +7944,7 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(mbps10Label).assertIsDisplayed()
         assertEquals(listOf<AppEvent>(AppEvent.SetMaxBitrate(10_000_000u)), events)
 
-        repeat(8) {
+        repeat(9) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
@@ -7993,6 +8008,7 @@ class TvFocusInvariantsTest {
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                matchFrameRateMode = MatchFrameRateMode.OFF,
             ),
         )
         var languageSettings by mutableStateOf(
@@ -8085,6 +8101,9 @@ class TvFocusInvariantsTest {
 
         composeRule.onNodeWithText(playbackCategory).performClick()
         composeRule.waitForIdle()
+
+        val matchFrameRateLabel = composeRule.activity.getString(R.string.settings_match_frame_rate_section)
+        composeRule.onNodeWithText(matchFrameRateLabel).assertDoesNotExist()
 
         composeRule.onNodeWithText(maxQualityLabel).performClick()
         composeRule.waitForIdle()
@@ -9134,6 +9153,117 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Arrival - 4K HDR").assertIsFocused()
+    }
+
+    @Test
+    fun tvSettingsScreenMatchFrameRateOpensPickerDispatchesAndRestoresFocusOnBack() {
+        val events = mutableListOf<AppEvent>()
+        var settings by mutableStateOf(
+            AppSettings(
+                accent = AccentPalette.LAVENDER,
+                maxBitrateBps = null,
+                seekBackSeconds = 10u,
+                seekForwardSeconds = 30u,
+                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                autoPlayNextEpisode = true,
+                idleTimeoutMinutes = 5u,
+                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                matchFrameRateMode = MatchFrameRateMode.OFF,
+            ),
+        )
+        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
+        val matchFrameRateLabel = composeRule.activity.getString(R.string.settings_match_frame_rate_section)
+        val matchFrameRateSubtitle = composeRule.activity.getString(R.string.settings_match_frame_rate_subtitle)
+        val offLabel = composeRule.activity.getString(R.string.settings_match_frame_rate_off)
+        val seamlessLabel = composeRule.activity.getString(R.string.settings_match_frame_rate_seamless_only)
+        val alwaysLabel = composeRule.activity.getString(R.string.settings_match_frame_rate_always)
+        val session =
+            SessionSummary(
+                accountId = "srv-1:usr-1",
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+                avatarUrl = null,
+            )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .focusRequester(railFocus)
+                                .focusable()
+                                .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = settings,
+                        bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
+                        seekIntervalOptions = listOf(10u, 30u),
+                        dispatch = { event ->
+                            events.add(event)
+                            if (event is AppEvent.SetMatchFrameRateMode) {
+                                settings = settings.copy(matchFrameRateMode = event.mode)
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val inOverlay = hasAnyAncestor(hasTestTag(OPTION_PICKER_OVERLAY_TEST_TAG))
+        val matchFrameRateRow = composeRule.onNodeWithText(matchFrameRateLabel)
+        matchFrameRateRow.assertIsDisplayed()
+        composeRule.onNodeWithText(matchFrameRateSubtitle).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        matchFrameRateRow.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText(offLabel) and inOverlay).assertIsFocused().assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        matchFrameRateRow.assertIsFocused()
+        assertTrue(events.isEmpty())
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(seamlessLabel) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(alwaysLabel) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        matchFrameRateRow.assertIsFocused()
+        composeRule.onNodeWithText(alwaysLabel).assertIsDisplayed()
+        assertEquals(listOf<AppEvent>(AppEvent.SetMatchFrameRateMode(MatchFrameRateMode.ALWAYS)), events)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
     }
 }
 

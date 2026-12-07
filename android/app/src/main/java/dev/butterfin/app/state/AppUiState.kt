@@ -19,6 +19,7 @@ import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.LibraryViewPreferences
+import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaRail
@@ -76,6 +77,7 @@ internal val DEFAULT_APP_SETTINGS =
         autoPlayNextEpisode = true,
         idleTimeoutMinutes = DEFAULT_IDLE_TIMEOUT_MINUTES,
         startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+        matchFrameRateMode = MatchFrameRateMode.OFF,
     )
 internal val DEFAULT_LIBRARY_FILTERS =
     LibraryFilters(
@@ -827,6 +829,10 @@ sealed interface AppEvent {
 
     data class SetStartupBehavior(
         val behavior: StartupBehavior,
+    ) : AppEvent
+
+    data class SetMatchFrameRateMode(
+        val mode: MatchFrameRateMode,
     ) : AppEvent
 
     data class SelectNav(

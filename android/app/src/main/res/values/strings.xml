@@ -285,6 +285,7 @@
     <string name="settings_category_appearance">Appearance</string>
     <string name="settings_category_account_server">Account &amp; server</string>
     <string name="settings_group_streaming">Streaming</string>
+    <string name="settings_group_streaming_display">Streaming &amp; display</string>
     <string name="settings_group_controls">Controls</string>
     <string name="settings_group_language_preferences">Language preferences</string>
     <string name="settings_group_theme">Theme</string>
@@ -295,6 +296,14 @@
     <string name="settings_group_legal_support">Legal &amp; support</string>
     <string name="settings_accent_section">Accent color</string>
     <string name="settings_max_bitrate_section">Max streaming quality</string>
+    <string name="settings_match_frame_rate_section">Match frame rate</string>
+    <string name="settings_match_frame_rate_subtitle">Always may briefly blank the screen when switching HDMI refresh rate.</string>
+    <string name="settings_match_frame_rate_off">Off</string>
+    <string name="settings_match_frame_rate_seamless_only">Seamless only</string>
+    <string name="settings_match_frame_rate_always">Always</string>
+    <string name="settings_match_frame_rate_desc_off">Keep the TV at its current refresh rate.</string>
+    <string name="settings_match_frame_rate_desc_seamless_only">Switch refresh rate only when the display supports seamless transitions.</string>
+    <string name="settings_match_frame_rate_desc_always">Match video frame rate to reduce judder. May briefly blank the screen.</string>
     <string name="settings_seek_back_section">Skip back</string>
     <string name="settings_seek_forward_section">Skip forward</string>
     <string name="settings_seconds">%1$ds</string>

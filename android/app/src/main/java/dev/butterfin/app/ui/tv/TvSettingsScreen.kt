@@ -107,6 +107,7 @@ import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.LibrarySummary
+import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.StartupBehavior
 import uniffi.butterfin_core.SubtitleBackground
@@ -127,10 +128,18 @@ private val ACCENT_SWATCH_FOCUSED_BORDER =
     Border(BorderStroke(2.5.dp, Color.White), shape = CircleShape)
 private val ACCENT_SWATCH_ROW_PADDING = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
 private val DETAIL_CONTENT_PADDING = PaddingValues(start = 24.dp, end = 40.dp, top = 24.dp, bottom = 36.dp)
+private val MATCH_FRAME_RATE_MODES: List<MatchFrameRateMode> =
+    listOf(
+        MatchFrameRateMode.OFF,
+        MatchFrameRateMode.SEAMLESS_ONLY,
+        MatchFrameRateMode.ALWAYS,
+    )
 internal const val OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG = "tv-open-source-licenses-overlay"
 
 private sealed interface TvSettingsOverlay {
     data object Bitrate : TvSettingsOverlay
+
+    data object MatchFrameRate : TvSettingsOverlay
 
     data object SeekBack : TvSettingsOverlay
 
@@ -154,6 +163,7 @@ private sealed interface TvSettingsOverlay {
 @Stable
 private class TvSettingsFocusTargets {
     val bitrate: FocusRequester = FocusRequester()
+    val matchFrameRate: FocusRequester = FocusRequester()
     val seekBack: FocusRequester = FocusRequester()
     val seekForward: FocusRequester = FocusRequester()
     val audioLanguage: FocusRequester = FocusRequester()
@@ -208,6 +218,8 @@ internal fun TvSettingsScreen(
 
             TvSettingsOverlay.Bitrate -> bitrateOptions.isNotEmpty()
 
+            TvSettingsOverlay.MatchFrameRate -> true
+
             TvSettingsOverlay.SeekBack,
             TvSettingsOverlay.SeekForward,
             -> seekIntervalOptions.isNotEmpty()
@@ -248,6 +260,7 @@ internal fun TvSettingsScreen(
         val targetFocus =
             when (activeOverlay) {
                 TvSettingsOverlay.Bitrate -> focusTargets.bitrate
+                TvSettingsOverlay.MatchFrameRate -> focusTargets.matchFrameRate
                 TvSettingsOverlay.SeekBack -> focusTargets.seekBack
                 TvSettingsOverlay.SeekForward -> focusTargets.seekForward
                 TvSettingsOverlay.AudioLanguage -> focusTargets.audioLanguage
@@ -619,13 +632,21 @@ private fun LazyListScope.tvPlaybackCategoryItems(
     dispatch: (AppEvent) -> Unit,
 ) {
     item(key = "playback-streaming", contentType = "settings-group") {
-        TvSettingsGroupCard(title = stringResource(R.string.settings_group_streaming)) {
+        TvSettingsGroupCard(title = stringResource(R.string.settings_group_streaming_display)) {
             TvSettingsSelectRow(
                 title = stringResource(R.string.settings_max_bitrate_section),
                 value = bitrateOptionLabel(BitrateOption(settings.maxBitrateBps)),
                 onClick = { onOpenOverlay(TvSettingsOverlay.Bitrate) },
                 enabled = bitrateOptions.isNotEmpty(),
                 modifier = leftToCategory.focusRequester(focusTargets.bitrate),
+            )
+            TvSettingsRowDivider()
+            TvSettingsSelectRow(
+                title = stringResource(R.string.settings_match_frame_rate_section),
+                subtitle = stringResource(R.string.settings_match_frame_rate_subtitle),
+                value = matchFrameRateModeLabel(settings.matchFrameRateMode),
+                onClick = { onOpenOverlay(TvSettingsOverlay.MatchFrameRate) },
+                modifier = leftToCategory.focusRequester(focusTargets.matchFrameRate),
             )
         }
     }
@@ -1256,6 +1277,22 @@ private fun TvSettingsOverlayHost(
             )
         }
 
+        TvSettingsOverlay.MatchFrameRate -> {
+            TvOptionPickerOverlay(
+                title = stringResource(R.string.settings_match_frame_rate_section),
+                options = MATCH_FRAME_RATE_MODES,
+                selectedOption = settings.matchFrameRateMode,
+                key = { it.name },
+                label = { matchFrameRateModeLabel(it) },
+                description = { matchFrameRateModeDescription(it) },
+                onSelect = { mode ->
+                    dispatch(AppEvent.SetMatchFrameRateMode(mode))
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
         TvSettingsOverlay.SeekBack -> {
             TvOptionPickerOverlay(
                 title = stringResource(R.string.settings_seek_back_section),
@@ -1393,6 +1430,26 @@ private fun TvSettingsOverlayHost(
         }
     }
 }
+
+@Composable
+private fun matchFrameRateModeLabel(mode: MatchFrameRateMode): String =
+    stringResource(
+        when (mode) {
+            MatchFrameRateMode.OFF -> R.string.settings_match_frame_rate_off
+            MatchFrameRateMode.SEAMLESS_ONLY -> R.string.settings_match_frame_rate_seamless_only
+            MatchFrameRateMode.ALWAYS -> R.string.settings_match_frame_rate_always
+        },
+    )
+
+@Composable
+private fun matchFrameRateModeDescription(mode: MatchFrameRateMode): String =
+    stringResource(
+        when (mode) {
+            MatchFrameRateMode.OFF -> R.string.settings_match_frame_rate_desc_off
+            MatchFrameRateMode.SEAMLESS_ONLY -> R.string.settings_match_frame_rate_desc_seamless_only
+            MatchFrameRateMode.ALWAYS -> R.string.settings_match_frame_rate_desc_always
+        },
+    )
 
 @Composable
 private fun TvAccentSwatch(

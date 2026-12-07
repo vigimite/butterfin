@@ -11,6 +11,8 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.SilenceMediaSource
@@ -22,6 +24,9 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_BACK_SECONDS
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_FORWARD_SECONDS
+import dev.butterfin.app.ui.player.DisplayModeCandidate
+import dev.butterfin.app.ui.player.DisplayModeHost
+import dev.butterfin.app.ui.player.DisplayRefreshRateController
 import dev.butterfin.app.ui.player.DoubleTapSeekAccumulator
 import dev.butterfin.app.ui.player.PlaybackSpeed
 import dev.butterfin.app.ui.player.PlayerController
@@ -64,6 +69,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 import uniffi.butterfin_core.AdjacentEpisode
+import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.MediaSegment
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
@@ -2022,6 +2028,164 @@ class PlayerScrubTest {
             assertEquals("mov-scrub", close.plan.itemId)
         } finally {
             detach()
+        }
+    }
+
+    @Test
+    fun matchFrameRateConfiguresMedia3StrategyAppliesAndRestoresAcrossLifecycle() {
+        val mode60 = DisplayModeCandidate(modeId = 1, physicalWidth = 3840, physicalHeight = 2160, refreshRateHz = 60.0f)
+        val mode23976 = DisplayModeCandidate(modeId = 2, physicalWidth = 3840, physicalHeight = 2160, refreshRateHz = 23.976f)
+        val mobileHost = FakePlayerDisplayModeHost(current = mode60, supported = listOf(mode60, mode23976))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val mobileController =
+            PlayerController(
+                context = context,
+                initialPlan = scrubTestPlan(resumePositionMs = 0L, durationMs = 600_000L),
+                dispatch = {},
+                isTv = false,
+                matchFrameRateMode = MatchFrameRateMode.ALWAYS,
+                displayRefreshRateController = DisplayRefreshRateController(mobileHost),
+            )
+        val detachMobile = mobileController.attach()
+        try {
+            assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF, mobileController.player.videoChangeFrameRateStrategy)
+            mobileController.onVideoFrameRateChanged(23.976f)
+            assertEquals(emptyList<Int>(), mobileHost.writes)
+        } finally {
+            detachMobile()
+        }
+
+        val tvHost = FakePlayerDisplayModeHost(current = mode60, supported = listOf(mode60, mode23976))
+        val tvController =
+            PlayerController(
+                context = context,
+                initialPlan = scrubTestPlan(resumePositionMs = 0L, durationMs = 600_000L),
+                dispatch = {},
+                isTv = true,
+                matchFrameRateMode = MatchFrameRateMode.OFF,
+                displayRefreshRateController = DisplayRefreshRateController(tvHost),
+            )
+        val detachTv = tvController.attach()
+        try {
+            assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF, tvController.player.videoChangeFrameRateStrategy)
+            tvController.onVideoFrameRateChanged(23.976f)
+            assertEquals(emptyList<Int>(), tvHost.writes)
+
+            tvController.updateMatchFrameRateMode(MatchFrameRateMode.SEAMLESS_ONLY)
+            assertEquals(
+                C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS,
+                tvController.player.videoChangeFrameRateStrategy,
+            )
+            assertEquals(emptyList<Int>(), tvHost.writes)
+
+            tvHost.current = mode23976
+            tvController.updateMatchFrameRateMode(MatchFrameRateMode.ALWAYS)
+            assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF, tvController.player.videoChangeFrameRateStrategy)
+            assertEquals(listOf(mode23976.modeId), tvHost.writes)
+
+            tvController.onLifecycleStop(suppressAutoPause = true)
+            assertEquals(0, tvHost.preferredModeId)
+
+            tvController.setLifecycleStarted(true)
+            assertEquals(mode23976.modeId, tvHost.preferredModeId)
+
+            tvController.onLifecycleStop(suppressAutoPause = false)
+            assertEquals(0, tvHost.preferredModeId)
+
+            tvController.setLifecycleStarted(true)
+            assertEquals(0, tvHost.preferredModeId)
+
+            tvController.player.playWhenReady = true
+            tvController.onLifecycleResume()
+            assertEquals(mode23976.modeId, tvHost.preferredModeId)
+
+            tvController.onVideoFrameRateChanged(Format.NO_VALUE.toFloat())
+            assertEquals(0, tvHost.preferredModeId)
+
+            tvController.onVideoFrameRateChanged(23.976f)
+            assertEquals(mode23976.modeId, tvHost.preferredModeId)
+
+            tvController.applyPlan(
+                scrubTestPlan(resumePositionMs = 0L, durationMs = 600_000L).copy(
+                    itemId = "mov-other",
+                    playSessionId = "session-other",
+                ),
+            )
+            assertEquals(0, tvHost.preferredModeId)
+            tvController.onLifecycleResume()
+            assertEquals(0, tvHost.preferredModeId)
+
+            tvController.onVideoFrameRateChanged(23.976f)
+            assertEquals(mode23976.modeId, tvHost.preferredModeId)
+            tvController.handlePlayerError(
+                PlaybackException("decoder failed", null, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED),
+            )
+            assertEquals(mode23976.modeId, tvHost.preferredModeId)
+            tvController.setReloading(true)
+            tvController.setReloading(false)
+            assertEquals(0, tvHost.preferredModeId)
+
+            tvController.applyPlan(
+                scrubTestPlan(resumePositionMs = 0L, durationMs = 600_000L).copy(
+                    itemId = "mov-fatal",
+                    playSessionId = "session-fatal",
+                ),
+            )
+            tvController.onVideoFrameRateChanged(23.976f)
+            assertEquals(mode23976.modeId, tvHost.preferredModeId)
+            tvController.handlePlayerError(
+                PlaybackException("network failed", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED),
+            )
+            assertEquals(0, tvHost.preferredModeId)
+
+            tvController.finish()
+            assertEquals(0, tvHost.preferredModeId)
+            tvController.updateMatchFrameRateMode(MatchFrameRateMode.SEAMLESS_ONLY)
+            assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF, tvController.player.videoChangeFrameRateStrategy)
+        } finally {
+            detachTv()
+        }
+        assertEquals(0, tvHost.preferredModeId)
+
+        val disposeHost = FakePlayerDisplayModeHost(current = mode60, supported = listOf(mode60, mode23976))
+        val disposeController =
+            PlayerController(
+                context = context,
+                initialPlan = scrubTestPlan(resumePositionMs = 0L, durationMs = 600_000L),
+                dispatch = {},
+                isTv = true,
+                matchFrameRateMode = MatchFrameRateMode.ALWAYS,
+                displayRefreshRateController = DisplayRefreshRateController(disposeHost),
+            )
+        val detachDispose = disposeController.attach()
+        disposeController.onVideoFrameRateChanged(23.976f)
+        assertEquals(mode23976.modeId, disposeHost.preferredModeId)
+        detachDispose()
+        assertEquals(0, disposeHost.preferredModeId)
+    }
+
+    private class FakePlayerDisplayModeHost(
+        var current: DisplayModeCandidate,
+        private val supported: List<DisplayModeCandidate>,
+    ) : DisplayModeHost {
+        var preferredModeId: Int = 0
+        val writes = mutableListOf<Int>()
+
+        override fun currentMode(): DisplayModeCandidate = current
+
+        override fun supportedModes(): List<DisplayModeCandidate> = supported
+
+        override fun preferredDisplayModeId(): Int = preferredModeId
+
+        override fun setPreferredDisplayModeId(modeId: Int) {
+            preferredModeId = modeId
+            writes.add(modeId)
+            current =
+                if (modeId == 0) {
+                    supported.first()
+                } else {
+                    supported.firstOrNull { it.modeId == modeId } ?: current
+                }
         }
     }
 
