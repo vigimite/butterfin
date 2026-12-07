@@ -6,9 +6,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -124,6 +126,7 @@ fun PlayerScreen(
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
     autoPlayNextEpisode: Boolean = true,
     matchFrameRateMode: MatchFrameRateMode = MatchFrameRateMode.OFF,
+    defaultAudioOffsetMs: Int = 0,
     onPlaybackActiveChanged: (Boolean) -> Unit = {},
     isInPictureInPictureMode: Boolean = false,
     shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
@@ -141,6 +144,7 @@ fun PlayerScreen(
             autoPlayNextEpisode = autoPlayNextEpisode,
             isTv = isTv,
             matchFrameRateMode = matchFrameRateMode,
+            defaultAudioOffsetMs = defaultAudioOffsetMs,
             onPlaybackActiveChanged = onPlaybackActiveChanged,
             shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
         )
@@ -207,14 +211,16 @@ internal fun PlayerScreenContent(
     val brightnessMemory = remember { BrightnessOverrideMemory() }
     val inPip = !isTv && isInPictureInPictureMode
     val touchLocked = !isTv && !inPip && isTouchLocked
-    val showHud = hudState.showHud && !inPip && !touchLocked
-    val activePicker = hudState.activePicker.takeIf { !inPip && !touchLocked }
+    val activeSyncAdjuster = hudState.activeSyncAdjuster.takeIf { !inPip && !touchLocked }
+    val showHud = hudState.showHud && !inPip && !touchLocked && activeSyncAdjuster == null
+    val activePicker = hudState.activePicker.takeIf { !inPip && !touchLocked && activeSyncAdjuster == null }
     val upNextState = hudState.upNextState
     val showUpNext =
         !inPip &&
             !touchLocked &&
             upNextState != null &&
             hudState.activePicker == null &&
+            hudState.activeSyncAdjuster == null &&
             hudState.scrubPreviewMs == null &&
             hudState.playbackError == null &&
             !isReloading
@@ -225,6 +231,7 @@ internal fun PlayerScreenContent(
             !showUpNext &&
             activeSegment != null &&
             hudState.activePicker == null &&
+            hudState.activeSyncAdjuster == null &&
             hudState.scrubPreviewMs == null &&
             hudState.playbackError == null &&
             !isReloading
@@ -236,6 +243,7 @@ internal fun PlayerScreenContent(
             !showSkipPill &&
             autoSkippedNotice != null &&
             hudState.activePicker == null &&
+            hudState.activeSyncAdjuster == null &&
             hudState.scrubPreviewMs == null &&
             hudState.playbackError == null &&
             !isReloading
@@ -246,6 +254,7 @@ internal fun PlayerScreenContent(
         if (inPip) {
             isTouchLocked = false
             controller.setSpeedHoldBoost(false)
+            controller.closeSyncAdjuster()
             controller.closePicker()
             controller.hideHud()
         }
@@ -326,6 +335,10 @@ internal fun PlayerScreenContent(
                 controller.bumpHud()
             }
 
+            hudState.activeSyncAdjuster != null -> {
+                controller.closeSyncAdjuster()
+            }
+
             hudState.activePicker != null -> {
                 controller.closePicker()
             }
@@ -379,6 +392,7 @@ internal fun PlayerScreenContent(
     LaunchedEffect(
         hudState.showHud,
         hudState.activePicker,
+        hudState.activeSyncAdjuster,
         displayedPlaybackError != null,
         showUpNext,
         upNextState?.episode?.id,
@@ -396,7 +410,7 @@ internal fun PlayerScreenContent(
         wasPlaybackErrorVisible = hasPlaybackError
         previousPicker = hudState.activePicker
 
-        if (hudState.activePicker != null) return@LaunchedEffect
+        if (hudState.activePicker != null || hudState.activeSyncAdjuster != null) return@LaunchedEffect
 
         if (!hudState.showHud) {
             retryHadFocus = false
@@ -491,6 +505,12 @@ internal fun PlayerScreenContent(
             isTv = isTv,
             hudVisible = showHud,
             compact = inPip,
+            bottomOverlayClearance =
+                if (activeSyncAdjuster != null) {
+                    if (isTv) 196.dp else 188.dp
+                } else {
+                    0.dp
+                },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -502,6 +522,7 @@ internal fun PlayerScreenContent(
                     !controller.isTouchScrubbing &&
                         hudState.scrubPreviewMs == null &&
                         hudState.activePicker == null &&
+                        hudState.activeSyncAdjuster == null &&
                         hudState.playbackError == null,
                 seekBackSeconds = seekBackSeconds,
                 seekForwardSeconds = seekForwardSeconds,
@@ -513,7 +534,14 @@ internal fun PlayerScreenContent(
             )
         }
 
-        if (isTv && !hudState.showHud && hudState.activePicker == null && !showSkipPill && !showUpNext) {
+        if (
+            isTv &&
+            !hudState.showHud &&
+            hudState.activePicker == null &&
+            hudState.activeSyncAdjuster == null &&
+            !showSkipPill &&
+            !showUpNext
+        ) {
             HiddenHudFocusSink()
         }
 
@@ -568,6 +596,7 @@ internal fun PlayerScreenContent(
                     },
                 onBack = controller::finish,
                 onLockControls = {
+                    controller.closeSyncAdjuster()
                     controller.closePicker()
                     controller.commitPendingScrub()
                     controller.setSpeedHoldBoost(false)
@@ -761,6 +790,8 @@ internal fun PlayerScreenContent(
                 selectedSubtitle = hudState.selectedSubtitle,
                 selectedSpeed = hudState.playbackSpeed,
                 selectedAspectMode = hudState.aspectMode,
+                audioOffsetMs = hudState.audioOffsetMs,
+                subtitleOffsetMs = hudState.subtitleOffsetMs,
                 isTv = isTv,
                 anchorBounds = activePickerAnchor,
                 onSelectChapter = controller::seekToChapter,
@@ -770,7 +801,40 @@ internal fun PlayerScreenContent(
                 onSelectSubtitle = controller::selectSubtitleTrack,
                 onSelectSpeed = controller::selectPlaybackSpeed,
                 onSelectAspectMode = controller::selectAspectMode,
+                onOpenSyncAdjuster = controller::openSyncAdjuster,
                 onDismiss = controller::closePicker,
+            )
+        }
+
+        if (activeSyncAdjuster != null) {
+            if (!isTv) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .testTag(SYNC_ADJUSTER_DISMISS_SCRIM_TEST_TAG)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = controller::closeSyncAdjuster,
+                            ),
+                )
+            }
+            val activeOffsetMs =
+                when (activeSyncAdjuster) {
+                    SyncAdjusterKind.Audio -> hudState.audioOffsetMs
+                    SyncAdjusterKind.Subtitle -> hudState.subtitleOffsetMs
+                }
+            SyncAdjusterOverlay(
+                kind = activeSyncAdjuster,
+                offsetMs = activeOffsetMs,
+                defaultAudioOffsetMs = controller.defaultAudioOffsetMs,
+                isTv = isTv,
+                onStep = controller::stepSyncOffset,
+                onReset = controller::resetSyncOffset,
+                onSaveDefault = controller::saveDefaultAudioOffset,
+                onDismiss = controller::closeSyncAdjuster,
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
 

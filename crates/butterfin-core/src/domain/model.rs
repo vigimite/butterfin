@@ -463,6 +463,7 @@ pub struct AppSettings {
     pub idle_timeout_minutes: Option<u32>,
     pub startup_behavior: StartupBehavior,
     pub match_frame_rate_mode: MatchFrameRateMode,
+    pub audio_offset_ms: i32,
 }
 
 impl Default for AppSettings {
@@ -478,6 +479,7 @@ impl Default for AppSettings {
             idle_timeout_minutes: Some(DEFAULT_IDLE_TIMEOUT_MINUTES),
             startup_behavior: StartupBehavior::default(),
             match_frame_rate_mode: MatchFrameRateMode::default(),
+            audio_offset_ms: 0,
         }
     }
 }
@@ -1671,6 +1673,7 @@ mod tests {
                 idle_timeout_minutes: Some(DEFAULT_IDLE_TIMEOUT_MINUTES),
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
                 match_frame_rate_mode: MatchFrameRateMode::Off,
+                audio_offset_ms: 0,
             }
         );
     }

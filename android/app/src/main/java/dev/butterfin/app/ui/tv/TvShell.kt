@@ -333,6 +333,7 @@ private fun TvReadyContent(
                 segmentSkipPreferences = ready.settings.segmentSkipPreferences,
                 autoPlayNextEpisode = ready.settings.autoPlayNextEpisode,
                 matchFrameRateMode = ready.settings.matchFrameRateMode,
+                defaultAudioOffsetMs = ready.settings.audioOffsetMs,
                 onPlaybackActiveChanged = onPlaybackActiveChanged,
             )
         } else {

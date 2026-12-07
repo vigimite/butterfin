@@ -366,6 +366,138 @@ internal fun <T> TvSettingsCycleRow(
 }
 
 @Composable
+internal fun TvSettingsStepperRow(
+    title: String,
+    value: String,
+    canDecrement: Boolean,
+    canIncrement: Boolean,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    decrementHint: String? = null,
+    incrementHint: String? = null,
+) {
+    val colors = ButterfinTheme.colors
+    val focusedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = SETTINGS_ROW_SHAPE)
+        }
+    Surface(
+        onClick = {},
+        shape = ClickableSurfaceDefaults.shape(shape = SETTINGS_ROW_SHAPE),
+        colors =
+            ClickableSurfaceDefaults.colors(
+                containerColor = Color.Transparent,
+                contentColor = Color.White,
+                focusedContainerColor = colors.cardPlaceholder,
+                focusedContentColor = Color.White,
+            ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+        border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder),
+        glow = ClickableSurfaceDefaults.glow(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type != KeyEventType.KeyDown) {
+                        false
+                    } else {
+                        when (keyEvent.nativeKeyEvent.keyCode) {
+                            AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                if (canIncrement) {
+                                    onIncrement()
+                                }
+                                true
+                            }
+
+                            AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                                if (canDecrement) {
+                                    onDecrement()
+                                    true
+                                } else {
+                                    keyEvent.nativeKeyEvent.repeatCount > 0
+                                }
+                            }
+
+                            else -> {
+                                false
+                            }
+                        }
+                    }
+                },
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TvSettingsRowLabels(
+                title = title,
+                subtitle = subtitle,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(end = 14.dp),
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = ButterfinIcons.ChevronLeft,
+                        contentDescription = null,
+                        tint = if (canDecrement) colors.mutedText else colors.subtleBorder.copy(alpha = 0.45f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    if (!decrementHint.isNullOrBlank()) {
+                        Text(
+                            text = decrementHint,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (canDecrement) colors.mutedText else colors.subtleBorder.copy(alpha = 0.45f),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!incrementHint.isNullOrBlank()) {
+                        Text(
+                            text = incrementHint,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (canIncrement) colors.mutedText else colors.subtleBorder.copy(alpha = 0.45f),
+                            maxLines = 1,
+                        )
+                    }
+                    Icon(
+                        imageVector = ButterfinIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = if (canIncrement) colors.mutedText else colors.subtleBorder.copy(alpha = 0.45f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun TvSettingsActionRow(
     title: String,
     onClick: () -> Unit,

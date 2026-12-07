@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -24,11 +25,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,8 +42,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,16 +61,25 @@ import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AnchorBounds
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_STEP_MS
 import dev.butterfin.app.ui.shared.AnchoredOverlayLayout
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaArtwork
+import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_MAX_MS
+import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_MIN_MS
+import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_STEP_MS
+import dev.butterfin.app.ui.shared.audioSyncHintLabel
 import dev.butterfin.app.ui.shared.bitrateBpsLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.episodeCodeText
+import dev.butterfin.app.ui.shared.formatSyncOffsetMs
 import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.mediaVersionSpecLine
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import dev.butterfin.app.ui.shared.subtitleSyncHintLabel
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.MediaSegmentKind
@@ -71,6 +92,7 @@ import uniffi.butterfin_core.SubtitleSelection
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.material3.Surface as M3Surface
 import androidx.tv.material3.Icon as TvIcon
@@ -101,6 +123,13 @@ private val MOBILE_UP_NEXT_THUMB_WIDTH = 96.dp
 private val MOBILE_UP_NEXT_THUMB_HEIGHT = 54.dp
 private val TV_PICKER_ANCHOR_GAP = 12.dp
 private val TV_PICKER_SAFE_MARGIN = 48.dp
+private val SYNC_BAR_SHAPE = RoundedCornerShape(16.dp)
+private val SYNC_STEPPER_SHAPE = RoundedCornerShape(12.dp)
+private val SYNC_BUTTON_SHAPE = RoundedCornerShape(999.dp)
+private val SYNC_BUTTON_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = SYNC_BUTTON_SHAPE)
+internal const val SYNC_ADJUSTER_OVERLAY_TEST_TAG = "player-sync-adjuster-overlay"
+internal const val SYNC_ADJUSTER_STEPPER_TEST_TAG = "player-sync-adjuster-stepper"
+internal const val SYNC_ADJUSTER_DISMISS_SCRIM_TEST_TAG = "player-sync-adjuster-dismiss-scrim"
 
 internal enum class PlayerPicker {
     Chapters,
@@ -176,6 +205,8 @@ internal fun PlayerPickerOverlay(
     selectedSubtitle: SubtitleSelection,
     selectedSpeed: PlaybackSpeed,
     selectedAspectMode: VideoAspectMode,
+    audioOffsetMs: Int,
+    subtitleOffsetMs: Int,
     isTv: Boolean,
     onSelectChapter: (PlaybackChapter) -> Unit,
     onSelectVersion: (MediaVersionOption) -> Unit,
@@ -184,6 +215,7 @@ internal fun PlayerPickerOverlay(
     onSelectSubtitle: (SubtitleSelection) -> Unit,
     onSelectSpeed: (PlaybackSpeed) -> Unit,
     onSelectAspectMode: (VideoAspectMode) -> Unit,
+    onOpenSyncAdjuster: (SyncAdjusterKind) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     anchorBounds: AnchorBounds? = null,
@@ -227,12 +259,15 @@ internal fun PlayerPickerOverlay(
                 activeChapterIndex = activeChapterIndex,
                 selectedAudioIndex = selectedAudioIndex,
                 selectedSubtitle = selectedSubtitle,
+                audioOffsetMs = audioOffsetMs,
+                subtitleOffsetMs = subtitleOffsetMs,
                 isTv = isTv,
                 onSelectChapter = onSelectChapter,
                 onSelectVersion = onSelectVersion,
                 onSelectBitrate = onSelectBitrate,
                 onSelectAudio = onSelectAudio,
                 onSelectSubtitle = onSelectSubtitle,
+                onOpenSyncAdjuster = onOpenSyncAdjuster,
             )
         }
     }
@@ -317,12 +352,15 @@ private fun StandardListPickerContent(
     activeChapterIndex: Int,
     selectedAudioIndex: UInt?,
     selectedSubtitle: SubtitleSelection,
+    audioOffsetMs: Int,
+    subtitleOffsetMs: Int,
     isTv: Boolean,
     onSelectChapter: (PlaybackChapter) -> Unit,
     onSelectVersion: (MediaVersionOption) -> Unit,
     onSelectBitrate: (BitrateOption) -> Unit,
     onSelectAudio: (AudioTrack) -> Unit,
     onSelectSubtitle: (SubtitleSelection) -> Unit,
+    onOpenSyncAdjuster: (SyncAdjusterKind) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
     val emptyText =
@@ -332,6 +370,23 @@ private fun StandardListPickerContent(
             PlayerPicker.Audio -> stringResource(R.string.player_no_audio_tracks)
             PlayerPicker.Subtitles -> stringResource(R.string.player_subtitles_off)
             PlayerPicker.Options -> stringResource(R.string.player_options)
+        }
+    val syncKind =
+        when (picker) {
+            PlayerPicker.Audio -> SyncAdjusterKind.Audio
+
+            PlayerPicker.Subtitles -> SyncAdjusterKind.Subtitle
+
+            PlayerPicker.Chapters,
+            PlayerPicker.Quality,
+            PlayerPicker.Options,
+            -> null
+        }
+    val syncEnabled =
+        when (syncKind) {
+            SyncAdjusterKind.Audio -> true
+            SyncAdjusterKind.Subtitle -> isAdjustableSubtitleSelection(plan, selectedSubtitle)
+            null -> false
         }
     val items =
         buildPickerListItems(
@@ -361,10 +416,11 @@ private fun StandardListPickerContent(
             items[initialFocusIndex - 1] is PickerListItem.SectionHeader -> initialFocusIndex - 1
             else -> initialFocusIndex
         }
+    val syncRowFocus = remember(picker) { FocusRequester() }
     val activeItemFocus = remember(picker) { FocusRequester() }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIndex)
 
-    LaunchedEffect(picker, items.size) {
+    LaunchedEffect(picker, items.size, syncEnabled) {
         if (firstFocusableIndex >= 0) {
             if (listState.firstVisibleItemIndex != initialScrollIndex) {
                 listState.scrollToItem(initialScrollIndex)
@@ -373,7 +429,55 @@ private fun StandardListPickerContent(
                 withFrameNanos {}
                 activeItemFocus.requestFocusSafely()
             }
+        } else if (isTv && syncEnabled) {
+            if (!syncRowFocus.requestFocusSafely()) {
+                withFrameNanos {}
+                syncRowFocus.requestFocusSafely()
+            }
         }
+    }
+
+    if (syncKind != null) {
+        val syncTitle =
+            when (syncKind) {
+                SyncAdjusterKind.Audio -> stringResource(R.string.player_audio_sync)
+                SyncAdjusterKind.Subtitle -> stringResource(R.string.player_subtitle_sync)
+            }
+        val syncValue =
+            when (syncKind) {
+                SyncAdjusterKind.Audio -> formatSyncOffsetMs(audioOffsetMs)
+                SyncAdjusterKind.Subtitle -> formatSyncOffsetMs(subtitleOffsetMs)
+            }
+        PickerSyncActionRow(
+            title = syncTitle,
+            value = syncValue,
+            enabled = syncEnabled,
+            isTv = isTv,
+            onClick = { onOpenSyncAdjuster(syncKind) },
+            modifier =
+                if (isTv) {
+                    Modifier
+                        .focusRequester(syncRowFocus)
+                        .focusProperties {
+                            canFocus = syncEnabled
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                            up = FocusRequester.Cancel
+                            if (firstFocusableIndex < 0) {
+                                down = FocusRequester.Cancel
+                            }
+                        }
+                } else {
+                    Modifier
+                },
+        )
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
+        )
     }
 
     if (firstFocusableIndex < 0) {
@@ -440,13 +544,592 @@ private fun StandardListPickerContent(
                                     ).focusProperties {
                                         left = FocusRequester.Cancel
                                         right = FocusRequester.Cancel
-                                        if (isFirst) up = FocusRequester.Cancel
+                                        if (isFirst) {
+                                            up = if (syncEnabled) syncRowFocus else FocusRequester.Cancel
+                                        }
                                         if (isLast) down = FocusRequester.Cancel
                                     },
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PickerSyncActionRow(
+    title: String,
+    value: String,
+    enabled: Boolean,
+    isTv: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val rowAlpha = if (enabled) 1f else 0.45f
+    if (isTv) {
+        val focusedBorder =
+            remember(colors.accent) {
+                Border(BorderStroke(2.dp, colors.accent), shape = PICKER_ROW_SHAPE)
+            }
+        Surface(
+            onClick = { if (enabled) onClick() },
+            enabled = enabled,
+            shape = ClickableSurfaceDefaults.shape(shape = PICKER_ROW_SHAPE),
+            colors =
+                ClickableSurfaceDefaults.colors(
+                    containerColor = Color.White.copy(alpha = 0.06f),
+                    contentColor = Color.White,
+                    focusedContainerColor = colors.cardPlaceholder,
+                    focusedContentColor = Color.White,
+                ),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+            border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder),
+            glow = ClickableSurfaceDefaults.glow(),
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = rowAlpha },
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvText(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvText(
+                        text = value,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (enabled) colors.accent else colors.mutedText,
+                        maxLines = 1,
+                    )
+                    TvIcon(
+                        imageVector = ButterfinIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = colors.mutedText,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    } else {
+        M3Surface(
+            onClick = onClick,
+            enabled = enabled,
+            shape = PICKER_ROW_SHAPE,
+            color = Color.White.copy(alpha = 0.06f),
+            contentColor = Color.White,
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = rowAlpha },
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (enabled) colors.accent else colors.mutedText,
+                        maxLines = 1,
+                    )
+                    M3Icon(
+                        imageVector = ButterfinIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = colors.mutedText,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SyncAdjusterOverlay(
+    kind: SyncAdjusterKind,
+    offsetMs: Int,
+    defaultAudioOffsetMs: Int,
+    isTv: Boolean,
+    onStep: (Int) -> Unit,
+    onReset: () -> Unit,
+    onSaveDefault: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val title =
+        when (kind) {
+            SyncAdjusterKind.Audio -> stringResource(R.string.player_audio_sync)
+            SyncAdjusterKind.Subtitle -> stringResource(R.string.player_subtitle_sync)
+        }
+    val stepMs =
+        when (kind) {
+            SyncAdjusterKind.Audio -> AUDIO_OFFSET_STEP_MS
+            SyncAdjusterKind.Subtitle -> SUBTITLE_OFFSET_STEP_MS
+        }
+    val minMs =
+        when (kind) {
+            SyncAdjusterKind.Audio -> AUDIO_OFFSET_MIN_MS
+            SyncAdjusterKind.Subtitle -> SUBTITLE_OFFSET_MIN_MS
+        }
+    val maxMs =
+        when (kind) {
+            SyncAdjusterKind.Audio -> AUDIO_OFFSET_MAX_MS
+            SyncAdjusterKind.Subtitle -> SUBTITLE_OFFSET_MAX_MS
+        }
+    val hint =
+        when (kind) {
+            SyncAdjusterKind.Audio -> audioSyncHintLabel(offsetMs)
+            SyncAdjusterKind.Subtitle -> subtitleSyncHintLabel(offsetMs)
+        }
+    val formattedOffset = formatSyncOffsetMs(offsetMs)
+    val decreaseLabel = stringResource(R.string.sync_step_decrease, stepMs)
+    val increaseLabel = stringResource(R.string.sync_step_increase, stepMs)
+    val canDecrease = offsetMs > minMs
+    val canIncrease = offsetMs < maxMs
+    val canReset = offsetMs != 0
+    val showSaveDefault = kind == SyncAdjusterKind.Audio && offsetMs != defaultAudioOffsetMs
+
+    if (isTv) {
+        val stepperFocus = remember(kind) { FocusRequester() }
+        val resetFocus = remember(kind) { FocusRequester() }
+        val saveDefaultFocus = remember(kind) { FocusRequester() }
+        var resetFocused by remember(kind) { mutableStateOf(false) }
+        var saveDefaultFocused by remember(kind) { mutableStateOf(false) }
+        val currentCanReset by rememberUpdatedState(canReset)
+        val currentShowSaveDefault by rememberUpdatedState(showSaveDefault)
+        val stepperBorder =
+            remember(colors.accent) {
+                Border(BorderStroke(2.dp, colors.accent), shape = SYNC_STEPPER_SHAPE)
+            }
+        val stepperUnfocusedBorder =
+            remember(colors.subtleBorder) {
+                Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.7f)), shape = SYNC_STEPPER_SHAPE)
+            }
+
+        LaunchedEffect(kind) {
+            if (!stepperFocus.requestFocusSafely()) {
+                withFrameNanos {}
+                stepperFocus.requestFocusSafely()
+            }
+        }
+
+        LaunchedEffect(canReset, showSaveDefault) {
+            if ((resetFocused && !canReset) || (saveDefaultFocused && !showSaveDefault)) {
+                resetFocused = false
+                saveDefaultFocused = false
+                stepperFocus.requestFocusSafely()
+            }
+        }
+
+        Column(
+            modifier =
+                modifier
+                    .padding(bottom = 28.dp, start = 48.dp, end = 48.dp)
+                    .widthIn(min = 420.dp, max = 560.dp)
+                    .testTag(SYNC_ADJUSTER_OVERLAY_TEST_TAG)
+                    .clip(SYNC_BAR_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.88f))
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.75f), SYNC_BAR_SHAPE)
+                    .focusGroup()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvText(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                )
+                TvText(
+                    text = hint,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (offsetMs == 0) colors.mutedText else colors.accent,
+                    maxLines = 1,
+                )
+            }
+
+            Surface(
+                onClick = {},
+                shape = ClickableSurfaceDefaults.shape(shape = SYNC_STEPPER_SHAPE),
+                colors =
+                    ClickableSurfaceDefaults.colors(
+                        containerColor = Color.White.copy(alpha = 0.06f),
+                        contentColor = Color.White,
+                        focusedContainerColor = colors.cardPlaceholder,
+                        focusedContentColor = Color.White,
+                    ),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+                border =
+                    ClickableSurfaceDefaults.border(
+                        border = stepperUnfocusedBorder,
+                        focusedBorder = stepperBorder,
+                    ),
+                glow = ClickableSurfaceDefaults.glow(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(SYNC_ADJUSTER_STEPPER_TEST_TAG)
+                        .focusRequester(stepperFocus)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                            down =
+                                when {
+                                    canReset -> resetFocus
+                                    showSaveDefault -> saveDefaultFocus
+                                    else -> FocusRequester.Cancel
+                                }
+                        }.onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type != KeyEventType.KeyDown) {
+                                false
+                            } else {
+                                when (keyEvent.nativeKeyEvent.keyCode) {
+                                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                                        onStep(-1)
+                                        true
+                                    }
+
+                                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                        onStep(1)
+                                        true
+                                    }
+
+                                    else -> {
+                                        false
+                                    }
+                                }
+                            }
+                        },
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.graphicsLayer { alpha = if (canDecrease) 1f else 0.35f },
+                    ) {
+                        TvIcon(
+                            imageVector = ButterfinIcons.ChevronLeft,
+                            contentDescription = null,
+                            tint = colors.mutedText,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        TvText(
+                            text = decreaseLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.mutedText,
+                            maxLines = 1,
+                        )
+                    }
+                    TvText(
+                        text = formattedOffset,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (offsetMs == 0) Color.White else colors.accent,
+                        maxLines = 1,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.graphicsLayer { alpha = if (canIncrease) 1f else 0.35f },
+                    ) {
+                        TvText(
+                            text = increaseLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.mutedText,
+                            maxLines = 1,
+                        )
+                        TvIcon(
+                            imageVector = ButterfinIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.mutedText,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SyncAdjusterActionButton(
+                    label = stringResource(R.string.sync_reset),
+                    primary = false,
+                    enabled = canReset,
+                    isTv = true,
+                    onClick = {
+                        stepperFocus.requestFocusSafely()
+                        onReset()
+                    },
+                    modifier =
+                        Modifier
+                            .focusRequester(resetFocus)
+                            .onFocusChanged { state ->
+                                if (state.isFocused) {
+                                    resetFocused = true
+                                } else if (currentCanReset) {
+                                    resetFocused = false
+                                }
+                            }.focusProperties {
+                                canFocus = canReset
+                                up = stepperFocus
+                                down = FocusRequester.Cancel
+                                left = FocusRequester.Cancel
+                                right = if (showSaveDefault) saveDefaultFocus else FocusRequester.Cancel
+                            },
+                )
+                if (showSaveDefault) {
+                    SyncAdjusterActionButton(
+                        label = stringResource(R.string.sync_save_default),
+                        primary = true,
+                        enabled = true,
+                        isTv = true,
+                        onClick = {
+                            stepperFocus.requestFocusSafely()
+                            onSaveDefault()
+                        },
+                        modifier =
+                            Modifier
+                                .focusRequester(saveDefaultFocus)
+                                .onFocusChanged { state ->
+                                    if (state.isFocused) {
+                                        saveDefaultFocused = true
+                                    } else if (currentShowSaveDefault) {
+                                        saveDefaultFocused = false
+                                    }
+                                }.focusProperties {
+                                    up = stepperFocus
+                                    down = FocusRequester.Cancel
+                                    left = if (canReset) resetFocus else FocusRequester.Cancel
+                                    right = FocusRequester.Cancel
+                                },
+                    )
+                }
+            }
+        }
+    } else {
+        Column(
+            modifier =
+                modifier
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp)
+                    .testTag(SYNC_ADJUSTER_OVERLAY_TEST_TAG)
+                    .clip(SYNC_BAR_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.88f))
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.75f), SYNC_BAR_SHAPE)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (offsetMs == 0) colors.mutedText else colors.accent,
+                        maxLines = 1,
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    M3Icon(
+                        imageVector = ButterfinIcons.Close,
+                        contentDescription = stringResource(R.string.action_close),
+                        tint = colors.mutedText,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SyncAdjusterActionButton(
+                    label = decreaseLabel,
+                    primary = false,
+                    enabled = canDecrease,
+                    isTv = false,
+                    onClick = { onStep(-1) },
+                )
+                Text(
+                    text = formattedOffset,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (offsetMs == 0) Color.White else colors.accent,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                SyncAdjusterActionButton(
+                    label = increaseLabel,
+                    primary = false,
+                    enabled = canIncrease,
+                    isTv = false,
+                    onClick = { onStep(1) },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SyncAdjusterActionButton(
+                    label = stringResource(R.string.sync_reset),
+                    primary = false,
+                    enabled = canReset,
+                    isTv = false,
+                    onClick = onReset,
+                )
+                if (showSaveDefault) {
+                    SyncAdjusterActionButton(
+                        label = stringResource(R.string.sync_save_default),
+                        primary = true,
+                        enabled = true,
+                        isTv = false,
+                        onClick = onSaveDefault,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncAdjusterActionButton(
+    label: String,
+    primary: Boolean,
+    enabled: Boolean,
+    isTv: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val buttonAlpha = if (enabled) 1f else 0.4f
+    if (isTv) {
+        val secondaryBorder =
+            remember(colors.subtleBorder) {
+                Border(BorderStroke(1.dp, colors.subtleBorder), shape = SYNC_BUTTON_SHAPE)
+            }
+        Surface(
+            onClick = { if (enabled) onClick() },
+            enabled = enabled,
+            shape = ClickableSurfaceDefaults.shape(shape = SYNC_BUTTON_SHAPE),
+            colors =
+                if (primary) {
+                    ClickableSurfaceDefaults.colors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent,
+                        focusedContainerColor = colors.accent,
+                        focusedContentColor = colors.onAccent,
+                    )
+                } else {
+                    ClickableSurfaceDefaults.colors(
+                        containerColor = Color.White.copy(alpha = 0.12f),
+                        contentColor = Color.White,
+                        focusedContainerColor = colors.accent,
+                        focusedContentColor = colors.onAccent,
+                    )
+                },
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+            border =
+                ClickableSurfaceDefaults.border(
+                    border = if (primary) Border.None else secondaryBorder,
+                    focusedBorder = SYNC_BUTTON_FOCUSED_BORDER,
+                ),
+            glow = ClickableSurfaceDefaults.glow(),
+            modifier = modifier.graphicsLayer { alpha = buttonAlpha },
+        ) {
+            TvText(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+    } else {
+        M3Surface(
+            onClick = onClick,
+            enabled = enabled,
+            shape = SYNC_BUTTON_SHAPE,
+            color = if (primary) colors.accent else Color.White.copy(alpha = 0.12f),
+            contentColor = if (primary) colors.onAccent else Color.White,
+            border = if (primary) null else BorderStroke(1.dp, colors.subtleBorder),
+            modifier = modifier.graphicsLayer { alpha = buttonAlpha },
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            )
         }
     }
 }

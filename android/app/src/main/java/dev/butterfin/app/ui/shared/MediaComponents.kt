@@ -87,6 +87,7 @@ import uniffi.butterfin_core.SubtitleMode
 import uniffi.butterfin_core.VideoResolutionTier
 import uniffi.butterfin_core.WatchStatusFilter
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.material3.MaterialTheme as M3MaterialTheme
@@ -112,6 +113,12 @@ private const val MINUTES_PER_HOUR = 60
 private const val MS_PER_SECOND = 1_000L
 private const val SECONDS_PER_MINUTE = 60L
 private const val SECONDS_PER_HOUR = 3_600L
+internal const val AUDIO_OFFSET_MIN_MS = -5_000
+internal const val AUDIO_OFFSET_MAX_MS = 5_000
+internal const val AUDIO_OFFSET_STEP_MS = 25
+internal const val SUBTITLE_OFFSET_MIN_MS = -30_000
+internal const val SUBTITLE_OFFSET_MAX_MS = 30_000
+internal const val SUBTITLE_OFFSET_STEP_MS = 100
 
 @Immutable
 data class ButterfinColors(
@@ -1523,6 +1530,58 @@ fun PasswordSignInFields(
         }
     }
 }
+
+internal fun formatSyncSecondsMagnitude(absMs: Int): String {
+    val whole = absMs / 1_000
+    val rem = absMs % 1_000
+    return when {
+        rem % 100 == 0 -> String.format(Locale.US, "%d.%d", whole, rem / 100)
+        rem % 10 == 0 -> String.format(Locale.US, "%d.%02d", whole, rem / 10)
+        else -> String.format(Locale.US, "%d.%03d", whole, rem)
+    }
+}
+
+@Composable
+internal fun formatSyncOffsetMs(offsetMs: Int): String {
+    if (offsetMs == 0) {
+        return stringResource(R.string.sync_offset_zero)
+    }
+    val absMs = abs(offsetMs)
+    return if (absMs >= 1_000) {
+        val seconds = formatSyncSecondsMagnitude(absMs)
+        if (offsetMs > 0) {
+            stringResource(R.string.sync_offset_seconds_positive, seconds)
+        } else {
+            stringResource(R.string.sync_offset_seconds_negative, seconds)
+        }
+    } else {
+        if (offsetMs > 0) {
+            stringResource(R.string.sync_offset_ms_positive, absMs)
+        } else {
+            stringResource(R.string.sync_offset_ms_negative, absMs)
+        }
+    }
+}
+
+@Composable
+internal fun audioSyncHintLabel(offsetMs: Int): String =
+    stringResource(
+        when {
+            offsetMs > 0 -> R.string.sync_audio_delayed
+            offsetMs < 0 -> R.string.sync_audio_earlier
+            else -> R.string.sync_in_sync
+        },
+    )
+
+@Composable
+internal fun subtitleSyncHintLabel(offsetMs: Int): String =
+    stringResource(
+        when {
+            offsetMs > 0 -> R.string.sync_subtitles_delayed
+            offsetMs < 0 -> R.string.sync_subtitles_earlier
+            else -> R.string.sync_in_sync
+        },
+    )
 
 @Composable
 fun libraryScanStatusText(scan: LibraryScanState): String? =

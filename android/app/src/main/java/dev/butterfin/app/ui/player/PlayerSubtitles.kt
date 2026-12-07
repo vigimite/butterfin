@@ -112,6 +112,7 @@ internal fun PlayerSubtitleOverlay(
     hudVisible: Boolean,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    bottomOverlayClearance: Dp = 0.dp,
 ) {
     val cues = cueHolder.cues
     if (cues.isEmpty()) return
@@ -145,9 +146,15 @@ internal fun PlayerSubtitleOverlay(
     val density = LocalDensity.current
     val baseBottomMargin = if (compact) 8.dp else subtitleBottomMargin(style.position, isTv)
     val hudBottomClearance = if (isTv) 152.dp else 136.dp
+    val effectiveBottomClearance =
+        when {
+            hudVisible -> hudBottomClearance
+            bottomOverlayClearance > 0.dp -> bottomOverlayClearance
+            else -> 0.dp
+        }
     val targetBottomLiftPx =
         with(density) {
-            (hudBottomClearance - baseBottomMargin).coerceAtLeast(0.dp).toPx()
+            (effectiveBottomClearance - baseBottomMargin).coerceAtLeast(0.dp).toPx()
         }
     val targetTopShiftPx =
         with(density) {
@@ -155,7 +162,7 @@ internal fun PlayerSubtitleOverlay(
         }
     val bottomLiftPx =
         animateFloatAsState(
-            targetValue = if (hudVisible) targetBottomLiftPx else 0f,
+            targetValue = if (effectiveBottomClearance > 0.dp) targetBottomLiftPx else 0f,
             animationSpec = tween(durationMillis = HUD_LIFT_DURATION_MS),
             label = "subtitleBottomHudLift",
         )

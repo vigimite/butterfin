@@ -1932,6 +1932,7 @@ mod tests {
                 idle_timeout_minutes: Some(5),
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
                 match_frame_rate_mode: MatchFrameRateMode::Off,
+                audio_offset_ms: 0,
             }
         );
 
@@ -1949,6 +1950,7 @@ mod tests {
                 idle_timeout_minutes: Some(5),
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
                 match_frame_rate_mode: MatchFrameRateMode::Off,
+                audio_offset_ms: 0,
             }
         );
 
@@ -1966,6 +1968,7 @@ mod tests {
                 idle_timeout_minutes: Some(5),
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
                 match_frame_rate_mode: MatchFrameRateMode::Off,
+                audio_offset_ms: 0,
             }
         );
 
@@ -1989,6 +1992,7 @@ mod tests {
                 idle_timeout_minutes: Some(5),
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
                 match_frame_rate_mode: MatchFrameRateMode::Off,
+                audio_offset_ms: 0,
             }
         );
 
@@ -2100,6 +2104,25 @@ mod tests {
             .unwrap();
         assert_eq!(off.match_frame_rate_mode, MatchFrameRateMode::Off);
         assert_eq!(service.get().unwrap(), off);
+
+        let offset_pos = service.set_audio_offset_ms(175).unwrap();
+        assert_eq!(offset_pos.audio_offset_ms, 175);
+        assert_eq!(service.get().unwrap(), offset_pos);
+
+        let offset_min = service.set_audio_offset_ms(-5_000).unwrap();
+        assert_eq!(offset_min.audio_offset_ms, -5_000);
+        let offset_max = service.set_audio_offset_ms(5_000).unwrap();
+        assert_eq!(offset_max.audio_offset_ms, 5_000);
+        let offset_zero = service.set_audio_offset_ms(0).unwrap();
+        assert_eq!(offset_zero.audio_offset_ms, 0);
+
+        for invalid in [-5_001, 5_001, i32::MIN, i32::MAX] {
+            assert!(matches!(
+                service.set_audio_offset_ms(invalid),
+                Err(ButterfinError::InvalidInput { .. })
+            ));
+        }
+        assert_eq!(service.get().unwrap(), offset_zero);
     }
 
     #[tokio::test]

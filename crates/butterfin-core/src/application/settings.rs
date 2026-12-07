@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::domain::presentation::{
-    MAX_IDLE_TIMEOUT_MINUTES, MAX_SEEK_INTERVAL_SECONDS, MIN_IDLE_TIMEOUT_MINUTES,
-    MIN_SEEK_INTERVAL_SECONDS, is_valid_idle_timeout_minutes, is_valid_seek_interval,
+    AUDIO_OFFSET_MAX_MS, AUDIO_OFFSET_MIN_MS, MAX_IDLE_TIMEOUT_MINUTES, MAX_SEEK_INTERVAL_SECONDS,
+    MIN_IDLE_TIMEOUT_MINUTES, MIN_SEEK_INTERVAL_SECONDS, is_valid_audio_offset_ms,
+    is_valid_idle_timeout_minutes, is_valid_seek_interval,
 };
 use crate::domain::{
     AccentPalette, AppSettings, ButterfinError, DeviceIdentity, LanguageOption,
@@ -183,6 +184,20 @@ where
         mode: MatchFrameRateMode,
     ) -> Result<AppSettings, ButterfinError> {
         self.update(|settings| settings.match_frame_rate_mode = mode)
+    }
+
+    pub(crate) fn set_audio_offset_ms(
+        &self,
+        offset_ms: i32,
+    ) -> Result<AppSettings, ButterfinError> {
+        if !is_valid_audio_offset_ms(offset_ms) {
+            return Err(ButterfinError::InvalidInput {
+                reason: format!(
+                    "audio offset must be between {AUDIO_OFFSET_MIN_MS} and {AUDIO_OFFSET_MAX_MS} ms"
+                ),
+            });
+        }
+        self.update(|settings| settings.audio_offset_ms = offset_ms)
     }
 
     fn update(&self, mutate: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, ButterfinError> {

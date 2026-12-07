@@ -1,5 +1,6 @@
 package dev.butterfin.app.ui.mobile
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +50,7 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 
 private val MOBILE_GROUP_SHAPE = RoundedCornerShape(14.dp)
 private val MOBILE_SHEET_ROW_SHAPE = RoundedCornerShape(10.dp)
+private val MOBILE_STEPPER_BUTTON_SHAPE = RoundedCornerShape(999.dp)
 
 @Composable
 internal fun MobileSettingsGroupCard(
@@ -276,6 +278,106 @@ internal fun <T> MobileSettingsCycleRow(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun MobileSettingsStepperRow(
+    title: String,
+    value: String,
+    decrementLabel: String,
+    incrementLabel: String,
+    canDecrement: Boolean,
+    canIncrement: Boolean,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    resetLabel: String? = null,
+    canReset: Boolean = false,
+    onReset: (() -> Unit)? = null,
+) {
+    val colors = ButterfinTheme.colors
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MobileSettingsRowLabels(
+                title = title,
+                subtitle = subtitle,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.accent,
+                maxLines = 1,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MobileStepperChipButton(
+                label = decrementLabel,
+                enabled = canDecrement,
+                accented = false,
+                onClick = onDecrement,
+            )
+            MobileStepperChipButton(
+                label = incrementLabel,
+                enabled = canIncrement,
+                accented = false,
+                onClick = onIncrement,
+            )
+            if (resetLabel != null && onReset != null && canReset) {
+                MobileStepperChipButton(
+                    label = resetLabel,
+                    enabled = true,
+                    accented = true,
+                    onClick = onReset,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileStepperChipButton(
+    label: String,
+    enabled: Boolean,
+    accented: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val alpha = if (enabled) 1f else 0.4f
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = MOBILE_STEPPER_BUTTON_SHAPE,
+        color = if (accented) colors.accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f),
+        contentColor = if (accented) colors.accent else Color.White,
+        border = BorderStroke(1.dp, if (accented) colors.accent.copy(alpha = 0.55f) else colors.subtleBorder.copy(alpha = 0.7f)),
+        modifier = Modifier.graphicsLayer { this.alpha = alpha },
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
     }
 }
 

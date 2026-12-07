@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,6 +69,9 @@ import dev.butterfin.app.ui.player.subtitleColorLabel
 import dev.butterfin.app.ui.player.subtitleEdgeLabel
 import dev.butterfin.app.ui.player.subtitlePositionLabel
 import dev.butterfin.app.ui.player.subtitleSizeLabel
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_STEP_MS
 import dev.butterfin.app.ui.shared.AppAboutInfo
 import dev.butterfin.app.ui.shared.BUTTERFIN_LICENSE
 import dev.butterfin.app.ui.shared.BUTTERFIN_PROJECT_LINKS
@@ -80,6 +84,7 @@ import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
+import dev.butterfin.app.ui.shared.audioSyncHintLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.butterfinColors
@@ -87,6 +92,7 @@ import dev.butterfin.app.ui.shared.formatAndroidVersion
 import dev.butterfin.app.ui.shared.formatAppVersion
 import dev.butterfin.app.ui.shared.formatHdrSummary
 import dev.butterfin.app.ui.shared.formatServerVersion
+import dev.butterfin.app.ui.shared.formatSyncOffsetMs
 import dev.butterfin.app.ui.shared.idleTimeoutLabel
 import dev.butterfin.app.ui.shared.libraryScanStatusText
 import dev.butterfin.app.ui.shared.modeFor
@@ -169,6 +175,7 @@ private class TvSettingsFocusTargets {
     val audioLanguage: FocusRequester = FocusRequester()
     val subtitleLanguage: FocusRequester = FocusRequester()
     val subtitleMode: FocusRequester = FocusRequester()
+    val audioOffset: FocusRequester = FocusRequester()
     val idleTimeout: FocusRequester = FocusRequester()
     val startupBehavior: FocusRequester = FocusRequester()
     val rescanLibrary: FocusRequester = FocusRequester()
@@ -718,6 +725,57 @@ private fun LazyListScope.tvAudioAndSubtitlesCategoryItems(
     dispatch: (AppEvent) -> Unit,
 ) {
     val prefs = languageSettings.preferences
+
+    item(key = "audio-sync", contentType = "settings-group") {
+        var localOffsetMs by remember { mutableIntStateOf(settings.audioOffsetMs) }
+        var lastObservedOffsetMs by remember { mutableIntStateOf(settings.audioOffsetMs) }
+        if (settings.audioOffsetMs != lastObservedOffsetMs) {
+            lastObservedOffsetMs = settings.audioOffsetMs
+            localOffsetMs = settings.audioOffsetMs
+        }
+        val offsetMs = localOffsetMs
+        TvSettingsGroupCard(title = stringResource(R.string.settings_group_audio)) {
+            TvSettingsStepperRow(
+                title = stringResource(R.string.settings_default_audio_offset_label),
+                subtitle = audioSyncHintLabel(offsetMs),
+                value = formatSyncOffsetMs(offsetMs),
+                decrementHint = stringResource(R.string.sync_step_decrease, AUDIO_OFFSET_STEP_MS),
+                incrementHint = stringResource(R.string.sync_step_increase, AUDIO_OFFSET_STEP_MS),
+                canDecrement = offsetMs > AUDIO_OFFSET_MIN_MS,
+                canIncrement = offsetMs < AUDIO_OFFSET_MAX_MS,
+                onDecrement = {
+                    val next = (localOffsetMs - AUDIO_OFFSET_STEP_MS).coerceIn(AUDIO_OFFSET_MIN_MS, AUDIO_OFFSET_MAX_MS)
+                    if (next != localOffsetMs) {
+                        localOffsetMs = next
+                        dispatch(AppEvent.SetAudioOffsetMs(next))
+                    }
+                },
+                onIncrement = {
+                    val next = (localOffsetMs + AUDIO_OFFSET_STEP_MS).coerceIn(AUDIO_OFFSET_MIN_MS, AUDIO_OFFSET_MAX_MS)
+                    if (next != localOffsetMs) {
+                        localOffsetMs = next
+                        dispatch(AppEvent.SetAudioOffsetMs(next))
+                    }
+                },
+                modifier = leftToCategory.focusRequester(focusTargets.audioOffset),
+            )
+            if (offsetMs != 0) {
+                TvSettingsRowDivider()
+                TvSettingsActionRow(
+                    title = stringResource(R.string.sync_reset),
+                    subtitle = stringResource(R.string.sync_offset_zero),
+                    onClick = {
+                        focusTargets.audioOffset.requestFocusSafely()
+                        localOffsetMs = 0
+                        dispatch(AppEvent.SetAudioOffsetMs(0))
+                    },
+                    accented = true,
+                    trailingIcon = null,
+                    modifier = leftToCategory,
+                )
+            }
+        }
+    }
 
     item(key = "audio-language-preferences", contentType = "settings-group") {
         val colors = ButterfinTheme.colors

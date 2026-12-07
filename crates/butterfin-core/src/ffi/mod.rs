@@ -244,6 +244,10 @@ impl ButterfinClient {
         self.settings.set_match_frame_rate_mode(mode)
     }
 
+    pub fn set_audio_offset_ms(&self, offset_ms: i32) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_audio_offset_ms(offset_ms)
+    }
+
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
         self.catalog.cached_home()
     }
@@ -569,6 +573,14 @@ mod tests {
                 .match_frame_rate_mode,
             MatchFrameRateMode::Always
         );
+        assert_eq!(
+            client.set_audio_offset_ms(-150).unwrap().audio_offset_ms,
+            -150
+        );
+        assert!(matches!(
+            client.set_audio_offset_ms(5_001),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
         assert_eq!(bitrate_presets().first().unwrap().max_bitrate_bps, None);
         assert_eq!(seek_interval_presets(), vec![5, 10, 15, 20, 30, 45, 60]);
         assert_eq!(
@@ -595,6 +607,7 @@ mod tests {
                 idle_timeout_minutes: Some(10),
                 startup_behavior: StartupBehavior::ShowProfilePicker,
                 match_frame_rate_mode: MatchFrameRateMode::Always,
+                audio_offset_ms: -150,
             }
         );
     }

@@ -30,8 +30,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
@@ -42,6 +44,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -107,6 +110,10 @@ import dev.butterfin.app.ui.player.PlaybackSpeed
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.PlayerScreenContent
 import dev.butterfin.app.ui.player.SUBTITLE_PREVIEW_TEST_TAG
+import dev.butterfin.app.ui.player.SYNC_ADJUSTER_DISMISS_SCRIM_TEST_TAG
+import dev.butterfin.app.ui.player.SYNC_ADJUSTER_OVERLAY_TEST_TAG
+import dev.butterfin.app.ui.player.SYNC_ADJUSTER_STEPPER_TEST_TAG
+import dev.butterfin.app.ui.player.SyncAdjusterKind
 import dev.butterfin.app.ui.player.TrickplayScrubPreview
 import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.VideoAspectMode
@@ -205,12 +212,15 @@ import uniffi.butterfin_core.ServerInfo
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.StartupBehavior
+import uniffi.butterfin_core.SubtitleCodec
 import uniffi.butterfin_core.SubtitleColor
+import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitleMode
 import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleSize
+import uniffi.butterfin_core.SubtitleTrack
 import uniffi.butterfin_core.TrickplayTrack
 import uniffi.butterfin_core.VideoResolutionTier
 import uniffi.butterfin_core.WatchStatusFilter
@@ -836,6 +846,7 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
+                audioOffsetMs = 0,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -1166,6 +1177,7 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
+                audioOffsetMs = 0,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -1561,6 +1573,7 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
+                audioOffsetMs = 0,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -1704,6 +1717,7 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
+                audioOffsetMs = 0,
             ),
         )
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
@@ -1760,6 +1774,8 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(previewSample).assertIsDisplayed()
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
@@ -2463,6 +2479,8 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(audioCategory).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
 
         val audioButton = composeRule.onNodeWithText(audioPrefLabel).assertIsDisplayed()
@@ -4651,6 +4669,7 @@ class TvFocusInvariantsTest {
                                 idleTimeoutMinutes = 5u,
                                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                                 matchFrameRateMode = MatchFrameRateMode.OFF,
+                                audioOffsetMs = 0,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -4839,6 +4858,7 @@ class TvFocusInvariantsTest {
                                 idleTimeoutMinutes = 5u,
                                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                                 matchFrameRateMode = MatchFrameRateMode.OFF,
+                                audioOffsetMs = 0,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -4862,6 +4882,8 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(audioCategory).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
 
         val audioButton = composeRule.onNodeWithText(audioPrefLabel).assertIsDisplayed()
@@ -5039,6 +5061,7 @@ class TvFocusInvariantsTest {
                             idleTimeoutMinutes = 5u,
                             startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                             matchFrameRateMode = MatchFrameRateMode.OFF,
+                            audioOffsetMs = 0,
                         ),
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
@@ -5054,6 +5077,8 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
 
         val audioButton = composeRule.onNodeWithText(audioPrefLabel).assertIsDisplayed()
@@ -5224,6 +5249,7 @@ class TvFocusInvariantsTest {
                                 idleTimeoutMinutes = 5u,
                                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                                 matchFrameRateMode = MatchFrameRateMode.OFF,
+                                audioOffsetMs = 0,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -6336,6 +6362,7 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
+                audioOffsetMs = 0,
             ),
         )
         val appearanceCategory = composeRule.activity.getString(R.string.settings_category_appearance)
@@ -7527,6 +7554,7 @@ class TvFocusInvariantsTest {
                                 idleTimeoutMinutes = 5u,
                                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                                 matchFrameRateMode = MatchFrameRateMode.OFF,
+                                audioOffsetMs = 0,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -7717,6 +7745,7 @@ class TvFocusInvariantsTest {
                             idleTimeoutMinutes = 5u,
                             startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                             matchFrameRateMode = MatchFrameRateMode.OFF,
+                            audioOffsetMs = 0,
                         ),
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
@@ -7796,6 +7825,7 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
+                audioOffsetMs = 0,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -7879,9 +7909,10 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(audioCategory).assertIsFocused().assertIsSelected()
         composeRule.onNodeWithText(subtitleAppearanceLabel).assertIsDisplayed()
 
+        val defaultAudioOffsetLabel = composeRule.activity.getString(R.string.settings_default_audio_offset_label)
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(sizeLabel).assertIsFocused()
+        composeRule.onNodeWithText(defaultAudioOffsetLabel).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
         composeRule.onNodeWithText(audioCategory).assertIsFocused()
@@ -8009,6 +8040,7 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
+                audioOffsetMs = 0,
             ),
         )
         var languageSettings by mutableStateOf(
@@ -9170,6 +9202,7 @@ class TvFocusInvariantsTest {
                 idleTimeoutMinutes = 5u,
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
+                audioOffsetMs = 0,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -9264,6 +9297,485 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
+    }
+
+    @Test
+    fun playerSyncAdjusterOpensFromAudioAndSubtitlePickersStepsSavesAndDismissesOnBackWithoutExiting() {
+        val events = mutableListOf<AppEvent>()
+        val audioLabel = composeRule.activity.getString(R.string.player_audio)
+        val subtitlesLabel = composeRule.activity.getString(R.string.player_subtitles)
+        val audioSyncLabel = composeRule.activity.getString(R.string.player_audio_sync)
+        val subtitleSyncLabel = composeRule.activity.getString(R.string.player_subtitle_sync)
+        val resetLabel = composeRule.activity.getString(R.string.sync_reset)
+        val saveDefaultLabel = composeRule.activity.getString(R.string.sync_save_default)
+        val inSyncLabel = composeRule.activity.getString(R.string.sync_in_sync)
+        val audioDelayedLabel = composeRule.activity.getString(R.string.sync_audio_delayed)
+        val subtitlesDelayedLabel = composeRule.activity.getString(R.string.sync_subtitles_delayed)
+        val subtitleTrack =
+            SubtitleTrack(
+                index = 3u,
+                title = "English SRT",
+                language = "ENG",
+                normalizedLanguage = "en",
+                codec = "SRT",
+                codecKind = SubtitleCodec.SRT,
+                isDefault = true,
+                isForced = false,
+                isText = true,
+                delivery = SubtitleDelivery.EXTERNAL,
+                url = "http://127.0.0.1:1/en.srt",
+                mimeType = "application/x-subrip",
+                directPlaySupported = true,
+            )
+        var plan by mutableStateOf(
+            samplePlaybackPlan().copy(
+                subtitleTracks = listOf(subtitleTrack),
+                selectedSubtitle = SubtitleSelection.Off,
+            ),
+        )
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller =
+                    rememberPlayerController(
+                        plan = plan,
+                        isReloading = false,
+                        dispatch = { events.add(it) },
+                    )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val audioNode = composeRule.onNodeWithContentDescription(audioLabel)
+        audioNode.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("English").assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText(audioSyncLabel).assertIsDisplayed()
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioSyncLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SYNC_ADJUSTER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(SYNC_ADJUSTER_STEPPER_TEST_TAG).assertIsFocused()
+        composeRule.onNodeWithText("0 ms").assertIsDisplayed()
+        composeRule.onNodeWithText(inSyncLabel).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(audioLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(saveDefaultLabel).assertDoesNotExist()
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT)
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, repeatCount = 1)
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("+50 ms").assertIsDisplayed()
+        composeRule.onNodeWithText(audioDelayedLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(saveDefaultLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(resetLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(saveDefaultLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertTrue(events.contains(AppEvent.SetAudioOffsetMs(50)))
+        composeRule.onNodeWithText(saveDefaultLabel).assertDoesNotExist()
+        composeRule.onNodeWithTag(SYNC_ADJUSTER_STEPPER_TEST_TAG).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(resetLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("0 ms").assertIsDisplayed()
+        composeRule.onNodeWithText(inSyncLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(saveDefaultLabel).assertIsDisplayed()
+        composeRule.onNodeWithTag(SYNC_ADJUSTER_STEPPER_TEST_TAG).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SYNC_ADJUSTER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+
+        composeRule.runOnIdle { controllerRef.bumpHud() }
+        composeRule.waitForIdle()
+        val subtitlesNode = composeRule.onNodeWithContentDescription(subtitlesLabel)
+        subtitlesNode.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(subtitleSyncLabel).assertIsDisplayed().assertIsNotEnabled()
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            plan =
+                plan.copy(
+                    playSessionId = "session-sub-burned-in",
+                    playMethod = PlayMethod.TRANSCODE,
+                    subtitleTracks =
+                        listOf(
+                            subtitleTrack.copy(
+                                delivery = SubtitleDelivery.BURNED_IN,
+                                directPlaySupported = false,
+                            ),
+                        ),
+                    selectedSubtitle = SubtitleSelection.Track(3u),
+                )
+        }
+        composeRule.waitForIdle()
+
+        subtitlesNode.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(subtitleSyncLabel).assertIsDisplayed().assertIsNotEnabled()
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            plan =
+                plan.copy(
+                    playSessionId = "session-sub-active",
+                    playMethod = PlayMethod.DIRECT_PLAY,
+                    subtitleTracks = listOf(subtitleTrack),
+                    selectedSubtitle = SubtitleSelection.Track(3u),
+                )
+        }
+        composeRule.waitForIdle()
+
+        subtitlesNode.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("English SRT").assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(subtitleSyncLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SYNC_ADJUSTER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(SYNC_ADJUSTER_STEPPER_TEST_TAG).assertIsFocused()
+        repeat(12) {
+            sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("+1.2 s").assertIsDisplayed()
+        composeRule.onNodeWithText(subtitlesDelayedLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(saveDefaultLabel).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SYNC_ADJUSTER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(1, events.count { it is AppEvent.ClosePlayback })
+    }
+
+    @Test
+    fun tvSettingsDefaultAudioOffsetStepsWithRepeatResetsAndReturnsToCategoryRail() {
+        val events = mutableListOf<AppEvent>()
+        var settings by mutableStateOf(
+            AppSettings(
+                accent = AccentPalette.LAVENDER,
+                maxBitrateBps = null,
+                seekBackSeconds = 10u,
+                seekForwardSeconds = 30u,
+                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                autoPlayNextEpisode = true,
+                idleTimeoutMinutes = 5u,
+                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                matchFrameRateMode = MatchFrameRateMode.OFF,
+                audioOffsetMs = 0,
+            ),
+        )
+        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
+        val audioGroup = composeRule.activity.getString(R.string.settings_group_audio)
+        val offsetLabel = composeRule.activity.getString(R.string.settings_default_audio_offset_label)
+        val inSyncLabel = composeRule.activity.getString(R.string.sync_in_sync)
+        val delayedLabel = composeRule.activity.getString(R.string.sync_audio_delayed)
+        val earlierLabel = composeRule.activity.getString(R.string.sync_audio_earlier)
+        val resetLabel = composeRule.activity.getString(R.string.sync_reset)
+        val session =
+            SessionSummary(
+                accountId = "srv-1:usr-1",
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+                avatarUrl = null,
+            )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .focusRequester(railFocus)
+                                .focusable()
+                                .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = settings,
+                        bitrateOptions = listOf(BitrateOption(null)),
+                        seekIntervalOptions = listOf(10u),
+                        dispatch = { event ->
+                            events.add(event)
+                            if (event is AppEvent.SetAudioOffsetMs) {
+                                settings = settings.copy(audioOffsetMs = event.offsetMs)
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                        languageSettings = LanguageSettingsState(preferences = null, isLoading = true),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioCategory).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(audioGroup).assertIsDisplayed()
+        composeRule.onNodeWithText(offsetLabel).assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText("0 ms").assertIsDisplayed()
+        composeRule.onNodeWithText(inSyncLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(resetLabel).assertDoesNotExist()
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT)
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, repeatCount = 1)
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+
+        assertEquals(50, settings.audioOffsetMs)
+        composeRule.onNodeWithText("+50 ms").assertIsDisplayed()
+        composeRule.onNodeWithText(delayedLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(resetLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(resetLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(0, settings.audioOffsetMs)
+        composeRule.onNodeWithText(offsetLabel).assertIsFocused()
+        composeRule.onNodeWithText(resetLabel).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        assertEquals(-25, settings.audioOffsetMs)
+        composeRule.onNodeWithText("-25 ms").assertIsDisplayed()
+        composeRule.onNodeWithText(earlierLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioCategory).assertIsFocused()
+
+        composeRule.runOnIdle {
+            settings = settings.copy(audioOffsetMs = -5_000)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(offsetLabel).requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(offsetLabel).assertIsFocused()
+        composeRule.onNodeWithText("-5.0 s").assertIsDisplayed()
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_LEFT, repeatCount = 1)
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        assertEquals(-5_000, settings.audioOffsetMs)
+        composeRule.onNodeWithText(offsetLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioCategory).assertIsFocused()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.SetAudioOffsetMs(25),
+                AppEvent.SetAudioOffsetMs(50),
+                AppEvent.SetAudioOffsetMs(0),
+                AppEvent.SetAudioOffsetMs(-25),
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun mobileSyncAdjusterDismissesOnOutsideTapWithoutExitingPlayback() {
+        val events = mutableListOf<AppEvent>()
+        val plan = samplePlaybackPlan()
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller =
+                    rememberPlayerController(
+                        plan = plan,
+                        isReloading = false,
+                        dispatch = { events.add(it) },
+                    )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle { controllerRef.openSyncAdjuster(SyncAdjusterKind.Audio) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SYNC_ADJUSTER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(SYNC_ADJUSTER_DISMISS_SCRIM_TEST_TAG).performTouchInput {
+            click(Offset(10f, 10f))
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SYNC_ADJUSTER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+    }
+
+    @Test
+    fun mobileSettingsDefaultAudioOffsetStepsResetsAndDispatchesUnderAudioAndSubtitles() {
+        val events = mutableListOf<AppEvent>()
+        var settings by mutableStateOf(
+            AppSettings(
+                accent = AccentPalette.LAVENDER,
+                maxBitrateBps = null,
+                seekBackSeconds = 10u,
+                seekForwardSeconds = 30u,
+                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                autoPlayNextEpisode = true,
+                idleTimeoutMinutes = 5u,
+                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                matchFrameRateMode = MatchFrameRateMode.OFF,
+                audioOffsetMs = 0,
+            ),
+        )
+        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
+        val offsetLabel = composeRule.activity.getString(R.string.settings_default_audio_offset_label)
+        val decreaseLabel = composeRule.activity.getString(R.string.sync_step_decrease, 25)
+        val increaseLabel = composeRule.activity.getString(R.string.sync_step_increase, 25)
+        val resetLabel = composeRule.activity.getString(R.string.sync_reset)
+        val delayedLabel = composeRule.activity.getString(R.string.sync_audio_delayed)
+        val earlierLabel = composeRule.activity.getString(R.string.sync_audio_earlier)
+        val session =
+            SessionSummary(
+                accountId = "srv-1:usr-1",
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+                avatarUrl = null,
+            )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileSettingsScreen(
+                    session = session,
+                    settings = settings,
+                    bitrateOptions = listOf(BitrateOption(null)),
+                    seekIntervalOptions = listOf(10u),
+                    dispatch = { event ->
+                        events.add(event)
+                        if (event is AppEvent.SetAudioOffsetMs) {
+                            settings = settings.copy(audioOffsetMs = event.offsetMs)
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(audioCategory).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("audio-sync")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(offsetLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(resetLabel).assertDoesNotExist()
+
+        composeRule.onNode(hasText(increaseLabel) and hasClickAction()).performClick()
+        composeRule.waitForIdle()
+        assertEquals(25, settings.audioOffsetMs)
+        composeRule.onAllNodesWithText("+25 ms").assertCountEquals(2)
+        composeRule.onNodeWithText(delayedLabel).assertIsDisplayed()
+
+        composeRule.onNode(hasText(increaseLabel) and hasClickAction()).performClick()
+        composeRule.waitForIdle()
+        assertEquals(50, settings.audioOffsetMs)
+        composeRule.onNodeWithText("+50 ms").assertIsDisplayed()
+
+        composeRule.onNodeWithText(resetLabel).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, settings.audioOffsetMs)
+        composeRule.onNodeWithText(resetLabel).assertDoesNotExist()
+
+        composeRule.onNode(hasText(decreaseLabel) and hasClickAction()).performClick()
+        composeRule.waitForIdle()
+        assertEquals(-25, settings.audioOffsetMs)
+        composeRule.onAllNodesWithText("-25 ms").assertCountEquals(2)
+        composeRule.onNodeWithText(earlierLabel).assertIsDisplayed()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.SetAudioOffsetMs(25),
+                AppEvent.SetAudioOffsetMs(50),
+                AppEvent.SetAudioOffsetMs(0),
+                AppEvent.SetAudioOffsetMs(-25),
+            ),
+            events,
+        )
     }
 }
 

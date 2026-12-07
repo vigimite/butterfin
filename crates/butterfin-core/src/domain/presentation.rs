@@ -10,6 +10,16 @@ pub(crate) const DEFAULT_IDLE_TIMEOUT_MINUTES: u32 = 5;
 pub(crate) const MIN_IDLE_TIMEOUT_MINUTES: u32 = 1;
 pub(crate) const MAX_IDLE_TIMEOUT_MINUTES: u32 = 60;
 pub(crate) const MAX_IDLE_BACKDROPS: u32 = 50;
+pub(crate) const AUDIO_OFFSET_MIN_MS: i32 = -5_000;
+pub(crate) const AUDIO_OFFSET_MAX_MS: i32 = 5_000;
+pub(crate) const AUDIO_OFFSET_STEP_MS: i32 = 25;
+
+const _: () = {
+    assert!(AUDIO_OFFSET_STEP_MS > 0);
+    assert!(AUDIO_OFFSET_MIN_MS < AUDIO_OFFSET_MAX_MS);
+    assert!(AUDIO_OFFSET_MIN_MS % AUDIO_OFFSET_STEP_MS == 0);
+    assert!(AUDIO_OFFSET_MAX_MS % AUDIO_OFFSET_STEP_MS == 0);
+};
 const SEEK_INTERVAL_PRESETS: [u32; 7] = [5, 10, 15, 20, 30, 45, 60];
 const IDLE_TIMEOUT_PRESETS: [Option<u32>; 5] = [None, Some(2), Some(5), Some(10), Some(15)];
 const BITRATE_PRESETS_BPS: [u32; 7] = [
@@ -26,6 +36,10 @@ pub(crate) fn seek_interval_presets() -> Vec<u32> {
 
 pub(crate) fn is_valid_idle_timeout_minutes(minutes: u32) -> bool {
     (MIN_IDLE_TIMEOUT_MINUTES..=MAX_IDLE_TIMEOUT_MINUTES).contains(&minutes)
+}
+
+pub(crate) fn is_valid_audio_offset_ms(offset_ms: i32) -> bool {
+    (AUDIO_OFFSET_MIN_MS..=AUDIO_OFFSET_MAX_MS).contains(&offset_ms)
 }
 
 pub(crate) fn idle_timeout_presets() -> Vec<IdleTimeoutOption> {
@@ -333,5 +347,17 @@ mod tests {
                 .filter_map(|opt| opt.minutes)
                 .all(is_valid_idle_timeout_minutes)
         );
+    }
+
+    #[test]
+    fn validates_audio_offset_bounds() {
+        assert!(!is_valid_audio_offset_ms(AUDIO_OFFSET_MIN_MS - 1));
+        assert!(is_valid_audio_offset_ms(AUDIO_OFFSET_MIN_MS));
+        assert!(is_valid_audio_offset_ms(-AUDIO_OFFSET_STEP_MS));
+        assert!(is_valid_audio_offset_ms(0));
+        assert!(is_valid_audio_offset_ms(13));
+        assert!(is_valid_audio_offset_ms(AUDIO_OFFSET_STEP_MS));
+        assert!(is_valid_audio_offset_ms(AUDIO_OFFSET_MAX_MS));
+        assert!(!is_valid_audio_offset_ms(AUDIO_OFFSET_MAX_MS + 1));
     }
 }

@@ -78,6 +78,7 @@ internal val DEFAULT_APP_SETTINGS =
         idleTimeoutMinutes = DEFAULT_IDLE_TIMEOUT_MINUTES,
         startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
         matchFrameRateMode = MatchFrameRateMode.OFF,
+        audioOffsetMs = 0,
     )
 internal val DEFAULT_LIBRARY_FILTERS =
     LibraryFilters(
@@ -833,6 +834,10 @@ sealed interface AppEvent {
 
     data class SetMatchFrameRateMode(
         val mode: MatchFrameRateMode,
+    ) : AppEvent
+
+    data class SetAudioOffsetMs(
+        val offsetMs: Int,
     ) : AppEvent
 
     data class SelectNav(

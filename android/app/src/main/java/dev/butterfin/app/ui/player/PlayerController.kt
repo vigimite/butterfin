@@ -1,8 +1,13 @@
+@file:OptIn(UnstableApi::class)
+
 package dev.butterfin.app.ui.player
 
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.os.SystemClock
 import android.util.Log
 import android.view.WindowManager
@@ -13,6 +18,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +40,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
@@ -42,15 +49,33 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.decoder.DecoderInputBuffer
+import androidx.media3.exoplayer.BaseRenderer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ForwardingRenderer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.metadata.MetadataOutput
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.video.VideoRendererEventListener
+import androidx.media3.extractor.text.CueDecoder
+import androidx.media3.extractor.text.CuesWithTiming
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_STEP_MS
+import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_MAX_MS
+import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_MIN_MS
+import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_STEP_MS
 import dev.butterfin.app.ui.shared.modeFor
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AdjacentEpisode
@@ -83,6 +108,15 @@ private const val AUTH_HEADER_NAME = "Authorization"
 internal const val DEFAULT_SEEK_BACK_SECONDS = 10
 internal const val DEFAULT_SEEK_FORWARD_SECONDS = 30
 private const val MS_PER_SECOND = 1_000L
+private const val US_PER_MS = 1_000L
+
+internal const val MSG_SET_AUDIO_OFFSET = Renderer.MSG_CUSTOM_BASE + 1
+internal const val MSG_SET_SUBTITLE_OFFSET = Renderer.MSG_CUSTOM_BASE + 2
+
+private const val MSG_UPDATE_TEXT_OUTPUT = 1
+private const val TEXT_CUE_RETENTION_WINDOW_US = 35_000_000L
+private const val TEXT_CUE_FORWARD_LOOKAHEAD_US = 5_000_000L
+private const val TEXT_CUE_MAX_BUFFERED_PACKETS = 512
 private const val SCRUB_STREAK_GAP_MS = 600L
 private const val SCRUB_SETTLE_MS = 500L
 private const val POLL_INTERVAL_MS = 500L
@@ -208,6 +242,536 @@ internal enum class VideoAspectMode {
         }
 }
 
+internal enum class SyncAdjusterKind {
+    Audio,
+    Subtitle,
+}
+
+internal fun isAdjustableSubtitleSelection(
+    plan: PlaybackPlan,
+    selection: SubtitleSelection,
+): Boolean =
+    when (selection) {
+        SubtitleSelection.Off -> {
+            false
+        }
+
+        is SubtitleSelection.Track -> {
+            val track = plan.subtitleTracks.firstOrNull { it.index == selection.index }
+            if (track == null) {
+                false
+            } else {
+                when (track.delivery) {
+                    SubtitleDelivery.BURNED_IN -> {
+                        false
+                    }
+
+                    SubtitleDelivery.EXTERNAL,
+                    SubtitleDelivery.HLS,
+                    SubtitleDelivery.EMBEDDED,
+                    -> {
+                        when (plan.playMethod) {
+                            PlayMethod.DIRECT_PLAY -> track.directPlaySupported
+                            PlayMethod.TRANSCODE -> true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+internal fun computeOffsetRenderPositionUs(
+    positionUs: Long,
+    audioOffsetMs: Int,
+    subtitleOffsetMs: Int,
+    isTextRenderer: Boolean,
+): Long {
+    val audioOffsetUs = audioOffsetMs.toLong() * US_PER_MS
+    val subtitleOffsetUs = if (isTextRenderer) subtitleOffsetMs.toLong() * US_PER_MS else 0L
+    return (positionUs + audioOffsetUs - subtitleOffsetUs).coerceAtLeast(0L)
+}
+
+@OptIn(UnstableApi::class)
+internal class OffsetForwardingRenderer(
+    delegate: Renderer,
+) : ForwardingRenderer(delegate) {
+    private var audioOffsetMs: Int = 0
+
+    override fun handleMessage(
+        messageType: Int,
+        message: Any?,
+    ) {
+        if (messageType == MSG_SET_AUDIO_OFFSET) {
+            audioOffsetMs = (message as? Int) ?: return
+        } else {
+            super.handleMessage(messageType, message)
+        }
+    }
+
+    override fun render(
+        positionUs: Long,
+        elapsedRealtimeUs: Long,
+    ) {
+        super.render(
+            computeOffsetRenderPositionUs(
+                positionUs = positionUs,
+                audioOffsetMs = audioOffsetMs,
+                subtitleOffsetMs = 0,
+                isTextRenderer = false,
+            ),
+            elapsedRealtimeUs,
+        )
+    }
+
+    override fun getDurationToProgressUs(
+        positionUs: Long,
+        elapsedRealtimeUs: Long,
+    ): Long =
+        super.getDurationToProgressUs(
+            computeOffsetRenderPositionUs(
+                positionUs = positionUs,
+                audioOffsetMs = audioOffsetMs,
+                subtitleOffsetMs = 0,
+                isTextRenderer = false,
+            ),
+            elapsedRealtimeUs,
+        )
+}
+
+@OptIn(UnstableApi::class)
+internal class SyncOffsetTextRenderer(
+    private val output: TextOutput,
+    outputLooper: Looper?,
+) : BaseRenderer(C.TRACK_TYPE_TEXT),
+    Handler.Callback {
+    private val outputHandler: Handler? = outputLooper?.let { Util.createHandler(it, this) }
+    private val cueDecoder = CueDecoder()
+    private val inputBuffer = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+    private val timelinePeriod = Timeline.Period()
+    private val cueWindow = ArrayList<CuesWithTiming>()
+    private var cueReplacementBehavior: Int = Format.CUE_REPLACEMENT_BEHAVIOR_MERGE
+    private var audioOffsetMs: Int = 0
+    private var subtitleOffsetMs: Int = 0
+    private var inputStreamEnded: Boolean = false
+    private var lastPositionUs: Long = C.TIME_UNSET
+    private var lastReadSampleTimeUs: Long = C.TIME_UNSET
+    private var latestCueEndTimeUs: Long = C.TIME_UNSET
+    private var lastEmittedCues: List<Cue> = emptyList()
+
+    override fun getName(): String = "SyncOffsetTextRenderer"
+
+    override fun supportsFormat(format: Format): Int =
+        when {
+            format.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES -> {
+                val formatSupport =
+                    if (format.cryptoType == C.CRYPTO_TYPE_NONE) {
+                        C.FORMAT_HANDLED
+                    } else {
+                        C.FORMAT_UNSUPPORTED_DRM
+                    }
+                RendererCapabilities.create(formatSupport)
+            }
+
+            MimeTypes.isText(format.sampleMimeType) -> {
+                RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
+            }
+
+            else -> {
+                RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE)
+            }
+        }
+
+    override fun onStreamChanged(
+        formats: Array<Format>,
+        startPositionUs: Long,
+        offsetUs: Long,
+        mediaPeriodId: MediaSource.MediaPeriodId,
+    ) {
+        updateCueReplacementBehavior(formats.firstOrNull())
+        inputStreamEnded = false
+        lastReadSampleTimeUs = C.TIME_UNSET
+    }
+
+    override fun onPositionReset(
+        positionUs: Long,
+        joining: Boolean,
+        sampleStreamIsResetToKeyFrame: Boolean,
+    ) {
+        cueWindow.clear()
+        inputStreamEnded = false
+        lastReadSampleTimeUs = C.TIME_UNSET
+        latestCueEndTimeUs = C.TIME_UNSET
+        lastPositionUs = positionUs
+        clearOutput()
+    }
+
+    override fun onDisabled() {
+        resetCueState()
+    }
+
+    override fun onReset() {
+        resetCueState()
+    }
+
+    override fun handleMessage(
+        messageType: Int,
+        message: Any?,
+    ) {
+        when (messageType) {
+            MSG_SET_AUDIO_OFFSET -> {
+                val next = (message as? Int) ?: return
+                if (audioOffsetMs != next) {
+                    audioOffsetMs = next
+                    refreshOutputForLastPosition()
+                }
+            }
+
+            MSG_SET_SUBTITLE_OFFSET -> {
+                val next = (message as? Int) ?: return
+                if (subtitleOffsetMs != next) {
+                    subtitleOffsetMs = next
+                    refreshOutputForLastPosition()
+                }
+            }
+
+            else -> {
+                super.handleMessage(messageType, message)
+            }
+        }
+    }
+
+    override fun render(
+        positionUs: Long,
+        elapsedRealtimeUs: Long,
+    ) {
+        lastPositionUs = positionUs
+        val shiftedPositionUs =
+            computeOffsetRenderPositionUs(
+                positionUs = positionUs,
+                audioOffsetMs = audioOffsetMs,
+                subtitleOffsetMs = subtitleOffsetMs,
+                isTextRenderer = true,
+            )
+        readAvailableCues(positionUs, shiftedPositionUs)
+        evictExpiredCues(positionUs, shiftedPositionUs)
+        emitCues(resolveActiveCues(shiftedPositionUs), shiftedPositionUs)
+    }
+
+    override fun isReady(): Boolean = true
+
+    override fun isEnded(): Boolean {
+        if (!inputStreamEnded || !isCurrentStreamFinal || lastPositionUs == C.TIME_UNSET) {
+            return false
+        }
+        val streamEndUs = resolveUnshiftedStreamEndUs()
+        if (streamEndUs != C.TIME_UNSET && lastPositionUs >= streamEndUs) {
+            return true
+        }
+        return latestCueEndTimeUs == C.TIME_UNSET || lastPositionUs >= latestCueEndTimeUs
+    }
+
+    override fun handleMessage(msg: Message): Boolean =
+        when (msg.what) {
+            MSG_UPDATE_TEXT_OUTPUT -> {
+                (msg.obj as? CueGroup)?.let(output::onCues)
+                true
+            }
+
+            else -> {
+                false
+            }
+        }
+
+    private fun refreshOutputForLastPosition() {
+        val positionUs = lastPositionUs
+        if (positionUs == C.TIME_UNSET) return
+        val shiftedPositionUs =
+            computeOffsetRenderPositionUs(
+                positionUs = positionUs,
+                audioOffsetMs = audioOffsetMs,
+                subtitleOffsetMs = subtitleOffsetMs,
+                isTextRenderer = true,
+            )
+        readAvailableCues(positionUs, shiftedPositionUs)
+        emitCues(resolveActiveCues(shiftedPositionUs), shiftedPositionUs)
+    }
+
+    private fun readAvailableCues(
+        positionUs: Long,
+        shiftedPositionUs: Long,
+    ) {
+        if (inputStreamEnded || state == Renderer.STATE_DISABLED || stream == null) return
+        val readTargetUs = maxOf(positionUs, shiftedPositionUs) + TEXT_CUE_FORWARD_LOOKAHEAD_US
+        val referenceUs = minOf(positionUs, shiftedPositionUs)
+        while (!inputStreamEnded) {
+            if (lastReadSampleTimeUs != C.TIME_UNSET && lastReadSampleTimeUs > readTargetUs) {
+                break
+            }
+            if (
+                cueWindow.size >= TEXT_CUE_MAX_BUFFERED_PACKETS &&
+                lastReadSampleTimeUs != C.TIME_UNSET &&
+                lastReadSampleTimeUs > maxOf(positionUs, shiftedPositionUs)
+            ) {
+                break
+            }
+            inputBuffer.clear()
+            when (readSource(formatHolder, inputBuffer, 0)) {
+                C.RESULT_FORMAT_READ -> {
+                    updateCueReplacementBehavior(formatHolder.format)
+                }
+
+                C.RESULT_BUFFER_READ -> {
+                    if (inputBuffer.isEndOfStream) {
+                        inputStreamEnded = true
+                        break
+                    }
+                    val sampleTimeUs = inputBuffer.timeUs
+                    lastReadSampleTimeUs =
+                        if (lastReadSampleTimeUs == C.TIME_UNSET) {
+                            sampleTimeUs
+                        } else {
+                            maxOf(lastReadSampleTimeUs, sampleTimeUs)
+                        }
+                    decodeAndInsertCue(inputBuffer, referenceUs)
+                }
+
+                else -> {
+                    break
+                }
+            }
+        }
+    }
+
+    private fun decodeAndInsertCue(
+        buffer: DecoderInputBuffer,
+        referenceUs: Long,
+    ) {
+        buffer.flip()
+        val data = buffer.data ?: return
+        val remaining = data.remaining()
+        if (remaining <= 0 || buffer.timeUs == C.TIME_UNSET) return
+        val bytes: ByteArray
+        val offset: Int
+        if (data.hasArray()) {
+            bytes = data.array()
+            offset = data.arrayOffset() + data.position()
+        } else {
+            bytes = ByteArray(remaining)
+            data.get(bytes)
+            offset = 0
+        }
+        insertCue(cueDecoder.decode(buffer.timeUs, bytes, offset, remaining), referenceUs)
+    }
+
+    private fun insertCue(
+        cuesWithTiming: CuesWithTiming,
+        referenceUs: Long,
+    ) {
+        if (cuesWithTiming.startTimeUs == C.TIME_UNSET) return
+        if (cueWindow.isEmpty() || cueWindow[cueWindow.lastIndex].startTimeUs <= cuesWithTiming.startTimeUs) {
+            cueWindow.add(cuesWithTiming)
+        } else {
+            var insertIndex = cueWindow.size
+            while (insertIndex > 0 && cueWindow[insertIndex - 1].startTimeUs > cuesWithTiming.startTimeUs) {
+                insertIndex -= 1
+            }
+            cueWindow.add(insertIndex, cuesWithTiming)
+        }
+        val candidateEndUs =
+            if (cuesWithTiming.endTimeUs != C.TIME_UNSET) {
+                cuesWithTiming.endTimeUs
+            } else {
+                cuesWithTiming.startTimeUs
+            }
+        if (latestCueEndTimeUs == C.TIME_UNSET || candidateEndUs > latestCueEndTimeUs) {
+            latestCueEndTimeUs = candidateEndUs
+        }
+        while (cueWindow.size > TEXT_CUE_MAX_BUFFERED_PACKETS) {
+            if (cueWindow[0].startTimeUs >= referenceUs) break
+            cueWindow.removeAt(0)
+        }
+    }
+
+    private fun evictExpiredCues(
+        positionUs: Long,
+        shiftedPositionUs: Long,
+    ) {
+        val referenceUs = minOf(positionUs, shiftedPositionUs)
+        val evictBeforeUs = referenceUs - TEXT_CUE_RETENTION_WINDOW_US
+        var index = 0
+        while (index < cueWindow.size) {
+            val effectiveEndUs = effectiveEndTimeUs(index)
+            if (effectiveEndUs != C.TIME_UNSET && effectiveEndUs < evictBeforeUs) {
+                cueWindow.removeAt(index)
+            } else {
+                index += 1
+            }
+        }
+        while (cueWindow.size > TEXT_CUE_MAX_BUFFERED_PACKETS) {
+            if (cueWindow[0].startTimeUs >= referenceUs) break
+            cueWindow.removeAt(0)
+        }
+    }
+
+    private fun resolveActiveCues(shiftedPositionUs: Long): List<Cue> {
+        if (cueWindow.isEmpty()) return emptyList()
+        if (cueReplacementBehavior == Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE) {
+            var latestIndex = -1
+            for (index in cueWindow.indices) {
+                if (cueWindow[index].startTimeUs <= shiftedPositionUs) {
+                    latestIndex = index
+                } else {
+                    break
+                }
+            }
+            if (latestIndex < 0) return emptyList()
+            val entry = cueWindow[latestIndex]
+            val isActive = entry.endTimeUs == C.TIME_UNSET || shiftedPositionUs < entry.endTimeUs
+            return if (isActive) entry.cues else emptyList()
+        }
+        var active: MutableList<Cue>? = null
+        for (index in cueWindow.indices) {
+            val entry = cueWindow[index]
+            if (entry.startTimeUs > shiftedPositionUs) break
+            val effectiveEndUs = effectiveEndTimeUs(index)
+            val isActive = effectiveEndUs == C.TIME_UNSET || shiftedPositionUs < effectiveEndUs
+            if (isActive && entry.cues.isNotEmpty()) {
+                if (active == null) {
+                    active = ArrayList(entry.cues.size)
+                }
+                active.addAll(entry.cues)
+            }
+        }
+        return active ?: emptyList()
+    }
+
+    private fun effectiveEndTimeUs(index: Int): Long {
+        val entry = cueWindow[index]
+        if (entry.endTimeUs != C.TIME_UNSET) return entry.endTimeUs
+        for (nextIndex in index + 1 until cueWindow.size) {
+            val nextStartUs = cueWindow[nextIndex].startTimeUs
+            if (nextStartUs > entry.startTimeUs) {
+                return nextStartUs
+            }
+        }
+        return C.TIME_UNSET
+    }
+
+    private fun resolveUnshiftedStreamEndUs(): Long {
+        val endPos = streamEndPositionUs
+        if (endPos != C.TIME_UNSET) return endPos
+        val currentTimeline = timeline
+        val periodId = mediaPeriodId
+        if (!currentTimeline.isEmpty && periodId != null) {
+            val periodIndex = currentTimeline.getIndexOfPeriod(periodId.periodUid)
+            if (periodIndex != C.INDEX_UNSET) {
+                val periodDurationUs = currentTimeline.getPeriod(periodIndex, timelinePeriod).durationUs
+                if (periodDurationUs != C.TIME_UNSET) {
+                    return streamOffsetUs + periodDurationUs
+                }
+            }
+        }
+        return C.TIME_UNSET
+    }
+
+    private fun updateCueReplacementBehavior(format: Format?) {
+        val behavior = format?.cueReplacementBehavior ?: return
+        if (
+            behavior == Format.CUE_REPLACEMENT_BEHAVIOR_MERGE ||
+            behavior == Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE
+        ) {
+            cueReplacementBehavior = behavior
+        }
+    }
+
+    private fun resetCueState() {
+        cueWindow.clear()
+        inputStreamEnded = false
+        lastReadSampleTimeUs = C.TIME_UNSET
+        latestCueEndTimeUs = C.TIME_UNSET
+        lastPositionUs = C.TIME_UNSET
+        clearOutput()
+    }
+
+    private fun emitCues(
+        cues: List<Cue>,
+        shiftedPositionUs: Long,
+    ) {
+        if (cues == lastEmittedCues) return
+        val copy = if (cues.isEmpty()) emptyList() else ArrayList(cues)
+        lastEmittedCues = copy
+        val presentationTimeUs =
+            if (shiftedPositionUs == C.TIME_UNSET) {
+                0L
+            } else {
+                (shiftedPositionUs - streamOffsetUs).coerceAtLeast(0L)
+            }
+        val cueGroup =
+            if (copy.isEmpty() && presentationTimeUs == 0L) {
+                CueGroup.EMPTY_TIME_ZERO
+            } else {
+                CueGroup(copy, presentationTimeUs)
+            }
+        updateOutput(cueGroup)
+    }
+
+    private fun clearOutput() {
+        outputHandler?.removeMessages(MSG_UPDATE_TEXT_OUTPUT)
+        lastEmittedCues = emptyList()
+        updateOutput(CueGroup.EMPTY_TIME_ZERO)
+    }
+
+    private fun updateOutput(cueGroup: CueGroup) {
+        val handler = outputHandler
+        if (handler != null) {
+            handler.obtainMessage(MSG_UPDATE_TEXT_OUTPUT, cueGroup).sendToTarget()
+        } else {
+            output.onCues(cueGroup)
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class SyncOffsetRenderersFactory(
+    context: Context,
+) : DefaultRenderersFactory(context) {
+    override fun buildTextRenderers(
+        context: Context,
+        output: TextOutput,
+        outputLooper: Looper,
+        extensionRendererMode: Int,
+        out: ArrayList<Renderer>,
+    ) {
+        out.add(SyncOffsetTextRenderer(output, outputLooper))
+        super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+    }
+
+    override fun createRenderers(
+        eventHandler: Handler,
+        videoRendererEventListener: VideoRendererEventListener,
+        audioRendererEventListener: AudioRendererEventListener,
+        textRendererOutput: TextOutput,
+        metadataRendererOutput: MetadataOutput,
+    ): Array<Renderer> {
+        val renderers =
+            super.createRenderers(
+                eventHandler,
+                videoRendererEventListener,
+                audioRendererEventListener,
+                textRendererOutput,
+                metadataRendererOutput,
+            )
+        return Array(renderers.size) { index ->
+            val renderer = renderers[index]
+            if (renderer.trackType == C.TRACK_TYPE_VIDEO) {
+                OffsetForwardingRenderer(renderer)
+            } else {
+                renderer
+            }
+        }
+    }
+}
+
 @Immutable
 internal data class PlayerTelemetry(
     val videoDecoderName: String? = null,
@@ -237,6 +801,9 @@ internal data class PlayerHudState(
     val showHud: Boolean = true,
     val showStatsForNerds: Boolean = false,
     val activePicker: PlayerPicker? = null,
+    val activeSyncAdjuster: SyncAdjusterKind? = null,
+    val audioOffsetMs: Int = 0,
+    val subtitleOffsetMs: Int = 0,
     val selectedAudioIndex: UInt? = null,
     val selectedSubtitle: SubtitleSelection = SubtitleSelection.Off,
     val playbackSpeed: PlaybackSpeed = PlaybackSpeed.Default,
@@ -279,6 +846,7 @@ internal class PlayerController(
     matchFrameRateMode: MatchFrameRateMode = MatchFrameRateMode.OFF,
     private val displayRefreshRateController: DisplayRefreshRateController =
         DisplayRefreshRateController(WeakReference(context.findActivity())::get),
+    defaultAudioOffsetMs: Int = 0,
     private val onPlaybackActiveChanged: (Boolean) -> Unit = {},
 ) {
     private val appContext: Context = context.applicationContext
@@ -295,6 +863,11 @@ internal class PlayerController(
     var activePlan: PlaybackPlan = initialPlan
         private set
 
+    internal var defaultAudioOffsetMs: Int by mutableIntStateOf(
+        defaultAudioOffsetMs.coerceIn(AUDIO_OFFSET_MIN_MS, AUDIO_OFFSET_MAX_MS),
+    )
+        private set
+
     var hudState: PlayerHudState by mutableStateOf(
         PlayerHudState(
             isPlaying = false,
@@ -302,6 +875,8 @@ internal class PlayerController(
             positionMs = initialPlan.resumePositionMs.toLong(),
             bufferedPositionMs = initialPlan.resumePositionMs.toLong(),
             durationMs = initialPlan.durationMs?.toLong() ?: 0L,
+            audioOffsetMs = defaultAudioOffsetMs.coerceIn(AUDIO_OFFSET_MIN_MS, AUDIO_OFFSET_MAX_MS),
+            subtitleOffsetMs = 0,
             selectedAudioIndex = initialPlan.selectedAudioIndex,
             selectedSubtitle = initialPlan.selectedSubtitle,
         ),
@@ -366,6 +941,7 @@ internal class PlayerController(
     init {
         subtitleCues.videoAspectRatio = initialPlan.mediaInfo.aspectRatioOrNull()
         applyMatchFrameRateConfiguration()
+        syncRendererOffsets()
     }
 
     fun applyPlan(plan: PlaybackPlan) {
@@ -397,6 +973,22 @@ internal class PlayerController(
                 hudState.aspectMode
             } else {
                 VideoAspectMode.Fit
+            }
+        val nextAudioOffsetMs =
+            if (isSameItem) {
+                hudState.audioOffsetMs
+            } else {
+                defaultAudioOffsetMs
+            }
+        val nextSubtitleOffsetMs =
+            if (
+                isSameMediaSource &&
+                plan.selectedSubtitle == hudState.selectedSubtitle &&
+                isAdjustableSubtitleSelection(plan, plan.selectedSubtitle)
+            ) {
+                hudState.subtitleOffsetMs
+            } else {
+                0
             }
         if (!isSameMediaSource) {
             safeAudioFallbackAttemptedForKey = null
@@ -436,6 +1028,9 @@ internal class PlayerController(
                 scrubDirection = 0,
                 playbackError = null,
                 activePicker = null,
+                activeSyncAdjuster = null,
+                audioOffsetMs = nextAudioOffsetMs,
+                subtitleOffsetMs = nextSubtitleOffsetMs,
                 selectedAudioIndex = plan.selectedAudioIndex,
                 selectedSubtitle = plan.selectedSubtitle,
                 playbackSpeed = nextPlaybackSpeed,
@@ -467,7 +1062,9 @@ internal class PlayerController(
             player.play()
         }
         if (showHud || hudState.showHud) {
-            bumpHud()
+            if (hudState.activeSyncAdjuster == null) {
+                bumpHud()
+            }
         }
     }
 
@@ -624,6 +1221,95 @@ internal class PlayerController(
         }
     }
 
+    fun updateDefaultAudioOffsetMs(offsetMs: Int) {
+        defaultAudioOffsetMs = offsetMs.coerceIn(AUDIO_OFFSET_MIN_MS, AUDIO_OFFSET_MAX_MS)
+    }
+
+    fun openSyncAdjuster(kind: SyncAdjusterKind) {
+        if (closed) return
+        if (
+            kind == SyncAdjusterKind.Subtitle &&
+            !isAdjustableSubtitleSelection(activePlan, hudState.selectedSubtitle)
+        ) {
+            return
+        }
+        swallowKeyCodeUntilUp = null
+        clearSpeedHoldBoost()
+        commitPendingScrub()
+        hudState =
+            hudState.copy(
+                activeSyncAdjuster = kind,
+                activePicker = null,
+                showHud = false,
+                activeSegment = null,
+                upNextState = null,
+            )
+        hudGeneration += 1
+    }
+
+    fun closeSyncAdjuster() {
+        if (hudState.activeSyncAdjuster != null) {
+            hudState = hudState.copy(activeSyncAdjuster = null)
+            hudGeneration += 1
+            evaluateSegments()
+        }
+    }
+
+    fun stepSyncOffset(deltaSteps: Int) {
+        if (closed || deltaSteps == 0) return
+        when (hudState.activeSyncAdjuster) {
+            SyncAdjusterKind.Audio -> {
+                val next =
+                    (hudState.audioOffsetMs + deltaSteps * AUDIO_OFFSET_STEP_MS)
+                        .coerceIn(AUDIO_OFFSET_MIN_MS, AUDIO_OFFSET_MAX_MS)
+                if (next != hudState.audioOffsetMs) {
+                    hudState = hudState.copy(audioOffsetMs = next)
+                    dispatchAudioOffset(next)
+                }
+            }
+
+            SyncAdjusterKind.Subtitle -> {
+                val next =
+                    (hudState.subtitleOffsetMs + deltaSteps * SUBTITLE_OFFSET_STEP_MS)
+                        .coerceIn(SUBTITLE_OFFSET_MIN_MS, SUBTITLE_OFFSET_MAX_MS)
+                if (next != hudState.subtitleOffsetMs) {
+                    hudState = hudState.copy(subtitleOffsetMs = next)
+                    dispatchSubtitleOffset(next)
+                }
+            }
+
+            null -> Unit
+        }
+    }
+
+    fun resetSyncOffset() {
+        if (closed) return
+        when (hudState.activeSyncAdjuster) {
+            SyncAdjusterKind.Audio -> {
+                if (hudState.audioOffsetMs != 0) {
+                    hudState = hudState.copy(audioOffsetMs = 0)
+                    dispatchAudioOffset(0)
+                }
+            }
+
+            SyncAdjusterKind.Subtitle -> {
+                if (hudState.subtitleOffsetMs != 0) {
+                    hudState = hudState.copy(subtitleOffsetMs = 0)
+                    dispatchSubtitleOffset(0)
+                }
+            }
+
+            null -> Unit
+        }
+    }
+
+    fun saveDefaultAudioOffset() {
+        if (closed) return
+        val current = hudState.audioOffsetMs.coerceIn(AUDIO_OFFSET_MIN_MS, AUDIO_OFFSET_MAX_MS)
+        defaultAudioOffsetMs = current
+        dispatch(AppEvent.SetAudioOffsetMs(current))
+    }
+
     fun playNextFromUpNext() {
         val current = hudState.upNextState
         val target = current?.episode ?: activePlan.nextEpisode ?: return
@@ -726,7 +1412,8 @@ internal class PlayerController(
             isReloading ||
             hudState.playbackError != null ||
             hudState.scrubPreviewMs != null ||
-            hudState.activePicker != null
+            hudState.activePicker != null ||
+            hudState.activeSyncAdjuster != null
         ) {
             setActiveSegmentIfChanged(null)
             clearUpNextIfPresent()
@@ -1006,6 +1693,7 @@ internal class PlayerController(
         hudState =
             hudState.copy(
                 activePicker = picker,
+                activeSyncAdjuster = null,
                 showHud = true,
                 activeSegment = null,
                 upNextState = null,
@@ -1103,7 +1791,14 @@ internal class PlayerController(
                         if (player.currentTracks.groups.isNotEmpty()) {
                             appliedInitialTracksForSession = activePlan.playSessionId
                         }
-                        hudState = hudState.copy(selectedSubtitle = SubtitleSelection.Off)
+                        hudState =
+                            hudState.copy(
+                                selectedSubtitle = SubtitleSelection.Off,
+                                subtitleOffsetMs = 0,
+                                activeSyncAdjuster =
+                                    hudState.activeSyncAdjuster.takeUnless { it == SyncAdjusterKind.Subtitle },
+                            )
+                        dispatchSubtitleOffset(0)
                         bumpHud()
                         reportCurrentTrackSelection()
                     }
@@ -1112,7 +1807,14 @@ internal class PlayerController(
                         if (currentIsExternalOrOff) {
                             disableTextTracks()
                             appliedInitialTracksForSession = activePlan.playSessionId
-                            hudState = hudState.copy(selectedSubtitle = SubtitleSelection.Off)
+                            hudState =
+                                hudState.copy(
+                                    selectedSubtitle = SubtitleSelection.Off,
+                                    subtitleOffsetMs = 0,
+                                    activeSyncAdjuster =
+                                        hudState.activeSyncAdjuster.takeUnless { it == SyncAdjusterKind.Subtitle },
+                                )
+                            dispatchSubtitleOffset(0)
                             bumpHud()
                             reportCurrentTrackSelection()
                         } else {
@@ -1134,7 +1836,12 @@ internal class PlayerController(
                         if (track.directPlaySupported && applySubtitleTrack(player.currentTracks, track)) {
                             appliedInitialTracksForSession = activePlan.playSessionId
                             subtitleCues.cues = emptyList()
-                            hudState = hudState.copy(selectedSubtitle = selection)
+                            hudState =
+                                hudState.copy(
+                                    selectedSubtitle = selection,
+                                    subtitleOffsetMs = 0,
+                                )
+                            dispatchSubtitleOffset(0)
                             bumpHud()
                             reportCurrentTrackSelection()
                         } else {
@@ -1159,7 +1866,12 @@ internal class PlayerController(
                         ) {
                             appliedInitialTracksForSession = activePlan.playSessionId
                             subtitleCues.cues = emptyList()
-                            hudState = hudState.copy(selectedSubtitle = selection)
+                            hudState =
+                                hudState.copy(
+                                    selectedSubtitle = selection,
+                                    subtitleOffsetMs = 0,
+                                )
+                            dispatchSubtitleOffset(0)
                             bumpHud()
                             reportCurrentTrackSelection()
                         } else {
@@ -1274,6 +1986,21 @@ internal class PlayerController(
             return false
         }
 
+        if (hudState.activeSyncAdjuster != null) {
+            return when (code) {
+                AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                AndroidKeyEvent.KEYCODE_SPACE,
+                -> {
+                    togglePlayPause(showHud = false)
+                    true
+                }
+
+                else -> {
+                    false
+                }
+            }
+        }
+
         return when {
             code == AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == AndroidKeyEvent.KEYCODE_SPACE -> {
                 togglePlayPause()
@@ -1326,7 +2053,12 @@ internal class PlayerController(
     }
 
     internal fun hideHud() {
-        if (hudState.showHud && hudState.activePicker == null && hudState.scrubPreviewMs == null) {
+        if (
+            hudState.showHud &&
+            hudState.activePicker == null &&
+            hudState.activeSyncAdjuster == null &&
+            hudState.scrubPreviewMs == null
+        ) {
             hudState = hudState.copy(showHud = false)
         }
     }
@@ -1412,7 +2144,7 @@ internal class PlayerController(
                         val event = if (playing) PlaybackEvent.UNPAUSED else PlaybackEvent.PAUSED
                         report(currentPositionMs(), event)
                     }
-                    if (!playing && !closed) {
+                    if (!playing && !closed && hudState.activeSyncAdjuster == null) {
                         bumpHud()
                     }
                     if (playing) {
@@ -1500,6 +2232,7 @@ internal class PlayerController(
 
         player.addListener(playerListener)
         player.addAnalyticsListener(analyticsListener)
+        syncRendererOffsets()
         if (!initialPlanLoaded) {
             loadPlanIntoPlayer(activePlan)
         } else {
@@ -1579,6 +2312,7 @@ internal class PlayerController(
                 isBuffering = fallbackToTranscode,
                 playbackError = error.localizedMessage ?: error.errorCodeName,
                 showHud = true,
+                activeSyncAdjuster = null,
                 activeSegment = null,
                 autoSkippedNotice = null,
                 upNextState = null,
@@ -1649,9 +2383,43 @@ internal class PlayerController(
         }
 
         player.setMediaItem(itemBuilder.build(), plan.resumePositionMs.toLong())
+        syncRendererOffsets()
         applyEffectivePlaybackSpeed()
         player.playWhenReady = true
         player.prepare()
+    }
+
+    private fun syncRendererOffsets() {
+        dispatchAudioOffset(hudState.audioOffsetMs)
+        dispatchSubtitleOffset(hudState.subtitleOffsetMs)
+    }
+
+    private fun dispatchAudioOffset(offsetMs: Int) {
+        if (closed || player.isReleased) return
+        for (index in 0 until player.rendererCount) {
+            val renderer = player.getRenderer(index)
+            if (renderer is OffsetForwardingRenderer || renderer is SyncOffsetTextRenderer) {
+                player
+                    .createMessage(renderer)
+                    .setType(MSG_SET_AUDIO_OFFSET)
+                    .setPayload(offsetMs)
+                    .send()
+            }
+        }
+    }
+
+    private fun dispatchSubtitleOffset(offsetMs: Int) {
+        if (closed || player.isReleased) return
+        for (index in 0 until player.rendererCount) {
+            val renderer = player.getRenderer(index)
+            if (renderer is SyncOffsetTextRenderer) {
+                player
+                    .createMessage(renderer)
+                    .setType(MSG_SET_SUBTITLE_OFFSET)
+                    .setPayload(offsetMs)
+                    .send()
+            }
+        }
     }
 
     private fun applyEffectivePlaybackSpeed() {
@@ -1759,7 +2527,14 @@ internal class PlayerController(
                 val subTrack = activePlan.subtitleTracks.firstOrNull { it.index == selectedSub.index }
                 if (subTrack == null) {
                     disableTextTracks()
-                    hudState = hudState.copy(selectedSubtitle = SubtitleSelection.Off)
+                    hudState =
+                        hudState.copy(
+                            selectedSubtitle = SubtitleSelection.Off,
+                            subtitleOffsetMs = 0,
+                            activeSyncAdjuster =
+                                hudState.activeSyncAdjuster.takeUnless { it == SyncAdjusterKind.Subtitle },
+                        )
+                    dispatchSubtitleOffset(0)
                     return
                 }
                 when (subTrack.delivery) {
@@ -1803,7 +2578,14 @@ internal class PlayerController(
             )
         } else {
             disableTextTracks()
-            hudState = hudState.copy(selectedSubtitle = SubtitleSelection.Off)
+            hudState =
+                hudState.copy(
+                    selectedSubtitle = SubtitleSelection.Off,
+                    subtitleOffsetMs = 0,
+                    activeSyncAdjuster =
+                        hudState.activeSyncAdjuster.takeUnless { it == SyncAdjusterKind.Subtitle },
+                )
+            dispatchSubtitleOffset(0)
         }
     }
 
@@ -1887,10 +2669,11 @@ internal class PlayerController(
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
         clearScrubState()
-        if (hudState.activePicker != null || hudState.upNextState != null) {
+        if (hudState.activePicker != null || hudState.activeSyncAdjuster != null || hudState.upNextState != null) {
             hudState =
                 hudState.copy(
                     activePicker = null,
+                    activeSyncAdjuster = null,
                     upNextState = null,
                 )
             hudGeneration += 1
@@ -2066,6 +2849,7 @@ internal class PlayerController(
             hudState.copy(
                 showHud = false,
                 activePicker = null,
+                activeSyncAdjuster = null,
                 activeSegment = null,
                 autoSkippedNotice = null,
                 upNextState =
@@ -2277,6 +3061,7 @@ internal fun rememberPlayerController(
     autoPlayNextEpisode: Boolean = true,
     isTv: Boolean = false,
     matchFrameRateMode: MatchFrameRateMode = MatchFrameRateMode.OFF,
+    defaultAudioOffsetMs: Int = 0,
     onPlaybackActiveChanged: (Boolean) -> Unit = {},
     shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
 ): PlayerController {
@@ -2298,6 +3083,7 @@ internal fun rememberPlayerController(
                 autoPlayNextEpisode = autoPlayNextEpisode,
                 isTv = isTv,
                 matchFrameRateMode = matchFrameRateMode,
+                defaultAudioOffsetMs = defaultAudioOffsetMs,
                 onPlaybackActiveChanged = { playing -> currentOnPlaybackActiveChanged.value(playing) },
             )
         }
@@ -2316,6 +3102,10 @@ internal fun rememberPlayerController(
 
     LaunchedEffect(controller, matchFrameRateMode) {
         controller.updateMatchFrameRateMode(matchFrameRateMode)
+    }
+
+    LaunchedEffect(controller, defaultAudioOffsetMs) {
+        controller.updateDefaultAudioOffsetMs(defaultAudioOffsetMs)
     }
 
     LaunchedEffect(controller, plan) {
@@ -2430,6 +3220,7 @@ internal fun rememberPlayerController(
         controller.hudGeneration,
         hudState.playbackError,
         hudState.activePicker,
+        hudState.activeSyncAdjuster,
         hudState.scrubPreviewMs,
         isReloading,
     ) {
@@ -2438,6 +3229,7 @@ internal fun rememberPlayerController(
             hudState.isPlaying &&
             hudState.playbackError == null &&
             hudState.activePicker == null &&
+            hudState.activeSyncAdjuster == null &&
             hudState.scrubPreviewMs == null &&
             !isReloading
         ) {
@@ -2459,7 +3251,7 @@ private fun buildExoPlayer(
             .setDataSourceFactory(httpFactory)
 
     val renderersFactory =
-        DefaultRenderersFactory(context)
+        SyncOffsetRenderersFactory(context)
             .setEnableDecoderFallback(true)
 
     val trackSelector =

@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::domain::presentation::{
     DEFAULT_IDLE_TIMEOUT_MINUTES, DEFAULT_SEEK_BACK_SECONDS, DEFAULT_SEEK_FORWARD_SECONDS,
-    is_valid_idle_timeout_minutes, is_valid_seek_interval,
+    is_valid_audio_offset_ms, is_valid_idle_timeout_minutes, is_valid_seek_interval,
 };
 use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences,
@@ -41,6 +41,7 @@ const IDLE_TIMEOUT_MINUTES_KEY: &str = "idle_timeout_minutes";
 const IDLE_TIMEOUT_OFF_VALUE: &str = "off";
 const STARTUP_BEHAVIOR_KEY: &str = "startup_behavior";
 const MATCH_FRAME_RATE_MODE_KEY: &str = "match_frame_rate_mode";
+const AUDIO_OFFSET_MS_KEY: &str = "audio_offset_ms";
 
 pub(crate) struct SqliteStore {
     conn: Mutex<Connection>,
@@ -411,6 +412,7 @@ impl LocalStore for SqliteStore {
         let match_frame_rate_mode = meta_value(&conn, MATCH_FRAME_RATE_MODE_KEY)?
             .and_then(|raw| MatchFrameRateMode::from_key(&raw))
             .unwrap_or_default();
+        let audio_offset_ms = audio_offset_meta(&conn, AUDIO_OFFSET_MS_KEY)?;
         Ok(AppSettings {
             accent,
             max_bitrate_bps,
@@ -422,6 +424,7 @@ impl LocalStore for SqliteStore {
             idle_timeout_minutes,
             startup_behavior,
             match_frame_rate_mode,
+            audio_offset_ms,
         })
     }
 
@@ -524,6 +527,19 @@ impl LocalStore for SqliteStore {
             MATCH_FRAME_RATE_MODE_KEY,
             settings.match_frame_rate_mode.as_key(),
         )?;
+        if settings.audio_offset_ms == 0 {
+            tx.execute(
+                "DELETE FROM meta WHERE key = ?1",
+                params![AUDIO_OFFSET_MS_KEY],
+            )
+            .map_err(storage_err)?;
+        } else {
+            upsert_meta(
+                &tx,
+                AUDIO_OFFSET_MS_KEY,
+                &settings.audio_offset_ms.to_string(),
+            )?;
+        }
 
         tx.commit().map_err(storage_err)
     }
@@ -742,6 +758,13 @@ fn idle_timeout_meta(conn: &Connection, key: &str) -> Result<Option<u32>, Butter
             .filter(|&minutes| is_valid_idle_timeout_minutes(minutes))
             .unwrap_or(DEFAULT_IDLE_TIMEOUT_MINUTES),
     ))
+}
+
+fn audio_offset_meta(conn: &Connection, key: &str) -> Result<i32, ButterfinError> {
+    Ok(meta_value(conn, key)?
+        .and_then(|raw| raw.trim().parse::<i32>().ok())
+        .filter(|&offset_ms| is_valid_audio_offset_ms(offset_ms))
+        .unwrap_or(0))
 }
 
 fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>, ButterfinError> {
@@ -1037,6 +1060,7 @@ mod tests {
                 idle_timeout_minutes: Some(DEFAULT_IDLE_TIMEOUT_MINUTES),
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
                 match_frame_rate_mode: MatchFrameRateMode::Off,
+                audio_offset_ms: 0,
             }
         );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
@@ -1327,6 +1351,7 @@ mod tests {
             idle_timeout_minutes: Some(10),
             startup_behavior: StartupBehavior::ShowProfilePicker,
             match_frame_rate_mode: MatchFrameRateMode::SeamlessOnly,
+            audio_offset_ms: -125,
         };
         let feed = sample_home_feed();
         store.save_session(&session).unwrap();
@@ -1460,6 +1485,7 @@ mod tests {
             idle_timeout_minutes: None,
             startup_behavior: StartupBehavior::ShowProfilePicker,
             match_frame_rate_mode: MatchFrameRateMode::Always,
+            audio_offset_ms: -250,
         };
         store1.save_settings(&custom).unwrap();
         store1.remove_account(&session.account_id).unwrap();
@@ -1486,6 +1512,15 @@ mod tests {
             .optional()
             .unwrap();
         assert_eq!(frame_rate_row.as_deref(), Some("always"));
+        let audio_offset_row: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![AUDIO_OFFSET_MS_KEY],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(audio_offset_row.as_deref(), Some("-250"));
         drop(conn);
 
         let cleared_bitrate = AppSettings {
@@ -1511,6 +1546,7 @@ mod tests {
             idle_timeout_minutes: Some(15),
             startup_behavior: StartupBehavior::AutoSignInLastUser,
             match_frame_rate_mode: MatchFrameRateMode::SeamlessOnly,
+            audio_offset_ms: 0,
         };
         store2.save_settings(&cleared_bitrate).unwrap();
         drop(store2);
@@ -1527,6 +1563,15 @@ mod tests {
             .optional()
             .unwrap();
         assert_eq!(bitrate_row, None);
+        let cleared_offset_row: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![AUDIO_OFFSET_MS_KEY],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(cleared_offset_row, None);
     }
 
     #[test]
@@ -1557,6 +1602,7 @@ mod tests {
         upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "never").unwrap();
         upsert_meta(&conn, STARTUP_BEHAVIOR_KEY, "always_ask").unwrap();
         upsert_meta(&conn, MATCH_FRAME_RATE_MODE_KEY, "auto").unwrap();
+        upsert_meta(&conn, AUDIO_OFFSET_MS_KEY, "bad").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1571,6 +1617,7 @@ mod tests {
         upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "0").unwrap();
         upsert_meta(&conn, STARTUP_BEHAVIOR_KEY, "").unwrap();
         upsert_meta(&conn, MATCH_FRAME_RATE_MODE_KEY, "").unwrap();
+        upsert_meta(&conn, AUDIO_OFFSET_MS_KEY, "-5001").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1579,6 +1626,7 @@ mod tests {
 
         let conn = Connection::open(&db_path).unwrap();
         upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "61").unwrap();
+        upsert_meta(&conn, AUDIO_OFFSET_MS_KEY, "5001").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1586,6 +1634,7 @@ mod tests {
             reopened.settings().unwrap().idle_timeout_minutes,
             Some(DEFAULT_IDLE_TIMEOUT_MINUTES)
         );
+        assert_eq!(reopened.settings().unwrap().audio_offset_ms, 0);
         drop(reopened);
 
         let conn = Connection::open(&db_path).unwrap();
@@ -1593,6 +1642,7 @@ mod tests {
         upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "  OFF \n").unwrap();
         upsert_meta(&conn, STARTUP_BEHAVIOR_KEY, "  SHOW_PROFILE_PICKER \n").unwrap();
         upsert_meta(&conn, MATCH_FRAME_RATE_MODE_KEY, "  SEAMLESS_ONLY \n").unwrap();
+        upsert_meta(&conn, AUDIO_OFFSET_MS_KEY, "  +175 \n").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1606,6 +1656,7 @@ mod tests {
             reopened.settings().unwrap().match_frame_rate_mode,
             MatchFrameRateMode::SeamlessOnly
         );
+        assert_eq!(reopened.settings().unwrap().audio_offset_ms, 175);
     }
 
     #[test]

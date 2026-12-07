@@ -70,6 +70,9 @@ import dev.butterfin.app.ui.player.subtitleColorLabel
 import dev.butterfin.app.ui.player.subtitleEdgeLabel
 import dev.butterfin.app.ui.player.subtitlePositionLabel
 import dev.butterfin.app.ui.player.subtitleSizeLabel
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_STEP_MS
 import dev.butterfin.app.ui.shared.AppAboutInfo
 import dev.butterfin.app.ui.shared.BUTTERFIN_LICENSE
 import dev.butterfin.app.ui.shared.BUTTERFIN_PROJECT_LINKS
@@ -83,6 +86,7 @@ import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
+import dev.butterfin.app.ui.shared.audioSyncHintLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinColors
 import dev.butterfin.app.ui.shared.formatAndroidVersion
@@ -90,6 +94,7 @@ import dev.butterfin.app.ui.shared.formatAppVersion
 import dev.butterfin.app.ui.shared.formatDebugDiagnostics
 import dev.butterfin.app.ui.shared.formatHdrSummary
 import dev.butterfin.app.ui.shared.formatServerVersion
+import dev.butterfin.app.ui.shared.formatSyncOffsetMs
 import dev.butterfin.app.ui.shared.libraryScanStatusText
 import dev.butterfin.app.ui.shared.modeFor
 import dev.butterfin.app.ui.shared.projectLinkLabel
@@ -528,6 +533,32 @@ private fun LazyListScope.mobileAudioAndSubtitlesCategoryItems(
     dispatch: (AppEvent) -> Unit,
 ) {
     val prefs = languageSettings.preferences
+
+    item(key = "audio-sync", contentType = "settings-group") {
+        val offsetMs = settings.audioOffsetMs
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_audio)) {
+            MobileSettingsStepperRow(
+                title = stringResource(R.string.settings_default_audio_offset_label),
+                subtitle = audioSyncHintLabel(offsetMs),
+                value = formatSyncOffsetMs(offsetMs),
+                decrementLabel = stringResource(R.string.sync_step_decrease, AUDIO_OFFSET_STEP_MS),
+                incrementLabel = stringResource(R.string.sync_step_increase, AUDIO_OFFSET_STEP_MS),
+                canDecrement = offsetMs > AUDIO_OFFSET_MIN_MS,
+                canIncrement = offsetMs < AUDIO_OFFSET_MAX_MS,
+                onDecrement = {
+                    val next = (offsetMs - AUDIO_OFFSET_STEP_MS).coerceIn(AUDIO_OFFSET_MIN_MS, AUDIO_OFFSET_MAX_MS)
+                    dispatch(AppEvent.SetAudioOffsetMs(next))
+                },
+                onIncrement = {
+                    val next = (offsetMs + AUDIO_OFFSET_STEP_MS).coerceIn(AUDIO_OFFSET_MIN_MS, AUDIO_OFFSET_MAX_MS)
+                    dispatch(AppEvent.SetAudioOffsetMs(next))
+                },
+                resetLabel = stringResource(R.string.sync_reset),
+                canReset = offsetMs != 0,
+                onReset = { dispatch(AppEvent.SetAudioOffsetMs(0)) },
+            )
+        }
+    }
 
     item(key = "audio-language-preferences", contentType = "settings-group") {
         val colors = ButterfinTheme.colors

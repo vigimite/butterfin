@@ -17,6 +17,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import dev.butterfin.app.CrashLog
 import dev.butterfin.app.R
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
+import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.AppAboutInfo
 import dev.butterfin.app.ui.shared.currentAppAboutInfo
 import kotlinx.coroutines.CancellationException
@@ -87,6 +89,7 @@ private const val GENRE_ITEMS_LIMIT: UInt = 120u
 private const val SEARCH_LIMIT: UInt = 40u
 private const val IDLE_BACKDROPS_LIMIT: UInt = 30u
 private const val SEARCH_DEBOUNCE_MS: Long = 300L
+private const val AUDIO_OFFSET_PERSIST_DEBOUNCE_MS: Long = 250L
 private const val QUICK_CONNECT_POLL_INTERVAL_MS: Long = 2_500L
 private const val QUICK_CONNECT_MAX_CONSECUTIVE_ERRORS: Int = 12
 private const val LIBRARY_SCAN_POLL_INTERVAL_MS: Long = 2_000L
@@ -148,6 +151,8 @@ class ButterfinViewModel(
     private var isSigningOut = false
     private val settingsMutex = Mutex()
     private var pendingSettingUpdates = 0
+    private var audioOffsetPersistJob: Job? = null
+    private var pendingAudioOffsetMs: Int? = null
     private val languagePrefsMutex = Mutex()
     private val languagePrefsJobs = mutableListOf<Job>()
     private var pendingLanguageUpdates = 0
@@ -286,6 +291,10 @@ class ButterfinViewModel(
 
             is AppEvent.SetMatchFrameRateMode -> {
                 setMatchFrameRateMode(event.mode)
+            }
+
+            is AppEvent.SetAudioOffsetMs -> {
+                setAudioOffsetMs(event.offsetMs)
             }
 
             is AppEvent.SelectNav -> {
@@ -1259,6 +1268,43 @@ class ButterfinViewModel(
             persist = { it.setMatchFrameRateMode(mode) },
         )
 
+    private fun setAudioOffsetMs(offsetMs: Int) {
+        val core = client ?: return
+        val clamped = offsetMs.coerceIn(AUDIO_OFFSET_MIN_MS, AUDIO_OFFSET_MAX_MS)
+        if (_state.value.settings.audioOffsetMs == clamped) return
+        updateSettings { it.copy(audioOffsetMs = clamped) }
+        val hadPendingOffset = pendingAudioOffsetMs != null
+        pendingAudioOffsetMs = clamped
+        if (!hadPendingOffset) {
+            pendingSettingUpdates += 1
+        }
+        audioOffsetPersistJob?.cancel()
+        audioOffsetPersistJob =
+            viewModelScope.launch {
+                delay(AUDIO_OFFSET_PERSIST_DEBOUNCE_MS)
+                settingsMutex.withLock {
+                    flushPendingAudioOffsetLocked(core)
+                }
+            }
+    }
+
+    private suspend fun flushPendingAudioOffsetLocked(core: ButterfinClient) {
+        val targetOffset = pendingAudioOffsetMs ?: return
+        pendingAudioOffsetMs = null
+        audioOffsetPersistJob = null
+        try {
+            val persisted = withContext(Dispatchers.IO) { core.setAudioOffsetMs(targetOffset) }
+            if (pendingSettingUpdates == 1 && pendingAudioOffsetMs == null) {
+                updateSettings { persisted }
+            }
+        } catch (t: Throwable) {
+            val e = t.asCoreErrorOrRethrow()
+            reloadSettingsAfterError(core, e)
+        } finally {
+            pendingSettingUpdates -= 1
+        }
+    }
+
     private fun updateSetting(
         isUnchanged: (AppSettings) -> Boolean,
         optimistic: (AppSettings) -> AppSettings,
@@ -1270,6 +1316,9 @@ class ButterfinViewModel(
         pendingSettingUpdates += 1
         viewModelScope.launch {
             settingsMutex.withLock {
+                audioOffsetPersistJob?.cancel()
+                audioOffsetPersistJob = null
+                flushPendingAudioOffsetLocked(core)
                 try {
                     val persisted = withContext(Dispatchers.IO) { persist(core) }
                     if (pendingSettingUpdates == 1) {
@@ -3695,6 +3744,9 @@ class ButterfinViewModel(
                 try {
                     val persisted =
                         settingsMutex.withLock {
+                            audioOffsetPersistJob?.cancel()
+                            audioOffsetPersistJob = null
+                            flushPendingAudioOffsetLocked(core)
                             withContext(Dispatchers.IO) { core.setMaxBitrate(event.maxBitrateBps) }
                         }
                     if (pendingSettingUpdates == 0) {
@@ -4127,16 +4179,31 @@ class ButterfinViewModel(
     override fun onCleared() {
         isSigningOut = false
         invalidateSessionState()
+        audioOffsetPersistJob?.cancel()
+        audioOffsetPersistJob = null
+        val finalAudioOffset = pendingAudioOffsetMs
+        pendingAudioOffsetMs = null
         val closing = client
         client = null
         if (closing != null) {
             CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    closing.close()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (e: Throwable) {
-                    Log.w(TAG, "Failed to close Rust client", e)
+                settingsMutex.withLock {
+                    if (finalAudioOffset != null) {
+                        try {
+                            closing.setAudioOffsetMs(finalAudioOffset)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "Failed to flush pending audio offset on close", e)
+                        }
+                    }
+                    try {
+                        closing.close()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Failed to close Rust client", e)
+                    }
                 }
             }
         }
