@@ -1,12 +1,17 @@
 package dev.butterfin.app
 
 import android.app.Application
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.test.core.app.ApplicationProvider
 import dev.butterfin.app.state.asCoreErrorOrRethrow
 import dev.butterfin.app.state.detectHdrCapabilities
 import dev.butterfin.app.state.detectSupportedAudioCodecs
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -40,7 +45,7 @@ class CrashAndBoundaryGuardTest {
             }
         val handler =
             CrashLogHandler(
-                file = logFile,
+                fileProvider = { logFile },
                 versionName = "0.1.0",
                 deviceSummary = "Test TV (Android 14, API 34)",
                 previous = previous,
@@ -79,7 +84,7 @@ class CrashAndBoundaryGuardTest {
         var delegated = false
         val handler =
             CrashLogHandler(
-                file = unwritableTarget,
+                fileProvider = { unwritableTarget },
                 versionName = "0.1.0",
                 deviceSummary = "Test TV",
                 previous = Thread.UncaughtExceptionHandler { _, _ -> delegated = true },
@@ -87,6 +92,81 @@ class CrashAndBoundaryGuardTest {
             )
         handler.uncaughtException(Thread.currentThread(), RuntimeException("fatal"))
         assertTrue(delegated)
+    }
+
+    @Test
+    fun crashLogInstallDefersFilesDirAvoidsPackageManagerAndWritesOnCrash() {
+        val baseApp = ApplicationProvider.getApplicationContext<Application>()
+        val crashDir = tempFolder.newFolder("deferred-files-dir")
+        var filesDirAccessCount = 0
+        var packageManagerAccessCount = 0
+        val guardedContext =
+            object : ContextWrapper(baseApp) {
+                override fun getApplicationContext(): Context = this
+
+                override fun getFilesDir(): File {
+                    filesDirAccessCount += 1
+                    return crashDir
+                }
+
+                override fun getPackageManager(): PackageManager {
+                    packageManagerAccessCount += 1
+                    throw AssertionError("CrashLog.install must not query PackageManager")
+                }
+            }
+
+        val originalHandler = Thread.getDefaultUncaughtExceptionHandler()
+        var delegatedThrowable: Throwable? = null
+        val sentinelPrevious =
+            Thread.UncaughtExceptionHandler { _, throwable ->
+                delegatedThrowable = throwable
+            }
+        try {
+            Thread.setDefaultUncaughtExceptionHandler(sentinelPrevious)
+            CrashLog.install(guardedContext)
+
+            val installed = Thread.getDefaultUncaughtExceptionHandler()
+            assertTrue(installed is CrashLogHandler)
+            assertEquals(0, filesDirAccessCount)
+            assertEquals(0, packageManagerAccessCount)
+            assertEquals("unknown", resolveVersionName("   "))
+            assertEquals("1.2.3", resolveVersionName(" 1.2.3 "))
+
+            val crash = IllegalStateException("immediate startup crash")
+            installed!!.uncaughtException(Thread.currentThread(), crash)
+
+            assertEquals(1, filesDirAccessCount)
+            assertEquals(0, packageManagerAccessCount)
+            assertSame(crash, delegatedThrowable)
+            val persisted = readCrashReport(File(crashDir, "last_crash.txt"))
+            assertTrue(persisted != null)
+            assertTrue(persisted!!.contains("Version: ${resolveVersionName()}"))
+            assertTrue(persisted.contains("IllegalStateException: immediate startup crash"))
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(originalHandler)
+        }
+    }
+
+    @Test
+    fun tvUiModeDetectionAndCoilOkHttpConcurrencyMatchExpectedBounds() {
+        assertTrue(isTelevisionUiMode(Configuration.UI_MODE_TYPE_TELEVISION))
+        assertTrue(
+            isTelevisionUiMode(
+                Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_YES,
+            ),
+        )
+        assertFalse(isTelevisionUiMode(Configuration.UI_MODE_TYPE_NORMAL))
+        assertFalse(
+            isTelevisionUiMode(
+                Configuration.UI_MODE_TYPE_NORMAL or Configuration.UI_MODE_NIGHT_YES,
+            ),
+        )
+        assertFalse(shouldNotifyBackgroundOnStop(isChangingConfigurations = true))
+        assertTrue(shouldNotifyBackgroundOnStop(isChangingConfigurations = false))
+
+        val client = createCoilOkHttpClient()
+        assertEquals(COIL_MAX_REQUESTS_PER_HOST, client.dispatcher.maxRequestsPerHost)
+        assertTrue(client.dispatcher.maxRequestsPerHost >= 12)
     }
 
     @Test

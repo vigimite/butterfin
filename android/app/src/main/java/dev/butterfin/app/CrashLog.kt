@@ -1,7 +1,6 @@
 package dev.butterfin.app
 
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import java.io.File
@@ -14,7 +13,7 @@ private const val CRASH_LOG_FILENAME = "last_crash.txt"
 private const val MAX_CRASH_LOG_CHARS = 16_384
 
 internal class CrashLogHandler(
-    private val file: File,
+    private val fileProvider: () -> File,
     private val versionName: String,
     private val deviceSummary: String,
     private val previous: Thread.UncaughtExceptionHandler?,
@@ -33,7 +32,7 @@ internal class CrashLogHandler(
                     threadName = thread.name,
                     throwable = throwable,
                 )
-            writeCrashReport(file, report)
+            writeCrashReport(fileProvider(), report)
         } catch (_: Throwable) {
         } finally {
             previous?.uncaughtException(thread, throwable)
@@ -48,8 +47,8 @@ object CrashLog {
         val appContext = context.applicationContext
         val handler =
             CrashLogHandler(
-                file = crashLogFile(appContext),
-                versionName = resolveVersionName(appContext),
+                fileProvider = { crashLogFile(appContext) },
+                versionName = resolveVersionName(),
                 deviceSummary = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
                 previous = current,
             )
@@ -128,19 +127,5 @@ internal fun clearCrashReport(file: File) {
     }
 }
 
-private fun resolveVersionName(context: Context): String =
-    try {
-        val info =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getPackageInfo(
-                    context.packageName,
-                    PackageManager.PackageInfoFlags.of(0),
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(context.packageName, 0)
-            }
-        info.versionName?.takeIf { it.isNotBlank() } ?: "unknown"
-    } catch (_: Exception) {
-        "unknown"
-    }
+internal fun resolveVersionName(rawVersionName: String = BuildConfig.VERSION_NAME): String =
+    rawVersionName.trim().takeIf { it.isNotEmpty() } ?: "unknown"

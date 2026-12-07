@@ -84,6 +84,9 @@ import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_STEP_MS
 import dev.butterfin.app.ui.shared.modeFor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.transformWhile
 import uniffi.butterfin_core.AdjacentEpisode
 import uniffi.butterfin_core.AudioCodec
 import uniffi.butterfin_core.AudioNormalizationMode
@@ -1268,6 +1271,16 @@ internal class PlayerController(
     private var lastScrubStepTimeMs: Long = 0L
     private var swallowKeyCodeUntilUp: Int? = null
     private var lastReportedPlaybackActive: Boolean = false
+    private val playbackLoopMode = MutableStateFlow(PlaybackLoopMode.Active)
+
+    private fun syncPlaybackLoopMode() {
+        playbackLoopMode.value =
+            resolvePlaybackLoopMode(
+                closed = closed,
+                isLifecycleStarted = isLifecycleStarted,
+                isPlaying = hudState.isPlaying || player.isPlaying,
+            )
+    }
 
     private fun notifyPlaybackActive(isPlaying: Boolean) {
         if (lastReportedPlaybackActive != isPlaying) {
@@ -1382,6 +1395,7 @@ internal class PlayerController(
                 upNextState = null,
             )
         hudGeneration += 1
+        syncPlaybackLoopMode()
         loadPlanIntoPlayer(plan)
     }
 
@@ -1595,6 +1609,7 @@ internal class PlayerController(
         if (!suppressAutoPause) {
             pauseIfPlaying()
         }
+        syncPlaybackLoopMode()
     }
 
     internal fun onLifecycleResume() {
@@ -1820,6 +1835,7 @@ internal class PlayerController(
 
     internal fun setLifecycleStarted(started: Boolean) {
         isLifecycleStarted = started
+        syncPlaybackLoopMode()
         if (started) {
             reapplyDisplayRefreshRateIfActive()
         } else {
@@ -2408,6 +2424,7 @@ internal class PlayerController(
     fun finish() {
         if (closed) return
         closed = true
+        syncPlaybackLoopMode()
         displayRefreshRateController.restore()
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
@@ -2589,6 +2606,7 @@ internal class PlayerController(
 
                 override fun onIsPlayingChanged(playing: Boolean) {
                     hudState = hudState.copy(isPlaying = playing)
+                    syncPlaybackLoopMode()
                     notifyPlaybackActive(playing)
                     if (playing) {
                         reapplyDisplayRefreshRateIfActive()
@@ -2720,8 +2738,10 @@ internal class PlayerController(
                 player.removeListener(playerListener)
                 player.release()
                 notifyPlaybackActive(false)
-                if (!closed) {
-                    closed = true
+                val wasClosed = closed
+                closed = true
+                syncPlaybackLoopMode()
+                if (!wasClosed) {
                     dispatch(
                         AppEvent.ClosePlayback(
                             plan = activePlan,
@@ -2735,25 +2755,40 @@ internal class PlayerController(
         }
     }
 
-    internal suspend fun runPlaybackLoop() {
+    internal suspend fun runPlaybackLoop(onTick: () -> Unit = {}) {
         var ticksSinceReport = 0
-        while (!closed) {
-            delay(POLL_INTERVAL_MS)
-            if (closed) break
-            val current = currentPositionMs()
-            val skipped = evaluateSegments(current)
-            val positionAfterCheck = if (skipped) currentPositionMs() else current
-            if (hudState.showHud || hudState.showStatsForNerds) {
-                syncTimelineAndTelemetry(positionAfterCheck)
-            }
-            if (player.isPlaying) {
-                ticksSinceReport += 1
-                if (ticksSinceReport >= HEARTBEAT_POLL_TICKS) {
-                    ticksSinceReport = 0
-                    report(positionAfterCheck, PlaybackEvent.PROGRESS)
+        playbackLoopMode
+            .transformWhile { mode ->
+                emit(mode)
+                mode != PlaybackLoopMode.Closed
+            }.collectLatest { mode ->
+                when (mode) {
+                    PlaybackLoopMode.Active -> {
+                        while (!closed) {
+                            delay(POLL_INTERVAL_MS)
+                            if (closed) break
+                            onTick()
+                            val current = currentPositionMs()
+                            val skipped = evaluateSegments(current)
+                            val positionAfterCheck = if (skipped) currentPositionMs() else current
+                            if (hudState.showHud || hudState.showStatsForNerds) {
+                                syncTimelineAndTelemetry(positionAfterCheck)
+                            }
+                            if (player.isPlaying) {
+                                ticksSinceReport += 1
+                                if (ticksSinceReport >= HEARTBEAT_POLL_TICKS) {
+                                    ticksSinceReport = 0
+                                    report(positionAfterCheck, PlaybackEvent.PROGRESS)
+                                }
+                            }
+                        }
+                    }
+
+                    PlaybackLoopMode.Paused,
+                    PlaybackLoopMode.Closed,
+                    -> Unit
                 }
             }
-        }
     }
 
     internal fun handlePlayerError(error: PlaybackException) {
@@ -3425,6 +3460,23 @@ internal class PlayerController(
         )
     }
 }
+
+internal enum class PlaybackLoopMode {
+    Active,
+    Paused,
+    Closed,
+}
+
+internal fun resolvePlaybackLoopMode(
+    closed: Boolean,
+    isLifecycleStarted: Boolean,
+    isPlaying: Boolean,
+): PlaybackLoopMode =
+    when {
+        closed -> PlaybackLoopMode.Closed
+        isLifecycleStarted || isPlaying -> PlaybackLoopMode.Active
+        else -> PlaybackLoopMode.Paused
+    }
 
 internal fun shouldFallbackToTranscode(error: PlaybackException): Boolean =
     when (error.errorCode) {

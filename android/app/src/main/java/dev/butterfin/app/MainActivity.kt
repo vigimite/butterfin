@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
-import android.app.UiModeManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -23,14 +22,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.butterfin.app.state.ButterfinViewModel
 import dev.butterfin.app.ui.mobile.MobileRoot
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_BACK_SECONDS
@@ -67,6 +65,11 @@ data class PlayerPipState(
     val seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
     val seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
 )
+
+internal fun isTelevisionUiMode(uiMode: Int): Boolean =
+    (uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+
+internal fun shouldNotifyBackgroundOnStop(isChangingConfigurations: Boolean): Boolean = !isChangingConfigurations
 
 internal fun isPipEligible(
     isTv: Boolean,
@@ -114,6 +117,7 @@ internal fun computePipAspectRatio(
 }
 
 class MainActivity : ComponentActivity() {
+    private var viewModel: ButterfinViewModel? = null
     private var idleTracker: IdleTracker? = null
     private var isTv = false
     private var supportsPip = false
@@ -140,8 +144,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val uiModeManager = getSystemService(UiModeManager::class.java)
-        isTv = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        isTv = isTelevisionUiMode(resources.configuration.uiMode)
+        val vm = ViewModelProvider(this)[ButterfinViewModel::class.java]
+        viewModel = vm
+        vm.bootstrap(isTv)
         supportsPip = !isTv && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
         isInPipMode = !isTv && isInPictureInPictureMode
         if (isInPipMode) {
@@ -154,10 +160,6 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val vm: ButterfinViewModel = viewModel()
-            LaunchedEffect(isTv) {
-                vm.bootstrap(isTv)
-            }
             val state by vm.state.collectAsStateWithLifecycle()
 
             ButterfinTheme(colors = butterfinColors(state.settings.accent)) {
@@ -183,10 +185,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel?.onAppForegrounded()
+    }
+
     override fun onResume() {
         super.onResume()
         isEnteringPip = false
         idleTracker?.recordInteraction()
+    }
+
+    override fun onStop() {
+        if (shouldNotifyBackgroundOnStop(isChangingConfigurations)) {
+            viewModel?.onAppBackgrounded()
+        }
+        super.onStop()
     }
 
     override fun onUserLeaveHint() {
@@ -424,6 +438,7 @@ class MainActivity : ComponentActivity() {
         unregisterPipActionReceiver()
         pipActionHandler = null
         pipDismissHandler = null
+        viewModel = null
         idleTracker?.clearPendingWakeConsumption()
         super.onDestroy()
     }

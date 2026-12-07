@@ -3,6 +3,7 @@ package dev.butterfin.app.state
 import android.app.Application
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import androidx.annotation.OptIn
@@ -52,6 +53,7 @@ import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.DisplayProfile
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.HdrCapabilities
+import uniffi.butterfin_core.HomeFeed
 import uniffi.butterfin_core.IdleBackdropItem
 import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.InternalException
@@ -71,6 +73,7 @@ import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackOptions
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.PublicUser
+import uniffi.butterfin_core.QuickConnectSession
 import uniffi.butterfin_core.QuickConnectStatus
 import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.SearchScope
@@ -94,6 +97,8 @@ private const val SEARCH_DEBOUNCE_MS: Long = 300L
 private const val AUDIO_OFFSET_PERSIST_DEBOUNCE_MS: Long = 250L
 private const val QUICK_CONNECT_POLL_INTERVAL_MS: Long = 2_500L
 private const val QUICK_CONNECT_MAX_CONSECUTIVE_ERRORS: Int = 12
+internal const val QUICK_CONNECT_MAX_POLL_ATTEMPTS: Int = 240
+internal const val QUICK_CONNECT_MAX_DURATION_MS: Long = 10L * 60_000L
 private const val LIBRARY_SCAN_POLL_INTERVAL_MS: Long = 2_000L
 private const val LIBRARY_SCAN_SETTLE_DELAY_MS: Long = 1_500L
 private const val LIBRARY_SCAN_MAX_POLL_ATTEMPTS: Int = 150
@@ -103,6 +108,41 @@ private data class PresetOptions(
     val bitrateOptions: List<BitrateOption>,
     val seekIntervalOptions: List<UInt>,
     val idleTimeoutOptions: List<IdleTimeoutOption>,
+)
+
+private data class SettingsLocalMetadata(
+    val presets: PresetOptions?,
+    val hdr: HdrCapabilities?,
+    val coreVersion: String?,
+    val crashLog: String?,
+)
+
+private data class QuickConnectPollBudget(
+    val serverUrl: String,
+    val secret: String,
+    val startedAtMs: Long,
+    var attempts: Int = 0,
+    val hadClient: Boolean,
+    val initialSettings: AppSettings,
+)
+
+private data class BootstrapSnapshot(
+    val hdr: HdrCapabilities? = null,
+    val client: ButterfinClient? = null,
+    val clientError: Throwable? = null,
+    val settings: AppSettings = DEFAULT_APP_SETTINGS,
+    val coldStartState: AppUiState? = null,
+    val activeSession: SessionSummary? = null,
+    val cachedHome: HomeFeed? = null,
+    val cacheError: String? = null,
+    val libraryPrefs: Map<String, LibraryViewPreferences> = emptyMap(),
+    val accountsError: Throwable? = null,
+)
+
+private data class ReadySessionCacheSnapshot(
+    val cachedHome: HomeFeed?,
+    val cacheError: String?,
+    val libraryPrefs: Map<String, LibraryViewPreferences>,
 )
 
 private enum class LoadSlot {
@@ -129,6 +169,37 @@ private enum class LoadSlot {
     LIBRARY_SCAN,
     SERVER_INFO,
     ACCOUNT_PIN,
+    ;
+
+    fun isReadyFetchSlot(): Boolean =
+        when (this) {
+            HOME,
+            FAVORITES,
+            LIBRARY,
+            LIBRARY_MORE,
+            LIBRARY_FILTERS,
+            COLLECTION,
+            GENRE,
+            SERIES,
+            SEASON,
+            DETAIL,
+            SEARCH,
+            PLAYBACK,
+            LANGUAGE_SETTINGS,
+            LIBRARY_SCAN_CHECK,
+            LIBRARY_SCAN,
+            SERVER_INFO,
+            ACCOUNT_PIN,
+            -> true
+
+            PROFILE_ACTION,
+            DISCOVER_SERVERS,
+            CONNECT_SERVER,
+            QUICK_CONNECT,
+            SIGN_IN,
+            PLAYBACK_REPORT,
+            -> false
+        }
 }
 
 private enum class SignInOrigin {
@@ -145,8 +216,11 @@ class ButterfinViewModel(
     private var cachedHdrCapabilities: HdrCapabilities? = null
     private var baseAboutInfo: AppAboutInfo? = null
     private var cachedCrashLog: String? = null
+    private var crashLogLoaded = false
     private var bootstrapped = false
     private var isTvProfile = false
+    private var isAppForegrounded = true
+    private var activeQuickConnectPoll: QuickConnectPollBudget? = null
     private var suspendedReadyState: ReadyState? = null
     private var signInOrigin = SignInOrigin.ColdStart
     private val jobs = mutableMapOf<LoadSlot, Job>()
@@ -477,64 +551,126 @@ class ButterfinViewModel(
         }
     }
 
+    fun onAppForegrounded() {
+        if (isAppForegrounded) return
+        isAppForegrounded = true
+        val current = _state.value
+        if (current is AppUiState.Ready && current.ready.currentDestination == AppDestination.Settings) {
+            loadLibraryScanAvailability()
+        } else if (shouldResumeQuickConnectPolling(isAppForegrounded = true, state = current)) {
+            resumeQuickConnectPolling()
+        }
+    }
+
+    fun onAppBackgrounded() {
+        if (!isAppForegrounded) return
+        isAppForegrounded = false
+        pauseLibraryScanPolling()
+        pauseQuickConnectPolling()
+    }
+
     fun bootstrap(isTv: Boolean) {
         if (bootstrapped) return
         bootstrapped = true
         isTvProfile = isTv
 
         viewModelScope.launch {
-            cachedCrashLog = withContext(Dispatchers.IO) { CrashLog.read(getApplication()) }
-            val created =
-                try {
-                    ensureClient()
-                } catch (t: Throwable) {
-                    val e = t.asCoreErrorOrRethrow()
-                    _state.value =
-                        AppUiState.SignIn(
-                            error = e.displayMessage(),
-                            settings = _state.value.settings,
-                        )
-                    return@launch
-                }
-
-            val loadedSettings =
-                try {
-                    withContext(Dispatchers.IO) { created.settings() }
-                } catch (t: Throwable) {
-                    val e = t.asCoreErrorOrRethrow()
-                    Log.w(TAG, "Failed to load persisted settings: ${e.displayMessage()}")
-                    DEFAULT_APP_SETTINGS
-                }
-            _state.value = AppUiState.Booting(settings = loadedSettings)
-
-            val (accounts, servers, session) =
-                try {
-                    withContext(Dispatchers.IO) {
-                        Triple(
-                            created.savedAccounts(),
-                            created.savedServers(),
-                            created.activeSession(),
-                        )
-                    }
-                } catch (t: Throwable) {
-                    val e = t.asCoreErrorOrRethrow()
-                    signInOrigin = SignInOrigin.ColdStart
-                    _state.value =
-                        AppUiState.SignIn(
-                            error = e.displayMessage(),
+            val app = getApplication<Application>()
+            val profile = if (isTvProfile) DisplayProfile.TV else DisplayProfile.MOBILE
+            val existingClient = client
+            val existingHdr = cachedHdrCapabilities
+            val snapshot =
+                withContext(Dispatchers.IO) {
+                    val (hdr, core) =
+                        if (existingClient != null) {
+                            existingHdr to existingClient
+                        } else {
+                            try {
+                                createClientOnIo(app, profile, existingHdr)
+                            } catch (t: Throwable) {
+                                return@withContext BootstrapSnapshot(
+                                    clientError = t.asCoreErrorOrRethrow(),
+                                )
+                            }
+                        }
+                    val loadedSettings =
+                        try {
+                            core.settings()
+                        } catch (t: Throwable) {
+                            val e = t.asCoreErrorOrRethrow()
+                            Log.w(TAG, "Failed to load persisted settings: ${e.displayMessage()}")
+                            DEFAULT_APP_SETTINGS
+                        }
+                    val accountsTriple =
+                        try {
+                            Triple(
+                                core.savedAccounts(),
+                                core.savedServers(),
+                                core.activeSession(),
+                            )
+                        } catch (t: Throwable) {
+                            return@withContext BootstrapSnapshot(
+                                hdr = hdr,
+                                client = core,
+                                settings = loadedSettings,
+                                accountsError = t.asCoreErrorOrRethrow(),
+                            )
+                        }
+                    val (accounts, servers, session) = accountsTriple
+                    val coldStartState =
+                        resolveColdStartUiState(
+                            accounts = accounts,
+                            servers = servers,
+                            session = session,
                             settings = loadedSettings,
                         )
-                    discoverServers()
-                    return@launch
+                    if (coldStartState != null || session == null) {
+                        return@withContext BootstrapSnapshot(
+                            hdr = hdr,
+                            client = core,
+                            settings = loadedSettings,
+                            coldStartState = coldStartState,
+                            activeSession = session,
+                        )
+                    }
+                    val cacheSnapshot = readReadySessionCachesOnIo(core)
+                    BootstrapSnapshot(
+                        hdr = hdr,
+                        client = core,
+                        settings = loadedSettings,
+                        activeSession = session,
+                        cachedHome = cacheSnapshot.cachedHome,
+                        cacheError = cacheSnapshot.cacheError,
+                        libraryPrefs = cacheSnapshot.libraryPrefs,
+                    )
                 }
 
-            val coldStartState =
-                resolveColdStartUiState(
-                    accounts = accounts,
-                    servers = servers,
-                    session = session,
-                    settings = loadedSettings,
-                )
+            val clientError = snapshot.clientError
+            if (clientError != null) {
+                _state.value =
+                    AppUiState.SignIn(
+                        error = clientError.displayMessage(),
+                        settings = _state.value.settings,
+                    )
+                return@launch
+            }
+            snapshot.hdr?.let { cachedHdrCapabilities = it }
+            val created = snapshot.client ?: return@launch
+            client = created
+
+            val accountsError = snapshot.accountsError
+            if (accountsError != null) {
+                signInOrigin = SignInOrigin.ColdStart
+                _state.value =
+                    AppUiState.SignIn(
+                        error = accountsError.displayMessage(),
+                        settings = snapshot.settings,
+                    )
+                discoverServers()
+                return@launch
+            }
+
+            val coldStartState = snapshot.coldStartState
             if (coldStartState != null) {
                 suspendedReadyState = null
                 if (coldStartState is AppUiState.SignIn) {
@@ -546,16 +682,20 @@ class ButterfinViewModel(
                 }
                 return@launch
             }
-            val activeSession = session ?: return@launch
+            val activeSession = snapshot.activeSession ?: return@launch
 
-            val nextGeneration = invalidateSessionState()
-            enterReadySession(
-                core = created,
-                session = activeSession,
-                activeSettings = loadedSettings,
-                currentSlot = null,
-                expectedGeneration = nextGeneration,
-            )
+            invalidateSessionState()
+            _state.value =
+                AppUiState.Ready(
+                    buildReadyState(
+                        session = activeSession,
+                        activeSettings = snapshot.settings,
+                        cachedHome = snapshot.cachedHome,
+                        cacheError = snapshot.cacheError,
+                        savedLibraryPrefs = snapshot.libraryPrefs,
+                    ),
+                )
+            refreshHome(clearError = snapshot.cacheError == null)
         }
     }
 
@@ -570,62 +710,83 @@ class ButterfinViewModel(
         }
     }
 
-    private suspend fun loadPresetOptions(): PresetOptions {
-        presetOptions?.let { return it }
-        val loaded =
-            withContext(Dispatchers.IO) {
-                PresetOptions(
-                    bitrateOptions = bitratePresets(),
-                    seekIntervalOptions = seekIntervalPresets(),
-                    idleTimeoutOptions = idleTimeoutPresets(),
-                )
-            }
-        presetOptions = loaded
-        return loaded
+    private fun createClientOnIo(
+        app: Application,
+        profile: DisplayProfile,
+        existingHdr: HdrCapabilities?,
+    ): Pair<HdrCapabilities, ButterfinClient> {
+        val hdr = existingHdr ?: detectHdrCapabilities(app)
+        val created =
+            ButterfinClient(
+                dataDir = app.filesDir.absolutePath,
+                deviceName = Build.MODEL ?: "Android",
+                profile = profile,
+                hdr = hdr,
+            )
+        return hdr to created
     }
 
-    private suspend fun resolveHdrCapabilities(): HdrCapabilities {
-        cachedHdrCapabilities?.let { return it }
-        val app = getApplication<Application>()
-        val detected = withContext(Dispatchers.Default) { detectHdrCapabilities(app) }
-        cachedHdrCapabilities = detected
-        return detected
-    }
-
-    private suspend fun loadBaseAboutInfo(): AppAboutInfo {
-        baseAboutInfo?.let { return it }
-        val hdr = resolveHdrCapabilities()
-        val rustVersion =
+    private fun readReadySessionCachesOnIo(core: ButterfinClient): ReadySessionCacheSnapshot {
+        var cacheError: String? = null
+        val cachedHome =
             try {
-                withContext(Dispatchers.IO) { coreVersion() }
+                core.cachedHome()
+            } catch (t: Throwable) {
+                cacheError = t.asCoreErrorOrRethrow().displayMessage()
+                null
+            }
+        val libraryPrefs =
+            try {
+                core.libraryViewPreferences()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
-                Log.w(TAG, "Failed to load Rust core version: ${e.displayMessage()}")
-                ""
+                Log.w(TAG, "Failed to load persisted library view preferences: ${e.displayMessage()}")
+                emptyMap()
             }
-        val loaded =
-            currentAppAboutInfo(
-                coreVersion = rustVersion,
-                hdrCapabilities = hdr,
-            )
-        baseAboutInfo = loaded
-        return loaded
+        return ReadySessionCacheSnapshot(
+            cachedHome = cachedHome,
+            cacheError = cacheError,
+            libraryPrefs = libraryPrefs,
+        )
+    }
+
+    private fun buildReadyState(
+        session: SessionSummary,
+        activeSettings: AppSettings,
+        cachedHome: HomeFeed?,
+        cacheError: String?,
+        savedLibraryPrefs: Map<String, LibraryViewPreferences>,
+    ): ReadyState {
+        val cachedPresets = presetOptions
+        return ReadyState(
+            session = session,
+            settings = activeSettings,
+            bitrateOptions = cachedPresets?.bitrateOptions.orEmpty(),
+            seekIntervalOptions = cachedPresets?.seekIntervalOptions.orEmpty(),
+            idleTimeoutOptions = cachedPresets?.idleTimeoutOptions.orEmpty(),
+            home =
+                HomeState(
+                    libraries = cachedHome?.libraries.orEmpty(),
+                    rails = cachedHome?.rails.orEmpty(),
+                    isRefreshing = true,
+                    error = cacheError,
+                ),
+            libraryPrefsById = savedLibraryPrefs,
+            lastCrashLog = if (crashLogLoaded) cachedCrashLog else null,
+            aboutInfo = baseAboutInfo,
+        )
     }
 
     private suspend fun ensureClient(): ButterfinClient {
         client?.let { return it }
         val app = getApplication<Application>()
         val profile = if (isTvProfile) DisplayProfile.TV else DisplayProfile.MOBILE
-        val hdr = resolveHdrCapabilities()
-        val created =
+        val existingHdr = cachedHdrCapabilities
+        val (hdr, created) =
             withContext(Dispatchers.IO) {
-                ButterfinClient(
-                    dataDir = app.filesDir.absolutePath,
-                    deviceName = Build.MODEL ?: "Android",
-                    profile = profile,
-                    hdr = hdr,
-                )
+                createClientOnIo(app, profile, existingHdr)
             }
+        cachedHdrCapabilities = hdr
         client = created
         return created
     }
@@ -642,6 +803,20 @@ class ButterfinViewModel(
         jobs.remove(slot)?.cancel()
     }
 
+    private fun cancelQuickConnectSlot() {
+        activeQuickConnectPoll = null
+        cancelSlot(LoadSlot.QUICK_CONNECT)
+    }
+
+    private fun cancelReadyFetchSlots() {
+        val slots = jobs.keys.toList()
+        for (slot in slots) {
+            if (slot.isReadyFetchSlot()) {
+                jobs.remove(slot)?.cancel()
+            }
+        }
+    }
+
     private fun cancelAllSlots(except: LoadSlot? = null) {
         val slots = jobs.keys.toList()
         for (slot in slots) {
@@ -655,6 +830,7 @@ class ButterfinViewModel(
         sessionGeneration += 1
         confirmedLanguagePrefs = null
         suspendedReadyState = null
+        activeQuickConnectPoll = null
         signInOrigin = SignInOrigin.ColdStart
         pendingPlayedUpdates.clear()
         pendingFavoriteUpdates.clear()
@@ -959,9 +1135,30 @@ class ButterfinViewModel(
         pending.forEach { it.cancel() }
     }
 
+    private fun pauseLibraryScanPolling() {
+        cancelSlot(LoadSlot.LIBRARY_SCAN_CHECK)
+        cancelSlot(LoadSlot.LIBRARY_SCAN)
+        updateReady { ready ->
+            val scan = ready.libraryScan
+            if (!scan.isTriggering && !scan.isRunning && scan.progressPercent == null) {
+                ready
+            } else {
+                ready.copy(
+                    libraryScan =
+                        scan.copy(
+                            isTriggering = false,
+                            isRunning = false,
+                            progressPercent = null,
+                        ),
+                )
+            }
+        }
+    }
+
     private fun loadLibraryScanAvailability() {
         val core = client ?: return
-        if (currentReady() == null) return
+        val ready = currentReady() ?: return
+        if (!shouldPollLibraryScan(isAppForegrounded, ready.currentDestination)) return
         if (jobs[LoadSlot.LIBRARY_SCAN]?.isActive == true) return
         val expectedGeneration = sessionGeneration
 
@@ -975,11 +1172,16 @@ class ButterfinViewModel(
                     Log.w(TAG, "Failed to check library scan permissions: ${e.displayMessage()}")
                     return@launchSlot
                 }
-            if (sessionGeneration != expectedGeneration) return@launchSlot
+            if (
+                sessionGeneration != expectedGeneration ||
+                !shouldPollLibraryScan(isAppForegrounded, currentReady()?.currentDestination)
+            ) {
+                return@launchSlot
+            }
 
             if (!canScan) {
                 updateReady { state ->
-                    if (!state.libraryScan.canScan && !state.libraryScan.isRunning) {
+                    if (!state.libraryScan.canScan && !state.libraryScan.isTriggering && !state.libraryScan.isRunning) {
                         state
                     } else {
                         state.copy(libraryScan = LibraryScanState(canScan = false))
@@ -996,7 +1198,12 @@ class ButterfinViewModel(
                     Log.w(TAG, "Failed to load library scan status: ${e.displayMessage()}")
                     null
                 }
-            if (sessionGeneration != expectedGeneration) return@launchSlot
+            if (
+                sessionGeneration != expectedGeneration ||
+                !shouldPollLibraryScan(isAppForegrounded, currentReady()?.currentDestination)
+            ) {
+                return@launchSlot
+            }
             if (jobs[LoadSlot.LIBRARY_SCAN]?.isActive == true) return@launchSlot
 
             updateReady { state ->
@@ -1004,6 +1211,7 @@ class ButterfinViewModel(
                     libraryScan =
                         state.libraryScan.copy(
                             canScan = true,
+                            isTriggering = false,
                             isRunning = initialStatus?.isRunning == true,
                             progressPercent = initialStatus?.progressPercent,
                             completedRecently =
@@ -1029,15 +1237,141 @@ class ButterfinViewModel(
         }
     }
 
-    private fun loadServerInfo() {
+    private fun applyCachedSettingsMetadata(state: ReadyState): ReadyState {
+        val resolvedPresets = presetOptions
+        val resolvedAbout = baseAboutInfo
+        val resolvedCrashLog = cachedCrashLog
+        val nextBitrates =
+            if (state.bitrateOptions.isEmpty() && resolvedPresets != null) {
+                resolvedPresets.bitrateOptions
+            } else {
+                state.bitrateOptions
+            }
+        val nextSeeks =
+            if (state.seekIntervalOptions.isEmpty() && resolvedPresets != null) {
+                resolvedPresets.seekIntervalOptions
+            } else {
+                state.seekIntervalOptions
+            }
+        val nextTimeouts =
+            if (state.idleTimeoutOptions.isEmpty() && resolvedPresets != null) {
+                resolvedPresets.idleTimeoutOptions
+            } else {
+                state.idleTimeoutOptions
+            }
+        val nextAbout = state.aboutInfo ?: resolvedAbout
+        val nextCrashLog = if (crashLogLoaded) resolvedCrashLog else state.lastCrashLog
+        if (
+            nextBitrates === state.bitrateOptions &&
+            nextSeeks === state.seekIntervalOptions &&
+            nextTimeouts === state.idleTimeoutOptions &&
+            nextAbout === state.aboutInfo &&
+            nextCrashLog == state.lastCrashLog
+        ) {
+            return state
+        }
+        return state.copy(
+            bitrateOptions = nextBitrates,
+            seekIntervalOptions = nextSeeks,
+            idleTimeoutOptions = nextTimeouts,
+            aboutInfo = nextAbout,
+            lastCrashLog = nextCrashLog,
+        )
+    }
+
+    private fun loadSettingsMetadata() {
         val core = client ?: return
         val ready = currentReady() ?: return
-        val currentAbout = ready.aboutInfo ?: return
-        if (currentAbout.serverVersion != null || currentAbout.serverProductName != null) return
+        val needsLocal =
+            presetOptions == null ||
+                baseAboutInfo == null ||
+                !crashLogLoaded ||
+                ready.bitrateOptions.isEmpty() ||
+                ready.aboutInfo == null
+        val needsServerInfo =
+            ready.aboutInfo?.let { it.serverVersion == null && it.serverProductName == null } != false
+        if (!needsLocal && !needsServerInfo) return
         if (jobs[LoadSlot.SERVER_INFO]?.isActive == true) return
         val expectedGeneration = sessionGeneration
+        val app = getApplication<Application>()
 
         launchSlot(LoadSlot.SERVER_INFO) {
+            if (needsLocal) {
+                val needPresets = presetOptions == null
+                val needAbout = baseAboutInfo == null
+                val needCrashLog = !crashLogLoaded
+                if (needPresets || needAbout || needCrashLog) {
+                    val existingHdr = cachedHdrCapabilities
+                    val loaded =
+                        withContext(Dispatchers.IO) {
+                            val presets =
+                                if (needPresets) {
+                                    try {
+                                        PresetOptions(
+                                            bitrateOptions = bitratePresets(),
+                                            seekIntervalOptions = seekIntervalPresets(),
+                                            idleTimeoutOptions = idleTimeoutPresets(),
+                                        )
+                                    } catch (t: Throwable) {
+                                        val e = t.asCoreErrorOrRethrow()
+                                        Log.w(TAG, "Failed to load preset options: ${e.displayMessage()}")
+                                        null
+                                    }
+                                } else {
+                                    null
+                                }
+                            val hdr =
+                                if (needAbout) {
+                                    existingHdr ?: detectHdrCapabilities(app)
+                                } else {
+                                    null
+                                }
+                            val rustVersion =
+                                if (needAbout) {
+                                    try {
+                                        coreVersion()
+                                    } catch (t: Throwable) {
+                                        val e = t.asCoreErrorOrRethrow()
+                                        Log.w(TAG, "Failed to load Rust core version: ${e.displayMessage()}")
+                                        ""
+                                    }
+                                } else {
+                                    null
+                                }
+                            val crash = if (needCrashLog) CrashLog.read(app) else null
+                            SettingsLocalMetadata(
+                                presets = presets,
+                                hdr = hdr,
+                                coreVersion = rustVersion,
+                                crashLog = crash,
+                            )
+                        }
+                    if (sessionGeneration != expectedGeneration) return@launchSlot
+                    if (loaded.presets != null && presetOptions == null) {
+                        presetOptions = loaded.presets
+                    }
+                    if (loaded.hdr != null && cachedHdrCapabilities == null) {
+                        cachedHdrCapabilities = loaded.hdr
+                    }
+                    if (loaded.coreVersion != null && baseAboutInfo == null) {
+                        baseAboutInfo =
+                            currentAppAboutInfo(
+                                coreVersion = loaded.coreVersion,
+                                hdrCapabilities = loaded.hdr ?: cachedHdrCapabilities ?: SDR_ONLY_HDR_CAPABILITIES,
+                            )
+                    }
+                    if (needCrashLog && !crashLogLoaded) {
+                        cachedCrashLog = loaded.crashLog
+                        crashLogLoaded = true
+                    }
+                }
+                updateReady(::applyCachedSettingsMetadata)
+            }
+
+            val currentAbout = currentReady()?.aboutInfo ?: return@launchSlot
+            if (currentAbout.serverVersion != null || currentAbout.serverProductName != null) {
+                return@launchSlot
+            }
             val info =
                 try {
                     withContext(Dispatchers.IO) { core.serverInfo() }
@@ -1063,6 +1397,7 @@ class ButterfinViewModel(
     private fun triggerLibraryScan(libraryId: String?) {
         val core = client ?: return
         val ready = currentReady() ?: return
+        if (!shouldPollLibraryScan(isAppForegrounded, ready.currentDestination)) return
         if (!ready.libraryScan.canScan || ready.libraryScan.isBusy) return
         val expectedGeneration = sessionGeneration
         cancelSlot(LoadSlot.LIBRARY_SCAN_CHECK)
@@ -1102,6 +1437,24 @@ class ButterfinViewModel(
                 return@launchSlot
             }
             if (sessionGeneration != expectedGeneration) return@launchSlot
+            if (!shouldPollLibraryScan(isAppForegrounded, currentReady()?.currentDestination)) {
+                updateReady { state ->
+                    val scan = state.libraryScan
+                    if (!scan.isTriggering && !scan.isRunning && scan.progressPercent == null) {
+                        state
+                    } else {
+                        state.copy(
+                            libraryScan =
+                                scan.copy(
+                                    isTriggering = false,
+                                    isRunning = false,
+                                    progressPercent = null,
+                                ),
+                        )
+                    }
+                }
+                return@launchSlot
+            }
 
             updateReady { state ->
                 state.copy(
@@ -1134,7 +1487,11 @@ class ButterfinViewModel(
         var attempt = 0
         while (attempt < LIBRARY_SCAN_MAX_POLL_ATTEMPTS) {
             attempt += 1
-            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+            if (
+                !currentCoroutineContext().isActive ||
+                sessionGeneration != expectedGeneration ||
+                !shouldPollLibraryScan(isAppForegrounded, currentReady()?.currentDestination)
+            ) {
                 return
             }
             val status =
@@ -1144,6 +1501,7 @@ class ButterfinViewModel(
                     val e = t.asCoreErrorOrRethrow()
                     if (sessionGeneration != expectedGeneration) return
                     if (handleSessionAuthError(e, expectedGeneration)) return
+                    if (!shouldPollLibraryScan(isAppForegrounded, currentReady()?.currentDestination)) return
                     if (e is ButterfinException.Http &&
                         (e.status == 404.toUShort() || e.status == 405.toUShort()) &&
                         !sawRunning
@@ -1171,20 +1529,35 @@ class ButterfinViewModel(
                     delay(LIBRARY_SCAN_POLL_INTERVAL_MS)
                     continue
                 }
-            if (sessionGeneration != expectedGeneration) return
+            if (
+                sessionGeneration != expectedGeneration ||
+                !shouldPollLibraryScan(isAppForegrounded, currentReady()?.currentDestination)
+            ) {
+                return
+            }
             consecutiveErrors = 0
             if (status.isRunning) {
                 sawRunning = true
                 updateReady { state ->
-                    state.copy(
-                        libraryScan =
-                            state.libraryScan.copy(
-                                isTriggering = false,
-                                isRunning = true,
-                                progressPercent = status.progressPercent,
-                                error = null,
-                            ),
-                    )
+                    val scan = state.libraryScan
+                    if (
+                        !scan.isTriggering &&
+                        scan.isRunning &&
+                        scan.progressPercent == status.progressPercent &&
+                        scan.error == null
+                    ) {
+                        state
+                    } else {
+                        state.copy(
+                            libraryScan =
+                                scan.copy(
+                                    isTriggering = false,
+                                    isRunning = true,
+                                    progressPercent = status.progressPercent,
+                                    error = null,
+                                ),
+                        )
+                    }
                 }
                 delay(LIBRARY_SCAN_POLL_INTERVAL_MS)
             } else {
@@ -1192,12 +1565,18 @@ class ButterfinViewModel(
                 return
             }
         }
-        if (sessionGeneration != expectedGeneration) return
+        if (
+            sessionGeneration != expectedGeneration ||
+            !shouldPollLibraryScan(isAppForegrounded, currentReady()?.currentDestination)
+        ) {
+            return
+        }
         finishLibraryScan(completedRecently = false)
     }
 
     private fun finishLibraryScan(completedRecently: Boolean) {
         val ready = currentReady() ?: return
+        if (!shouldPollLibraryScan(isAppForegrounded, ready.currentDestination)) return
         val activeLibrary = ready.backStack.lastOrNull { it is AppDestination.Library } as? AppDestination.Library
         val reloadLibrary =
             if (activeLibrary != null) {
@@ -1268,6 +1647,7 @@ class ButterfinViewModel(
     }
 
     private fun clearCrashLog() {
+        crashLogLoaded = true
         cachedCrashLog = null
         updateReady { if (it.lastCrashLog == null) it else it.copy(lastCrashLog = null) }
         val app = getApplication<Application>()
@@ -1425,7 +1805,7 @@ class ButterfinViewModel(
     private fun connectServer(serverUrl: String) {
         val current = _state.value as? AppUiState.SignIn ?: return
         if (current.isConnecting || current.isSubmitting) return
-        cancelSlot(LoadSlot.QUICK_CONNECT)
+        cancelQuickConnectSlot()
         val previousServerUrl = current.serverUrl
         val previousUsername = current.username
         val expectedGeneration = sessionGeneration
@@ -1493,7 +1873,7 @@ class ButterfinViewModel(
 
     private fun changeServer() {
         cancelSlot(LoadSlot.CONNECT_SERVER)
-        cancelSlot(LoadSlot.QUICK_CONNECT)
+        cancelQuickConnectSlot()
         cancelSlot(LoadSlot.SIGN_IN)
         val current = _state.value as? AppUiState.SignIn ?: return
         val shouldDiscover = current.discoveredServers.isEmpty() && !current.isDiscovering
@@ -1512,7 +1892,7 @@ class ButterfinViewModel(
     }
 
     private fun selectPublicUser(user: PublicUser) {
-        cancelSlot(LoadSlot.QUICK_CONNECT)
+        cancelQuickConnectSlot()
         updateSignIn {
             it.copy(
                 authMode =
@@ -1526,7 +1906,7 @@ class ButterfinViewModel(
     }
 
     private fun usePasswordSignIn() {
-        cancelSlot(LoadSlot.QUICK_CONNECT)
+        cancelQuickConnectSlot()
         updateSignIn {
             it.copy(
                 authMode =
@@ -1540,7 +1920,7 @@ class ButterfinViewModel(
     }
 
     private fun backToPicker() {
-        cancelSlot(LoadSlot.QUICK_CONNECT)
+        cancelQuickConnectSlot()
         cancelSlot(LoadSlot.SIGN_IN)
         val current = _state.value as? AppUiState.SignIn ?: return
         if (current.hasAccountChoices) {
@@ -1563,6 +1943,7 @@ class ButterfinViewModel(
         val serverUrl = connection.serverUrl
         val expectedGeneration = sessionGeneration
         val initialSettings = _state.value.settings
+        activeQuickConnectPoll = null
         updateSignIn {
             it.copy(
                 authMode = SignInAuthMode.QuickConnect(isStarting = true),
@@ -1571,7 +1952,6 @@ class ButterfinViewModel(
             )
         }
         launchSlot(LoadSlot.QUICK_CONNECT) {
-            var consecutivePollErrors = 0
             try {
                 val hadClient = client != null
                 val core = ensureClient()
@@ -1580,6 +1960,15 @@ class ButterfinViewModel(
                         core.initiateQuickConnect(serverUrl)
                     }
                 if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                val budget =
+                    QuickConnectPollBudget(
+                        serverUrl = serverUrl,
+                        secret = qcSession.secret,
+                        startedAtMs = SystemClock.elapsedRealtime(),
+                        hadClient = hadClient,
+                        initialSettings = initialSettings,
+                    )
+                activeQuickConnectPoll = budget
                 updateSignIn { state ->
                     if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
                         state
@@ -1590,142 +1979,252 @@ class ButterfinViewModel(
                         )
                     }
                 }
-
-                while (currentCoroutineContext().isActive && sessionGeneration == expectedGeneration) {
-                    delay(QUICK_CONNECT_POLL_INTERVAL_MS)
-                    val status =
-                        try {
-                            withContext(Dispatchers.IO) {
-                                core.pollQuickConnect(serverUrl, qcSession.secret)
-                            }
-                        } catch (t: Throwable) {
-                            val e = t.asCoreErrorOrRethrow()
-                            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
-                            val retryable =
-                                (e as? ButterfinException)?.isTransientQuickConnectError() == true &&
-                                    ++consecutivePollErrors < QUICK_CONNECT_MAX_CONSECUTIVE_ERRORS
-                            updateSignIn { state ->
-                                if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
-                                    state
-                                } else if (retryable) {
-                                    state.copy(error = e.displayMessage())
-                                } else {
-                                    state.copy(
-                                        authMode = SignInAuthMode.QuickConnect(),
-                                        isSubmitting = false,
-                                        error = e.displayMessage(),
-                                    )
-                                }
-                            }
-                            if (!retryable) return@launchSlot
-                            continue
-                        }
-                    if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
-                    when (status) {
-                        QuickConnectStatus.PENDING -> {
-                            consecutivePollErrors = 0
-                            updateSignIn { state ->
-                                if (
-                                    state.error != null &&
-                                    state.connection?.serverUrl == serverUrl &&
-                                    state.authMode is SignInAuthMode.QuickConnect
-                                ) {
-                                    state.copy(error = null)
-                                } else {
-                                    state
-                                }
-                            }
-                        }
-
-                        QuickConnectStatus.EXPIRED -> {
-                            consecutivePollErrors = 0
-                            updateSignIn { state ->
-                                if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
-                                    state
-                                } else {
-                                    state.copy(
-                                        authMode =
-                                            SignInAuthMode.QuickConnect(
-                                                session = qcSession,
-                                                isExpired = true,
-                                            ),
-                                        error = null,
-                                    )
-                                }
-                            }
-                            return@launchSlot
-                        }
-
-                        QuickConnectStatus.AUTHORIZED -> {
-                            consecutivePollErrors = 0
-                            val stillQuickConnect =
-                                (_state.value as? AppUiState.SignIn)?.let {
-                                    it.connection?.serverUrl == serverUrl && it.authMode is SignInAuthMode.QuickConnect
-                                } == true
-                            if (!stillQuickConnect) return@launchSlot
-                            updateSignIn { state ->
-                                if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
-                                    state
-                                } else {
-                                    state.copy(
-                                        authMode =
-                                            SignInAuthMode.QuickConnect(
-                                                session = qcSession,
-                                                isCompleting = true,
-                                            ),
-                                        isSubmitting = true,
-                                        error = null,
-                                    )
-                                }
-                            }
-                            val completed =
-                                libraryPrefsMutex.withLock {
-                                    languagePrefsMutex.withLock {
-                                        if (!currentCoroutineContext().isActive ||
-                                            sessionGeneration != expectedGeneration
-                                        ) {
-                                            return@withLock null
-                                        }
-                                        val session =
-                                            withContext(Dispatchers.IO) {
-                                                core.completeQuickConnect(serverUrl, qcSession.secret)
-                                            }
-                                        session to invalidateSessionState(exceptSlot = LoadSlot.QUICK_CONNECT)
-                                    }
-                                } ?: return@launchSlot
-                            val (session, nextGeneration) = completed
-                            finishSignIn(
-                                core = core,
-                                hadClient = hadClient,
-                                initialSettings = initialSettings,
-                                session = session,
-                                expectedGeneration = nextGeneration,
-                                currentSlot = LoadSlot.QUICK_CONNECT,
-                            )
-                            return@launchSlot
-                        }
-                    }
-                }
+                if (!isAppForegrounded) return@launchSlot
+                pollQuickConnectLoop(
+                    core = core,
+                    serverUrl = serverUrl,
+                    qcSession = qcSession,
+                    budget = budget,
+                    expectedGeneration = expectedGeneration,
+                    pollImmediately = false,
+                )
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
-                updateSignIn { state ->
-                    if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
-                        state
-                    } else {
-                        state.copy(
-                            authMode = SignInAuthMode.QuickConnect(),
-                            isSubmitting = false,
-                            error = e.displayMessage(),
-                        )
+                failQuickConnect(serverUrl, e.displayMessage())
+            }
+        }
+    }
+
+    private fun pauseQuickConnectPolling() {
+        val signIn = _state.value as? AppUiState.SignIn ?: return
+        val mode = signIn.authMode as? SignInAuthMode.QuickConnect ?: return
+        if (mode.isCompleting || mode.isStarting || mode.isExpired || mode.session == null) return
+        cancelSlot(LoadSlot.QUICK_CONNECT)
+    }
+
+    private fun resumeQuickConnectPolling() {
+        if (!isAppForegrounded) return
+        val signIn = _state.value as? AppUiState.SignIn ?: return
+        val serverUrl = signIn.connection?.serverUrl ?: return
+        val mode = signIn.authMode as? SignInAuthMode.QuickConnect ?: return
+        val qcSession = mode.session ?: return
+        if (mode.isStarting || mode.isCompleting || mode.isExpired) return
+        if (jobs[LoadSlot.QUICK_CONNECT]?.isActive == true) return
+        val expectedGeneration = sessionGeneration
+        val budget =
+            activeQuickConnectPoll?.takeIf {
+                it.serverUrl == serverUrl && it.secret == qcSession.secret
+            } ?: QuickConnectPollBudget(
+                serverUrl = serverUrl,
+                secret = qcSession.secret,
+                startedAtMs = SystemClock.elapsedRealtime(),
+                hadClient = client != null,
+                initialSettings = signIn.settings,
+            ).also { activeQuickConnectPoll = it }
+        val elapsedMs = (SystemClock.elapsedRealtime() - budget.startedAtMs).coerceAtLeast(0L)
+        if (isQuickConnectPollExhausted(budget.attempts, elapsedMs)) {
+            markQuickConnectExpired(serverUrl, qcSession)
+            return
+        }
+        launchSlot(LoadSlot.QUICK_CONNECT) {
+            try {
+                val core = ensureClient()
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration || !isAppForegrounded) {
+                    return@launchSlot
+                }
+                pollQuickConnectLoop(
+                    core = core,
+                    serverUrl = serverUrl,
+                    qcSession = qcSession,
+                    budget = budget,
+                    expectedGeneration = expectedGeneration,
+                    pollImmediately = true,
+                )
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                failQuickConnect(serverUrl, e.displayMessage())
+            }
+        }
+    }
+
+    private fun failQuickConnect(
+        serverUrl: String,
+        message: String,
+    ) {
+        activeQuickConnectPoll = null
+        updateSignIn { state ->
+            if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
+                state
+            } else {
+                state.copy(
+                    authMode = SignInAuthMode.QuickConnect(),
+                    isSubmitting = false,
+                    error = message,
+                )
+            }
+        }
+    }
+
+    private suspend fun pollQuickConnectLoop(
+        core: ButterfinClient,
+        serverUrl: String,
+        qcSession: QuickConnectSession,
+        budget: QuickConnectPollBudget,
+        expectedGeneration: Long,
+        pollImmediately: Boolean,
+    ) {
+        var firstPoll = pollImmediately
+        var consecutivePollErrors = 0
+        while (currentCoroutineContext().isActive && sessionGeneration == expectedGeneration && isAppForegrounded) {
+            val elapsedBeforeDelayMs = (SystemClock.elapsedRealtime() - budget.startedAtMs).coerceAtLeast(0L)
+            if (isQuickConnectPollExhausted(budget.attempts, elapsedBeforeDelayMs)) {
+                markQuickConnectExpired(serverUrl, qcSession)
+                return
+            }
+            if (!firstPoll) {
+                delay(QUICK_CONNECT_POLL_INTERVAL_MS)
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration || !isAppForegrounded) {
+                    return
+                }
+                val elapsedAfterDelayMs = (SystemClock.elapsedRealtime() - budget.startedAtMs).coerceAtLeast(0L)
+                if (isQuickConnectPollExhausted(budget.attempts, elapsedAfterDelayMs)) {
+                    markQuickConnectExpired(serverUrl, qcSession)
+                    return
+                }
+            }
+            firstPoll = false
+            budget.attempts += 1
+            val status =
+                try {
+                    withContext(Dispatchers.IO) {
+                        core.pollQuickConnect(serverUrl, qcSession.secret)
                     }
+                } catch (t: Throwable) {
+                    val e = t.asCoreErrorOrRethrow()
+                    if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return
+                    val retryable =
+                        (e as? ButterfinException)?.isTransientQuickConnectError() == true &&
+                            ++consecutivePollErrors < QUICK_CONNECT_MAX_CONSECUTIVE_ERRORS
+                    if (!retryable) {
+                        activeQuickConnectPoll = null
+                    }
+                    updateSignIn { state ->
+                        if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
+                            state
+                        } else if (retryable) {
+                            state.copy(error = e.displayMessage())
+                        } else {
+                            state.copy(
+                                authMode = SignInAuthMode.QuickConnect(),
+                                isSubmitting = false,
+                                error = e.displayMessage(),
+                            )
+                        }
+                    }
+                    if (!retryable) return
+                    continue
+                }
+            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return
+            when (status) {
+                QuickConnectStatus.PENDING -> {
+                    consecutivePollErrors = 0
+                    updateSignIn { state ->
+                        if (
+                            state.error != null &&
+                            state.connection?.serverUrl == serverUrl &&
+                            state.authMode is SignInAuthMode.QuickConnect
+                        ) {
+                            state.copy(error = null)
+                        } else {
+                            state
+                        }
+                    }
+                }
+
+                QuickConnectStatus.EXPIRED -> {
+                    consecutivePollErrors = 0
+                    markQuickConnectExpired(serverUrl, qcSession)
+                    return
+                }
+
+                QuickConnectStatus.AUTHORIZED -> {
+                    consecutivePollErrors = 0
+                    val stillQuickConnect =
+                        (_state.value as? AppUiState.SignIn)?.let {
+                            it.connection?.serverUrl == serverUrl && it.authMode is SignInAuthMode.QuickConnect
+                        } == true
+                    if (!stillQuickConnect) return
+                    activeQuickConnectPoll = null
+                    updateSignIn { state ->
+                        if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
+                            state
+                        } else {
+                            state.copy(
+                                authMode =
+                                    SignInAuthMode.QuickConnect(
+                                        session = qcSession,
+                                        isCompleting = true,
+                                    ),
+                                isSubmitting = true,
+                                error = null,
+                            )
+                        }
+                    }
+                    val completed =
+                        libraryPrefsMutex.withLock {
+                            languagePrefsMutex.withLock {
+                                if (!currentCoroutineContext().isActive ||
+                                    sessionGeneration != expectedGeneration
+                                ) {
+                                    return@withLock null
+                                }
+                                val session =
+                                    withContext(Dispatchers.IO) {
+                                        core.completeQuickConnect(serverUrl, qcSession.secret)
+                                    }
+                                session to invalidateSessionState(exceptSlot = LoadSlot.QUICK_CONNECT)
+                            }
+                        } ?: return
+                    val (session, nextGeneration) = completed
+                    finishSignIn(
+                        core = core,
+                        hadClient = budget.hadClient,
+                        initialSettings = budget.initialSettings,
+                        session = session,
+                        expectedGeneration = nextGeneration,
+                        currentSlot = LoadSlot.QUICK_CONNECT,
+                    )
+                    return
                 }
             }
         }
     }
 
+    private fun markQuickConnectExpired(
+        serverUrl: String,
+        qcSession: QuickConnectSession,
+    ) {
+        activeQuickConnectPoll = null
+        updateSignIn { state ->
+            if (state.connection?.serverUrl != serverUrl || state.authMode !is SignInAuthMode.QuickConnect) {
+                state
+            } else {
+                state.copy(
+                    authMode =
+                        SignInAuthMode.QuickConnect(
+                            session = qcSession,
+                            isExpired = true,
+                        ),
+                    error = null,
+                )
+            }
+        }
+    }
+
     private fun cancelQuickConnect() {
-        cancelSlot(LoadSlot.QUICK_CONNECT)
+        cancelQuickConnectSlot()
         updateSignIn {
             it.copy(
                 authMode = SignInAuthMode.Picker,
@@ -1744,7 +2243,7 @@ class ButterfinViewModel(
         if (current?.isSubmitting == true) return
         cancelSlot(LoadSlot.DISCOVER_SERVERS)
         cancelSlot(LoadSlot.CONNECT_SERVER)
-        cancelSlot(LoadSlot.QUICK_CONNECT)
+        cancelQuickConnectSlot()
         val expectedGeneration = sessionGeneration
         val initialSettings = _state.value.settings
         val base = current ?: AppUiState.SignIn(settings = initialSettings)
@@ -1817,28 +2316,9 @@ class ButterfinViewModel(
         currentSlot: LoadSlot?,
         expectedGeneration: Long,
     ) {
-        val presets =
-            try {
-                loadPresetOptions()
-            } catch (t: Throwable) {
-                val e = t.asCoreErrorOrRethrow()
-                Log.w(TAG, "Failed to load preset options: ${e.displayMessage()}")
-                PresetOptions(
-                    bitrateOptions = emptyList(),
-                    seekIntervalOptions = emptyList(),
-                    idleTimeoutOptions = emptyList(),
-                )
-            }
-        val savedLibraryPrefs = loadLibraryViewPreferences(core)
-        val aboutInfo = loadBaseAboutInfo()
-        var cacheError: String? = null
-        val cached =
-            try {
-                withContext(Dispatchers.IO) { core.cachedHome() }
-            } catch (t: Throwable) {
-                val e = t.asCoreErrorOrRethrow()
-                cacheError = e.displayMessage()
-                null
+        val cacheSnapshot =
+            withContext(Dispatchers.IO) {
+                readReadySessionCachesOnIo(core)
             }
         if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
             return
@@ -1848,25 +2328,15 @@ class ButterfinViewModel(
         }
         _state.value =
             AppUiState.Ready(
-                ReadyState(
+                buildReadyState(
                     session = session,
-                    settings = activeSettings,
-                    bitrateOptions = presets.bitrateOptions,
-                    seekIntervalOptions = presets.seekIntervalOptions,
-                    idleTimeoutOptions = presets.idleTimeoutOptions,
-                    home =
-                        HomeState(
-                            libraries = cached?.libraries.orEmpty(),
-                            rails = cached?.rails.orEmpty(),
-                            isRefreshing = true,
-                            error = cacheError,
-                        ),
-                    libraryPrefsById = savedLibraryPrefs,
-                    lastCrashLog = cachedCrashLog,
-                    aboutInfo = aboutInfo,
+                    activeSettings = activeSettings,
+                    cachedHome = cacheSnapshot.cachedHome,
+                    cacheError = cacheSnapshot.cacheError,
+                    savedLibraryPrefs = cacheSnapshot.libraryPrefs,
                 ),
             )
-        refreshHome(clearError = cacheError == null)
+        refreshHome(clearError = cacheSnapshot.cacheError == null)
     }
 
     private fun openProfilePicker() {
@@ -1894,13 +2364,8 @@ class ButterfinViewModel(
                     discoverServers()
                     return@launchSlot
                 }
-                cancelSlot(LoadSlot.PLAYBACK)
-                cancelSlot(LoadSlot.ACCOUNT_PIN)
-                val latestReady =
-                    (currentReady() ?: previousReady)?.copy(
-                        isOpeningPlayback = false,
-                        accountPin = null,
-                    )
+                cancelReadyFetchSlots()
+                val latestReady = (currentReady() ?: previousReady)?.normalizedForSuspend()
                 suspendedReadyState = latestReady
                 _state.value =
                     AppUiState.ProfilePicker(
@@ -1923,7 +2388,7 @@ class ButterfinViewModel(
         val restored = suspendedReadyState ?: return
         suspendedReadyState = null
         cancelSlot(LoadSlot.PROFILE_ACTION)
-        _state.value = AppUiState.Ready(restored.copy(settings = current.settings))
+        restoreSuspendedReadyState(restored = restored, activeSettings = current.settings)
     }
 
     private fun selectProfile(accountId: String) {
@@ -2090,9 +2555,8 @@ class ButterfinViewModel(
             is AppUiState.Ready -> {
                 val ready = current.ready
                 if (ready.accountPin?.isVerifying == true || ready.session.accountId != accountId) return
-                cancelSlot(LoadSlot.ACCOUNT_PIN)
-                cancelSlot(LoadSlot.PLAYBACK)
-                suspendedReadyState = ready.copy(accountPin = null, isOpeningPlayback = false)
+                cancelReadyFetchSlots()
+                suspendedReadyState = ready.normalizedForSuspend()
                 signInOrigin = SignInOrigin.Ready
                 openPinRecoverySignIn(
                     core = core,
@@ -2480,13 +2944,8 @@ class ButterfinViewModel(
                     if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
                         return@launchSlot
                     }
-                    cancelSlot(LoadSlot.PLAYBACK)
-                    cancelSlot(LoadSlot.ACCOUNT_PIN)
-                    val latestReady =
-                        (currentReady() ?: ready).copy(
-                            isOpeningPlayback = false,
-                            accountPin = null,
-                        )
+                    cancelReadyFetchSlots()
+                    val latestReady = (currentReady() ?: ready).normalizedForSuspend()
                     suspendedReadyState = latestReady
                     signInOrigin = SignInOrigin.Ready
                     _state.value =
@@ -2511,7 +2970,7 @@ class ButterfinViewModel(
         if (!canCancelSignInToProfiles(current)) return
         cancelSlot(LoadSlot.DISCOVER_SERVERS)
         cancelSlot(LoadSlot.CONNECT_SERVER)
-        cancelSlot(LoadSlot.QUICK_CONNECT)
+        cancelQuickConnectSlot()
         cancelSlot(LoadSlot.SIGN_IN)
         when (signInOrigin) {
             SignInOrigin.Ready -> {
@@ -2519,7 +2978,7 @@ class ButterfinViewModel(
                 suspendedReadyState = null
                 signInOrigin = SignInOrigin.ColdStart
                 if (restored != null) {
-                    _state.value = AppUiState.Ready(restored.copy(settings = current.settings))
+                    restoreSuspendedReadyState(restored = restored, activeSettings = current.settings)
                 } else {
                     reloadProfilePickerOrSignIn(current.settings)
                 }
@@ -2534,15 +2993,99 @@ class ButterfinViewModel(
         }
     }
 
+    private fun restoreSuspendedReadyState(
+        restored: ReadyState,
+        activeSettings: AppSettings,
+    ) {
+        val nextReady =
+            restored
+                .copy(settings = activeSettings)
+                .reconcileLanguageSettings(
+                    confirmedPrefs = confirmedLanguagePrefs,
+                    hasPendingUpdates = pendingLanguageUpdates > 0,
+                )
+        _state.value = AppUiState.Ready(nextReady)
+        if (nextReady.home.rails.isEmpty() && nextReady.home.error == null) {
+            refreshHome()
+        }
+        when (val dest = nextReady.currentDestination) {
+            AppDestination.Settings -> {
+                loadSettingsMetadata()
+                if (
+                    nextReady.languageSettings.preferences == null ||
+                    (pendingLanguageUpdates == 0 && confirmedLanguagePrefs == null)
+                ) {
+                    loadLanguageSettings()
+                }
+                loadLibraryScanAvailability()
+            }
+
+            AppDestination.Favorites -> {
+                if (!nextReady.favorites.hasLoaded || nextReady.favorites.isStale) {
+                    loadFavorites(
+                        unwatchedOnly = nextReady.favorites.unwatchedOnly,
+                        resetFeed = false,
+                    )
+                }
+            }
+
+            is AppDestination.Library -> {
+                val activeLib = nextReady.library?.takeIf { it.libraryId == dest.libraryId }
+                if (activeLib != null && activeLib.items.isEmpty() && activeLib.error == null) {
+                    loadLibraryFirstPage(
+                        libraryId = activeLib.libraryId,
+                        name = activeLib.name,
+                        sortBy = activeLib.sortBy,
+                        sortOrder = activeLib.sortOrder,
+                        filters = activeLib.filters,
+                    )
+                }
+                if (activeLib?.filterOptions == null) {
+                    ensureLibraryFilterOptions(dest.libraryId)
+                }
+            }
+
+            is AppDestination.Detail -> {
+                if (nextReady.detailById[dest.itemId]?.detail == null) {
+                    refreshDetailSilently(dest.itemId)
+                }
+            }
+
+            is AppDestination.Series -> {
+                if (nextReady.seriesById[dest.seriesId]?.overview == null) {
+                    refreshSeriesSilently(dest.seriesId)
+                }
+            }
+
+            is AppDestination.Collection -> {
+                if (nextReady.collectionById[dest.collectionId]?.items?.isEmpty() == true) {
+                    refreshCollectionSilently(dest.collectionId)
+                }
+            }
+
+            is AppDestination.Genre -> {
+                if (nextReady.genreByName[dest.genre]?.items?.isEmpty() == true) {
+                    refreshGenreSilently(dest.genre)
+                }
+            }
+
+            AppDestination.Home,
+            AppDestination.Search,
+            is AppDestination.Player,
+            -> Unit
+        }
+    }
+
     private fun reloadProfilePickerOrSignIn(preservedSettings: AppSettings) {
         val core = client ?: return
+        val expectedGeneration = sessionGeneration
         launchSlot(LoadSlot.PROFILE_ACTION) {
             try {
                 val (accounts, servers) =
                     withContext(Dispatchers.IO) {
                         core.savedAccounts() to core.savedServers()
                     }
-                if (!currentCoroutineContext().isActive) return@launchSlot
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                 if (accounts.isEmpty()) {
                     suspendedReadyState = null
                     _state.value =
@@ -2569,6 +3112,7 @@ class ButterfinViewModel(
                 }
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                 updateSignIn { it.copy(error = e.displayMessage()) }
             }
         }
@@ -2767,6 +3311,9 @@ class ButterfinViewModel(
         cancelSlot(LoadSlot.SEARCH)
         cancelSlot(LoadSlot.PLAYBACK)
         cancelSlot(LoadSlot.ACCOUNT_PIN)
+        if (nav != NavDestination.Settings) {
+            pauseLibraryScanPolling()
+        }
         when (nav) {
             NavDestination.Home -> {
                 updateReady { ready ->
@@ -2804,17 +3351,19 @@ class ButterfinViewModel(
 
             NavDestination.Settings -> {
                 updateReady { ready ->
-                    ready
-                        .copy(
-                            backStack = listOf(AppDestination.Settings),
-                            accountPin = null,
-                            contextMenu = null,
-                            transientError = null,
-                        ).pruneOffStackStates()
+                    applyCachedSettingsMetadata(
+                        ready
+                            .copy(
+                                backStack = listOf(AppDestination.Settings),
+                                accountPin = null,
+                                contextMenu = null,
+                                transientError = null,
+                            ).pruneOffStackStates(),
+                    )
                 }
+                loadSettingsMetadata()
                 loadLanguageSettings()
                 loadLibraryScanAvailability()
-                loadServerInfo()
             }
 
             is NavDestination.Library -> {
@@ -2881,6 +3430,7 @@ class ButterfinViewModel(
             AppDestination.Settings,
             -> Unit
         }
+        val poppedPlayer = ready.backStack.last() is AppDestination.Player
         updateReady { current ->
             current
                 .copy(
@@ -2888,6 +3438,13 @@ class ButterfinViewModel(
                     contextMenu = null,
                     transientError = null,
                 ).pruneOffStackStates()
+        }
+        if (poppedPlayer) {
+            refreshHome()
+            refreshActiveBackStack()
+        }
+        if (currentReady()?.currentDestination == AppDestination.Settings) {
+            loadLibraryScanAvailability()
         }
     }
 
@@ -3101,15 +3658,6 @@ class ButterfinViewModel(
             if (ready.contextMenu == null) ready else ready.copy(contextMenu = null)
         }
     }
-
-    private suspend fun loadLibraryViewPreferences(core: ButterfinClient): Map<String, LibraryViewPreferences> =
-        try {
-            withContext(Dispatchers.IO) { core.libraryViewPreferences() }
-        } catch (t: Throwable) {
-            val e = t.asCoreErrorOrRethrow()
-            Log.w(TAG, "Failed to load persisted library view preferences: ${e.displayMessage()}")
-            emptyMap()
-        }
 
     private fun cancelLibraryPrefsWrites() {
         libraryPrefsJobs.values.forEach { it.cancel() }
@@ -3907,7 +4455,9 @@ class ButterfinViewModel(
                     }
                 }
             } finally {
-                pendingPlayedUpdates.remove(itemId)
+                if (sessionGeneration == expectedGeneration) {
+                    pendingPlayedUpdates.remove(itemId)
+                }
             }
         }
     }
@@ -4005,12 +4555,15 @@ class ButterfinViewModel(
                     }
                 }
             } finally {
-                pendingFavoriteUpdates.remove(itemId)
+                if (sessionGeneration == expectedGeneration) {
+                    pendingFavoriteUpdates.remove(itemId)
+                }
             }
         }
     }
 
     private fun openSearch(scope: SearchScope) {
+        pauseLibraryScanPolling()
         cancelSlot(LoadSlot.SEARCH)
         updateReady { ready -> ready.openSearch(scope) }
     }
@@ -4022,6 +4575,7 @@ class ButterfinViewModel(
         val trimmedId = personId.trim()
         if (trimmedId.isEmpty()) return
         val trimmedName = personName.trim()
+        pauseLibraryScanPolling()
         cancelSlot(LoadSlot.SEARCH)
         updateReady { ready -> ready.openPersonSearch(trimmedId, trimmedName) }
         launchSlot(LoadSlot.SEARCH) {
@@ -4143,19 +4697,19 @@ class ButterfinViewModel(
         val core = client ?: return
         if (currentReady()?.isOpeningPlayback == true) return
         val expectedGeneration = sessionGeneration
+        val app = getApplication<Application>()
+        pauseLibraryScanPolling()
         launchSlot(LoadSlot.PLAYBACK) {
             updateReady { it.copy(isOpeningPlayback = true, contextMenu = null, transientError = null) }
             try {
                 val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
-                val audioCodecs =
-                    withContext(Dispatchers.Default) {
-                        detectSupportedAudioCodecs(
-                            app = getApplication(),
-                            allowPassthrough = allowPassthrough,
-                        )
-                    }
                 val plan =
                     withContext(Dispatchers.IO) {
+                        val audioCodecs =
+                            detectSupportedAudioCodecs(
+                                app = app,
+                                allowPassthrough = allowPassthrough,
+                            )
                         core.resolvePlayback(
                             itemId,
                             PlaybackOptions(
@@ -4280,21 +4834,20 @@ class ButterfinViewModel(
             }
             try {
                 val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
-                val audioCodecs =
-                    if (event.forceSafeAudio) {
-                        AudioCodecPreference.SafeFallback
-                    } else {
-                        withContext(Dispatchers.Default) {
-                            detectSupportedAudioCodecs(
-                                app = getApplication(),
-                                allowPassthrough = allowPassthrough,
-                            )
-                        }
-                    }
+                val app = getApplication<Application>()
                 val targetMediaSourceId = event.mediaSourceId ?: event.currentPlan.mediaSourceId
                 val isSwitchingMediaSource = targetMediaSourceId != event.currentPlan.mediaSourceId
                 val nextPlan =
                     withContext(Dispatchers.IO) {
+                        val audioCodecs =
+                            if (event.forceSafeAudio) {
+                                AudioCodecPreference.SafeFallback
+                            } else {
+                                detectSupportedAudioCodecs(
+                                    app = app,
+                                    allowPassthrough = allowPassthrough,
+                                )
+                            }
                         core.resolvePlayback(
                             event.currentPlan.itemId,
                             PlaybackOptions(
@@ -4370,15 +4923,14 @@ class ButterfinViewModel(
             )
             try {
                 val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
-                val audioCodecs =
-                    withContext(Dispatchers.Default) {
-                        detectSupportedAudioCodecs(
-                            app = getApplication(),
-                            allowPassthrough = allowPassthrough,
-                        )
-                    }
+                val app = getApplication<Application>()
                 val nextPlan =
                     withContext(Dispatchers.IO) {
+                        val audioCodecs =
+                            detectSupportedAudioCodecs(
+                                app = app,
+                                allowPassthrough = allowPassthrough,
+                            )
                         core.resolvePlayback(
                             event.targetEpisodeId,
                             PlaybackOptions(
@@ -4413,8 +4965,6 @@ class ButterfinViewModel(
                         transientError = null,
                     )
                 }
-                refreshHome()
-                refreshActiveBackStack()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
@@ -4491,6 +5041,9 @@ class ButterfinViewModel(
                     },
                 transientError = null,
             )
+        }
+        if (currentReady()?.currentDestination == AppDestination.Settings) {
+            loadLibraryScanAvailability()
         }
         viewModelScope.launch {
             playbackReportMutex.withLock {
@@ -4578,9 +5131,11 @@ class ButterfinViewModel(
         val core = client ?: return
         val current = currentReady()?.detailById?.get(itemId) ?: return
         if (current.isLoading || current.isUpdatingPlayed || current.isUpdatingFavorite) return
+        val expectedGeneration = sessionGeneration
         launchSlot(LoadSlot.DETAIL) {
             try {
                 val detail = withContext(Dispatchers.IO) { core.itemDetail(itemId) }
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                 updateReady { ready ->
                     val existing = ready.detailById[itemId] ?: return@updateReady ready
                     ready.copy(
@@ -4596,6 +5151,7 @@ class ButterfinViewModel(
                 }
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
+                if (sessionGeneration != expectedGeneration) return@launchSlot
                 Log.w(TAG, "Silent detail refresh failed for $itemId: ${e.displayMessage()}")
             }
         }
@@ -4605,6 +5161,7 @@ class ButterfinViewModel(
         val core = client ?: return
         val current = currentReady()?.seriesById?.get(seriesId) ?: return
         if (current.isLoading || current.isLoadingSeason) return
+        val expectedGeneration = sessionGeneration
         val selectedSeasonId = current.overview?.selectedSeasonId
         if (selectedSeasonId != null) {
             launchSlot(LoadSlot.SEASON) {
@@ -4613,6 +5170,7 @@ class ButterfinViewModel(
                         withContext(Dispatchers.IO) {
                             core.seasonEpisodes(seriesId, selectedSeasonId)
                         }
+                    if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                     updateReady { ready ->
                         val existing = ready.seriesById[seriesId] ?: return@updateReady ready
                         val currentOverview = existing.overview
@@ -4631,6 +5189,7 @@ class ButterfinViewModel(
                     }
                 } catch (t: Throwable) {
                     val e = t.asCoreErrorOrRethrow()
+                    if (sessionGeneration != expectedGeneration) return@launchSlot
                     Log.w(TAG, "Silent season refresh failed for $seriesId/$selectedSeasonId: ${e.displayMessage()}")
                 }
             }
@@ -4638,6 +5197,7 @@ class ButterfinViewModel(
             launchSlot(LoadSlot.SERIES) {
                 try {
                     val overview = withContext(Dispatchers.IO) { core.seriesOverview(seriesId) }
+                    if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                     updateReady { ready ->
                         val existing = ready.seriesById[seriesId] ?: return@updateReady ready
                         ready.copy(
@@ -4653,6 +5213,7 @@ class ButterfinViewModel(
                     }
                 } catch (t: Throwable) {
                     val e = t.asCoreErrorOrRethrow()
+                    if (sessionGeneration != expectedGeneration) return@launchSlot
                     Log.w(TAG, "Silent series refresh failed for $seriesId: ${e.displayMessage()}")
                 }
             }
@@ -4663,9 +5224,11 @@ class ButterfinViewModel(
         val core = client ?: return
         val current = currentReady()?.collectionById?.get(collectionId) ?: return
         if (current.isLoading) return
+        val expectedGeneration = sessionGeneration
         launchSlot(LoadSlot.COLLECTION) {
             try {
                 val items = withContext(Dispatchers.IO) { core.collectionItems(collectionId) }
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                 updateReady { ready ->
                     val existing = ready.collectionById[collectionId] ?: return@updateReady ready
                     ready.copy(
@@ -4677,6 +5240,7 @@ class ButterfinViewModel(
                 }
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
+                if (sessionGeneration != expectedGeneration) return@launchSlot
                 Log.w(TAG, "Silent collection refresh failed for $collectionId: ${e.displayMessage()}")
             }
         }
@@ -4686,9 +5250,11 @@ class ButterfinViewModel(
         val core = client ?: return
         val current = currentReady()?.genreByName?.get(genre) ?: return
         if (current.isLoading) return
+        val expectedGeneration = sessionGeneration
         launchSlot(LoadSlot.GENRE) {
             try {
                 val items = withContext(Dispatchers.IO) { core.genreItems(genre, GENRE_ITEMS_LIMIT) }
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                 updateReady { ready ->
                     val existing = ready.genreByName[genre] ?: return@updateReady ready
                     ready.copy(
@@ -4700,6 +5266,7 @@ class ButterfinViewModel(
                 }
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
+                if (sessionGeneration != expectedGeneration) return@launchSlot
                 Log.w(TAG, "Silent genre refresh failed for $genre: ${e.displayMessage()}")
             }
         }
@@ -4779,16 +5346,254 @@ private fun ButterfinException.isTransientQuickConnectError(): Boolean =
         -> false
     }
 
+internal fun shouldPollLibraryScan(
+    isAppForegrounded: Boolean,
+    currentDestination: AppDestination?,
+): Boolean = isAppForegrounded && currentDestination == AppDestination.Settings
+
+internal fun isQuickConnectPollExhausted(
+    attempts: Int,
+    elapsedMs: Long,
+    maxAttempts: Int = QUICK_CONNECT_MAX_POLL_ATTEMPTS,
+    maxDurationMs: Long = QUICK_CONNECT_MAX_DURATION_MS,
+): Boolean = attempts >= maxAttempts || elapsedMs >= maxDurationMs
+
+internal fun shouldResumeQuickConnectPolling(
+    isAppForegrounded: Boolean,
+    state: AppUiState,
+): Boolean {
+    if (!isAppForegrounded) return false
+    val signIn = state as? AppUiState.SignIn ?: return false
+    if (signIn.connection == null) return false
+    val mode = signIn.authMode as? SignInAuthMode.QuickConnect ?: return false
+    return mode.session != null && !mode.isStarting && !mode.isCompleting && !mode.isExpired
+}
+
+private inline fun <T> List<T>.mapPreserving(transform: (T) -> T): List<T> {
+    var result: MutableList<T>? = null
+    for (index in indices) {
+        val item = this[index]
+        val mapped = transform(item)
+        if (mapped !== item) {
+            if (result == null) {
+                result = ArrayList(size)
+                for (prefix in 0 until index) {
+                    result.add(this[prefix])
+                }
+            }
+            result.add(mapped)
+        } else if (result != null) {
+            result.add(item)
+        }
+    }
+    return result ?: this
+}
+
+private inline fun <K, V> Map<K, V>.mapValuesPreserving(transform: (K, V) -> V): Map<K, V> {
+    if (isEmpty()) return this
+    var result: LinkedHashMap<K, V>? = null
+    for ((key, value) in entries) {
+        val mapped = transform(key, value)
+        if (mapped !== value) {
+            if (result == null) {
+                result = LinkedHashMap(size)
+                for ((prefixKey, prefixValue) in entries) {
+                    if (prefixKey == key) break
+                    result[prefixKey] = prefixValue
+                }
+            }
+            result[key] = mapped
+        } else if (result != null) {
+            result[key] = value
+        }
+    }
+    return result ?: this
+}
+
+private fun List<MediaCard>.mapMatchingCard(
+    itemId: String,
+    updateCard: (MediaCard) -> MediaCard,
+): List<MediaCard> =
+    mapPreserving { card ->
+        if (card.id == itemId) {
+            val updated = updateCard(card)
+            if (updated == card) card else updated
+        } else {
+            card
+        }
+    }
+
 private fun ReadyState.pruneOffStackStates(): ReadyState {
     val activeSeriesIds = backStack.mapNotNull { (it as? AppDestination.Series)?.seriesId }.toSet()
     val activeDetailIds = backStack.mapNotNull { (it as? AppDestination.Detail)?.itemId }.toSet()
     val activeCollectionIds = backStack.mapNotNull { (it as? AppDestination.Collection)?.collectionId }.toSet()
     val activeGenres = backStack.mapNotNull { (it as? AppDestination.Genre)?.genre }.toSet()
+    val nextSeries =
+        if (seriesById.keys.all { it in activeSeriesIds }) {
+            seriesById
+        } else {
+            seriesById.filterKeys { it in activeSeriesIds }
+        }
+    val nextDetail =
+        if (detailById.keys.all { it in activeDetailIds }) {
+            detailById
+        } else {
+            detailById.filterKeys { it in activeDetailIds }
+        }
+    val nextCollections =
+        if (collectionById.keys.all { it in activeCollectionIds }) {
+            collectionById
+        } else {
+            collectionById.filterKeys { it in activeCollectionIds }
+        }
+    val nextGenres =
+        if (genreByName.keys.all { it in activeGenres }) {
+            genreByName
+        } else {
+            genreByName.filterKeys { it in activeGenres }
+        }
+    if (
+        nextSeries === seriesById &&
+        nextDetail === detailById &&
+        nextCollections === collectionById &&
+        nextGenres === genreByName
+    ) {
+        return this
+    }
     return copy(
-        seriesById = seriesById.filterKeys { it in activeSeriesIds },
-        detailById = detailById.filterKeys { it in activeDetailIds },
-        collectionById = collectionById.filterKeys { it in activeCollectionIds },
-        genreByName = genreByName.filterKeys { it in activeGenres },
+        seriesById = nextSeries,
+        detailById = nextDetail,
+        collectionById = nextCollections,
+        genreByName = nextGenres,
+    )
+}
+
+internal fun ReadyState.normalizedForSuspend(): ReadyState {
+    val nextHome = if (home.isRefreshing) home.copy(isRefreshing = false) else home
+    val nextFavorites = if (favorites.isLoading) favorites.copy(isLoading = false) else favorites
+    val nextLibrary =
+        library?.let { lib ->
+            if (lib.isLoading || lib.isRefreshing || lib.isLoadingMore || lib.isLoadingFilterOptions) {
+                lib.copy(
+                    isLoading = false,
+                    isRefreshing = false,
+                    isLoadingMore = false,
+                    isLoadingFilterOptions = false,
+                )
+            } else {
+                lib
+            }
+        }
+    val nextSearch = if (search.isSearching) search.copy(isSearching = false) else search
+    val nextLanguageSettings =
+        if (languageSettings.isLoading || languageSettings.isUpdating) {
+            languageSettings.copy(isLoading = false, isUpdating = false)
+        } else {
+            languageSettings
+        }
+    val nextLibraryScan =
+        if (libraryScan.isTriggering || libraryScan.isRunning || libraryScan.progressPercent != null) {
+            libraryScan.copy(
+                isTriggering = false,
+                isRunning = false,
+                progressPercent = null,
+            )
+        } else {
+            libraryScan
+        }
+    val nextSeries =
+        seriesById.mapValuesPreserving { _, state ->
+            if (state.isLoading || state.isLoadingSeason) {
+                state.copy(isLoading = false, isLoadingSeason = false)
+            } else {
+                state
+            }
+        }
+    val nextDetail =
+        detailById.mapValuesPreserving { _, state ->
+            if (state.isLoading || state.isUpdatingPlayed || state.isUpdatingFavorite) {
+                state.copy(
+                    isLoading = false,
+                    isUpdatingPlayed = false,
+                    isUpdatingFavorite = false,
+                )
+            } else {
+                state
+            }
+        }
+    val nextCollections =
+        collectionById.mapValuesPreserving { _, state ->
+            if (state.isLoading) state.copy(isLoading = false) else state
+        }
+    val nextGenres =
+        genreByName.mapValuesPreserving { _, state ->
+            if (state.isLoading) state.copy(isLoading = false) else state
+        }
+    val nextBackStack =
+        backStack.mapPreserving { dest ->
+            if (dest is AppDestination.Player && dest.isReloading) {
+                dest.copy(isReloading = false)
+            } else {
+                dest
+            }
+        }
+    if (
+        !isOpeningPlayback &&
+        accountPin == null &&
+        contextMenu == null &&
+        nextHome === home &&
+        nextFavorites === favorites &&
+        nextLibrary === library &&
+        nextSearch === search &&
+        nextLanguageSettings === languageSettings &&
+        nextLibraryScan === libraryScan &&
+        nextSeries === seriesById &&
+        nextDetail === detailById &&
+        nextCollections === collectionById &&
+        nextGenres === genreByName &&
+        nextBackStack === backStack
+    ) {
+        return this
+    }
+    return copy(
+        isOpeningPlayback = false,
+        accountPin = null,
+        contextMenu = null,
+        home = nextHome,
+        favorites = nextFavorites,
+        library = nextLibrary,
+        search = nextSearch,
+        languageSettings = nextLanguageSettings,
+        libraryScan = nextLibraryScan,
+        seriesById = nextSeries,
+        detailById = nextDetail,
+        collectionById = nextCollections,
+        genreByName = nextGenres,
+        backStack = nextBackStack,
+    )
+}
+
+internal fun ReadyState.reconcileLanguageSettings(
+    confirmedPrefs: LanguagePreferences?,
+    hasPendingUpdates: Boolean,
+): ReadyState {
+    val current = languageSettings
+    val nextPrefs =
+        if (!hasPendingUpdates && confirmedPrefs != null) {
+            confirmedPrefs
+        } else {
+            current.preferences
+        }
+    val nextIsUpdating = hasPendingUpdates
+    if (nextPrefs == current.preferences && nextIsUpdating == current.isUpdating) {
+        return this
+    }
+    return copy(
+        languageSettings =
+            current.copy(
+                preferences = nextPrefs,
+                isUpdating = nextIsUpdating,
+            ),
     )
 }
 
@@ -4846,14 +5651,17 @@ internal fun ReadyState.withItemPlayed(
             favorites.feed.episodes.any { it.seriesId == itemId } ||
                 (favorites.findCard(itemId) == null && favorites.feed.series.isNotEmpty())
         )
-    return mapped.copy(
-        favorites =
-            if (hasRelatedSeriesOrEpisodes) {
-                nextFavorites.copy(isStale = true)
-            } else {
-                nextFavorites
-            },
-    )
+    val resolvedFavorites =
+        if (hasRelatedSeriesOrEpisodes && !nextFavorites.isStale) {
+            nextFavorites.copy(isStale = true)
+        } else {
+            nextFavorites
+        }
+    return if (resolvedFavorites === mapped.favorites) {
+        mapped
+    } else {
+        mapped.copy(favorites = resolvedFavorites)
+    }
 }
 
 internal fun ReadyState.withItemFavorite(
@@ -4869,11 +5677,16 @@ internal fun ReadyState.withItemFavorite(
         )
     val nextFavorites =
         if (favorite) {
-            favorites.mapCards(itemId) { card -> card.copy(isFavorite = true) }.copy(isStale = true)
+            val updated = favorites.mapCards(itemId) { card -> card.copy(isFavorite = true) }
+            if (updated.isStale) updated else updated.copy(isStale = true)
         } else {
             favorites.withoutItem(itemId)
         }
-    return mapped.copy(favorites = nextFavorites)
+    return if (nextFavorites === mapped.favorites) {
+        mapped
+    } else {
+        mapped.copy(favorites = nextFavorites)
+    }
 }
 
 private fun ReadyState.mapItemState(
@@ -4883,92 +5696,88 @@ private fun ReadyState.mapItemState(
     updateDetail: (ItemDetail) -> ItemDetail,
 ): ReadyState {
     val nextRails =
-        home.rails.map { rail ->
-            if (rail.items.any { it.id == itemId }) {
-                rail.copy(items = rail.items.map { if (it.id == itemId) updateCard(it) else it })
-            } else {
-                rail
-            }
+        home.rails.mapPreserving { rail ->
+            val nextItems = rail.items.mapMatchingCard(itemId, updateCard)
+            if (nextItems === rail.items) rail else rail.copy(items = nextItems)
         }
+    val nextHome = if (nextRails === home.rails) home else home.copy(rails = nextRails)
     val nextLibrary =
         library?.let { lib ->
-            if (lib.items.any { it.id == itemId }) {
-                lib.copy(items = lib.items.map { if (it.id == itemId) updateCard(it) else it })
-            } else {
-                lib
-            }
+            val nextItems = lib.items.mapMatchingCard(itemId, updateCard)
+            if (nextItems === lib.items) lib else lib.copy(items = nextItems)
         }
     val nextCachedLibraries =
-        cachedLibrariesById.mapValues { (_, lib) ->
-            if (lib.items.any { it.id == itemId }) {
-                lib.copy(items = lib.items.map { if (it.id == itemId) updateCard(it) else it })
-            } else {
-                lib
-            }
+        cachedLibrariesById.mapValuesPreserving { _, lib ->
+            val nextItems = lib.items.mapMatchingCard(itemId, updateCard)
+            if (nextItems === lib.items) lib else lib.copy(items = nextItems)
         }
     val nextSearch =
-        if (search.results.any { it.id == itemId }) {
-            search.copy(results = search.results.map { if (it.id == itemId) updateCard(it) else it })
-        } else {
-            search
+        run {
+            val nextResults = search.results.mapMatchingCard(itemId, updateCard)
+            if (nextResults === search.results) search else search.copy(results = nextResults)
         }
     val nextSeries =
-        seriesById.mapValues { (_, state) ->
-            val overview = state.overview
-            if (overview != null && overview.episodes.any { it.id == itemId }) {
-                state.copy(
-                    overview =
-                        overview.copy(
-                            episodes = overview.episodes.map { if (it.id == itemId) updateEpisode(it) else it },
-                        ),
-                )
-            } else {
+        seriesById.mapValuesPreserving { _, state ->
+            val overview = state.overview ?: return@mapValuesPreserving state
+            val nextEpisodes =
+                overview.episodes.mapPreserving { episode ->
+                    if (episode.id == itemId) {
+                        val updated = updateEpisode(episode)
+                        if (updated == episode) episode else updated
+                    } else {
+                        episode
+                    }
+                }
+            if (nextEpisodes === overview.episodes) {
                 state
+            } else {
+                state.copy(overview = overview.copy(episodes = nextEpisodes))
             }
         }
     val nextDetail =
-        detailById.mapValues { (id, state) ->
-            val detail = state.detail ?: return@mapValues state
-            var updated = if (id == itemId) updateDetail(detail) else detail
-            val hasSimilar = updated.similar.any { it.id == itemId }
-            val hasExtras = updated.extras.any { it.id == itemId }
-            if (hasSimilar || hasExtras) {
-                updated =
-                    updated.copy(
-                        similar =
-                            if (hasSimilar) {
-                                updated.similar.map { if (it.id == itemId) updateCard(it) else it }
-                            } else {
-                                updated.similar
-                            },
-                        extras =
-                            if (hasExtras) {
-                                updated.extras.map { if (it.id == itemId) updateCard(it) else it }
-                            } else {
-                                updated.extras
-                            },
-                    )
-            }
+        detailById.mapValuesPreserving { id, state ->
+            val detail = state.detail ?: return@mapValuesPreserving state
+            val baseUpdated =
+                if (id == itemId) {
+                    val updated = updateDetail(detail)
+                    if (updated == detail) detail else updated
+                } else {
+                    detail
+                }
+            val nextSimilar = baseUpdated.similar.mapMatchingCard(itemId, updateCard)
+            val nextExtras = baseUpdated.extras.mapMatchingCard(itemId, updateCard)
+            val updated =
+                if (nextSimilar === baseUpdated.similar && nextExtras === baseUpdated.extras) {
+                    baseUpdated
+                } else {
+                    baseUpdated.copy(similar = nextSimilar, extras = nextExtras)
+                }
             if (updated === detail) state else state.copy(detail = updated)
         }
     val nextCollections =
-        collectionById.mapValues { (_, state) ->
-            if (state.items.any { it.id == itemId }) {
-                state.copy(items = state.items.map { if (it.id == itemId) updateCard(it) else it })
-            } else {
-                state
-            }
+        collectionById.mapValuesPreserving { _, state ->
+            val nextItems = state.items.mapMatchingCard(itemId, updateCard)
+            if (nextItems === state.items) state else state.copy(items = nextItems)
         }
     val nextGenres =
-        genreByName.mapValues { (_, state) ->
-            if (state.items.any { it.id == itemId }) {
-                state.copy(items = state.items.map { if (it.id == itemId) updateCard(it) else it })
-            } else {
-                state
-            }
+        genreByName.mapValuesPreserving { _, state ->
+            val nextItems = state.items.mapMatchingCard(itemId, updateCard)
+            if (nextItems === state.items) state else state.copy(items = nextItems)
         }
+    if (
+        nextHome === home &&
+        nextLibrary === library &&
+        nextCachedLibraries === cachedLibrariesById &&
+        nextSearch === search &&
+        nextSeries === seriesById &&
+        nextDetail === detailById &&
+        nextCollections === collectionById &&
+        nextGenres === genreByName
+    ) {
+        return this
+    }
     return copy(
-        home = home.copy(rails = nextRails),
+        home = nextHome,
         library = nextLibrary,
         cachedLibrariesById = nextCachedLibraries,
         search = nextSearch,
