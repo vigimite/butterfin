@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +73,8 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.ItemContextMenu
 import dev.butterfin.app.state.LibraryScanState
+import dev.butterfin.app.state.isDefaultHomeLayout
+import dev.butterfin.app.state.reconcileHomeLayoutSections
 import kotlinx.coroutines.flow.distinctUntilChanged
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AudioChannelLayout
@@ -79,11 +82,14 @@ import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.EpisodeItem
+import uniffi.butterfin_core.HomeLayoutPreferences
+import uniffi.butterfin_core.HomeSectionId
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LanguageOption
 import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibrarySortBy
+import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaSegmentKind
@@ -447,8 +453,72 @@ fun bitrateBpsLabel(bps: Long): String =
 fun railTitle(kind: RailKind): String =
     when (kind) {
         RailKind.ContinueWatching -> stringResource(R.string.rail_continue_watching)
+        RailKind.Favorites -> stringResource(R.string.nav_favorites)
+        RailKind.Collections -> stringResource(R.string.home_rail_collections)
         is RailKind.Latest -> stringResource(R.string.rail_latest_in, kind.libraryName)
     }
+
+@Composable
+internal fun homeSectionTitle(
+    sectionId: HomeSectionId,
+    libraryNamesById: Map<String, String>,
+): String =
+    when (sectionId) {
+        HomeSectionId.ContinueWatching -> {
+            stringResource(R.string.rail_continue_watching)
+        }
+
+        HomeSectionId.Favorites -> {
+            stringResource(R.string.nav_favorites)
+        }
+
+        HomeSectionId.Collections -> {
+            stringResource(R.string.home_rail_collections)
+        }
+
+        is HomeSectionId.LatestLibrary -> {
+            val libraryName = libraryNamesById[sectionId.libraryId]
+            if (libraryName != null) {
+                stringResource(R.string.rail_latest_in, libraryName)
+            } else {
+                stringResource(R.string.rail_latest_library_fallback)
+            }
+        }
+    }
+
+@Composable
+internal fun homeLayoutCustomSummary(
+    preferences: HomeLayoutPreferences,
+    libraries: List<LibrarySummary>,
+): String? {
+    val resolved =
+        remember(preferences, libraries) {
+            reconcileHomeLayoutSections(preferences, libraries)
+        }
+    val isDefault =
+        remember(preferences, libraries) {
+            isDefaultHomeLayout(preferences, libraries)
+        }
+    return if (isDefault) {
+        null
+    } else {
+        val visibleCount = resolved.count { it.visible }
+        pluralStringResource(
+            R.plurals.settings_home_layout_summary_visible,
+            visibleCount,
+            visibleCount,
+            resolved.size,
+        )
+    }
+}
+
+@Composable
+internal fun homeLayoutSummary(
+    preferences: HomeLayoutPreferences,
+    libraries: List<LibrarySummary>,
+): String =
+    homeLayoutCustomSummary(preferences, libraries)
+        ?: stringResource(R.string.settings_home_layout_summary_default)
 
 @Composable
 fun favoritesSectionLabel(section: FavoritesSection): String =

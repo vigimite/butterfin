@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,12 +38,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -75,10 +79,15 @@ import dev.butterfin.app.state.AccountPinFlow
 import dev.butterfin.app.state.AccountPinState
 import dev.butterfin.app.state.AccountPinStep
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.state.DEFAULT_HOME_LAYOUT_PREFERENCES
 import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryScanState
 import dev.butterfin.app.state.ServerEndpointsEditorState
 import dev.butterfin.app.state.hasDualEndpoints
+import dev.butterfin.app.state.homeSectionKey
+import dev.butterfin.app.state.isDefaultHomeLayout
+import dev.butterfin.app.state.moveHomeSection
+import dev.butterfin.app.state.reconcileHomeLayoutSections
 import dev.butterfin.app.ui.player.SubtitleStylePreviewBox
 import dev.butterfin.app.ui.player.subtitleBackgroundLabel
 import dev.butterfin.app.ui.player.subtitleColorLabel
@@ -126,6 +135,9 @@ import dev.butterfin.app.ui.shared.formatSampleCalendarDate
 import dev.butterfin.app.ui.shared.formatSampleClockTime
 import dev.butterfin.app.ui.shared.formatServerVersion
 import dev.butterfin.app.ui.shared.formatSyncOffsetMs
+import dev.butterfin.app.ui.shared.homeLayoutCustomSummary
+import dev.butterfin.app.ui.shared.homeLayoutSummary
+import dev.butterfin.app.ui.shared.homeSectionTitle
 import dev.butterfin.app.ui.shared.libraryScanStatusText
 import dev.butterfin.app.ui.shared.modeFor
 import dev.butterfin.app.ui.shared.projectLinkLabel
@@ -148,6 +160,7 @@ import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.DateFormatPreference
+import uniffi.butterfin_core.HomeLayoutPreferences
 import uniffi.butterfin_core.LanguageOption
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaSegmentKind
@@ -168,6 +181,7 @@ private val MOBILE_HUB_PADDING = PaddingValues(16.dp)
 private val MOBILE_SUBSCREEN_PADDING = PaddingValues(16.dp)
 private const val COPIED_FEEDBACK_DURATION_MS = 2_500L
 internal const val MOBILE_SERVER_ENDPOINTS_SHEET_TEST_TAG = "mobile-server-endpoints-sheet"
+internal const val MOBILE_HOME_LAYOUT_SHEET_TEST_TAG = "mobile-home-layout-sheet"
 
 private sealed interface MobileSettingsSheet {
     data object Bitrate : MobileSettingsSheet
@@ -192,6 +206,8 @@ private sealed interface MobileSettingsSheet {
 
     data object DateFormat : MobileSettingsSheet
 
+    data object HomeLayout : MobileSettingsSheet
+
     data object StartupBehavior : MobileSettingsSheet
 
     data object RescanLibrary : MobileSettingsSheet
@@ -208,6 +224,7 @@ internal fun MobileSettingsScreen(
     languageSettings: LanguageSettingsState = LanguageSettingsState(),
     libraryScan: LibraryScanState = LibraryScanState(),
     libraries: List<LibrarySummary> = emptyList(),
+    homeLayout: HomeLayoutPreferences = DEFAULT_HOME_LAYOUT_PREFERENCES,
     accountPin: AccountPinState? = null,
     serverEndpointsEditor: ServerEndpointsEditorState? = null,
     lastCrashLog: String? = null,
@@ -238,6 +255,8 @@ internal fun MobileSettingsScreen(
             session = session,
             settings = settings,
             languageSettings = languageSettings,
+            libraries = libraries,
+            homeLayout = homeLayout,
             aboutInfo = aboutInfo,
             onSelectCategory = { activeCategory = it },
             modifier = modifier,
@@ -252,6 +271,7 @@ internal fun MobileSettingsScreen(
             languageSettings = languageSettings,
             libraryScan = libraryScan,
             libraries = libraries,
+            homeLayout = homeLayout,
             lastCrashLog = lastCrashLog,
             aboutInfo = aboutInfo,
             onBack = { activeCategory = null },
@@ -269,6 +289,7 @@ internal fun MobileSettingsScreen(
         seekIntervalOptions = seekIntervalOptions,
         languageSettings = languageSettings,
         libraries = libraries,
+        homeLayout = homeLayout,
         dispatch = dispatch,
         onDismiss = { activeSheet = null },
     )
@@ -327,6 +348,8 @@ private fun MobileSettingsCategoryHub(
     session: SessionSummary,
     settings: AppSettings,
     languageSettings: LanguageSettingsState,
+    libraries: List<LibrarySummary>,
+    homeLayout: HomeLayoutPreferences,
     aboutInfo: AppAboutInfo?,
     onSelectCategory: (SettingsCategory) -> Unit,
     modifier: Modifier = Modifier,
@@ -388,8 +411,10 @@ private fun MobileSettingsCategoryHub(
         } else {
             dateFormatShortLabel(settings.dateFormat)
         }
+    val homeLayoutCustomSummary = homeLayoutCustomSummary(homeLayout, libraries)
     val appearanceSummary =
-        listOfNotNull(accentSummary, timeSummary, dateSummary).joinToString(metadataSeparator)
+        listOfNotNull(accentSummary, timeSummary, dateSummary, homeLayoutCustomSummary)
+            .joinToString(metadataSeparator)
     val accountSummary =
         stringResource(
             R.string.settings_summary_account,
@@ -493,6 +518,7 @@ private fun MobileSettingsCategorySubScreen(
     languageSettings: LanguageSettingsState,
     libraryScan: LibraryScanState,
     libraries: List<LibrarySummary>,
+    homeLayout: HomeLayoutPreferences,
     lastCrashLog: String?,
     aboutInfo: AppAboutInfo?,
     onBack: () -> Unit,
@@ -553,6 +579,8 @@ private fun MobileSettingsCategorySubScreen(
                 SettingsCategory.Appearance -> {
                     mobileAppearanceCategoryItems(
                         settings = settings,
+                        libraries = libraries,
+                        homeLayout = homeLayout,
                         onOpenSheet = onOpenSheet,
                         dispatch = dispatch,
                     )
@@ -858,6 +886,8 @@ private fun LazyListScope.mobileAudioAndSubtitlesCategoryItems(
 
 private fun LazyListScope.mobileAppearanceCategoryItems(
     settings: AppSettings,
+    libraries: List<LibrarySummary>,
+    homeLayout: HomeLayoutPreferences,
     onOpenSheet: (MobileSettingsSheet) -> Unit,
     dispatch: (AppEvent) -> Unit,
 ) {
@@ -919,6 +949,17 @@ private fun LazyListScope.mobileAppearanceCategoryItems(
                 subtitle = formatSampleCalendarDate(preference = settings.dateFormat, locale = locale),
                 value = dateFormatShortLabel(settings.dateFormat),
                 onClick = { onOpenSheet(MobileSettingsSheet.DateFormat) },
+            )
+        }
+    }
+
+    item(key = "appearance-home-screen", contentType = "settings-group") {
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_home_screen)) {
+            MobileSettingsSelectRow(
+                title = stringResource(R.string.settings_home_layout_label),
+                subtitle = stringResource(R.string.settings_home_layout_subtitle),
+                value = homeLayoutSummary(homeLayout, libraries),
+                onClick = { onOpenSheet(MobileSettingsSheet.HomeLayout) },
             )
         }
     }
@@ -1308,6 +1349,7 @@ private fun MobileSettingsSheetHost(
     seekIntervalOptions: List<UInt>,
     languageSettings: LanguageSettingsState,
     libraries: List<LibrarySummary>,
+    homeLayout: HomeLayoutPreferences,
     dispatch: (AppEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1476,6 +1518,16 @@ private fun MobileSettingsSheetHost(
                     dispatch(AppEvent.SetDateFormat(format))
                     onDismiss()
                 },
+                onDismiss = onDismiss,
+            )
+        }
+
+        MobileSettingsSheet.HomeLayout -> {
+            MobileHomeLayoutSheet(
+                homeLayout = homeLayout,
+                libraries = libraries,
+                onSave = { preferences -> dispatch(AppEvent.SaveHomeLayout(preferences)) },
+                onReset = { dispatch(AppEvent.ResetHomeLayout) },
                 onDismiss = onDismiss,
             )
         }
@@ -1953,6 +2005,177 @@ private fun MobileServerEndpointsSheet(
                             if (editor.isSaving) R.string.settings_server_urls_saving else R.string.action_save,
                         ),
                     )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MobileHomeLayoutSheet(
+    homeLayout: HomeLayoutPreferences,
+    libraries: List<LibrarySummary>,
+    onSave: (HomeLayoutPreferences) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sections =
+        remember(homeLayout, libraries) {
+            reconcileHomeLayoutSections(homeLayout, libraries)
+        }
+    val isDefault =
+        remember(homeLayout, libraries) {
+            isDefaultHomeLayout(homeLayout, libraries)
+        }
+    val libraryNamesById =
+        remember(libraries) {
+            libraries.associate { it.id.trim() to it.name }
+        }
+    val switchColors =
+        SwitchDefaults.colors(
+            checkedThumbColor = colors.onAccent,
+            checkedTrackColor = colors.accent,
+            checkedBorderColor = colors.accent,
+            uncheckedThumbColor = colors.mutedText,
+            uncheckedTrackColor = colors.background,
+            uncheckedBorderColor = colors.subtleBorder,
+        )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.railSurface,
+        contentColor = Color.White,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(MOBILE_HOME_LAYOUT_SHEET_TEST_TAG)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_home_layout_label),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onReset,
+                    enabled = !isDefault,
+                ) {
+                    Text(stringResource(R.string.settings_home_layout_reset))
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.settings_home_layout_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.mutedText,
+            )
+
+            LazyColumn(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                itemsIndexed(
+                    items = sections,
+                    key = { _, section -> homeSectionKey(section.id) },
+                    contentType = { _, _ -> "home-layout-row" },
+                ) { index, section ->
+                    val title = homeSectionTitle(section.id, libraryNamesById)
+                    val canMoveUp = index > 0
+                    val canMoveDown = index < sections.lastIndex
+                    val moveUpLabel = stringResource(R.string.settings_home_layout_move_up, title)
+                    val moveDownLabel = stringResource(R.string.settings_home_layout_move_down, title)
+                    val toggleLabel = stringResource(R.string.settings_home_layout_toggle_visibility, title)
+
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = {
+                                onSave(
+                                    HomeLayoutPreferences(
+                                        sections = moveHomeSection(sections, index, index - 1),
+                                    ),
+                                )
+                            },
+                            enabled = canMoveUp,
+                        ) {
+                            Icon(
+                                imageVector = ButterfinIcons.ChevronUp,
+                                contentDescription = moveUpLabel,
+                                tint = if (canMoveUp) Color.White else colors.subtleBorder.copy(alpha = 0.45f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                onSave(
+                                    HomeLayoutPreferences(
+                                        sections = moveHomeSection(sections, index, index + 1),
+                                    ),
+                                )
+                            },
+                            enabled = canMoveDown,
+                        ) {
+                            Icon(
+                                imageVector = ButterfinIcons.ChevronDown,
+                                contentDescription = moveDownLabel,
+                                tint = if (canMoveDown) Color.White else colors.subtleBorder.copy(alpha = 0.45f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (section.visible) Color.White else colors.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 8.dp),
+                        )
+                        Switch(
+                            checked = section.visible,
+                            onCheckedChange = { checked ->
+                                val updated =
+                                    sections.mapIndexed { idx, item ->
+                                        if (idx == index) item.copy(visible = checked) else item
+                                    }
+                                onSave(HomeLayoutPreferences(sections = updated))
+                            },
+                            colors = switchColors,
+                            modifier =
+                                Modifier.semantics {
+                                    contentDescription = toggleLabel
+                                },
+                        )
+                    }
                 }
             }
         }

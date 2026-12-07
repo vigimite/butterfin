@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use crate::domain::{
-    ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences, SavedAccount,
-    SavedServer, SeriesTrackPreference, ServerUrl, StoredAccountPin,
+    ActiveSession, AppSettings, ButterfinError, HomeFeed, HomeLayoutPreferences,
+    LibraryViewPreferences, SavedAccount, SavedServer, SeriesTrackPreference, ServerUrl,
+    StoredAccountPin,
 };
 
 pub(crate) trait LocalStore: Send + Sync {
@@ -36,7 +37,13 @@ pub(crate) trait LocalStore: Send + Sync {
     fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError>;
     fn remove_server(&self, server_id: &str) -> Result<Vec<ActiveSession>, ButterfinError>;
     fn home_cache(&self, cache_key: &str) -> Result<Option<HomeFeed>, ButterfinError>;
-    fn save_home_cache(&self, cache_key: &str, feed: &HomeFeed) -> Result<(), ButterfinError>;
+    fn save_home_cache_if_current(
+        &self,
+        session: &ActiveSession,
+        expected_layout: &HomeLayoutPreferences,
+        cache_key: &str,
+        feed: &HomeFeed,
+    ) -> Result<bool, ButterfinError>;
     fn settings(&self) -> Result<AppSettings, ButterfinError>;
     fn save_settings(&self, settings: &AppSettings) -> Result<(), ButterfinError>;
     fn library_view_preferences(
@@ -68,6 +75,16 @@ pub(crate) trait LocalStore: Send + Sync {
         account_id: &str,
         series_id: &str,
     ) -> Result<(), ButterfinError>;
+    fn home_layout_preferences(
+        &self,
+        account_id: &str,
+    ) -> Result<Option<HomeLayoutPreferences>, ButterfinError>;
+    fn save_home_layout_preferences(
+        &self,
+        account_id: &str,
+        prefs: &HomeLayoutPreferences,
+    ) -> Result<(), ButterfinError>;
+    fn clear_home_layout_preferences(&self, account_id: &str) -> Result<(), ButterfinError>;
 
     fn require_session(&self) -> Result<ActiveSession, ButterfinError> {
         self.session()?.ok_or(ButterfinError::NotSignedIn)

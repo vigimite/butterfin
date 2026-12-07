@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -55,8 +56,12 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -68,16 +73,23 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
+import androidx.tv.material3.Switch
+import androidx.tv.material3.SwitchDefaults
 import androidx.tv.material3.Text
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AccountPinFlow
 import dev.butterfin.app.state.AccountPinState
 import dev.butterfin.app.state.AccountPinStep
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.state.DEFAULT_HOME_LAYOUT_PREFERENCES
 import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryScanState
 import dev.butterfin.app.state.ServerEndpointsEditorState
 import dev.butterfin.app.state.hasDualEndpoints
+import dev.butterfin.app.state.homeSectionKey
+import dev.butterfin.app.state.isDefaultHomeLayout
+import dev.butterfin.app.state.moveHomeSection
+import dev.butterfin.app.state.reconcileHomeLayoutSections
 import dev.butterfin.app.ui.player.SubtitleStylePreviewBox
 import dev.butterfin.app.ui.player.subtitleBackgroundLabel
 import dev.butterfin.app.ui.player.subtitleColorLabel
@@ -121,6 +133,8 @@ import dev.butterfin.app.ui.shared.formatCrashLogForDisplay
 import dev.butterfin.app.ui.shared.formatHdrSummary
 import dev.butterfin.app.ui.shared.formatServerVersion
 import dev.butterfin.app.ui.shared.formatSyncOffsetMs
+import dev.butterfin.app.ui.shared.homeLayoutSummary
+import dev.butterfin.app.ui.shared.homeSectionTitle
 import dev.butterfin.app.ui.shared.idleTimeoutLabel
 import dev.butterfin.app.ui.shared.libraryScanStatusText
 import dev.butterfin.app.ui.shared.modeFor
@@ -143,6 +157,7 @@ import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.DateFormatPreference
+import uniffi.butterfin_core.HomeLayoutPreferences
 import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MatchFrameRateMode
@@ -162,6 +177,9 @@ private val CATEGORY_INDICATOR_SHAPE = RoundedCornerShape(topEnd = 3.dp, bottomE
 private val LICENSES_DIALOG_SHAPE = RoundedCornerShape(14.dp)
 private val LICENSES_ROW_SHAPE = RoundedCornerShape(10.dp)
 private val SERVER_ENDPOINTS_DIALOG_SHAPE = RoundedCornerShape(14.dp)
+private val HOME_LAYOUT_DIALOG_SHAPE = RoundedCornerShape(14.dp)
+private val HOME_LAYOUT_ROW_SHAPE = RoundedCornerShape(10.dp)
+private val HOME_LAYOUT_ICON_BUTTON_SHAPE = RoundedCornerShape(8.dp)
 private val ACCENT_SWATCH_DEFAULT_BORDER =
     Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)), shape = CircleShape)
 private val ACCENT_SWATCH_SELECTED_BORDER =
@@ -178,6 +196,7 @@ private val MATCH_FRAME_RATE_MODES: List<MatchFrameRateMode> =
     )
 internal const val OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG = "tv-open-source-licenses-overlay"
 internal const val TV_SERVER_ENDPOINTS_OVERLAY_TEST_TAG = "tv-server-endpoints-overlay"
+internal const val TV_HOME_LAYOUT_OVERLAY_TEST_TAG = "tv-home-layout-overlay"
 internal const val TV_SETTINGS_CATEGORY_DEBOUNCE_MS = 100L
 
 private sealed interface TvSettingsOverlay {
@@ -203,6 +222,8 @@ private sealed interface TvSettingsOverlay {
 
     data object DateFormat : TvSettingsOverlay
 
+    data object HomeLayout : TvSettingsOverlay
+
     data object StartupBehavior : TvSettingsOverlay
 
     data object RescanLibrary : TvSettingsOverlay
@@ -224,6 +245,7 @@ private class TvSettingsFocusTargets {
     val idleTimeout: FocusRequester = FocusRequester()
     val timeFormat: FocusRequester = FocusRequester()
     val dateFormat: FocusRequester = FocusRequester()
+    val homeLayout: FocusRequester = FocusRequester()
     val startupBehavior: FocusRequester = FocusRequester()
     val setPin: FocusRequester = FocusRequester()
     val changePin: FocusRequester = FocusRequester()
@@ -246,6 +268,7 @@ internal fun TvSettingsScreen(
     languageSettings: LanguageSettingsState = LanguageSettingsState(),
     libraryScan: LibraryScanState = LibraryScanState(),
     libraries: List<LibrarySummary> = emptyList(),
+    homeLayout: HomeLayoutPreferences = DEFAULT_HOME_LAYOUT_PREFERENCES,
     accountPin: AccountPinState? = null,
     serverEndpointsEditor: ServerEndpointsEditorState? = null,
     lastCrashLog: String? = null,
@@ -318,6 +341,7 @@ internal fun TvSettingsScreen(
 
             TvSettingsOverlay.TimeFormat,
             TvSettingsOverlay.DateFormat,
+            TvSettingsOverlay.HomeLayout,
             -> true
 
             TvSettingsOverlay.StartupBehavior -> true
@@ -359,6 +383,7 @@ internal fun TvSettingsScreen(
                 TvSettingsOverlay.IdleTimeout -> focusTargets.idleTimeout
                 TvSettingsOverlay.TimeFormat -> focusTargets.timeFormat
                 TvSettingsOverlay.DateFormat -> focusTargets.dateFormat
+                TvSettingsOverlay.HomeLayout -> focusTargets.homeLayout
                 TvSettingsOverlay.StartupBehavior -> focusTargets.startupBehavior
                 TvSettingsOverlay.RescanLibrary -> focusTargets.rescanLibrary
                 TvSettingsOverlay.Licenses -> focusTargets.openSourceLicenses
@@ -481,6 +506,7 @@ internal fun TvSettingsScreen(
                 languageSettings = languageSettings,
                 libraryScan = libraryScan,
                 libraries = libraries,
+                homeLayout = homeLayout,
                 lastCrashLog = lastCrashLog,
                 aboutInfo = aboutInfo,
                 activeCategoryFocus = activeCategoryFocus,
@@ -507,6 +533,7 @@ internal fun TvSettingsScreen(
                 idleTimeoutOptions = idleTimeoutOptions,
                 languageSettings = languageSettings,
                 libraries = libraries,
+                homeLayout = homeLayout,
                 dispatch = dispatch,
                 onDismiss = dismissOverlay,
             )
@@ -715,6 +742,7 @@ private fun TvSettingsDetailPane(
     languageSettings: LanguageSettingsState,
     libraryScan: LibraryScanState,
     libraries: List<LibrarySummary>,
+    homeLayout: HomeLayoutPreferences,
     lastCrashLog: String?,
     aboutInfo: AppAboutInfo?,
     activeCategoryFocus: FocusRequester,
@@ -782,6 +810,8 @@ private fun TvSettingsDetailPane(
                             tvAppearanceCategoryItems(
                                 settings = settings,
                                 idleTimeoutOptions = idleTimeoutOptions,
+                                libraries = libraries,
+                                homeLayout = homeLayout,
                                 leftToCategory = leftToCategory,
                                 focusTargets = focusTargets,
                                 onOpenOverlay = onOpenOverlay,
@@ -1165,6 +1195,8 @@ private fun LazyListScope.tvAudioAndSubtitlesCategoryItems(
 private fun LazyListScope.tvAppearanceCategoryItems(
     settings: AppSettings,
     idleTimeoutOptions: List<IdleTimeoutOption>,
+    libraries: List<LibrarySummary>,
+    homeLayout: HomeLayoutPreferences,
     leftToCategory: Modifier,
     focusTargets: TvSettingsFocusTargets,
     onOpenOverlay: (TvSettingsOverlay) -> Unit,
@@ -1248,6 +1280,18 @@ private fun LazyListScope.tvAppearanceCategoryItems(
                 value = dateFormatOptionLabel(settings.dateFormat),
                 onClick = { onOpenOverlay(TvSettingsOverlay.DateFormat) },
                 modifier = leftToCategory.focusRequester(focusTargets.dateFormat),
+            )
+        }
+    }
+
+    item(key = "appearance-home-screen", contentType = "settings-group") {
+        TvSettingsGroupCard(title = stringResource(R.string.settings_group_home_screen)) {
+            TvSettingsSelectRow(
+                title = stringResource(R.string.settings_home_layout_label),
+                subtitle = stringResource(R.string.settings_home_layout_subtitle),
+                value = homeLayoutSummary(homeLayout, libraries),
+                onClick = { onOpenOverlay(TvSettingsOverlay.HomeLayout) },
+                modifier = leftToCategory.focusRequester(focusTargets.homeLayout),
             )
         }
     }
@@ -1629,6 +1673,7 @@ private fun TvSettingsOverlayHost(
     idleTimeoutOptions: List<IdleTimeoutOption>,
     languageSettings: LanguageSettingsState,
     libraries: List<LibrarySummary>,
+    homeLayout: HomeLayoutPreferences,
     dispatch: (AppEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1808,6 +1853,16 @@ private fun TvSettingsOverlayHost(
                     dispatch(AppEvent.SetDateFormat(format))
                     onDismiss()
                 },
+                onDismiss = onDismiss,
+            )
+        }
+
+        TvSettingsOverlay.HomeLayout -> {
+            TvHomeLayoutOverlay(
+                homeLayout = homeLayout,
+                libraries = libraries,
+                onSave = { preferences -> dispatch(AppEvent.SaveHomeLayout(preferences)) },
+                onReset = { dispatch(AppEvent.ResetHomeLayout) },
                 onDismiss = onDismiss,
             )
         }
@@ -2365,6 +2420,408 @@ private fun TvServerEndpointsOverlay(
                             .focusProperties {
                                 up = verifyFocus
                                 left = cancelFocus
+                                right = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            },
+                )
+            }
+        }
+    }
+}
+
+@Stable
+private class HomeLayoutRowFocus {
+    val toggle: FocusRequester = FocusRequester()
+    val moveUp: FocusRequester = FocusRequester()
+    val moveDown: FocusRequester = FocusRequester()
+}
+
+private data class PendingHomeLayoutReorderFocus(
+    val sectionKey: String,
+    val isMoveUp: Boolean,
+)
+
+@Composable
+internal fun TvHomeLayoutOverlay(
+    homeLayout: HomeLayoutPreferences,
+    libraries: List<LibrarySummary>,
+    onSave: (HomeLayoutPreferences) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val confirmKeyGuard = remember { ConfirmKeyGuard() }
+    val sections =
+        remember(homeLayout, libraries) {
+            reconcileHomeLayoutSections(homeLayout, libraries)
+        }
+    val isDefault =
+        remember(homeLayout, libraries) {
+            isDefaultHomeLayout(homeLayout, libraries)
+        }
+    val libraryNamesById =
+        remember(libraries) {
+            libraries.associate { it.id.trim() to it.name }
+        }
+    val rowFocusByKey = remember { mutableMapOf<String, HomeLayoutRowFocus>() }
+    val resetFocus = remember { FocusRequester() }
+    val doneFocus = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    var pendingReorderFocus by remember { mutableStateOf<PendingHomeLayoutReorderFocus?>(null) }
+
+    val focusedRowBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = HOME_LAYOUT_ROW_SHAPE)
+        }
+    val toggleShape = ClickableSurfaceDefaults.shape(shape = HOME_LAYOUT_ROW_SHAPE)
+    val toggleColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+        )
+    val toggleScale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
+    val toggleBorder = ClickableSurfaceDefaults.border(focusedBorder = focusedRowBorder)
+    val toggleGlow = ClickableSurfaceDefaults.glow()
+
+    val focusedIconBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = HOME_LAYOUT_ICON_BUTTON_SHAPE)
+        }
+    val restingIconBorder =
+        remember(colors.subtleBorder) {
+            Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.55f)), shape = HOME_LAYOUT_ICON_BUTTON_SHAPE)
+        }
+    val iconShape = ClickableSurfaceDefaults.shape(shape = HOME_LAYOUT_ICON_BUTTON_SHAPE)
+    val iconColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = colors.cardPlaceholder.copy(alpha = 0.45f),
+            contentColor = Color.White,
+            focusedContainerColor = colors.accent.copy(alpha = 0.28f),
+            focusedContentColor = Color.White,
+        )
+    val iconScale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
+    val iconBorder =
+        ClickableSurfaceDefaults.border(
+            border = restingIconBorder,
+            focusedBorder = focusedIconBorder,
+        )
+    val iconGlow = ClickableSurfaceDefaults.glow()
+    val switchColors =
+        SwitchDefaults.colors(
+            checkedThumbColor = colors.onAccent,
+            checkedTrackColor = colors.accent,
+            checkedBorderColor = colors.accent,
+            uncheckedThumbColor = colors.mutedText,
+            uncheckedTrackColor = colors.background,
+            uncheckedBorderColor = colors.subtleBorder,
+        )
+
+    BackHandler(onBack = onDismiss)
+
+    LaunchedEffect(Unit) {
+        val firstKey = sections.firstOrNull()?.let { homeSectionKey(it.id) }
+        val initialTarget =
+            if (firstKey != null) {
+                rowFocusByKey.getOrPut(firstKey) { HomeLayoutRowFocus() }.toggle
+            } else {
+                doneFocus
+            }
+        requestFocusWithRetry(initialTarget)
+    }
+
+    LaunchedEffect(sections, pendingReorderFocus) {
+        val pending = pendingReorderFocus ?: return@LaunchedEffect
+        val targetIndex = sections.indexOfFirst { homeSectionKey(it.id) == pending.sectionKey }
+        if (targetIndex >= 0) {
+            withFrameNanos {}
+            val layoutInfo = listState.layoutInfo
+            val visibleStart = layoutInfo.viewportStartOffset + layoutInfo.beforeContentPadding
+            val visibleEnd = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+            val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+            val isFullyVisible =
+                itemInfo != null &&
+                    itemInfo.offset >= visibleStart &&
+                    itemInfo.offset + itemInfo.size <= visibleEnd
+            if (!isFullyVisible) {
+                listState.scrollToItem(targetIndex)
+            }
+            val rowFocus = rowFocusByKey.getOrPut(pending.sectionKey) { HomeLayoutRowFocus() }
+            requestFocusWithRetry(if (pending.isMoveUp) rowFocus.moveUp else rowFocus.moveDown)
+        }
+        if (pendingReorderFocus == pending) {
+            pendingReorderFocus = null
+        }
+    }
+
+    val resetAlpha = if (isDefault) 0.45f else 1f
+
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.60f))
+                .onPreviewKeyEvent(confirmKeyGuard::handle)
+                .padding(horizontal = 48.dp, vertical = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .width(580.dp)
+                    .heightIn(max = 480.dp)
+                    .testTag(TV_HOME_LAYOUT_OVERLAY_TEST_TAG)
+                    .clip(HOME_LAYOUT_DIALOG_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.96f))
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), HOME_LAYOUT_DIALOG_SHAPE)
+                    .focusGroup()
+                    .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_home_layout_label),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.settings_home_layout_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.mutedText,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            ProvideTvPivotScroll(parentFraction = 0.35f) {
+                LazyColumn(
+                    state = listState,
+                    modifier =
+                        Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .focusGroup(),
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    itemsIndexed(
+                        items = sections,
+                        key = { _, section -> homeSectionKey(section.id) },
+                        contentType = { _, _ -> "home-layout-row" },
+                    ) { index, section ->
+                        val sectionKey = homeSectionKey(section.id)
+                        val rowFocus =
+                            remember(sectionKey) {
+                                rowFocusByKey.getOrPut(sectionKey) { HomeLayoutRowFocus() }
+                            }
+                        val title = homeSectionTitle(section.id, libraryNamesById)
+                        val isFirst = index == 0
+                        val isLast = index == sections.lastIndex
+                        val canMoveUp = index > 0
+                        val canMoveDown = index < sections.lastIndex
+                        val moveUpDescription = stringResource(R.string.settings_home_layout_move_up, title)
+                        val moveDownDescription = stringResource(R.string.settings_home_layout_move_down, title)
+                        val upAlpha = if (canMoveUp) 1f else 0.35f
+                        val downAlpha = if (canMoveDown) 1f else 0.35f
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                onClick = {
+                                    val updated =
+                                        sections.mapIndexed { idx, item ->
+                                            if (idx == index) item.copy(visible = !item.visible) else item
+                                        }
+                                    onSave(HomeLayoutPreferences(sections = updated))
+                                },
+                                shape = toggleShape,
+                                colors = toggleColors,
+                                scale = toggleScale,
+                                border = toggleBorder,
+                                glow = toggleGlow,
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .focusRequester(rowFocus.toggle)
+                                        .focusProperties {
+                                            left = FocusRequester.Cancel
+                                            right = rowFocus.moveUp
+                                            if (isFirst) up = FocusRequester.Cancel
+                                            if (isLast) down = resetFocus
+                                        }.semantics {
+                                            role = Role.Switch
+                                            toggleableState = ToggleableState(section.visible)
+                                        },
+                            ) {
+                                Row(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (section.visible) Color.White else colors.mutedText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier =
+                                            Modifier
+                                                .weight(1f)
+                                                .padding(end = 12.dp),
+                                    )
+                                    Switch(
+                                        checked = section.visible,
+                                        onCheckedChange = null,
+                                        colors = switchColors,
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = {
+                                    if (canMoveUp) {
+                                        pendingReorderFocus =
+                                            PendingHomeLayoutReorderFocus(
+                                                sectionKey = sectionKey,
+                                                isMoveUp = true,
+                                            )
+                                        onSave(
+                                            HomeLayoutPreferences(
+                                                sections = moveHomeSection(sections, index, index - 1),
+                                            ),
+                                        )
+                                    }
+                                },
+                                shape = iconShape,
+                                colors = iconColors,
+                                scale = iconScale,
+                                border = iconBorder,
+                                glow = iconGlow,
+                                modifier =
+                                    Modifier
+                                        .size(36.dp)
+                                        .graphicsLayer { alpha = upAlpha }
+                                        .focusRequester(rowFocus.moveUp)
+                                        .focusProperties {
+                                            left = rowFocus.toggle
+                                            right = rowFocus.moveDown
+                                            if (isFirst) up = FocusRequester.Cancel
+                                            if (isLast) down = doneFocus
+                                        }.semantics {
+                                            contentDescription = moveUpDescription
+                                        },
+                            ) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = ButterfinIcons.ChevronUp,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = {
+                                    if (canMoveDown) {
+                                        pendingReorderFocus =
+                                            PendingHomeLayoutReorderFocus(
+                                                sectionKey = sectionKey,
+                                                isMoveUp = false,
+                                            )
+                                        onSave(
+                                            HomeLayoutPreferences(
+                                                sections = moveHomeSection(sections, index, index + 1),
+                                            ),
+                                        )
+                                    }
+                                },
+                                shape = iconShape,
+                                colors = iconColors,
+                                scale = iconScale,
+                                border = iconBorder,
+                                glow = iconGlow,
+                                modifier =
+                                    Modifier
+                                        .size(36.dp)
+                                        .graphicsLayer { alpha = downAlpha }
+                                        .focusRequester(rowFocus.moveDown)
+                                        .focusProperties {
+                                            left = rowFocus.moveUp
+                                            right = FocusRequester.Cancel
+                                            if (isFirst) up = FocusRequester.Cancel
+                                            if (isLast) down = doneFocus
+                                        }.semantics {
+                                            contentDescription = moveDownDescription
+                                        },
+                            ) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = ButterfinIcons.ChevronDown,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(colors.subtleBorder.copy(alpha = 0.45f)),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvActionButton(
+                    label = stringResource(R.string.settings_home_layout_reset),
+                    onClick = {
+                        if (!isDefault) {
+                            onReset()
+                        }
+                    },
+                    primary = false,
+                    modifier =
+                        Modifier
+                            .graphicsLayer { alpha = resetAlpha }
+                            .focusRequester(resetFocus)
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = doneFocus
+                                down = FocusRequester.Cancel
+                            },
+                )
+                TvActionButton(
+                    label = stringResource(R.string.action_done),
+                    onClick = onDismiss,
+                    primary = true,
+                    modifier =
+                        Modifier
+                            .focusRequester(doneFocus)
+                            .focusProperties {
+                                left = resetFocus
                                 right = FocusRequester.Cancel
                                 down = FocusRequester.Cancel
                             },

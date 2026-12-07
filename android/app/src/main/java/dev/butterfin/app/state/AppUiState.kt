@@ -10,6 +10,9 @@ import uniffi.butterfin_core.DateFormatPreference
 import uniffi.butterfin_core.DiscoveredServer
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
+import uniffi.butterfin_core.HomeLayoutPreferences
+import uniffi.butterfin_core.HomeSectionConfig
+import uniffi.butterfin_core.HomeSectionId
 import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemSubtitle
@@ -115,6 +118,123 @@ internal val DEFAULT_FAVORITES_FEED =
         series = emptyList(),
         episodes = emptyList(),
     )
+internal val DEFAULT_HOME_LAYOUT_PREFERENCES = HomeLayoutPreferences(sections = emptyList())
+
+internal fun supportsLatestHomeRail(kind: LibraryKind): Boolean =
+    when (kind) {
+        LibraryKind.MOVIES,
+        LibraryKind.TV_SHOWS,
+        LibraryKind.OTHER,
+        -> true
+
+        LibraryKind.COLLECTIONS -> false
+    }
+
+internal fun homeSectionKey(id: HomeSectionId): String =
+    when (id) {
+        HomeSectionId.ContinueWatching -> "continue-watching"
+        HomeSectionId.Favorites -> "favorites"
+        HomeSectionId.Collections -> "collections"
+        is HomeSectionId.LatestLibrary -> "latest-${id.libraryId}"
+    }
+
+internal fun defaultHomeLayoutSections(libraries: List<LibrarySummary>): List<HomeSectionConfig> =
+    buildList {
+        add(HomeSectionConfig(id = HomeSectionId.ContinueWatching, visible = true))
+        val seenIds = HashSet<String>()
+        for (library in libraries) {
+            if (!supportsLatestHomeRail(library.kind)) continue
+            val trimmedId = library.id.trim()
+            if (trimmedId.isEmpty() || !seenIds.add(trimmedId)) continue
+            add(
+                HomeSectionConfig(
+                    id = HomeSectionId.LatestLibrary(libraryId = trimmedId),
+                    visible = true,
+                ),
+            )
+        }
+        add(HomeSectionConfig(id = HomeSectionId.Favorites, visible = false))
+        add(HomeSectionConfig(id = HomeSectionId.Collections, visible = false))
+    }
+
+internal fun reconcileHomeLayoutSections(
+    preferences: HomeLayoutPreferences,
+    libraries: List<LibrarySummary>,
+): List<HomeSectionConfig> {
+    if (preferences.sections.isEmpty()) {
+        return defaultHomeLayoutSections(libraries)
+    }
+    val preserveUnknownLibraries = libraries.isEmpty()
+    val eligibleLibraries =
+        libraries.filter { supportsLatestHomeRail(it.kind) && it.id.trim().isNotEmpty() }
+    val validLibraryIds = eligibleLibraries.mapTo(HashSet()) { it.id.trim() }
+    val seen = HashSet<HomeSectionId>()
+    val result = ArrayList<HomeSectionConfig>(preferences.sections.size + eligibleLibraries.size + 3)
+    for (section in preferences.sections) {
+        val normalizedId =
+            when (val id = section.id) {
+                HomeSectionId.ContinueWatching -> HomeSectionId.ContinueWatching
+
+                HomeSectionId.Favorites -> HomeSectionId.Favorites
+
+                HomeSectionId.Collections -> HomeSectionId.Collections
+
+                is HomeSectionId.LatestLibrary -> {
+                    val trimmed = id.libraryId.trim()
+                    if (trimmed.isEmpty()) continue
+                    if (!preserveUnknownLibraries && trimmed !in validLibraryIds) continue
+                    HomeSectionId.LatestLibrary(libraryId = trimmed)
+                }
+            }
+        if (seen.add(normalizedId)) {
+            result.add(HomeSectionConfig(id = normalizedId, visible = section.visible))
+        }
+    }
+    for (library in eligibleLibraries) {
+        val id = HomeSectionId.LatestLibrary(libraryId = library.id.trim())
+        if (seen.add(id)) {
+            result.add(HomeSectionConfig(id = id, visible = true))
+        }
+    }
+    val builtins =
+        listOf(
+            HomeSectionConfig(id = HomeSectionId.ContinueWatching, visible = true),
+            HomeSectionConfig(id = HomeSectionId.Favorites, visible = false),
+            HomeSectionConfig(id = HomeSectionId.Collections, visible = false),
+        )
+    for (builtin in builtins) {
+        if (seen.add(builtin.id)) {
+            result.add(builtin)
+        }
+    }
+    return result
+}
+
+internal fun isDefaultHomeLayout(
+    preferences: HomeLayoutPreferences,
+    libraries: List<LibrarySummary>,
+): Boolean {
+    if (preferences.sections.isEmpty()) return true
+    val resolved = reconcileHomeLayoutSections(preferences, libraries)
+    if (libraries.isEmpty() && resolved.any { it.id is HomeSectionId.LatestLibrary }) {
+        return false
+    }
+    return resolved == defaultHomeLayoutSections(libraries)
+}
+
+internal fun moveHomeSection(
+    sections: List<HomeSectionConfig>,
+    fromIndex: Int,
+    toIndex: Int,
+): List<HomeSectionConfig> {
+    if (fromIndex == toIndex || fromIndex !in sections.indices || toIndex !in sections.indices) {
+        return sections
+    }
+    val mutable = sections.toMutableList()
+    val moved = mutable.removeAt(fromIndex)
+    mutable.add(toIndex, moved)
+    return mutable
+}
 
 enum class FavoritesSection {
     All,
@@ -808,6 +928,7 @@ data class ReadyState(
     val idleTimeoutOptions: List<IdleTimeoutOption> = emptyList(),
     val backStack: List<AppDestination> = listOf(AppDestination.Home),
     val home: HomeState = HomeState(),
+    val homeLayout: HomeLayoutPreferences = DEFAULT_HOME_LAYOUT_PREFERENCES,
     val favorites: FavoritesState = FavoritesState(),
     val library: LibraryState? = null,
     val cachedLibrariesById: Map<String, LibraryState> = emptyMap(),
@@ -1278,6 +1399,12 @@ sealed interface AppEvent {
     data class SetDateFormat(
         val format: DateFormatPreference,
     ) : AppEvent
+
+    data class SaveHomeLayout(
+        val preferences: HomeLayoutPreferences,
+    ) : AppEvent
+
+    data object ResetHomeLayout : AppEvent
 
     data class SelectNav(
         val nav: NavDestination,

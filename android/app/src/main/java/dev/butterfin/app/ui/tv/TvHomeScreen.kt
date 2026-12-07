@@ -63,6 +63,10 @@ private val STATUS_PILL_SHAPE = RoundedCornerShape(8.dp)
 
 private enum class TvHomeCardContentType {
     ContinueWatching,
+    FavoritesPoster,
+    FavoritesBackdrop,
+    CollectionsPoster,
+    CollectionsBackdrop,
     LatestPoster,
     LatestBackdrop,
 }
@@ -134,7 +138,9 @@ internal fun TvHomeScreen(
                 ?.items
                 ?.firstOrNull()
     val heroSelection = remember { HomeHeroSelection(fallbackCard) }
-    var hasRequestedInitialFocus by remember { mutableStateOf(false) }
+    var hasFocusedRails by remember { mutableStateOf(false) }
+    var hasFocusedEmpty by remember { mutableStateOf(false) }
+    val canFocusEmptyState = home.rails.isEmpty() && !home.isRefreshing
 
     LaunchedEffect(home.rails) {
         val currentId = heroSelection.card?.id
@@ -149,11 +155,22 @@ internal fun TvHomeScreen(
         heroSelection.card = refreshed ?: fallbackCard
     }
 
-    LaunchedEffect(firstNonEmptyRailIndex, autoFocusContent) {
-        if (!autoFocusContent || hasRequestedInitialFocus || firstNonEmptyRailIndex < 0) {
+    LaunchedEffect(firstNonEmptyRailIndex, canFocusEmptyState, autoFocusContent) {
+        if (firstNonEmptyRailIndex < 0) {
+            hasFocusedRails = false
+        }
+        if (!canFocusEmptyState) {
+            hasFocusedEmpty = false
+        }
+        if (!autoFocusContent) {
             return@LaunchedEffect
         }
-        if (restoreTarget != null) {
+        val shouldFocusRails = firstNonEmptyRailIndex >= 0 && !hasFocusedRails
+        val shouldFocusEmpty = canFocusEmptyState && !hasFocusedEmpty
+        if (!shouldFocusRails && !shouldFocusEmpty) {
+            return@LaunchedEffect
+        }
+        if (shouldFocusRails && restoreTarget != null) {
             val (railIndex, cardIndex, _) = restoreTarget
             val rail = home.rails.getOrNull(railIndex)
             if (rail != null) {
@@ -173,7 +190,8 @@ internal fun TvHomeScreen(
             }
         }
         if (requestFocusWithRetry(initialFocus)) {
-            hasRequestedInitialFocus = true
+            hasFocusedRails = shouldFocusRails
+            hasFocusedEmpty = shouldFocusEmpty
             onContentFocused()
         }
     }
@@ -251,10 +269,10 @@ internal fun TvHomeScreen(
                                 Text(
                                     text =
                                         stringResource(
-                                            if (home.isRefreshing) {
-                                                R.string.home_loading_libraries
-                                            } else {
-                                                R.string.home_no_libraries
+                                            when {
+                                                home.isRefreshing -> R.string.home_loading_libraries
+                                                home.libraries.isEmpty() -> R.string.home_no_libraries
+                                                else -> R.string.home_all_rows_hidden
                                             },
                                         ),
                                     style = MaterialTheme.typography.bodyLarge,
@@ -280,6 +298,8 @@ internal fun TvHomeScreen(
                         contentType = { _, rail ->
                             when (rail.kind) {
                                 RailKind.ContinueWatching -> "continue-watching-rail"
+                                RailKind.Favorites -> "favorites-rail"
+                                RailKind.Collections -> "collections-rail"
                                 is RailKind.Latest -> "latest-rail"
                             }
                         },
@@ -450,7 +470,11 @@ private fun TvHomeRail(
     val captionMode =
         when (rail.kind) {
             RailKind.ContinueWatching -> TvCardCaptionMode.Overlay
-            is RailKind.Latest -> TvCardCaptionMode.TitleOnly
+
+            RailKind.Favorites,
+            RailKind.Collections,
+            is RailKind.Latest,
+            -> TvCardCaptionMode.TitleOnly
         }
 
     Column(
@@ -489,6 +513,20 @@ private fun TvHomeRail(
                     contentType = { _, card ->
                         when (rail.kind) {
                             RailKind.ContinueWatching -> TvHomeCardContentType.ContinueWatching
+
+                            RailKind.Favorites -> {
+                                when (card.aspect) {
+                                    CardAspect.POSTER -> TvHomeCardContentType.FavoritesPoster
+                                    CardAspect.BACKDROP -> TvHomeCardContentType.FavoritesBackdrop
+                                }
+                            }
+
+                            RailKind.Collections -> {
+                                when (card.aspect) {
+                                    CardAspect.POSTER -> TvHomeCardContentType.CollectionsPoster
+                                    CardAspect.BACKDROP -> TvHomeCardContentType.CollectionsBackdrop
+                                }
+                            }
 
                             is RailKind.Latest -> {
                                 when (card.aspect) {

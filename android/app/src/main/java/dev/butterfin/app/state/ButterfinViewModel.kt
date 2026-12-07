@@ -56,6 +56,7 @@ import uniffi.butterfin_core.DisplayProfile
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.HdrCapabilities
 import uniffi.butterfin_core.HomeFeed
+import uniffi.butterfin_core.HomeLayoutPreferences
 import uniffi.butterfin_core.IdleBackdropItem
 import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.InternalException
@@ -145,6 +146,7 @@ private data class BootstrapSnapshot(
     val cachedHome: HomeFeed? = null,
     val cacheError: String? = null,
     val libraryPrefs: Map<String, LibraryViewPreferences> = emptyMap(),
+    val homeLayout: HomeLayoutPreferences = DEFAULT_HOME_LAYOUT_PREFERENCES,
     val accountsError: Throwable? = null,
 )
 
@@ -152,6 +154,7 @@ private data class ReadySessionCacheSnapshot(
     val cachedHome: HomeFeed?,
     val cacheError: String?,
     val libraryPrefs: Map<String, LibraryViewPreferences>,
+    val homeLayout: HomeLayoutPreferences,
 )
 
 private enum class LoadSlot {
@@ -256,6 +259,9 @@ class ButterfinViewModel(
     private val seriesTrackPrefsJobs = mutableListOf<Job>()
     private val pendingSeriesTrackUpdates = mutableMapOf<String, Int>()
     private val confirmedSeriesTrackPrefs = mutableMapOf<String, SeriesTrackPreference?>()
+    private val homeLayoutMutex = Mutex()
+    private var homeLayoutJob: Job? = null
+    private var confirmedHomeLayout: HomeLayoutPreferences? = null
     private val playbackReportMutex = Mutex()
     private val closedPlaySessions = LinkedHashSet<String>()
     private val pendingPlayedUpdates = mutableSetOf<String>()
@@ -449,6 +455,14 @@ class ButterfinViewModel(
 
             is AppEvent.SetDateFormat -> {
                 setDateFormat(event.format)
+            }
+
+            is AppEvent.SaveHomeLayout -> {
+                saveHomeLayout(event.preferences)
+            }
+
+            AppEvent.ResetHomeLayout -> {
+                resetHomeLayout()
             }
 
             is AppEvent.SelectNav -> {
@@ -732,6 +746,7 @@ class ButterfinViewModel(
                         cachedHome = cacheSnapshot.cachedHome,
                         cacheError = cacheSnapshot.cacheError,
                         libraryPrefs = cacheSnapshot.libraryPrefs,
+                        homeLayout = cacheSnapshot.homeLayout,
                     )
                 }
 
@@ -776,6 +791,7 @@ class ButterfinViewModel(
             val activeSession = snapshot.activeSession ?: return@launch
 
             invalidateSessionState()
+            confirmedHomeLayout = snapshot.homeLayout
             _state.value =
                 AppUiState.Ready(
                     buildReadyState(
@@ -784,6 +800,7 @@ class ButterfinViewModel(
                         cachedHome = snapshot.cachedHome,
                         cacheError = snapshot.cacheError,
                         savedLibraryPrefs = snapshot.libraryPrefs,
+                        savedHomeLayout = snapshot.homeLayout,
                     ),
                 )
             refreshHome(
@@ -837,10 +854,19 @@ class ButterfinViewModel(
                 Log.w(TAG, "Failed to load persisted library view preferences: ${e.displayMessage()}")
                 emptyMap()
             }
+        val homeLayout =
+            try {
+                core.homeLayoutPreferences()
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                Log.w(TAG, "Failed to load persisted home layout preferences: ${e.displayMessage()}")
+                DEFAULT_HOME_LAYOUT_PREFERENCES
+            }
         return ReadySessionCacheSnapshot(
             cachedHome = cachedHome,
             cacheError = cacheError,
             libraryPrefs = libraryPrefs,
+            homeLayout = homeLayout,
         )
     }
 
@@ -850,6 +876,7 @@ class ButterfinViewModel(
         cachedHome: HomeFeed?,
         cacheError: String?,
         savedLibraryPrefs: Map<String, LibraryViewPreferences>,
+        savedHomeLayout: HomeLayoutPreferences,
     ): ReadyState {
         val cachedPresets = presetOptions
         return ReadyState(
@@ -865,6 +892,7 @@ class ButterfinViewModel(
                     isRefreshing = true,
                     error = cacheError,
                 ),
+            homeLayout = savedHomeLayout,
             libraryPrefsById = savedLibraryPrefs,
             lastCrashLog = if (crashLogLoaded) cachedCrashLog else null,
             aboutInfo = baseAboutInfo,
@@ -923,6 +951,7 @@ class ButterfinViewModel(
     private fun invalidateSessionState(exceptSlot: LoadSlot? = null): Long {
         sessionGeneration += 1
         confirmedLanguagePrefs = null
+        confirmedHomeLayout = null
         suspendedReadyState = null
         refreshHomeOnResume = false
         activeQuickConnectPoll = null
@@ -935,6 +964,7 @@ class ButterfinViewModel(
         cancelLanguagePrefsWrites()
         cancelLibraryPrefsWrites()
         cancelSeriesTrackPrefsWrites()
+        cancelHomeLayoutWrites()
         return sessionGeneration
     }
 
@@ -2297,16 +2327,18 @@ class ButterfinViewModel(
                         libraryPrefsMutex.withLock {
                             languagePrefsMutex.withLock {
                                 seriesTrackPrefsMutex.withLock {
-                                    if (!currentCoroutineContext().isActive ||
-                                        sessionGeneration != expectedGeneration
-                                    ) {
-                                        return@withLock null
-                                    }
-                                    val session =
-                                        withContext(Dispatchers.IO) {
-                                            core.completeQuickConnect(serverUrl, qcSession.secret)
+                                    homeLayoutMutex.withLock {
+                                        if (!currentCoroutineContext().isActive ||
+                                            sessionGeneration != expectedGeneration
+                                        ) {
+                                            return@withLock null
                                         }
-                                    session to invalidateSessionState(exceptSlot = LoadSlot.QUICK_CONNECT)
+                                        val session =
+                                            withContext(Dispatchers.IO) {
+                                                core.completeQuickConnect(serverUrl, qcSession.secret)
+                                            }
+                                        session to invalidateSessionState(exceptSlot = LoadSlot.QUICK_CONNECT)
+                                    }
                                 }
                             }
                         } ?: return
@@ -2392,16 +2424,18 @@ class ButterfinViewModel(
                     libraryPrefsMutex.withLock {
                         languagePrefsMutex.withLock {
                             seriesTrackPrefsMutex.withLock {
-                                if (!currentCoroutineContext().isActive ||
-                                    sessionGeneration != expectedGeneration
-                                ) {
-                                    return@withLock null
-                                }
-                                val session =
-                                    withContext(Dispatchers.IO) {
-                                        core.signIn(serverUrl, username, password)
+                                homeLayoutMutex.withLock {
+                                    if (!currentCoroutineContext().isActive ||
+                                        sessionGeneration != expectedGeneration
+                                    ) {
+                                        return@withLock null
                                     }
-                                session to invalidateSessionState(exceptSlot = LoadSlot.SIGN_IN)
+                                    val session =
+                                        withContext(Dispatchers.IO) {
+                                            core.signIn(serverUrl, username, password)
+                                        }
+                                    session to invalidateSessionState(exceptSlot = LoadSlot.SIGN_IN)
+                                }
                             }
                         }
                     } ?: return@launchSlot
@@ -2452,6 +2486,7 @@ class ButterfinViewModel(
         if (currentSlot != null) {
             jobs.remove(currentSlot)
         }
+        confirmedHomeLayout = cacheSnapshot.homeLayout
         _state.value =
             AppUiState.Ready(
                 buildReadyState(
@@ -2460,6 +2495,7 @@ class ButterfinViewModel(
                     cachedHome = cacheSnapshot.cachedHome,
                     cacheError = cacheSnapshot.cacheError,
                     savedLibraryPrefs = cacheSnapshot.libraryPrefs,
+                    savedHomeLayout = cacheSnapshot.homeLayout,
                 ),
             )
         refreshHome(
@@ -2516,7 +2552,6 @@ class ButterfinViewModel(
         if (!current.canCancel || current.isBusy || current.pinPrompt?.isVerifying == true) return
         val restored = suspendedReadyState ?: return
         suspendedReadyState = null
-        refreshHomeOnResume = false
         cancelSlot(LoadSlot.PROFILE_ACTION)
         restoreSuspendedReadyState(restored = restored, activeSettings = current.settings)
     }
@@ -2599,16 +2634,18 @@ class ButterfinViewModel(
                     libraryPrefsMutex.withLock {
                         languagePrefsMutex.withLock {
                             seriesTrackPrefsMutex.withLock {
-                                if (!currentCoroutineContext().isActive ||
-                                    sessionGeneration != expectedGeneration
-                                ) {
-                                    return@withLock null
-                                }
-                                val session =
-                                    withContext(Dispatchers.IO) {
-                                        core.switchAccountWithPin(accountId, pin)
+                                homeLayoutMutex.withLock {
+                                    if (!currentCoroutineContext().isActive ||
+                                        sessionGeneration != expectedGeneration
+                                    ) {
+                                        return@withLock null
                                     }
-                                session to invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
+                                    val session =
+                                        withContext(Dispatchers.IO) {
+                                            core.switchAccountWithPin(accountId, pin)
+                                        }
+                                    session to invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
+                                }
                             }
                         }
                     } ?: return@launchSlot
@@ -2987,27 +3024,29 @@ class ButterfinViewModel(
                     libraryPrefsMutex.withLock {
                         languagePrefsMutex.withLock {
                             seriesTrackPrefsMutex.withLock {
-                                if (!currentCoroutineContext().isActive ||
-                                    sessionGeneration != expectedGeneration
-                                ) {
-                                    return@withLock null
+                                homeLayoutMutex.withLock {
+                                    if (!currentCoroutineContext().isActive ||
+                                        sessionGeneration != expectedGeneration
+                                    ) {
+                                        return@withLock null
+                                    }
+                                    val (accounts, servers) =
+                                        withContext(Dispatchers.IO) {
+                                            core.removeAccount(accountId)
+                                            core.savedAccounts() to core.savedServers()
+                                        }
+                                    val activeSuspendedId = suspendedReadyState?.session?.accountId
+                                    val activeStillPresent =
+                                        activeSuspendedId != null &&
+                                            accounts.any { it.accountId == activeSuspendedId }
+                                    val nextGeneration =
+                                        if (activeSuspendedId != null && !activeStillPresent) {
+                                            invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
+                                        } else {
+                                            expectedGeneration
+                                        }
+                                    Triple(accounts, servers, nextGeneration)
                                 }
-                                val (accounts, servers) =
-                                    withContext(Dispatchers.IO) {
-                                        core.removeAccount(accountId)
-                                        core.savedAccounts() to core.savedServers()
-                                    }
-                                val activeSuspendedId = suspendedReadyState?.session?.accountId
-                                val activeStillPresent =
-                                    activeSuspendedId != null &&
-                                        accounts.any { it.accountId == activeSuspendedId }
-                                val nextGeneration =
-                                    if (activeSuspendedId != null && !activeStillPresent) {
-                                        invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
-                                    } else {
-                                        expectedGeneration
-                                    }
-                                Triple(accounts, servers, nextGeneration)
                             }
                         }
                     } ?: return@launchSlot
@@ -3112,11 +3151,11 @@ class ButterfinViewModel(
             SignInOrigin.Ready -> {
                 val restored = suspendedReadyState
                 suspendedReadyState = null
-                refreshHomeOnResume = false
                 signInOrigin = SignInOrigin.ColdStart
                 if (restored != null) {
                     restoreSuspendedReadyState(restored = restored, activeSettings = current.settings)
                 } else {
+                    refreshHomeOnResume = false
                     reloadProfilePickerOrSignIn(current.settings)
                 }
             }
@@ -3398,20 +3437,23 @@ class ButterfinViewModel(
                     libraryPrefsMutex.withLock {
                         languagePrefsMutex.withLock {
                             seriesTrackPrefsMutex.withLock {
-                                if (!currentCoroutineContext().isActive ||
-                                    sessionGeneration != expectedGeneration
-                                ) {
-                                    return@withLock null
-                                }
-                                val loaded =
-                                    withContext(Dispatchers.IO) {
-                                        core.signOut()
-                                        core.savedAccounts() to core.savedServers()
+                                homeLayoutMutex.withLock {
+                                    if (!currentCoroutineContext().isActive ||
+                                        sessionGeneration != expectedGeneration
+                                    ) {
+                                        return@withLock null
                                     }
-                                cancelLanguagePrefsWrites()
-                                cancelLibraryPrefsWrites()
-                                cancelSeriesTrackPrefsWrites()
-                                loaded
+                                    val loaded =
+                                        withContext(Dispatchers.IO) {
+                                            core.signOut()
+                                            core.savedAccounts() to core.savedServers()
+                                        }
+                                    cancelLanguagePrefsWrites()
+                                    cancelLibraryPrefsWrites()
+                                    cancelSeriesTrackPrefsWrites()
+                                    cancelHomeLayoutWrites()
+                                    loaded
+                                }
                             }
                         }
                     } ?: return@launchSlot
@@ -3809,6 +3851,117 @@ class ButterfinViewModel(
         }
     }
 
+    private fun cancelHomeLayoutWrites() {
+        homeLayoutJob?.cancel()
+        homeLayoutJob = null
+    }
+
+    private fun saveHomeLayout(preferences: HomeLayoutPreferences) {
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        cancelSlot(LoadSlot.HOME)
+        val reconciled =
+            HomeLayoutPreferences(
+                sections = reconcileHomeLayoutSections(preferences, ready.home.libraries),
+            )
+        if (confirmedHomeLayout == null) {
+            confirmedHomeLayout = ready.homeLayout
+        }
+        val fallback = confirmedHomeLayout ?: ready.homeLayout
+        updateReady { it.copy(homeLayout = reconciled, transientError = null) }
+        persistHomeLayout(
+            core = core,
+            fallback = fallback,
+            persist = { it.saveHomeLayoutPreferences(reconciled) },
+        )
+    }
+
+    private fun resetHomeLayout() {
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        cancelSlot(LoadSlot.HOME)
+        val defaults =
+            HomeLayoutPreferences(
+                sections = defaultHomeLayoutSections(ready.home.libraries),
+            )
+        if (confirmedHomeLayout == null) {
+            confirmedHomeLayout = ready.homeLayout
+        }
+        val fallback = confirmedHomeLayout ?: ready.homeLayout
+        updateReady { it.copy(homeLayout = defaults, transientError = null) }
+        persistHomeLayout(
+            core = core,
+            fallback = fallback,
+            persist = { it.resetHomeLayoutPreferences() },
+        )
+    }
+
+    private fun persistHomeLayout(
+        core: ButterfinClient,
+        fallback: HomeLayoutPreferences,
+        persist: (ButterfinClient) -> HomeLayoutPreferences,
+    ) {
+        val expectedGeneration = sessionGeneration
+        homeLayoutJob?.cancel()
+        lateinit var job: Job
+        job =
+            viewModelScope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    homeLayoutMutex.withLock {
+                        if (sessionGeneration != expectedGeneration || homeLayoutJob !== job) {
+                            return@withLock
+                        }
+                        try {
+                            val persisted = withContext(Dispatchers.IO) { persist(core) }
+                            if (sessionGeneration != expectedGeneration) return@withLock
+                            confirmedHomeLayout = persisted
+                            if (homeLayoutJob === job) {
+                                updateReadyOrSuspended { it.copy(homeLayout = persisted) }
+                                if (currentReady() != null) {
+                                    refreshHome(clearError = true)
+                                } else if (suspendedReadyState != null) {
+                                    refreshHomeOnResume = true
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            val e = t.asCoreErrorOrRethrow()
+                            if (handleSessionAuthError(e, expectedGeneration)) return@withLock
+                            if (sessionGeneration != expectedGeneration || homeLayoutJob !== job) {
+                                return@withLock
+                            }
+                            val restored =
+                                try {
+                                    withContext(Dispatchers.IO) { core.homeLayoutPreferences() }
+                                } catch (reloadThrowable: Throwable) {
+                                    val reloadError = reloadThrowable.asCoreErrorOrRethrow()
+                                    Log.w(
+                                        TAG,
+                                        "Failed to reload home layout preferences: ${reloadError.displayMessage()}",
+                                    )
+                                    confirmedHomeLayout ?: fallback
+                                }
+                            if (sessionGeneration != expectedGeneration || homeLayoutJob !== job) {
+                                return@withLock
+                            }
+                            confirmedHomeLayout = restored
+                            updateReadyOrSuspended {
+                                it.copy(
+                                    homeLayout = restored,
+                                    transientError = e.displayMessage(),
+                                )
+                            }
+                        }
+                    }
+                } finally {
+                    if (homeLayoutJob === job) {
+                        homeLayoutJob = null
+                    }
+                }
+            }
+        homeLayoutJob = job
+        job.start()
+    }
+
     private fun refreshHome(
         clearError: Boolean = true,
         silent: Boolean = false,
@@ -3831,7 +3984,7 @@ class ButterfinViewModel(
             }
             var recheckedSession: SessionSummary? = null
             try {
-                val (feed, latestSession) =
+                val (feed, latestSession, latestHomeLayout) =
                     withContext(Dispatchers.IO) {
                         if (recheckEndpointFirst) {
                             recheckedSession =
@@ -3852,9 +4005,24 @@ class ButterfinViewModel(
                                 Log.w(TAG, "Failed to read active session: ${e.displayMessage()}")
                                 recheckedSession
                             }
-                        loadedFeed to currentSession
+                        val reconciledHomeLayout =
+                            try {
+                                core.homeLayoutPreferences()
+                            } catch (t: Throwable) {
+                                val e = t.asCoreErrorOrRethrow()
+                                Log.w(TAG, "Failed to read home layout preferences: ${e.displayMessage()}")
+                                null
+                            }
+                        Triple(loadedFeed, currentSession, reconciledHomeLayout)
                     }
                 if (sessionGeneration != expectedGeneration) return@launchSlot
+                val nextHomeLayout =
+                    if (latestHomeLayout != null && homeLayoutJob?.isActive != true) {
+                        confirmedHomeLayout = latestHomeLayout
+                        latestHomeLayout
+                    } else {
+                        null
+                    }
                 updateReady { current ->
                     val (synced, _) =
                         if (latestSession != null) {
@@ -3876,7 +4044,10 @@ class ButterfinViewModel(
                                 acc.withItemResumeCleared(pendingId)
                             }
                         }
-                    synced.copy(home = adjustedHome)
+                    synced.copy(
+                        home = adjustedHome,
+                        homeLayout = nextHomeLayout ?: synced.homeLayout,
+                    )
                 }
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
@@ -6537,13 +6708,20 @@ class ButterfinViewModel(
                             Log.w(TAG, "Failed to flush pending audio offset on close", e)
                         }
                     }
-                    seriesTrackPrefsMutex.withLock {}
-                    try {
-                        closing.close()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "Failed to close Rust client", e)
+                    libraryPrefsMutex.withLock {
+                        languagePrefsMutex.withLock {
+                            seriesTrackPrefsMutex.withLock {
+                                homeLayoutMutex.withLock {
+                                    try {
+                                        closing.close()
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (e: Throwable) {
+                                        Log.w(TAG, "Failed to close Rust client", e)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -7179,7 +7357,10 @@ private fun HomeState.withItemResumeCleared(itemId: String): HomeState {
                     }
                 }
 
-                is RailKind.Latest -> {
+                RailKind.Favorites,
+                RailKind.Collections,
+                is RailKind.Latest,
+                -> {
                     val nextItems = rail.items.mapMatchingCard(itemId, ::clearCardResume)
                     if (nextItems === rail.items) rail else rail.copy(items = nextItems)
                 }

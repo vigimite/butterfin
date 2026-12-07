@@ -76,7 +76,14 @@ internal fun MobileHomeScreen(
             if (home.rails.isEmpty() && !home.isRefreshing) {
                 item(key = "home-empty", contentType = "home-empty") {
                     Text(
-                        text = stringResource(R.string.home_no_libraries),
+                        text =
+                            stringResource(
+                                if (home.libraries.isEmpty()) {
+                                    R.string.home_no_libraries
+                                } else {
+                                    R.string.home_all_rows_hidden
+                                },
+                            ),
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.mutedText,
                         modifier = Modifier.padding(horizontal = 16.dp),
@@ -90,6 +97,8 @@ internal fun MobileHomeScreen(
                 contentType = { rail ->
                     when (rail.kind) {
                         RailKind.ContinueWatching -> "continue-watching-rail"
+                        RailKind.Favorites -> "favorites-rail"
+                        RailKind.Collections -> "collections-rail"
                         is RailKind.Latest -> "latest-rail"
                     }
                 },

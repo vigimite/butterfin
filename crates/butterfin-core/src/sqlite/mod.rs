@@ -15,11 +15,12 @@ use crate::domain::presentation::{
 };
 use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, AudioNormalizationMode, ButterfinError,
-    DateFormatPreference, HomeFeed, LibraryViewPreferences, LocalStore, MatchFrameRateMode,
-    SavedAccount, SavedServer, SegmentSkipMode, SegmentSkipPreferences, SeriesSubtitlePreference,
-    SeriesTrackPreference, ServerEndpoints, ServerUrl, StartupBehavior, StoredAccountPin,
-    SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
-    TimeFormatPreference, normalize_language_code, resolve_endpoint_kind, rewrite_url_base,
+    DateFormatPreference, HomeFeed, HomeLayoutPreferences, LibraryViewPreferences, LocalStore,
+    MatchFrameRateMode, SavedAccount, SavedServer, SegmentSkipMode, SegmentSkipPreferences,
+    SeriesSubtitlePreference, SeriesTrackPreference, ServerEndpoints, ServerUrl, StartupBehavior,
+    StoredAccountPin, SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition,
+    SubtitleSize, SubtitleStyle, TimeFormatPreference, normalize_language_code,
+    resolve_endpoint_kind, rewrite_url_base,
 };
 
 const DEVICE_ID_KEY: &str = "device_id";
@@ -136,6 +137,21 @@ impl SqliteStore {
                     .map_err(storage_err)?;
             }
         }
+        tx.commit().map_err(storage_err)
+    }
+
+    #[cfg(test)]
+    fn save_home_cache(&self, cache_key: &str, feed: &HomeFeed) -> Result<(), ButterfinError> {
+        let json = serde_json::to_string(feed).map_err(|e| ButterfinError::Storage {
+            reason: format!("serialize home cache: {e}"),
+        })?;
+
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        upsert_home_cache_entry(&tx, cache_key, &json)?;
         tx.commit().map_err(storage_err)
     }
 }
@@ -700,7 +716,13 @@ impl LocalStore for SqliteStore {
         }
     }
 
-    fn save_home_cache(&self, cache_key: &str, feed: &HomeFeed) -> Result<(), ButterfinError> {
+    fn save_home_cache_if_current(
+        &self,
+        session: &ActiveSession,
+        expected_layout: &HomeLayoutPreferences,
+        cache_key: &str,
+        feed: &HomeFeed,
+    ) -> Result<bool, ButterfinError> {
         let json = serde_json::to_string(feed).map_err(|e| ButterfinError::Storage {
             reason: format!("serialize home cache: {e}"),
         })?;
@@ -710,28 +732,29 @@ impl LocalStore for SqliteStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(storage_err)?;
-        let updated_at = next_home_cache_updated_at(&tx)?;
-        tx.execute(
-            "INSERT INTO home_cache (cache_key, payload_json, updated_at)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(cache_key) DO UPDATE SET
-                payload_json = excluded.payload_json,
-                updated_at = excluded.updated_at",
-            params![cache_key, json, updated_at],
-        )
-        .map_err(storage_err)?;
-        tx.execute(
-            "DELETE FROM home_cache
-             WHERE cache_key NOT IN (
-                SELECT cache_key
-                FROM home_cache
-                ORDER BY updated_at DESC, cache_key DESC
-                LIMIT ?1
-             )",
-            params![MAX_HOME_CACHE_ENTRIES],
-        )
-        .map_err(storage_err)?;
-        tx.commit().map_err(storage_err)
+        let session_matches = load_account_session(&tx, &session.account_id)?.is_some_and(|cur| {
+            cur.access_token == session.access_token && cur.server_url == session.server_url
+        });
+        if !session_matches {
+            return Ok(false);
+        }
+        let stored_layout_json: Option<String> = tx
+            .query_row(
+                "SELECT layout_json FROM home_layout_preferences WHERE account_id = ?1",
+                params![session.account_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage_err)?;
+        let stored_layout = stored_layout_json
+            .and_then(|raw| serde_json::from_str::<HomeLayoutPreferences>(&raw).ok())
+            .unwrap_or_default();
+        if stored_layout != *expected_layout {
+            return Ok(false);
+        }
+        upsert_home_cache_entry(&tx, cache_key, &json)?;
+        tx.commit().map_err(storage_err)?;
+        Ok(true)
     }
 
     fn settings(&self) -> Result<AppSettings, ButterfinError> {
@@ -1068,6 +1091,95 @@ impl LocalStore for SqliteStore {
             )
             .map_err(storage_err)?;
         Ok(())
+    }
+
+    fn home_layout_preferences(
+        &self,
+        account_id: &str,
+    ) -> Result<Option<HomeLayoutPreferences>, ButterfinError> {
+        let layout_json: Option<String> = {
+            let state = self.lock()?;
+            state
+                .conn
+                .query_row(
+                    "SELECT layout_json FROM home_layout_preferences WHERE account_id = ?1",
+                    params![account_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(storage_err)?
+        };
+
+        let Some(json) = layout_json else {
+            return Ok(None);
+        };
+        Ok(serde_json::from_str::<HomeLayoutPreferences>(&json).ok())
+    }
+
+    fn save_home_layout_preferences(
+        &self,
+        account_id: &str,
+        prefs: &HomeLayoutPreferences,
+    ) -> Result<(), ButterfinError> {
+        let layout_json = serde_json::to_string(prefs).map_err(|e| ButterfinError::Storage {
+            reason: format!("serialize home layout preferences: {e}"),
+        })?;
+        let updated_at = unix_timestamp_seconds();
+
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        let account: Option<(String, String)> = tx
+            .query_row(
+                "SELECT server_id, user_id FROM accounts WHERE account_id = ?1",
+                params![account_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(storage_err)?;
+        let Some((server_id, user_id)) = account else {
+            return Err(ButterfinError::InvalidInput {
+                reason: format!("unknown account: {account_id}"),
+            });
+        };
+        tx.execute(
+            "INSERT INTO home_layout_preferences (account_id, layout_json, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(account_id) DO UPDATE SET
+                layout_json = excluded.layout_json,
+                updated_at = excluded.updated_at",
+            params![account_id, layout_json, updated_at],
+        )
+        .map_err(storage_err)?;
+        delete_home_cache_for_user(&tx, &server_id, &user_id)?;
+        tx.commit().map_err(storage_err)
+    }
+
+    fn clear_home_layout_preferences(&self, account_id: &str) -> Result<(), ButterfinError> {
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        let account: Option<(String, String)> = tx
+            .query_row(
+                "SELECT server_id, user_id FROM accounts WHERE account_id = ?1",
+                params![account_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(storage_err)?;
+        tx.execute(
+            "DELETE FROM home_layout_preferences WHERE account_id = ?1",
+            params![account_id],
+        )
+        .map_err(storage_err)?;
+        if let Some((server_id, user_id)) = account {
+            delete_home_cache_for_user(&tx, &server_id, &user_id)?;
+        }
+        tx.commit().map_err(storage_err)
     }
 }
 
@@ -1535,6 +1647,35 @@ fn next_home_cache_updated_at(conn: &Connection) -> Result<i64, ButterfinError> 
         )
         .map_err(storage_err)?;
     Ok(now.max(max_existing.saturating_add(1)))
+}
+
+fn upsert_home_cache_entry(
+    conn: &Connection,
+    cache_key: &str,
+    payload_json: &str,
+) -> Result<(), ButterfinError> {
+    let updated_at = next_home_cache_updated_at(conn)?;
+    conn.execute(
+        "INSERT INTO home_cache (cache_key, payload_json, updated_at)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(cache_key) DO UPDATE SET
+            payload_json = excluded.payload_json,
+            updated_at = excluded.updated_at",
+        params![cache_key, payload_json, updated_at],
+    )
+    .map_err(storage_err)?;
+    conn.execute(
+        "DELETE FROM home_cache
+         WHERE cache_key NOT IN (
+            SELECT cache_key
+            FROM home_cache
+            ORDER BY updated_at DESC, cache_key DESC
+            LIMIT ?1
+         )",
+        params![MAX_HOME_CACHE_ENTRIES],
+    )
+    .map_err(storage_err)?;
+    Ok(())
 }
 
 fn home_cache_prefix_range(server_id: &str, user_id: &str) -> (String, String) {
@@ -4194,5 +4335,318 @@ mod tests {
                 subtitle: SeriesSubtitlePreference::Unset,
             })
         );
+    }
+
+    #[test]
+    fn migrates_v11_to_v12_and_persists_cascades_and_recovers_corrupt_home_layout() {
+        use crate::domain::pin::hash_pin;
+        use crate::domain::{HomeSectionConfig, HomeSectionId};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let db_path = tmp.path().join("butterfin.db");
+        let stored_pin = hash_pin("2468").unwrap();
+        let seeded_prefs = LibraryViewPreferences {
+            sort_by: LibrarySortBy::DateAdded,
+            sort_order: crate::domain::SortOrder::Descending,
+            filters: crate::domain::LibraryFilters::default(),
+        };
+        let seeded_prefs_json = serde_json::to_string(&seeded_prefs).unwrap();
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (
+                     key TEXT PRIMARY KEY,
+                     value TEXT NOT NULL
+                 );
+                 CREATE TABLE servers (
+                     server_id TEXT PRIMARY KEY,
+                     server_url TEXT NOT NULL,
+                     server_name TEXT NOT NULL,
+                     last_used_at INTEGER NOT NULL,
+                     local_url TEXT,
+                     remote_url TEXT
+                 );
+                 CREATE TABLE accounts (
+                     account_id TEXT PRIMARY KEY,
+                     server_id TEXT NOT NULL REFERENCES servers(server_id) ON DELETE CASCADE,
+                     user_id TEXT NOT NULL,
+                     username TEXT NOT NULL,
+                     avatar_url TEXT,
+                     access_token TEXT NOT NULL,
+                     last_used_at INTEGER NOT NULL,
+                     pin_hash TEXT,
+                     pin_salt TEXT,
+                     UNIQUE(server_id, user_id)
+                 );
+                 CREATE TABLE home_cache (
+                     cache_key TEXT PRIMARY KEY,
+                     payload_json TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE library_view_preferences (
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     library_id TEXT NOT NULL,
+                     payload_json TEXT NOT NULL,
+                     PRIMARY KEY (server_id, user_id, library_id)
+                 );
+                 CREATE TABLE series_track_preferences (
+                     account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+                     series_id TEXT NOT NULL,
+                     audio_language TEXT,
+                     subtitle_mode TEXT NOT NULL DEFAULT 'none',
+                     subtitle_language TEXT,
+                     subtitle_forced INTEGER NOT NULL DEFAULT 0,
+                     updated_at INTEGER NOT NULL,
+                     PRIMARY KEY (account_id, series_id)
+                 );
+                 INSERT INTO servers (server_id, server_url, server_name, last_used_at, local_url, remote_url)
+                 VALUES
+                     ('srv-1', 'http://192.168.1.50:8096', 'Home', 200, 'http://192.168.1.50:8096', 'https://home.example.com'),
+                     ('srv-2', 'https://remote.example.com', 'Remote', 100, NULL, 'https://remote.example.com');
+                 INSERT INTO meta (key, value) VALUES ('active_account_id', 'srv-1:usr-1');
+                 PRAGMA user_version = 11;",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO accounts
+                     (account_id, server_id, user_id, username, avatar_url, access_token, last_used_at, pin_hash, pin_salt)
+                 VALUES
+                     ('srv-1:usr-1', 'srv-1', 'usr-1', 'alice', NULL, 'tok-a', 200, ?1, ?2),
+                     ('srv-1:usr-2', 'srv-1', 'usr-2', 'bob', NULL, 'tok-b', 150, NULL, NULL),
+                     ('srv-1:usr-10', 'srv-1', 'usr-10', 'diana', NULL, 'tok-d', 120, NULL, NULL),
+                     ('srv-2:usr-3', 'srv-2', 'usr-3', 'carol', NULL, 'tok-c', 100, NULL, NULL)",
+                params![stored_pin.hash_hex, stored_pin.salt_hex],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO library_view_preferences (server_id, user_id, library_id, payload_json)
+                 VALUES ('srv-1', 'usr-1', 'lib-1', ?1)",
+                params![seeded_prefs_json],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO series_track_preferences
+                     (account_id, series_id, audio_language, subtitle_mode, subtitle_language, subtitle_forced, updated_at)
+                 VALUES ('srv-1:usr-1', 'ser-1', 'ja', 'track', 'en', 0, 200)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let store = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(store.home_layout_preferences("srv-1:usr-1").unwrap(), None);
+        assert_eq!(
+            store
+                .series_track_preference("srv-1:usr-1", "ser-1")
+                .unwrap(),
+            Some(SeriesTrackPreference {
+                audio_language: Some("ja".into()),
+                subtitle: SeriesSubtitlePreference::Track {
+                    language: "en".into(),
+                    forced: false,
+                },
+            })
+        );
+
+        let srv1 = store.saved_server("srv-1").unwrap().unwrap();
+        assert_eq!(srv1.local_url.as_deref(), Some("http://192.168.1.50:8096"));
+        assert_eq!(srv1.remote_url.as_deref(), Some("https://home.example.com"));
+        let active = store.session().unwrap().unwrap();
+        assert_eq!(active.account_id, "srv-1:usr-1");
+        assert!(active.has_pin);
+        assert_eq!(store.account_pin("srv-1:usr-1").unwrap(), Some(stored_pin));
+        assert_eq!(
+            store
+                .library_view_preferences("srv-1", "usr-1")
+                .unwrap()
+                .get("lib-1"),
+            Some(&seeded_prefs)
+        );
+
+        let feed = sample_home_feed();
+        store
+            .save_home_cache("srv-1:usr-1:tv:320x560x1280", &feed)
+            .unwrap();
+        store
+            .save_home_cache("srv-1:usr-10:tv:320x560x1280", &feed)
+            .unwrap();
+        store
+            .save_home_cache("srv-1:usr-2:tv:320x560x1280", &feed)
+            .unwrap();
+
+        let alice_prefs = HomeLayoutPreferences {
+            sections: vec![
+                HomeSectionConfig {
+                    id: HomeSectionId::Favorites,
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::ContinueWatching,
+                    visible: false,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-1".into(),
+                    },
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::Collections,
+                    visible: false,
+                },
+            ],
+        };
+        store
+            .save_home_layout_preferences("srv-1:usr-1", &alice_prefs)
+            .unwrap();
+        assert_eq!(
+            store.home_layout_preferences("srv-1:usr-1").unwrap(),
+            Some(alice_prefs.clone())
+        );
+        assert_eq!(
+            store.home_cache("srv-1:usr-1:tv:320x560x1280").unwrap(),
+            None
+        );
+        assert!(
+            store
+                .home_cache("srv-1:usr-10:tv:320x560x1280")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            store
+                .home_cache("srv-1:usr-2:tv:320x560x1280")
+                .unwrap()
+                .is_some()
+        );
+
+        assert!(
+            !store
+                .save_home_cache_if_current(
+                    &active,
+                    &HomeLayoutPreferences::default(),
+                    "srv-1:usr-1:tv:320x560x1280",
+                    &feed,
+                )
+                .unwrap()
+        );
+        assert_eq!(
+            store.home_cache("srv-1:usr-1:tv:320x560x1280").unwrap(),
+            None
+        );
+
+        let mut stale_token_session = active.clone();
+        stale_token_session.access_token = "tok-old".into();
+        assert!(
+            !store
+                .save_home_cache_if_current(
+                    &stale_token_session,
+                    &alice_prefs,
+                    "srv-1:usr-1:tv:320x560x1280",
+                    &feed,
+                )
+                .unwrap()
+        );
+        assert_eq!(
+            store.home_cache("srv-1:usr-1:tv:320x560x1280").unwrap(),
+            None
+        );
+
+        assert!(
+            store
+                .save_home_cache_if_current(
+                    &active,
+                    &alice_prefs,
+                    "srv-1:usr-1:tv:320x560x1280",
+                    &feed,
+                )
+                .unwrap()
+        );
+        assert_eq!(
+            store.home_cache("srv-1:usr-1:tv:320x560x1280").unwrap(),
+            Some(feed.clone())
+        );
+
+        let bob_prefs = HomeLayoutPreferences {
+            sections: vec![HomeSectionConfig {
+                id: HomeSectionId::Collections,
+                visible: true,
+            }],
+        };
+        store
+            .save_home_layout_preferences("srv-1:usr-2", &bob_prefs)
+            .unwrap();
+        store
+            .save_home_layout_preferences("srv-2:usr-3", &bob_prefs)
+            .unwrap();
+
+        assert!(matches!(
+            store.save_home_layout_preferences("srv-missing:usr-9", &alice_prefs),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        store
+            .save_home_cache("srv-1:usr-1:mobile:300x360x960", &feed)
+            .unwrap();
+        store.clear_home_layout_preferences("srv-1:usr-1").unwrap();
+        assert_eq!(store.home_layout_preferences("srv-1:usr-1").unwrap(), None);
+        assert_eq!(
+            store.home_cache("srv-1:usr-1:mobile:300x360x960").unwrap(),
+            None
+        );
+        assert!(
+            store
+                .home_cache("srv-1:usr-10:tv:320x560x1280")
+                .unwrap()
+                .is_some()
+        );
+
+        store
+            .save_home_layout_preferences("srv-1:usr-1", &alice_prefs)
+            .unwrap();
+        {
+            let state = store.lock().unwrap();
+            state
+                .conn
+                .execute(
+                    "UPDATE home_layout_preferences SET layout_json = '{not-valid-json' WHERE account_id = 'srv-1:usr-1'",
+                    [],
+                )
+                .unwrap();
+        }
+        assert_eq!(store.home_layout_preferences("srv-1:usr-1").unwrap(), None);
+
+        store.remove_account("srv-1:usr-2").unwrap();
+        assert_eq!(store.home_layout_preferences("srv-1:usr-2").unwrap(), None);
+        {
+            let state = store.lock().unwrap();
+            let remaining: i64 = state
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM home_layout_preferences WHERE account_id = 'srv-1:usr-2'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(remaining, 0);
+        }
+
+        store.remove_server("srv-2").unwrap();
+        {
+            let state = store.lock().unwrap();
+            let remaining: i64 = state
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM home_layout_preferences WHERE account_id = 'srv-2:usr-3'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(remaining, 0);
+        }
     }
 }

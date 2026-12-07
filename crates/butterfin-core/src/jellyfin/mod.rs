@@ -14,13 +14,14 @@ use crate::domain::presentation;
 use crate::domain::{
     ActiveSession, AdjacentEpisode, AudioCodec, AudioCodecPreference, ButterfinError, CardAspect,
     CardBadge, DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed, GenreQuery,
-    HdrCapabilities, HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption,
-    LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage, LibraryQuery,
-    LibraryScanStatus, LibrarySortBy, LibrarySummary, MediaCard, MediaRail, MediaSegment,
-    MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport, PlaybackRequest,
-    PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, RemoteSubtitleQuery,
-    RemoteSubtitleResult, SearchQuery, SearchScope, SearchTarget, SeriesOverview, ServerEndpoints,
-    ServerInfo, ServerUrl, SortOrder, SubtitleSelection, WatchStatusFilter,
+    HdrCapabilities, HomeFeed, HomeLayoutPreferences, HomeSectionId, IdleBackdropItem, ImageWidths,
+    ItemDetail, ItemId, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind,
+    LibraryPage, LibraryQuery, LibraryScanStatus, LibrarySortBy, LibrarySummary, MediaCard,
+    MediaRail, MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
+    PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind,
+    RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery, SearchScope, SearchTarget,
+    SeriesOverview, ServerEndpoints, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
+    WatchStatusFilter,
 };
 
 use client::{HttpClient, append_query, build_auth_header, push_percent_encoded};
@@ -36,6 +37,8 @@ const PLAYBACK_FIELDS: &str = "Chapters,Trickplay,MediaSources";
 const USER_PROFILE_CACHE_TTL: Duration = Duration::from_secs(2);
 
 const RAIL_CONTINUE_WATCHING: &str = "continue-watching";
+const RAIL_FAVORITES: &str = "favorites";
+const RAIL_COLLECTIONS: &str = "collections";
 const RAIL_LATEST: &str = "latest";
 const DEFAULT_MAX_STREAMING_BITRATE: u32 = 120_000_000;
 const JELLYFIN_SUBTITLE_OFF_INDEX: i32 = -1;
@@ -381,105 +384,22 @@ impl MediaServer for JellyfinServer {
         session: &ActiveSession,
         identity: &DeviceIdentity,
         widths: ImageWidths,
+        layout: &HomeLayoutPreferences,
     ) -> Result<HomeFeed, ButterfinError> {
         let auth = build_auth_header(identity, Some(&session.access_token));
-        let base = session.server_url.as_str();
-        let uid = session.user_id.as_str();
-
-        let (resume_url, resume_query) = build_home_resume_request(base, uid);
-        let (next_up_url, next_up_query) = build_home_next_up_request(base, uid);
-        let views_url = format!("{base}/Users/{uid}/Views");
-        let (played_url, played_query) = build_recently_played_episodes_request(base, uid);
-
-        let played_episodes_future = async {
-            Ok::<Vec<RawBaseItem>, ButterfinError>(parse_optional_items_response(
-                self.client
-                    .get_text_with_query(&played_url, &played_query, Some(&auth))
-                    .await,
-            ))
-        };
-
-        let (resume_body, next_up_body, views_body, played_episodes) = tokio::try_join!(
-            self.client
-                .get_text_with_query(&resume_url, &resume_query, Some(&auth)),
-            self.client
-                .get_text_with_query(&next_up_url, &next_up_query, Some(&auth)),
-            self.client.get_text(&views_url, Some(&auth)),
-            played_episodes_future,
-        )?;
-
-        let resume_items = decode::<RawItemsResponse>(&resume_body)?.items;
-        let next_up_items = decode::<RawItemsResponse>(&next_up_body)?.items;
-        let views = decode::<RawItemsResponse>(&views_body)?.items;
-
-        let (libraries, latest_libraries) = partition_home_libraries(views);
-
-        let mut latest_tasks = tokio::task::JoinSet::new();
-        for (idx, lib) in latest_libraries.iter().enumerate() {
-            let client = self.client.clone();
-            let auth = auth.clone();
-            let base_owned = base.to_string();
-            let uid_owned = uid.to_string();
-            let parent_id = lib.id.clone();
-            latest_tasks.spawn(async move {
-                let (latest_url, latest_query) =
-                    build_home_latest_request(&base_owned, &uid_owned, &parent_id);
-                let body = client
-                    .get_text_with_query(&latest_url, &latest_query, Some(&auth))
-                    .await?;
-                let items = decode::<Vec<RawBaseItem>>(&body)?;
-                Ok::<(usize, Vec<RawBaseItem>), ButterfinError>((idx, items))
-            });
-        }
-
-        let mut rails = Vec::new();
-        let continue_watching_items = merge_continue_watching_items(
-            base,
-            resume_items,
-            next_up_items,
-            played_episodes,
+        let client = self.client.clone();
+        execute_home(
+            session.server_url.as_str(),
+            session.user_id.as_str(),
             widths,
-        );
-
-        if !continue_watching_items.is_empty() {
-            rails.push(MediaRail {
-                id: RAIL_CONTINUE_WATCHING.into(),
-                kind: RailKind::ContinueWatching,
-                items: continue_watching_items,
-            });
-        }
-
-        let mut latest_by_index: Vec<Option<Vec<RawBaseItem>>> =
-            (0..latest_libraries.len()).map(|_| None).collect();
-        while let Some(joined) = latest_tasks.join_next().await {
-            let (idx, items) = joined.map_err(|e| ButterfinError::Network {
-                reason: format!("latest rail task failed: {e}"),
-            })??;
-            if let Some(slot) = latest_by_index.get_mut(idx) {
-                *slot = Some(items);
-            }
-        }
-
-        for (lib, items) in latest_libraries.into_iter().zip(latest_by_index) {
-            let Some(items) = items else {
-                continue;
-            };
-            if items.is_empty() {
-                continue;
-            }
-            rails.push(MediaRail {
-                id: format!("{RAIL_LATEST}-{}", lib.id),
-                kind: RailKind::Latest {
-                    library_name: lib.name,
-                },
-                items: items
-                    .into_iter()
-                    .map(|item| mapper::map_card(base, item, CardAspect::Poster, widths))
-                    .collect(),
-            });
-        }
-
-        Ok(HomeFeed { libraries, rails })
+            layout,
+            move |url| {
+                let client = client.clone();
+                let auth = auth.clone();
+                async move { client.get_text(&url, Some(&auth)).await }
+            },
+        )
+        .await
     }
 
     async fn favorites(
@@ -1914,6 +1834,249 @@ fn build_recently_played_episodes_request(
             ("EnableTotalRecordCount", "false"),
         ],
     )
+}
+
+fn build_home_favorites_request(
+    base: &str,
+    uid: &str,
+) -> (String, [(&'static str, &'static str); 10]) {
+    (
+        format!("{base}/Users/{uid}/Items"),
+        [
+            ("Filters", "IsFavorite"),
+            ("Recursive", "true"),
+            ("IncludeItemTypes", "Movie,Series"),
+            ("SortBy", "SortName"),
+            ("SortOrder", "Ascending"),
+            ("Limit", "20"),
+            ("Fields", HOME_FIELDS),
+            ("ImageTypeLimit", "1"),
+            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+            ("EnableTotalRecordCount", "false"),
+        ],
+    )
+}
+
+fn build_home_collections_request(
+    base: &str,
+    uid: &str,
+) -> (String, [(&'static str, &'static str); 9]) {
+    (
+        format!("{base}/Users/{uid}/Items"),
+        [
+            ("Recursive", "true"),
+            ("IncludeItemTypes", "BoxSet"),
+            ("SortBy", "SortName"),
+            ("SortOrder", "Ascending"),
+            ("Limit", "20"),
+            ("Fields", HOME_FIELDS),
+            ("ImageTypeLimit", "1"),
+            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+            ("EnableTotalRecordCount", "false"),
+        ],
+    )
+}
+
+async fn execute_home<F, Fut>(
+    base: &str,
+    uid: &str,
+    widths: ImageWidths,
+    layout: &HomeLayoutPreferences,
+    fetch: F,
+) -> Result<HomeFeed, ButterfinError>
+where
+    F: Fn(String) -> Fut + Clone + Send + Sync + 'static,
+    Fut: Future<Output = Result<String, ButterfinError>> + Send + 'static,
+{
+    let fetch_continue_watching = layout.is_section_visible(&HomeSectionId::ContinueWatching);
+    let fetch_favorites = layout.is_section_visible(&HomeSectionId::Favorites);
+    let fetch_collections = layout.is_section_visible(&HomeSectionId::Collections);
+
+    let views_url = format!("{base}/Users/{uid}/Views");
+
+    let continue_watching_future = async {
+        if !fetch_continue_watching {
+            return Ok::<
+                Option<(Vec<RawBaseItem>, Vec<RawBaseItem>, Vec<RawBaseItem>)>,
+                ButterfinError,
+            >(None);
+        }
+        let (resume_url, resume_query) = build_home_resume_request(base, uid);
+        let (next_up_url, next_up_query) = build_home_next_up_request(base, uid);
+        let (played_url, played_query) = build_recently_played_episodes_request(base, uid);
+
+        let resume_full = append_query(&resume_url, &resume_query);
+        let next_up_full = append_query(&next_up_url, &next_up_query);
+        let played_full = append_query(&played_url, &played_query);
+
+        let played_episodes_future = async {
+            Ok::<Vec<RawBaseItem>, ButterfinError>(parse_optional_items_response(
+                fetch(played_full).await,
+            ))
+        };
+
+        let (resume_body, next_up_body, played_episodes) = tokio::try_join!(
+            fetch(resume_full),
+            fetch(next_up_full),
+            played_episodes_future
+        )?;
+
+        let resume_items = decode::<RawItemsResponse>(&resume_body)?.items;
+        let next_up_items = decode::<RawItemsResponse>(&next_up_body)?.items;
+        Ok(Some((resume_items, next_up_items, played_episodes)))
+    };
+
+    let favorites_future = async {
+        if !fetch_favorites {
+            return Ok::<Vec<RawBaseItem>, ButterfinError>(Vec::new());
+        }
+        let (url, query) = build_home_favorites_request(base, uid);
+        let body = fetch(append_query(&url, &query)).await?;
+        Ok(decode::<RawItemsResponse>(&body)?.items)
+    };
+
+    let collections_future = async {
+        if !fetch_collections {
+            return Ok::<Vec<RawBaseItem>, ButterfinError>(Vec::new());
+        }
+        let (url, query) = build_home_collections_request(base, uid);
+        let body = fetch(append_query(&url, &query)).await?;
+        Ok(decode::<RawItemsResponse>(&body)?.items)
+    };
+
+    let (views_body, continue_watching_raw, favorite_raw, collection_raw) = tokio::try_join!(
+        fetch(views_url),
+        continue_watching_future,
+        favorites_future,
+        collections_future,
+    )?;
+
+    let views = decode::<RawItemsResponse>(&views_body)?.items;
+    let (libraries, latest_libraries) = partition_home_libraries(views);
+    let reconciled = layout.reconcile(&libraries);
+
+    let latest_name_by_id: HashMap<&str, &str> = latest_libraries
+        .iter()
+        .map(|lib| (lib.id.trim(), lib.name.as_str()))
+        .collect();
+
+    let visible_latest: Vec<(String, String)> = reconciled
+        .sections
+        .iter()
+        .filter(|section| section.visible)
+        .filter_map(|section| match &section.id {
+            HomeSectionId::LatestLibrary { library_id } => latest_name_by_id
+                .get(library_id.as_str())
+                .map(|name| (library_id.clone(), (*name).to_string())),
+            HomeSectionId::ContinueWatching
+            | HomeSectionId::Favorites
+            | HomeSectionId::Collections => None,
+        })
+        .collect();
+
+    let mut latest_tasks = tokio::task::JoinSet::new();
+    for (library_id, library_name) in visible_latest {
+        let fetch = fetch.clone();
+        let (latest_url, latest_query) = build_home_latest_request(base, uid, &library_id);
+        let full_url = append_query(&latest_url, &latest_query);
+        latest_tasks.spawn(async move {
+            let body = fetch(full_url).await?;
+            let items = decode::<Vec<RawBaseItem>>(&body)?;
+            Ok::<(String, String, Vec<RawBaseItem>), ButterfinError>((
+                library_id,
+                library_name,
+                items,
+            ))
+        });
+    }
+
+    let mut continue_watching_cards = continue_watching_raw.map(|(resume, next_up, played)| {
+        merge_continue_watching_items(base, resume, next_up, played, widths)
+    });
+    let mut favorite_cards: Option<Vec<MediaCard>> = if fetch_favorites {
+        Some(
+            favorite_raw
+                .into_iter()
+                .map(|item| mapper::map_card(base, item, CardAspect::Poster, widths))
+                .collect(),
+        )
+    } else {
+        None
+    };
+    let mut collection_cards: Option<Vec<MediaCard>> = if fetch_collections {
+        Some(
+            collection_raw
+                .into_iter()
+                .map(|item| mapper::map_card(base, item, CardAspect::Poster, widths))
+                .collect(),
+        )
+    } else {
+        None
+    };
+
+    let mut latest_by_id: HashMap<String, (String, Vec<MediaCard>)> = HashMap::new();
+    while let Some(joined) = latest_tasks.join_next().await {
+        let (library_id, library_name, items) = joined.map_err(|e| ButterfinError::Network {
+            reason: format!("latest rail task failed: {e}"),
+        })??;
+        let cards = items
+            .into_iter()
+            .map(|item| mapper::map_card(base, item, CardAspect::Poster, widths))
+            .collect();
+        latest_by_id.insert(library_id, (library_name, cards));
+    }
+
+    let mut rails = Vec::with_capacity(reconciled.sections.len());
+    for section in reconciled.sections {
+        if !section.visible {
+            continue;
+        }
+        match section.id {
+            HomeSectionId::ContinueWatching => {
+                if let Some(items) = continue_watching_cards
+                    .take()
+                    .filter(|items| !items.is_empty())
+                {
+                    rails.push(MediaRail {
+                        id: RAIL_CONTINUE_WATCHING.into(),
+                        kind: RailKind::ContinueWatching,
+                        items,
+                    });
+                }
+            }
+            HomeSectionId::Favorites => {
+                if let Some(items) = favorite_cards.take().filter(|items| !items.is_empty()) {
+                    rails.push(MediaRail {
+                        id: RAIL_FAVORITES.into(),
+                        kind: RailKind::Favorites,
+                        items,
+                    });
+                }
+            }
+            HomeSectionId::Collections => {
+                if let Some(items) = collection_cards.take().filter(|items| !items.is_empty()) {
+                    rails.push(MediaRail {
+                        id: RAIL_COLLECTIONS.into(),
+                        kind: RailKind::Collections,
+                        items,
+                    });
+                }
+            }
+            HomeSectionId::LatestLibrary { library_id } => {
+                if let Some((library_name, items)) = latest_by_id.remove(&library_id)
+                    && !items.is_empty()
+                {
+                    rails.push(MediaRail {
+                        id: format!("{RAIL_LATEST}-{library_id}"),
+                        kind: RailKind::Latest { library_name },
+                        items,
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(HomeFeed { libraries, rails })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -6051,5 +6214,306 @@ mod tests {
                 reason: "forbidden".into(),
             })
         );
+    }
+
+    #[tokio::test]
+    async fn execute_home_skips_hidden_sections_and_orders_enabled_rails() {
+        use crate::domain::{DisplayProfile, HomeSectionConfig, HomeSectionId};
+        use std::sync::Arc;
+
+        let views_payload = json!({
+            "Items": [
+                { "Id": "lib-movies", "Name": "Movies", "CollectionType": "movies" },
+                { "Id": "lib-shows", "Name": "TV Shows", "CollectionType": "tvshows" },
+                { "Id": "lib-kids", "Name": "Kids", "CollectionType": "movies" },
+                { "Id": "lib-boxsets", "Name": "Collections", "CollectionType": "boxsets" }
+            ]
+        })
+        .to_string();
+        let resume_payload = json!({
+            "Items": [
+                {
+                    "Id": "mov-resume",
+                    "Name": "Dune",
+                    "Type": "Movie",
+                    "RunTimeTicks": 90_000_000_000_u64,
+                    "UserData": { "PlaybackPositionTicks": 30_000_000_000_u64 }
+                }
+            ]
+        })
+        .to_string();
+        let next_up_payload = json!({ "Items": [] }).to_string();
+        let played_payload = json!({ "Items": [] }).to_string();
+        let favorites_payload = json!({
+            "Items": [
+                {
+                    "Id": "mov-fav",
+                    "Name": "Arrival",
+                    "Type": "Movie",
+                    "UserData": { "IsFavorite": true }
+                }
+            ]
+        })
+        .to_string();
+        let collections_payload = json!({
+            "Items": [
+                {
+                    "Id": "col-1",
+                    "Name": "Sci-Fi Saga",
+                    "Type": "BoxSet"
+                }
+            ]
+        })
+        .to_string();
+        let movies_latest_payload = json!([
+            { "Id": "mov-1", "Name": "Blade Runner", "Type": "Movie" }
+        ])
+        .to_string();
+        let shows_latest_payload = json!([
+            { "Id": "ser-1", "Name": "Severance", "Type": "Series" }
+        ])
+        .to_string();
+        let kids_latest_payload = json!([
+            { "Id": "mov-kid", "Name": "Toy Story", "Type": "Movie" }
+        ])
+        .to_string();
+
+        let make_mock = |recorded: Arc<std::sync::Mutex<Vec<String>>>| {
+            let views = views_payload.clone();
+            let resume = resume_payload.clone();
+            let next_up = next_up_payload.clone();
+            let played = played_payload.clone();
+            let favorites = favorites_payload.clone();
+            let collections = collections_payload.clone();
+            let movies_latest = movies_latest_payload.clone();
+            let shows_latest = shows_latest_payload.clone();
+            let kids_latest = kids_latest_payload.clone();
+            move |url: String| {
+                recorded.lock().unwrap().push(url.clone());
+                let views = views.clone();
+                let resume = resume.clone();
+                let next_up = next_up.clone();
+                let played = played.clone();
+                let favorites = favorites.clone();
+                let collections = collections.clone();
+                let movies_latest = movies_latest.clone();
+                let shows_latest = shows_latest.clone();
+                let kids_latest = kids_latest.clone();
+                async move {
+                    if url.ends_with("/Users/usr-1/Views") {
+                        Ok(views)
+                    } else if url.contains("/Users/usr-1/Items/Resume") {
+                        Ok(resume)
+                    } else if url.contains("/Shows/NextUp") {
+                        Ok(next_up)
+                    } else if url.contains("Filters=IsPlayed") {
+                        Ok(played)
+                    } else if url.contains("Filters=IsFavorite") {
+                        Ok(favorites)
+                    } else if url.contains("IncludeItemTypes=BoxSet") {
+                        Ok(collections)
+                    } else if url.contains("/Items/Latest") && url.contains("ParentId=lib-movies") {
+                        Ok(movies_latest)
+                    } else if url.contains("/Items/Latest") && url.contains("ParentId=lib-shows") {
+                        Ok(shows_latest)
+                    } else if url.contains("/Items/Latest") && url.contains("ParentId=lib-kids") {
+                        Ok(kids_latest)
+                    } else {
+                        Err(ButterfinError::Http {
+                            status: 404,
+                            reason: format!("unexpected url: {url}"),
+                        })
+                    }
+                }
+            }
+        };
+
+        let widths = DisplayProfile::Tv.image_widths();
+
+        let default_calls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let default_feed = execute_home(
+            "https://jf.local",
+            "usr-1",
+            widths,
+            &HomeLayoutPreferences::default(),
+            make_mock(Arc::clone(&default_calls)),
+        )
+        .await
+        .unwrap();
+        let default_urls = default_calls.lock().unwrap().clone();
+        assert!(
+            !default_urls
+                .iter()
+                .any(|u| u.contains("Filters=IsFavorite"))
+        );
+        assert!(
+            !default_urls
+                .iter()
+                .any(|u| u.contains("IncludeItemTypes=BoxSet"))
+        );
+        assert!(
+            !default_urls
+                .iter()
+                .any(|u| u.contains("ParentId=lib-boxsets"))
+        );
+        assert_eq!(
+            default_feed
+                .rails
+                .iter()
+                .map(|r| &r.kind)
+                .collect::<Vec<_>>(),
+            vec![
+                &RailKind::ContinueWatching,
+                &RailKind::Latest {
+                    library_name: "Movies".into(),
+                },
+                &RailKind::Latest {
+                    library_name: "TV Shows".into(),
+                },
+                &RailKind::Latest {
+                    library_name: "Kids".into(),
+                },
+            ]
+        );
+
+        let custom_layout = HomeLayoutPreferences {
+            sections: vec![
+                HomeSectionConfig {
+                    id: HomeSectionId::Collections,
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-shows".into(),
+                    },
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::Favorites,
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::ContinueWatching,
+                    visible: false,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-movies".into(),
+                    },
+                    visible: false,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-deleted".into(),
+                    },
+                    visible: true,
+                },
+            ],
+        };
+
+        let custom_calls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let custom_feed = execute_home(
+            "https://jf.local",
+            "usr-1",
+            widths,
+            &custom_layout,
+            make_mock(Arc::clone(&custom_calls)),
+        )
+        .await
+        .unwrap();
+        let custom_urls = custom_calls.lock().unwrap().clone();
+
+        assert!(!custom_urls.iter().any(|u| u.contains("/Items/Resume")));
+        assert!(!custom_urls.iter().any(|u| u.contains("/Shows/NextUp")));
+        assert!(!custom_urls.iter().any(|u| u.contains("Filters=IsPlayed")));
+        assert!(
+            !custom_urls
+                .iter()
+                .any(|u| u.contains("ParentId=lib-movies"))
+        );
+        assert!(
+            !custom_urls
+                .iter()
+                .any(|u| u.contains("ParentId=lib-deleted"))
+        );
+        assert!(
+            !custom_urls
+                .iter()
+                .any(|u| u.contains("ParentId=lib-boxsets"))
+        );
+        assert!(custom_urls.iter().any(|u| {
+            u.contains("Filters=IsFavorite")
+                && u.contains("IncludeItemTypes=Movie%2CSeries")
+                && u.contains("Limit=20")
+                && u.contains("EnableTotalRecordCount=false")
+        }));
+        assert!(custom_urls.iter().any(|u| {
+            u.contains("IncludeItemTypes=BoxSet")
+                && u.contains("Limit=20")
+                && u.contains("EnableTotalRecordCount=false")
+        }));
+        assert!(custom_urls.iter().any(|u| u.contains("ParentId=lib-shows")));
+        assert!(custom_urls.iter().any(|u| u.contains("ParentId=lib-kids")));
+
+        assert_eq!(
+            custom_feed
+                .rails
+                .iter()
+                .map(|r| (r.id.as_str(), &r.kind))
+                .collect::<Vec<_>>(),
+            vec![
+                ("collections", &RailKind::Collections),
+                (
+                    "latest-lib-shows",
+                    &RailKind::Latest {
+                        library_name: "TV Shows".into(),
+                    }
+                ),
+                ("favorites", &RailKind::Favorites),
+                (
+                    "latest-lib-kids",
+                    &RailKind::Latest {
+                        library_name: "Kids".into(),
+                    }
+                ),
+            ]
+        );
+        assert_eq!(custom_feed.rails[0].items[0].aspect, CardAspect::Poster);
+        assert_eq!(custom_feed.rails[2].items[0].aspect, CardAspect::Poster);
+
+        let auth_err = execute_home(
+            "https://jf.local",
+            "usr-1",
+            widths,
+            &HomeLayoutPreferences {
+                sections: vec![HomeSectionConfig {
+                    id: HomeSectionId::Favorites,
+                    visible: true,
+                }],
+            },
+            move |url: String| {
+                let views = views_payload.clone();
+                let resume = resume_payload.clone();
+                let next_up = next_up_payload.clone();
+                let played = played_payload.clone();
+                async move {
+                    if url.contains("Filters=IsFavorite") {
+                        Err(ButterfinError::Auth {
+                            reason: "unauthorized".into(),
+                        })
+                    } else if url.ends_with("/Users/usr-1/Views") {
+                        Ok(views)
+                    } else if url.contains("/Items/Resume") {
+                        Ok(resume)
+                    } else if url.contains("/Shows/NextUp") {
+                        Ok(next_up)
+                    } else {
+                        Ok(played)
+                    }
+                }
+            },
+        )
+        .await;
+        assert!(matches!(auth_err, Err(ButterfinError::Auth { .. })));
     }
 }

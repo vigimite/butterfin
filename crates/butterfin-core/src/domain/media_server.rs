@@ -3,10 +3,10 @@ use std::time::Duration;
 
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed,
-    GenreQuery, HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption,
-    LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage, LibraryQuery,
-    LibraryScanStatus, MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser,
-    QuickConnectSession, QuickConnectStatus, RemoteSubtitleQuery, RemoteSubtitleResult,
+    GenreQuery, HomeFeed, HomeLayoutPreferences, IdleBackdropItem, ImageWidths, ItemDetail, ItemId,
+    LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage,
+    LibraryQuery, LibraryScanStatus, MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest,
+    PublicUser, QuickConnectSession, QuickConnectStatus, RemoteSubtitleQuery, RemoteSubtitleResult,
     SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
 };
 
@@ -72,6 +72,7 @@ pub(crate) trait MediaServer: Send + Sync {
         session: &ActiveSession,
         identity: &DeviceIdentity,
         widths: ImageWidths,
+        layout: &HomeLayoutPreferences,
     ) -> impl Future<Output = Result<HomeFeed, ButterfinError>> + Send;
 
     fn favorites(

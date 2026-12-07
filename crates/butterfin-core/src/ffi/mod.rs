@@ -10,19 +10,20 @@ pub use crate::domain::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioChannelLayout, AudioCodec,
     AudioCodecPreference, AudioNormalizationMode, AudioTrack, BitrateOption, ButterfinError,
     CardAspect, CardBadge, CardClickAction, DateFormatPreference, DiscoveredServer, DisplayProfile,
-    EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, IdleBackdropItem, IdleTimeoutOption,
-    ItemDetail, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
-    LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
-    LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences, MatchFrameRateMode,
-    MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo,
-    MediaVersionOption, PersonCredit, PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions,
-    PlaybackPlan, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind,
-    RemoteSubtitleResult, SavedAccount, SavedServer, SearchScope, SeasonSummary, SegmentSkipMode,
-    SegmentSkipPreferences, SeriesOverview, SeriesSubtitlePreference, SeriesTrackPreference,
-    ServerConnectionInfo, ServerEndpointKind, ServerInfo, SessionSummary, SortOrder,
-    StartupBehavior, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery,
-    SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
-    SubtitleTrack, TimeFormatPreference, TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
+    EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, HomeLayoutPreferences,
+    HomeSectionConfig, HomeSectionId, IdleBackdropItem, IdleTimeoutOption, ItemDetail,
+    ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions,
+    LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibraryScanStatus, LibrarySortBy,
+    LibrarySummary, LibraryViewPreferences, MatchFrameRateMode, MediaBadges, MediaCard, MediaKind,
+    MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit,
+    PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, PublicUser,
+    QuickConnectSession, QuickConnectStatus, RailKind, RemoteSubtitleResult, SavedAccount,
+    SavedServer, SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences,
+    SeriesOverview, SeriesSubtitlePreference, SeriesTrackPreference, ServerConnectionInfo,
+    ServerEndpointKind, ServerInfo, SessionSummary, SortOrder, StartupBehavior, SubtitleBackground,
+    SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode, SubtitlePosition,
+    SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack, TimeFormatPreference,
+    TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -341,6 +342,21 @@ impl ButterfinClient {
         self.catalog.refresh_home().await
     }
 
+    pub fn home_layout_preferences(&self) -> Result<HomeLayoutPreferences, ButterfinError> {
+        self.catalog.home_layout_preferences()
+    }
+
+    pub fn save_home_layout_preferences(
+        &self,
+        prefs: HomeLayoutPreferences,
+    ) -> Result<HomeLayoutPreferences, ButterfinError> {
+        self.catalog.save_home_layout_preferences(prefs)
+    }
+
+    pub fn reset_home_layout_preferences(&self) -> Result<HomeLayoutPreferences, ButterfinError> {
+        self.catalog.reset_home_layout_preferences()
+    }
+
     pub async fn favorites(&self, unwatched_only: bool) -> Result<FavoritesFeed, ButterfinError> {
         self.catalog.favorites(unwatched_only).await
     }
@@ -635,6 +651,18 @@ mod tests {
         ));
         assert_eq!(client.recheck_server_endpoint().await.unwrap(), None);
         assert_eq!(client.cached_home().unwrap(), None);
+        assert_eq!(
+            client.home_layout_preferences().unwrap(),
+            HomeLayoutPreferences::default()
+        );
+        assert_eq!(
+            client.save_home_layout_preferences(HomeLayoutPreferences::default()),
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            client.reset_home_layout_preferences(),
+            Err(ButterfinError::NotSignedIn)
+        );
         assert!(client.library_view_preferences().unwrap().is_empty());
         assert_eq!(
             client

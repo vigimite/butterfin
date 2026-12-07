@@ -7,6 +7,7 @@
     <string name="action_back">Back</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_close">Close</string>
+    <string name="action_done">Done</string>
     <string name="action_save">Save</string>
     <string name="action_refresh">Refresh</string>
     <string name="action_retry">Retry</string>
@@ -107,8 +108,11 @@
     <!-- Home -->
     <string name="rail_continue_watching">Continue Watching</string>
     <string name="rail_latest_in">Latest in %1$s</string>
+    <string name="rail_latest_library_fallback">Latest in Library</string>
+    <string name="home_rail_collections">Collections</string>
     <string name="home_loading_libraries">Loading your libraries…</string>
     <string name="home_no_libraries">No video libraries found for this user.</string>
+    <string name="home_all_rows_hidden">All Home rows are hidden. Re-enable them in Settings → Appearance.</string>
     <string name="home_refreshing">Refreshing…</string>
     <string name="home_remove_continue_watching_error">Unable to remove from Continue Watching.</string>
 
@@ -362,6 +366,18 @@
     <string name="settings_group_theme">Theme</string>
     <string name="settings_group_screen">Screen</string>
     <string name="settings_group_date_time">Date &amp; time</string>
+    <string name="settings_group_home_screen">Home Screen</string>
+    <string name="settings_home_layout_label">Home Screen Layout</string>
+    <string name="settings_home_layout_subtitle">Choose which rows appear on Home and their order.</string>
+    <string name="settings_home_layout_summary_default">Default</string>
+    <plurals name="settings_home_layout_summary_visible">
+        <item quantity="one">%1$d of %2$d visible</item>
+        <item quantity="other">%1$d of %2$d visible</item>
+    </plurals>
+    <string name="settings_home_layout_move_up">Move %1$s up</string>
+    <string name="settings_home_layout_move_down">Move %1$s down</string>
+    <string name="settings_home_layout_toggle_visibility">Show %1$s on Home</string>
+    <string name="settings_home_layout_reset">Reset to Default</string>
     <string name="settings_group_active_session">Active session</string>
     <string name="settings_group_profile_pin">Profile PIN</string>
     <string name="settings_group_library_maintenance">Library maintenance</string>

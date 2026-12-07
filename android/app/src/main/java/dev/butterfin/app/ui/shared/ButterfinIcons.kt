@@ -676,6 +676,34 @@ object ButterfinIcons {
         }
     }
 
+    val ChevronUp: ImageVector by lazy {
+        vector("ChevronUp") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(7.41f, 15.41f)
+                lineTo(12f, 10.83f)
+                lineToRelative(4.59f, 4.58f)
+                lineTo(18f, 14f)
+                lineToRelative(-6f, -6f)
+                lineToRelative(-6f, 6f)
+                close()
+            }
+        }
+    }
+
+    val ChevronDown: ImageVector by lazy {
+        vector("ChevronDown") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(7.41f, 8.59f)
+                lineTo(12f, 13.17f)
+                lineToRelative(4.59f, -4.58f)
+                lineTo(18f, 10f)
+                lineToRelative(-6f, 6f)
+                lineToRelative(-6f, -6f)
+                close()
+            }
+        }
+    }
+
     val ArrowDropDown: ImageVector by lazy {
         vector("ArrowDropDown") {
             path(fill = SolidColor(Color.White)) {

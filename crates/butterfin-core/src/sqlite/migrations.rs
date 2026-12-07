@@ -67,6 +67,11 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0011_series_track_preferences.sql"),
         hook: None,
     },
+    Migration {
+        version: 12,
+        sql: include_str!("migrations/0012_home_layout_preferences.sql"),
+        hook: None,
+    },
 ];
 
 #[cfg(test)]

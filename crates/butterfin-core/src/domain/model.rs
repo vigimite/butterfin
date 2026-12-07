@@ -1302,7 +1302,203 @@ pub struct LibraryScanStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RailKind {
     ContinueWatching,
+    Favorites,
+    Collections,
     Latest { library_name: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
+pub enum HomeSectionId {
+    ContinueWatching,
+    Favorites,
+    Collections,
+    LatestLibrary { library_id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct HomeSectionConfig {
+    pub id: HomeSectionId,
+    pub visible: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, uniffi::Record)]
+#[serde(default)]
+pub struct HomeLayoutPreferences {
+    pub sections: Vec<HomeSectionConfig>,
+}
+
+fn supports_latest_home_rail(kind: LibraryKind) -> bool {
+    match kind {
+        LibraryKind::Movies | LibraryKind::TvShows | LibraryKind::Other => true,
+        LibraryKind::Collections => false,
+    }
+}
+
+fn default_home_section_visibility(id: &HomeSectionId) -> bool {
+    match id {
+        HomeSectionId::ContinueWatching | HomeSectionId::LatestLibrary { .. } => true,
+        HomeSectionId::Favorites | HomeSectionId::Collections => false,
+    }
+}
+
+impl HomeLayoutPreferences {
+    pub(crate) fn default_for_libraries(libraries: &[LibrarySummary]) -> Self {
+        let mut sections = Vec::with_capacity(libraries.len() + 3);
+        sections.push(HomeSectionConfig {
+            id: HomeSectionId::ContinueWatching,
+            visible: true,
+        });
+        let mut seen_libraries = HashSet::new();
+        for library in libraries {
+            if !supports_latest_home_rail(library.kind) {
+                continue;
+            }
+            let library_id = library.id.trim();
+            if library_id.is_empty() || !seen_libraries.insert(library_id) {
+                continue;
+            }
+            sections.push(HomeSectionConfig {
+                id: HomeSectionId::LatestLibrary {
+                    library_id: library_id.to_string(),
+                },
+                visible: true,
+            });
+        }
+        sections.push(HomeSectionConfig {
+            id: HomeSectionId::Favorites,
+            visible: false,
+        });
+        sections.push(HomeSectionConfig {
+            id: HomeSectionId::Collections,
+            visible: false,
+        });
+        Self { sections }
+    }
+
+    pub(crate) fn reconcile(&self, libraries: &[LibrarySummary]) -> Self {
+        if self.sections.is_empty() {
+            return Self::default_for_libraries(libraries);
+        }
+
+        let eligible_libraries: Vec<&str> = libraries
+            .iter()
+            .filter(|library| supports_latest_home_rail(library.kind))
+            .map(|library| library.id.trim())
+            .filter(|id| !id.is_empty())
+            .collect();
+        let valid_library_ids: HashSet<&str> = eligible_libraries.iter().copied().collect();
+
+        let mut seen = HashSet::with_capacity(self.sections.len() + eligible_libraries.len() + 3);
+        let mut sections = Vec::with_capacity(self.sections.len() + eligible_libraries.len() + 3);
+
+        for section in &self.sections {
+            let normalized_id = match &section.id {
+                HomeSectionId::ContinueWatching => HomeSectionId::ContinueWatching,
+                HomeSectionId::Favorites => HomeSectionId::Favorites,
+                HomeSectionId::Collections => HomeSectionId::Collections,
+                HomeSectionId::LatestLibrary { library_id } => {
+                    let trimmed = library_id.trim();
+                    if trimmed.is_empty() || !valid_library_ids.contains(trimmed) {
+                        continue;
+                    }
+                    HomeSectionId::LatestLibrary {
+                        library_id: trimmed.to_string(),
+                    }
+                }
+            };
+            if seen.insert(normalized_id.clone()) {
+                sections.push(HomeSectionConfig {
+                    id: normalized_id,
+                    visible: section.visible,
+                });
+            }
+        }
+
+        for library_id in eligible_libraries {
+            let id = HomeSectionId::LatestLibrary {
+                library_id: library_id.to_string(),
+            };
+            if seen.insert(id.clone()) {
+                sections.push(HomeSectionConfig { id, visible: true });
+            }
+        }
+
+        append_missing_builtin_sections(&mut sections, &mut seen);
+        Self { sections }
+    }
+
+    pub(crate) fn normalized_without_pruning(&self) -> Self {
+        if self.sections.is_empty() {
+            return Self::default_for_libraries(&[]);
+        }
+
+        let mut seen = HashSet::with_capacity(self.sections.len() + 3);
+        let mut sections = Vec::with_capacity(self.sections.len() + 3);
+
+        for section in &self.sections {
+            let normalized_id = match &section.id {
+                HomeSectionId::ContinueWatching => HomeSectionId::ContinueWatching,
+                HomeSectionId::Favorites => HomeSectionId::Favorites,
+                HomeSectionId::Collections => HomeSectionId::Collections,
+                HomeSectionId::LatestLibrary { library_id } => {
+                    let trimmed = library_id.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    HomeSectionId::LatestLibrary {
+                        library_id: trimmed.to_string(),
+                    }
+                }
+            };
+            if seen.insert(normalized_id.clone()) {
+                sections.push(HomeSectionConfig {
+                    id: normalized_id,
+                    visible: section.visible,
+                });
+            }
+        }
+
+        append_missing_builtin_sections(&mut sections, &mut seen);
+        Self { sections }
+    }
+
+    pub(crate) fn is_section_visible(&self, target: &HomeSectionId) -> bool {
+        if self.sections.is_empty() {
+            return default_home_section_visibility(target);
+        }
+        self.sections
+            .iter()
+            .find(|section| &section.id == target)
+            .map_or_else(
+                || default_home_section_visibility(target),
+                |section| section.visible,
+            )
+    }
+}
+
+fn append_missing_builtin_sections(
+    sections: &mut Vec<HomeSectionConfig>,
+    seen: &mut HashSet<HomeSectionId>,
+) {
+    let builtins = [
+        HomeSectionConfig {
+            id: HomeSectionId::ContinueWatching,
+            visible: true,
+        },
+        HomeSectionConfig {
+            id: HomeSectionId::Favorites,
+            visible: false,
+        },
+        HomeSectionConfig {
+            id: HomeSectionId::Collections,
+            visible: false,
+        },
+    ];
+    for builtin in builtins {
+        if seen.insert(builtin.id.clone()) {
+            sections.push(builtin);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -2939,5 +3135,154 @@ mod tests {
         .normalized();
         assert!(blank.is_empty());
         assert_eq!(blank, SeriesTrackPreference::default());
+    }
+
+    #[test]
+    fn home_layout_preferences_builds_default_and_reconciles_libraries() {
+        let libraries = vec![
+            LibrarySummary {
+                id: "lib-movies".into(),
+                name: "Movies".into(),
+                kind: LibraryKind::Movies,
+            },
+            LibrarySummary {
+                id: "lib-shows".into(),
+                name: "TV Shows".into(),
+                kind: LibraryKind::TvShows,
+            },
+            LibrarySummary {
+                id: "lib-collections".into(),
+                name: "Collections".into(),
+                kind: LibraryKind::Collections,
+            },
+            LibrarySummary {
+                id: "lib-docs".into(),
+                name: "Documentaries".into(),
+                kind: LibraryKind::Other,
+            },
+        ];
+
+        let default_layout = HomeLayoutPreferences::default().reconcile(&libraries);
+        assert_eq!(
+            default_layout.sections,
+            vec![
+                HomeSectionConfig {
+                    id: HomeSectionId::ContinueWatching,
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-movies".into(),
+                    },
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-shows".into(),
+                    },
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-docs".into(),
+                    },
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::Favorites,
+                    visible: false,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::Collections,
+                    visible: false,
+                },
+            ]
+        );
+        assert!(default_layout.is_section_visible(&HomeSectionId::ContinueWatching));
+        assert!(!default_layout.is_section_visible(&HomeSectionId::Favorites));
+        assert!(!default_layout.is_section_visible(&HomeSectionId::Collections));
+
+        let custom = HomeLayoutPreferences {
+            sections: vec![
+                HomeSectionConfig {
+                    id: HomeSectionId::Favorites,
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: " lib-shows ".into(),
+                    },
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-deleted".into(),
+                    },
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-shows".into(),
+                    },
+                    visible: false,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-movies".into(),
+                    },
+                    visible: false,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::Favorites,
+                    visible: false,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-collections".into(),
+                    },
+                    visible: true,
+                },
+            ],
+        };
+
+        let reconciled = custom.reconcile(&libraries);
+        assert_eq!(
+            reconciled.sections,
+            vec![
+                HomeSectionConfig {
+                    id: HomeSectionId::Favorites,
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-shows".into(),
+                    },
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-movies".into(),
+                    },
+                    visible: false,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-docs".into(),
+                    },
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::ContinueWatching,
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::Collections,
+                    visible: false,
+                },
+            ]
+        );
+        assert!(custom.is_section_visible(&HomeSectionId::ContinueWatching));
+        assert!(custom.is_section_visible(&HomeSectionId::Favorites));
+        assert!(!custom.is_section_visible(&HomeSectionId::Collections));
     }
 }

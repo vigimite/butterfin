@@ -84,11 +84,12 @@ mod tests {
         AccentPalette, ActiveSession, AppSettings, AudioCodec, AudioCodecPreference,
         AudioNormalizationMode, AudioTrack, ButterfinError, CardAspect, CardClickAction,
         DateFormatPreference, DeviceIdentity, DiscoveredServer, DisplayProfile, EpisodeItem,
-        FavoritesFeed, GenreQuery, HdrCapabilities, HomeFeed, IdleBackdropItem, ImageWidths,
-        ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
-        LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
-        LibraryQuery, LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences,
-        LocalStore, MatchFrameRateMode, MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer,
+        FavoritesFeed, GenreQuery, HdrCapabilities, HomeFeed, HomeLayoutPreferences,
+        HomeSectionConfig, HomeSectionId, IdleBackdropItem, ImageWidths, ItemDetail, ItemId,
+        ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions,
+        LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery,
+        LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences, LocalStore,
+        MatchFrameRateMode, MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer,
         MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
         PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind,
         RemoteSubtitleQuery, RemoteSubtitleResult, SavedAccount, SavedServer, SearchQuery,
@@ -139,6 +140,7 @@ mod tests {
         settings_reads: Mutex<u32>,
         library_views: Mutex<HashMap<(String, String, String), LibraryViewPreferences>>,
         series_track_prefs: Mutex<HashMap<(String, String), SeriesTrackPreference>>,
+        home_layouts: Mutex<HashMap<String, HomeLayoutPreferences>>,
     }
 
     impl FakeStore {
@@ -432,6 +434,7 @@ mod tests {
         fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError> {
             let removed = self.accounts.lock().unwrap().remove(account_id);
             self.pins.lock().unwrap().remove(account_id);
+            self.home_layouts.lock().unwrap().remove(account_id);
             let Some((session, _)) = removed else {
                 return Ok(());
             };
@@ -500,6 +503,12 @@ mod tests {
                 }
             }
             {
+                let mut layouts = self.home_layouts.lock().unwrap();
+                for session in &removed_accounts {
+                    layouts.remove(&session.account_id);
+                }
+            }
+            {
                 let mut cache = self.cache.lock().unwrap();
                 for session in &removed_accounts {
                     let prefix = format!("{}:{}:", session.server_id, session.user_id);
@@ -536,12 +545,36 @@ mod tests {
             Ok(self.cache.lock().unwrap().get(cache_key).cloned())
         }
 
-        fn save_home_cache(&self, cache_key: &str, feed: &HomeFeed) -> Result<(), ButterfinError> {
+        fn save_home_cache_if_current(
+            &self,
+            session: &ActiveSession,
+            expected_layout: &HomeLayoutPreferences,
+            cache_key: &str,
+            feed: &HomeFeed,
+        ) -> Result<bool, ButterfinError> {
+            let session_matches = self
+                .account_session(&session.account_id)?
+                .is_some_and(|cur| {
+                    cur.access_token == session.access_token && cur.server_url == session.server_url
+                });
+            if !session_matches {
+                return Ok(false);
+            }
+            let current_layout = self
+                .home_layouts
+                .lock()
+                .unwrap()
+                .get(&session.account_id)
+                .cloned()
+                .unwrap_or_default();
+            if current_layout != *expected_layout {
+                return Ok(false);
+            }
             self.cache
                 .lock()
                 .unwrap()
                 .insert(cache_key.to_string(), feed.clone());
-            Ok(())
+            Ok(true)
         }
 
         fn settings(&self) -> Result<AppSettings, ButterfinError> {
@@ -641,6 +674,59 @@ mod tests {
                 .remove(&(account_id.to_string(), series_id.to_string()));
             Ok(())
         }
+
+        fn home_layout_preferences(
+            &self,
+            account_id: &str,
+        ) -> Result<Option<HomeLayoutPreferences>, ButterfinError> {
+            Ok(self.home_layouts.lock().unwrap().get(account_id).cloned())
+        }
+
+        fn save_home_layout_preferences(
+            &self,
+            account_id: &str,
+            prefs: &HomeLayoutPreferences,
+        ) -> Result<(), ButterfinError> {
+            let account = self
+                .accounts
+                .lock()
+                .unwrap()
+                .get(account_id)
+                .map(|(session, _)| (session.server_id.clone(), session.user_id.clone()));
+            let Some((server_id, user_id)) = account else {
+                return Err(ButterfinError::InvalidInput {
+                    reason: format!("unknown account: {account_id}"),
+                });
+            };
+            self.home_layouts
+                .lock()
+                .unwrap()
+                .insert(account_id.to_string(), prefs.clone());
+            let prefix = format!("{server_id}:{user_id}:");
+            self.cache
+                .lock()
+                .unwrap()
+                .retain(|key, _| !key.starts_with(&prefix));
+            Ok(())
+        }
+
+        fn clear_home_layout_preferences(&self, account_id: &str) -> Result<(), ButterfinError> {
+            self.home_layouts.lock().unwrap().remove(account_id);
+            if let Some((server_id, user_id)) = self
+                .accounts
+                .lock()
+                .unwrap()
+                .get(account_id)
+                .map(|(session, _)| (session.server_id.clone(), session.user_id.clone()))
+            {
+                let prefix = format!("{server_id}:{user_id}:");
+                self.cache
+                    .lock()
+                    .unwrap()
+                    .retain(|key, _| !key.starts_with(&prefix));
+            }
+            Ok(())
+        }
     }
 
     #[derive(Default)]
@@ -665,6 +751,7 @@ mod tests {
         quick_connect_status: Mutex<Option<QuickConnectStatus>>,
         home_feed: Mutex<Option<HomeFeed>>,
         home_widths: Mutex<Vec<ImageWidths>>,
+        home_layouts: Mutex<Vec<HomeLayoutPreferences>>,
         home_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
         home_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
         favorites_requests: Mutex<Vec<(bool, ImageWidths)>>,
@@ -876,11 +963,13 @@ mod tests {
             session: &ActiveSession,
             _identity: &DeviceIdentity,
             widths: ImageWidths,
+            layout: &HomeLayoutPreferences,
         ) -> Result<HomeFeed, ButterfinError> {
             self.home_urls
                 .lock()
                 .unwrap()
                 .push(session.server_url.as_str().to_string());
+            self.home_layouts.lock().unwrap().push(layout.clone());
             if let Some(err) = self
                 .request_errors_by_url
                 .lock()
@@ -4560,5 +4649,186 @@ mod tests {
             .unwrap();
         assert_eq!(noop_blank, offline_saved);
         assert!(server.language_pref_urls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn catalog_home_layout_preferences_reconcile_invalidate_cache_and_reset() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let catalog = CatalogService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+        );
+
+        assert_eq!(
+            catalog.home_layout_preferences().unwrap(),
+            HomeLayoutPreferences::default()
+        );
+        assert_eq!(
+            catalog.save_home_layout_preferences(HomeLayoutPreferences::default()),
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            catalog.reset_home_layout_preferences(),
+            Err(ButterfinError::NotSignedIn)
+        );
+
+        *server.home_feed.lock().unwrap() = Some(HomeFeed {
+            libraries: vec![
+                LibrarySummary {
+                    id: "lib-movies".into(),
+                    name: "Movies".into(),
+                    kind: LibraryKind::Movies,
+                },
+                LibrarySummary {
+                    id: "lib-shows".into(),
+                    name: "TV Shows".into(),
+                    kind: LibraryKind::TvShows,
+                },
+            ],
+            rails: vec![MediaRail {
+                id: "continue-watching".into(),
+                kind: RailKind::ContinueWatching,
+                items: vec![sample_card("mov-1")],
+            }],
+        });
+
+        auth.sign_in("http://192.168.1.50:8096", "alice", "pw")
+            .await
+            .unwrap();
+        catalog.refresh_home().await.unwrap();
+        assert!(catalog.cached_home().unwrap().is_some());
+
+        let initial = catalog.home_layout_preferences().unwrap();
+        assert_eq!(
+            initial.sections,
+            vec![
+                HomeSectionConfig {
+                    id: HomeSectionId::ContinueWatching,
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-movies".into(),
+                    },
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-shows".into(),
+                    },
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::Favorites,
+                    visible: false,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::Collections,
+                    visible: false,
+                },
+            ]
+        );
+
+        let custom = HomeLayoutPreferences {
+            sections: vec![
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-shows".into(),
+                    },
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::Favorites,
+                    visible: true,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::ContinueWatching,
+                    visible: false,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::LatestLibrary {
+                        library_id: "lib-movies".into(),
+                    },
+                    visible: false,
+                },
+                HomeSectionConfig {
+                    id: HomeSectionId::Collections,
+                    visible: false,
+                },
+            ],
+        };
+        let saved = catalog
+            .save_home_layout_preferences(custom.clone())
+            .unwrap();
+        assert_eq!(saved, custom);
+        assert_eq!(catalog.cached_home().unwrap(), None);
+
+        let after_second_save = catalog
+            .save_home_layout_preferences(HomeLayoutPreferences {
+                sections: vec![
+                    HomeSectionConfig {
+                        id: HomeSectionId::LatestLibrary {
+                            library_id: "lib-shows".into(),
+                        },
+                        visible: true,
+                    },
+                    HomeSectionConfig {
+                        id: HomeSectionId::Favorites,
+                        visible: true,
+                    },
+                    HomeSectionConfig {
+                        id: HomeSectionId::ContinueWatching,
+                        visible: false,
+                    },
+                    HomeSectionConfig {
+                        id: HomeSectionId::LatestLibrary {
+                            library_id: "lib-movies".into(),
+                        },
+                        visible: true,
+                    },
+                    HomeSectionConfig {
+                        id: HomeSectionId::Collections,
+                        visible: true,
+                    },
+                ],
+            })
+            .unwrap();
+        assert_eq!(after_second_save.sections.len(), 5);
+
+        catalog.refresh_home().await.unwrap();
+        assert_eq!(
+            server.home_layouts.lock().unwrap().last(),
+            Some(&after_second_save)
+        );
+        assert!(catalog.cached_home().unwrap().is_some());
+
+        let reset = catalog.reset_home_layout_preferences().unwrap();
+        assert_eq!(reset, initial);
+        assert_eq!(catalog.cached_home().unwrap(), None);
+
+        catalog.refresh_home().await.unwrap();
+        assert_eq!(
+            server.home_layouts.lock().unwrap().last(),
+            Some(&HomeLayoutPreferences::default())
+        );
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        *server.home_started.lock().unwrap() = Some(started_tx);
+        *server.home_release.lock().unwrap() = Some(release_rx);
+        let catalog = Arc::new(catalog);
+        let catalog_task = Arc::clone(&catalog);
+        let refresh_handle = tokio::spawn(async move { catalog_task.refresh_home().await });
+
+        started_rx.await.unwrap();
+        catalog.save_home_layout_preferences(custom).unwrap();
+        release_tx.send(()).unwrap();
+
+        refresh_handle.await.unwrap().unwrap();
+        assert_eq!(catalog.cached_home().unwrap(), None);
     }
 }

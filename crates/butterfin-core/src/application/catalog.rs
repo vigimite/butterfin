@@ -5,9 +5,10 @@ use crate::application::{LOCAL_PROBE_TIMEOUT, execute_with_failover};
 use crate::domain::presentation::MAX_IDLE_BACKDROPS;
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DisplayProfile, EpisodeItem, FavoritesFeed,
-    GenreQuery, HomeFeed, IdleBackdropItem, ItemDetail, ItemId, LibraryFilterOptions, LibraryKind,
-    LibraryPage, LibraryPageRequest, LibraryQuery, LibraryScanStatus, LibraryViewPreferences,
-    LocalStore, MediaCard, MediaServer, SearchQuery, SearchScope, SeriesOverview,
+    GenreQuery, HomeFeed, HomeLayoutPreferences, IdleBackdropItem, ItemDetail, ItemId,
+    LibraryFilterOptions, LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery,
+    LibraryScanStatus, LibrarySummary, LibraryViewPreferences, LocalStore, MediaCard, MediaServer,
+    SearchQuery, SearchScope, SeriesOverview,
 };
 
 type FilterOptionsCacheKey = (String, String, String, LibraryKind);
@@ -19,6 +20,8 @@ struct CatalogCaches {
     filter_options: HashMap<FilterOptionsCacheKey, LibraryFilterOptions>,
     can_scan_generation: u64,
     can_scan_libraries: HashMap<SessionCacheKey, bool>,
+    home_libraries_generation: u64,
+    home_libraries: HashMap<String, Vec<LibrarySummary>>,
 }
 
 pub(crate) struct CatalogService<M, S> {
@@ -55,6 +58,8 @@ where
         cache.filter_options.clear();
         cache.can_scan_generation = cache.can_scan_generation.wrapping_add(1);
         cache.can_scan_libraries.clear();
+        cache.home_libraries_generation = cache.home_libraries_generation.wrapping_add(1);
+        cache.home_libraries.clear();
         Ok(())
     }
 
@@ -62,12 +67,27 @@ where
         let Some(session) = self.store.session()? else {
             return Ok(None);
         };
+        let generation = self.lock_caches()?.home_libraries_generation;
         let key = self.home_cache_key(&session);
-        self.store.home_cache(&key)
+        let cached = self.store.home_cache(&key)?;
+        if let Some(ref feed) = cached {
+            let mut cache = self.lock_caches()?;
+            if cache.home_libraries_generation == generation {
+                cache
+                    .home_libraries
+                    .insert(session.account_id, feed.libraries.clone());
+            }
+        }
+        Ok(cached)
     }
 
     pub(crate) async fn refresh_home(&self) -> Result<HomeFeed, ButterfinError> {
         let session = self.store.require_session()?;
+        let layout = self
+            .store
+            .home_layout_preferences(&session.account_id)?
+            .unwrap_or_default();
+        let generation = self.lock_caches()?.home_libraries_generation;
         let widths = self.profile.image_widths();
         let (feed, used_session) = execute_with_failover(
             self.media_server.as_ref(),
@@ -77,22 +97,101 @@ where
             |active_session| {
                 let media_server = self.media_server.as_ref();
                 let identity = &self.identity;
-                async move { media_server.home(&active_session, identity, widths).await }
+                let layout = &layout;
+                async move {
+                    media_server
+                        .home(&active_session, identity, widths, layout)
+                        .await
+                }
             },
         )
         .await?;
-        if self
+        let key = self.home_cache_key(&used_session);
+        let saved = self
             .store
-            .account_session(&used_session.account_id)?
-            .is_some_and(|current| {
-                current.access_token == used_session.access_token
-                    && current.server_url == used_session.server_url
-            })
-        {
-            let key = self.home_cache_key(&used_session);
-            self.store.save_home_cache(&key, &feed)?;
+            .save_home_cache_if_current(&used_session, &layout, &key, &feed)?;
+        if saved {
+            let mut cache = self.lock_caches()?;
+            if cache.home_libraries_generation == generation {
+                cache
+                    .home_libraries
+                    .insert(used_session.account_id.clone(), feed.libraries.clone());
+            }
         }
         Ok(feed)
+    }
+
+    pub(crate) fn home_layout_preferences(&self) -> Result<HomeLayoutPreferences, ButterfinError> {
+        let Some(session) = self.store.session()? else {
+            return Ok(HomeLayoutPreferences::default());
+        };
+        let stored = self.store.home_layout_preferences(&session.account_id)?;
+        let libraries = self.known_home_libraries(&session)?;
+        Ok(match (stored, libraries) {
+            (stored, Some(libs)) => stored.unwrap_or_default().reconcile(&libs),
+            (Some(prefs), None) if !prefs.sections.is_empty() => prefs.normalized_without_pruning(),
+            (Some(_), None) | (None, None) => HomeLayoutPreferences::default_for_libraries(&[]),
+        })
+    }
+
+    pub(crate) fn save_home_layout_preferences(
+        &self,
+        prefs: HomeLayoutPreferences,
+    ) -> Result<HomeLayoutPreferences, ButterfinError> {
+        let session = self.store.require_session()?;
+        let libraries = self.known_home_libraries(&session)?;
+        if prefs.sections.is_empty() {
+            self.store
+                .clear_home_layout_preferences(&session.account_id)?;
+            return Ok(HomeLayoutPreferences::default_for_libraries(
+                libraries.as_deref().unwrap_or(&[]),
+            ));
+        }
+        let normalized = match libraries.as_deref() {
+            Some(libs) => prefs.reconcile(libs),
+            None => prefs.normalized_without_pruning(),
+        };
+        self.store
+            .save_home_layout_preferences(&session.account_id, &normalized)?;
+        Ok(normalized)
+    }
+
+    pub(crate) fn reset_home_layout_preferences(
+        &self,
+    ) -> Result<HomeLayoutPreferences, ButterfinError> {
+        let session = self.store.require_session()?;
+        let libraries = self.known_home_libraries(&session)?;
+        self.store
+            .clear_home_layout_preferences(&session.account_id)?;
+        Ok(HomeLayoutPreferences::default_for_libraries(
+            libraries.as_deref().unwrap_or(&[]),
+        ))
+    }
+
+    fn known_home_libraries(
+        &self,
+        session: &ActiveSession,
+    ) -> Result<Option<Vec<LibrarySummary>>, ButterfinError> {
+        let generation = {
+            let cache = self.lock_caches()?;
+            if let Some(libs) = cache.home_libraries.get(&session.account_id) {
+                return Ok(Some(libs.clone()));
+            }
+            cache.home_libraries_generation
+        };
+        let key = self.home_cache_key(session);
+        let Some(feed) = self.store.home_cache(&key)? else {
+            return Ok(None);
+        };
+        {
+            let mut cache = self.lock_caches()?;
+            if cache.home_libraries_generation == generation {
+                cache
+                    .home_libraries
+                    .insert(session.account_id.clone(), feed.libraries.clone());
+            }
+        }
+        Ok(Some(feed.libraries))
     }
 
     pub(crate) async fn favorites(
