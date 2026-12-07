@@ -54,7 +54,6 @@ import dev.butterfin.app.ui.shared.ServerUrlFormFields
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.formatQuickConnectCode
 import dev.butterfin.app.ui.shared.userMonogram
-import uniffi.butterfin_core.DiscoveredServer
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.ServerConnectionInfo
 
@@ -70,8 +69,14 @@ internal fun MobileSignInScreen(
 ) {
     val connection = state.connection
 
-    BackHandler(enabled = connection != null && !state.isSubmitting) {
-        dispatch(AppEvent.SignInBack)
+    BackHandler(enabled = connection != null || state.canCancelToProfiles) {
+        if (!state.isSubmitting && (connection != null || !state.isConnecting)) {
+            if (connection != null) {
+                dispatch(AppEvent.SignInBack)
+            } else {
+                dispatch(AppEvent.CancelAddAccount)
+            }
+        }
     }
 
     Scaffold(
@@ -113,10 +118,23 @@ private fun MobileServerConnectStep(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
+    val uniqueDiscoveredServers =
+        remember(state.savedServers, state.discoveredServers) {
+            state.uniqueDiscoveredServers
+        }
     Row(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (state.canCancelToProfiles) {
+            MobileBackButton(
+                onClick = {
+                    if (!state.isConnecting && !state.isSubmitting) {
+                        dispatch(AppEvent.CancelAddAccount)
+                    }
+                },
+            )
+        }
         ButterfinMark(size = 34.dp)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
@@ -152,6 +170,29 @@ private fun MobileServerConnectStep(
         },
         modifier = Modifier.fillMaxWidth(),
     )
+
+    if (state.savedServers.isNotEmpty()) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.sign_in_saved_servers),
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (server in state.savedServers) {
+                    MobileServerTile(
+                        name = server.serverName,
+                        url = server.serverUrl,
+                        enabled = !state.isConnecting,
+                        onClick = { dispatch(AppEvent.ConnectServer(server.serverUrl)) },
+                    )
+                }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -193,24 +234,27 @@ private fun MobileServerConnectStep(
             }
         }
 
-        if (state.discoveredServers.isEmpty()) {
-            Text(
-                text =
-                    stringResource(
-                        if (state.isDiscovering) {
-                            R.string.sign_in_scanning_servers
-                        } else {
-                            R.string.sign_in_no_local_servers
-                        },
-                    ),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.mutedText,
-            )
+        if (uniqueDiscoveredServers.isEmpty()) {
+            if (state.isDiscovering || state.discoveredServers.isEmpty()) {
+                Text(
+                    text =
+                        stringResource(
+                            if (state.isDiscovering) {
+                                R.string.sign_in_scanning_servers
+                            } else {
+                                R.string.sign_in_no_local_servers
+                            },
+                        ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.mutedText,
+                )
+            }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (server in state.discoveredServers) {
-                    MobileDiscoveredServerTile(
-                        server = server,
+                for (server in uniqueDiscoveredServers) {
+                    MobileServerTile(
+                        name = server.name,
+                        url = server.url,
                         enabled = !state.isConnecting,
                         onClick = { dispatch(AppEvent.ConnectServer(server.url)) },
                     )
@@ -221,8 +265,9 @@ private fun MobileServerConnectStep(
 }
 
 @Composable
-private fun MobileDiscoveredServerTile(
-    server: DiscoveredServer,
+private fun MobileServerTile(
+    name: String,
+    url: String,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
@@ -254,14 +299,14 @@ private fun MobileDiscoveredServerTile(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = server.name,
+                    text = name,
                     style = MaterialTheme.typography.titleSmall,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = server.url,
+                    text = url,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.mutedText,
                     maxLines = 1,

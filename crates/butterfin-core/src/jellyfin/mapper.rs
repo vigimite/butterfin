@@ -138,8 +138,8 @@ pub(super) fn map_public_users(base_url: &str, raw_users: Vec<RawPublicUser>) ->
             if !seen_ids.insert(id.clone()) {
                 return None;
             }
-            let avatar_url = non_empty_trimmed(raw.primary_image_tag.as_deref())
-                .map(|tag| user_avatar_url(base_url, &id, &tag));
+            let avatar_url =
+                optional_user_avatar_url(base_url, &id, raw.primary_image_tag.as_deref());
             Some(PublicUser {
                 id,
                 name,
@@ -1762,6 +1762,14 @@ fn map_item_titles(item: &RawBaseItem) -> (String, Option<ItemSubtitle>) {
                 .map(|year| ItemSubtitle::Year { year }),
         ),
     }
+}
+
+pub(super) fn optional_user_avatar_url(
+    base_url: &str,
+    user_id: &str,
+    primary_image_tag: Option<&str>,
+) -> Option<String> {
+    non_empty_trimmed(primary_image_tag).map(|tag| user_avatar_url(base_url, user_id, &tag))
 }
 
 fn user_avatar_url(base_url: &str, user_id: &str, tag: &str) -> String {

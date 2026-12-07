@@ -24,18 +24,29 @@ mod tests {
         LibrarySummary, LibraryViewPreferences, LocalStore, MediaBadges, MediaCard, MediaKind,
         MediaRail, MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions,
         PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser, QuickConnectSession,
-        QuickConnectStatus, RailKind, SearchQuery, SearchScope, SegmentSkipMode,
-        SegmentSkipPreferences, SeriesOverview, ServerInfo, ServerUrl, SortOrder,
-        SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitleMode, SubtitlePosition,
-        SubtitleSelection, SubtitleSize, SubtitleStyle, WatchStatusFilter,
+        QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchQuery, SearchScope,
+        SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo, ServerUrl, SortOrder,
+        StartupBehavior, SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitleMode,
+        SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, WatchStatusFilter,
     };
 
     #[derive(Default)]
     struct FakeStore {
-        session: Mutex<Option<ActiveSession>>,
+        servers: Mutex<HashMap<String, (SavedServer, u64)>>,
+        accounts: Mutex<HashMap<String, (ActiveSession, u64)>>,
+        active_account_id: Mutex<Option<String>>,
+        next_ts: Mutex<u64>,
         cache: Mutex<HashMap<String, HomeFeed>>,
         settings: Mutex<AppSettings>,
         library_views: Mutex<HashMap<(String, String, String), LibraryViewPreferences>>,
+    }
+
+    impl FakeStore {
+        fn next_timestamp(&self) -> u64 {
+            let mut ts = self.next_ts.lock().unwrap();
+            *ts += 1;
+            *ts
+        }
     }
 
     impl LocalStore for FakeStore {
@@ -44,17 +55,160 @@ mod tests {
         }
 
         fn session(&self) -> Result<Option<ActiveSession>, ButterfinError> {
-            Ok(self.session.lock().unwrap().clone())
+            let Some(active_id) = self.active_account_id.lock().unwrap().clone() else {
+                return Ok(None);
+            };
+            self.account_session(&active_id)
+        }
+
+        fn saved_accounts(&self) -> Result<Vec<SavedAccount>, ButterfinError> {
+            let active_id = self.active_account_id.lock().unwrap().clone();
+            let servers = self.servers.lock().unwrap();
+            let accounts = self.accounts.lock().unwrap();
+            let mut entries: Vec<(u64, SavedAccount)> = accounts
+                .values()
+                .filter_map(|(session, ts)| {
+                    let (server, _) = servers.get(&session.server_id)?;
+                    Some((
+                        *ts,
+                        SavedAccount {
+                            account_id: session.account_id.clone(),
+                            server_id: session.server_id.clone(),
+                            server_name: server.server_name.clone(),
+                            server_url: server.server_url.clone(),
+                            user_id: session.user_id.clone(),
+                            username: session.username.clone(),
+                            avatar_url: session.avatar_url.clone(),
+                            is_active: active_id.as_deref() == Some(session.account_id.as_str()),
+                        },
+                    ))
+                })
+                .collect();
+            entries.sort_by(|(ts_a, a), (ts_b, b)| {
+                ts_b.cmp(ts_a)
+                    .then_with(|| a.username.cmp(&b.username))
+                    .then_with(|| a.account_id.cmp(&b.account_id))
+            });
+            Ok(entries.into_iter().map(|(_, account)| account).collect())
+        }
+
+        fn saved_servers(&self) -> Result<Vec<SavedServer>, ButterfinError> {
+            let servers = self.servers.lock().unwrap();
+            let mut entries: Vec<(u64, SavedServer)> = servers
+                .values()
+                .map(|(server, ts)| (*ts, server.clone()))
+                .collect();
+            entries.sort_by(|(ts_a, a), (ts_b, b)| {
+                ts_b.cmp(ts_a)
+                    .then_with(|| a.server_name.cmp(&b.server_name))
+                    .then_with(|| a.server_id.cmp(&b.server_id))
+            });
+            Ok(entries.into_iter().map(|(_, server)| server).collect())
+        }
+
+        fn account_session(
+            &self,
+            account_id: &str,
+        ) -> Result<Option<ActiveSession>, ButterfinError> {
+            let servers = self.servers.lock().unwrap();
+            let accounts = self.accounts.lock().unwrap();
+            let Some((session, _)) = accounts.get(account_id) else {
+                return Ok(None);
+            };
+            let Some((server, _)) = servers.get(&session.server_id) else {
+                return Ok(None);
+            };
+            let mut resolved = session.clone();
+            resolved.server_name = server.server_name.clone();
+            resolved.server_url = ServerUrl::parse(&server.server_url)?;
+            Ok(Some(resolved))
         }
 
         fn save_session(&self, session: &ActiveSession) -> Result<(), ButterfinError> {
-            *self.session.lock().unwrap() = Some(session.clone());
+            let ts = self.next_timestamp();
+            self.servers.lock().unwrap().insert(
+                session.server_id.clone(),
+                (
+                    SavedServer {
+                        server_id: session.server_id.clone(),
+                        server_name: session.server_name.clone(),
+                        server_url: session.server_url.as_str().to_string(),
+                    },
+                    ts,
+                ),
+            );
+            self.accounts
+                .lock()
+                .unwrap()
+                .insert(session.account_id.clone(), (session.clone(), ts));
+            *self.active_account_id.lock().unwrap() = Some(session.account_id.clone());
             Ok(())
         }
 
-        fn delete_session(&self) -> Result<(), ButterfinError> {
-            *self.session.lock().unwrap() = None;
-            self.cache.lock().unwrap().clear();
+        fn set_active_account(&self, account_id: &str) -> Result<ActiveSession, ButterfinError> {
+            let session =
+                self.account_session(account_id)?
+                    .ok_or_else(|| ButterfinError::InvalidInput {
+                        reason: format!("unknown account: {account_id}"),
+                    })?;
+            let ts = self.next_timestamp();
+            if let Some((_, account_ts)) = self.accounts.lock().unwrap().get_mut(account_id) {
+                *account_ts = ts;
+            }
+            if let Some((_, server_ts)) = self.servers.lock().unwrap().get_mut(&session.server_id) {
+                *server_ts = ts;
+            }
+            *self.active_account_id.lock().unwrap() = Some(session.account_id.clone());
+            Ok(session)
+        }
+
+        fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError> {
+            let removed = self.accounts.lock().unwrap().remove(account_id);
+            let Some((session, _)) = removed else {
+                return Ok(());
+            };
+            let prefix = format!("{}:{}:", session.server_id, session.user_id);
+            self.cache
+                .lock()
+                .unwrap()
+                .retain(|key, _| !key.starts_with(&prefix));
+            let mut active = self.active_account_id.lock().unwrap();
+            if active.as_deref() == Some(account_id) {
+                *active = None;
+            }
+            Ok(())
+        }
+
+        fn remove_server(&self, server_id: &str) -> Result<(), ButterfinError> {
+            let removed_accounts: Vec<ActiveSession> = {
+                let mut accounts = self.accounts.lock().unwrap();
+                let ids: Vec<String> = accounts
+                    .iter()
+                    .filter(|(_, (session, _))| session.server_id == server_id)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                ids.into_iter()
+                    .filter_map(|id| accounts.remove(&id).map(|(session, _)| session))
+                    .collect()
+            };
+            {
+                let mut cache = self.cache.lock().unwrap();
+                for session in &removed_accounts {
+                    let prefix = format!("{}:{}:", session.server_id, session.user_id);
+                    cache.retain(|key, _| !key.starts_with(&prefix));
+                }
+            }
+            {
+                let mut active = self.active_account_id.lock().unwrap();
+                if active.as_deref().is_some_and(|id| {
+                    removed_accounts
+                        .iter()
+                        .any(|session| session.account_id == id)
+                }) {
+                    *active = None;
+                }
+            }
+            self.servers.lock().unwrap().remove(server_id);
             Ok(())
         }
 
@@ -118,11 +272,18 @@ mod tests {
     struct FakeServer {
         discovered: Mutex<Vec<DiscoveredServer>>,
         ping_error: Mutex<Option<ButterfinError>>,
+        auth_overrides: Mutex<HashMap<(String, String), ActiveSession>>,
+        logout_calls: Mutex<Vec<(String, String, String)>>,
+        logout_error: Mutex<Option<ButterfinError>>,
+        logout_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+        logout_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
         quick_connect_enabled: Mutex<Option<Result<bool, ButterfinError>>>,
         public_users: Mutex<Option<Result<Vec<PublicUser>, ButterfinError>>>,
         quick_connect_status: Mutex<Option<QuickConnectStatus>>,
         home_feed: Mutex<Option<HomeFeed>>,
         home_widths: Mutex<Vec<ImageWidths>>,
+        home_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+        home_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
         favorites_requests: Mutex<Vec<(bool, ImageWidths)>>,
         idle_backdrops_requests: Mutex<Vec<(u32, ImageWidths)>>,
         library_filter_requests: Mutex<Vec<(String, String, String, LibraryKind)>>,
@@ -226,11 +387,13 @@ mod tests {
             secret: &str,
         ) -> Result<ActiveSession, ButterfinError> {
             Ok(ActiveSession {
+                account_id: ActiveSession::account_id_for("srv-1", "usr-qc"),
                 server_url: server_url.clone(),
                 server_name: "Home Jellyfin".into(),
                 server_id: "srv-1".into(),
                 user_id: "usr-qc".into(),
                 username: format!("qc-{secret}"),
+                avatar_url: None,
                 access_token: "tok-qc".into(),
             })
         }
@@ -242,14 +405,48 @@ mod tests {
             username: &str,
             _password: &str,
         ) -> Result<ActiveSession, ButterfinError> {
+            if let Some(custom) = self
+                .auth_overrides
+                .lock()
+                .unwrap()
+                .get(&(server_url.as_str().to_string(), username.to_string()))
+                .cloned()
+            {
+                return Ok(custom);
+            }
             Ok(ActiveSession {
+                account_id: ActiveSession::account_id_for("srv-1", "usr-1"),
                 server_url: server_url.clone(),
                 server_name: "Home Jellyfin".into(),
                 server_id: "srv-1".into(),
                 user_id: "usr-1".into(),
                 username: username.to_string(),
+                avatar_url: None,
                 access_token: "tok-123".into(),
             })
+        }
+
+        async fn logout(
+            &self,
+            session: &ActiveSession,
+            _identity: &DeviceIdentity,
+        ) -> Result<(), ButterfinError> {
+            self.logout_calls.lock().unwrap().push((
+                session.server_url.as_str().to_string(),
+                session.user_id.clone(),
+                session.access_token.clone(),
+            ));
+            if let Some(started) = self.logout_started.lock().unwrap().take() {
+                started.send(()).unwrap();
+            }
+            let release = self.logout_release.lock().unwrap().take();
+            if let Some(rx) = release {
+                rx.await.unwrap();
+            }
+            if let Some(err) = self.logout_error.lock().unwrap().clone() {
+                return Err(err);
+            }
+            Ok(())
         }
 
         async fn home(
@@ -259,6 +456,13 @@ mod tests {
             widths: ImageWidths,
         ) -> Result<HomeFeed, ButterfinError> {
             self.home_widths.lock().unwrap().push(widths);
+            if let Some(started) = self.home_started.lock().unwrap().take() {
+                started.send(()).unwrap();
+            }
+            let release = self.home_release.lock().unwrap().take();
+            if let Some(rx) = release {
+                rx.await.unwrap();
+            }
             Ok(self.home_feed.lock().unwrap().clone().unwrap_or(HomeFeed {
                 libraries: vec![LibrarySummary {
                     id: "lib-1".into(),
@@ -691,8 +895,273 @@ mod tests {
         assert_eq!(summary.username, "alice");
         assert_eq!(auth.session().unwrap(), Some(summary));
 
-        auth.sign_out().unwrap();
+        auth.sign_out().await.unwrap();
         assert!(auth.session().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn auth_service_manages_multi_account_switching_best_effort_logout_and_server_removal() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let catalog = CatalogService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+        );
+
+        let alice = ActiveSession {
+            account_id: ActiveSession::account_id_for("srv-1", "usr-1"),
+            server_url: ServerUrl::parse("https://home.local").unwrap(),
+            server_name: "Home".into(),
+            server_id: "srv-1".into(),
+            user_id: "usr-1".into(),
+            username: "Alice".into(),
+            avatar_url: Some("https://home.local/Users/usr-1/Images/Primary?tag=a1".into()),
+            access_token: "tok-alice".into(),
+        };
+        let bob = ActiveSession {
+            account_id: ActiveSession::account_id_for("srv-1", "usr-2"),
+            server_url: ServerUrl::parse("https://home.local").unwrap(),
+            server_name: "Home".into(),
+            server_id: "srv-1".into(),
+            user_id: "usr-2".into(),
+            username: "Bob".into(),
+            avatar_url: None,
+            access_token: "tok-bob".into(),
+        };
+        let carol = ActiveSession {
+            account_id: ActiveSession::account_id_for("srv-2", "usr-3"),
+            server_url: ServerUrl::parse("https://cabin.local").unwrap(),
+            server_name: "Cabin".into(),
+            server_id: "srv-2".into(),
+            user_id: "usr-3".into(),
+            username: "Carol".into(),
+            avatar_url: Some("https://cabin.local/Users/usr-3/Images/Primary?tag=c1".into()),
+            access_token: "tok-carol".into(),
+        };
+        {
+            let mut overrides = server.auth_overrides.lock().unwrap();
+            overrides.insert(("https://home.local".into(), "Alice".into()), alice.clone());
+            overrides.insert(("https://home.local".into(), "Bob".into()), bob.clone());
+            overrides.insert(
+                ("https://cabin.local".into(), "Carol".into()),
+                carol.clone(),
+            );
+        }
+
+        let alice_summary = auth
+            .sign_in("https://home.local", "Alice", "pw")
+            .await
+            .unwrap();
+        assert_eq!(alice_summary.account_id, "srv-1:usr-1");
+        assert_eq!(
+            alice_summary.avatar_url.as_deref(),
+            Some("https://home.local/Users/usr-1/Images/Primary?tag=a1")
+        );
+        catalog.refresh_home().await.unwrap();
+
+        auth.sign_in("https://home.local", "Bob", "pw")
+            .await
+            .unwrap();
+        catalog.refresh_home().await.unwrap();
+
+        auth.sign_in("https://cabin.local", "Carol", "pw")
+            .await
+            .unwrap();
+        catalog.refresh_home().await.unwrap();
+
+        assert_eq!(
+            auth.saved_accounts()
+                .unwrap()
+                .iter()
+                .map(|a| (a.account_id.as_str(), a.is_active))
+                .collect::<Vec<_>>(),
+            vec![
+                ("srv-2:usr-3", true),
+                ("srv-1:usr-2", false),
+                ("srv-1:usr-1", false),
+            ]
+        );
+        assert_eq!(
+            auth.saved_servers()
+                .unwrap()
+                .iter()
+                .map(|s| s.server_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["srv-2", "srv-1"]
+        );
+
+        assert!(matches!(
+            auth.switch_account("   "),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            auth.switch_account("srv-1:missing"),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        let switched = auth.switch_account(" srv-1:usr-1 ").unwrap();
+        assert_eq!(switched, alice_summary);
+        assert_eq!(
+            auth.saved_accounts()
+                .unwrap()
+                .iter()
+                .map(|a| (a.account_id.as_str(), a.is_active))
+                .collect::<Vec<_>>(),
+            vec![
+                ("srv-1:usr-1", true),
+                ("srv-2:usr-3", false),
+                ("srv-1:usr-2", false),
+            ]
+        );
+
+        *server.logout_error.lock().unwrap() = Some(ButterfinError::Network {
+            reason: "offline".into(),
+        });
+        auth.sign_out().await.unwrap();
+        assert_eq!(auth.session().unwrap(), None);
+        assert_eq!(
+            *server.logout_calls.lock().unwrap(),
+            vec![(
+                "https://home.local".into(),
+                "usr-1".into(),
+                "tok-alice".into()
+            )]
+        );
+        assert_eq!(
+            auth.saved_accounts()
+                .unwrap()
+                .iter()
+                .map(|a| (a.account_id.as_str(), a.is_active))
+                .collect::<Vec<_>>(),
+            vec![("srv-2:usr-3", false), ("srv-1:usr-2", false)]
+        );
+
+        auth.switch_account("srv-1:usr-2").unwrap();
+        assert!(catalog.cached_home().unwrap().is_some());
+
+        *server.logout_error.lock().unwrap() = Some(ButterfinError::Auth {
+            reason: "authentication failed (HTTP 401)".into(),
+        });
+        assert!(matches!(
+            auth.remove_account("   ").await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        auth.remove_account("srv-2:usr-3").await.unwrap();
+        assert_eq!(auth.session().unwrap().unwrap().account_id, "srv-1:usr-2");
+        assert!(catalog.cached_home().unwrap().is_some());
+        assert_eq!(
+            server.logout_calls.lock().unwrap().last().unwrap(),
+            &(
+                "https://cabin.local".into(),
+                "usr-3".into(),
+                "tok-carol".into()
+            )
+        );
+
+        auth.sign_in("https://home.local", "Alice", "pw")
+            .await
+            .unwrap();
+        assert!(catalog.cached_home().unwrap().is_none());
+        catalog.refresh_home().await.unwrap();
+
+        *server.logout_error.lock().unwrap() = None;
+        assert!(matches!(
+            auth.remove_server("   ").await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        auth.remove_server("srv-1").await.unwrap();
+        assert_eq!(auth.session().unwrap(), None);
+        assert!(auth.saved_accounts().unwrap().is_empty());
+        assert_eq!(
+            auth.saved_servers()
+                .unwrap()
+                .iter()
+                .map(|s| s.server_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["srv-2"]
+        );
+        let logout_tokens: Vec<String> = server
+            .logout_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, _, tok)| tok.clone())
+            .collect();
+        assert_eq!(
+            logout_tokens,
+            vec!["tok-alice", "tok-carol", "tok-alice", "tok-bob"]
+        );
+
+        auth.sign_out().await.unwrap();
+        auth.remove_account("srv-1:missing").await.unwrap();
+        assert_eq!(server.logout_calls.lock().unwrap().len(), 4);
+
+        auth.sign_in("https://home.local", "Alice", "pw")
+            .await
+            .unwrap();
+        auth.sign_in("https://home.local", "Bob", "pw")
+            .await
+            .unwrap();
+        server.logout_calls.lock().unwrap().clear();
+        *server.logout_error.lock().unwrap() = Some(ButterfinError::Auth {
+            reason: "expired".into(),
+        });
+        auth.remove_server("srv-1").await.unwrap();
+        assert_eq!(server.logout_calls.lock().unwrap().len(), 2);
+
+        auth.sign_in("https://home.local", "Alice", "pw")
+            .await
+            .unwrap();
+        auth.sign_in("https://home.local", "Bob", "pw")
+            .await
+            .unwrap();
+        server.logout_calls.lock().unwrap().clear();
+        *server.logout_error.lock().unwrap() = Some(ButterfinError::Network {
+            reason: "unreachable".into(),
+        });
+        auth.remove_server("srv-1").await.unwrap();
+        assert_eq!(server.logout_calls.lock().unwrap().len(), 1);
+        assert!(auth.saved_accounts().unwrap().is_empty());
+
+        *server.logout_error.lock().unwrap() = None;
+        auth.sign_in("https://home.local", "Alice", "pw")
+            .await
+            .unwrap();
+        let (logout_started_tx, logout_started_rx) = tokio::sync::oneshot::channel();
+        let (logout_release_tx, logout_release_rx) = tokio::sync::oneshot::channel();
+        *server.logout_started.lock().unwrap() = Some(logout_started_tx);
+        *server.logout_release.lock().unwrap() = Some(logout_release_rx);
+        let auth = Arc::new(auth);
+        let in_flight_auth = Arc::clone(&auth);
+        let sign_out_task = tokio::spawn(async move { in_flight_auth.sign_out().await.unwrap() });
+        logout_started_rx.await.unwrap();
+        assert_eq!(auth.session().unwrap(), None);
+        assert!(auth.saved_accounts().unwrap().is_empty());
+        logout_release_tx.send(()).unwrap();
+        sign_out_task.await.unwrap();
+
+        auth.sign_in("https://home.local", "Alice", "pw")
+            .await
+            .unwrap();
+        let (home_started_tx, home_started_rx) = tokio::sync::oneshot::channel();
+        let (home_release_tx, home_release_rx) = tokio::sync::oneshot::channel();
+        *server.home_started.lock().unwrap() = Some(home_started_tx);
+        *server.home_release.lock().unwrap() = Some(home_release_rx);
+        let catalog = Arc::new(catalog);
+        let in_flight_catalog = Arc::clone(&catalog);
+        let refresh_task =
+            tokio::spawn(async move { in_flight_catalog.refresh_home().await.unwrap() });
+        home_started_rx.await.unwrap();
+        auth.remove_account("srv-1:usr-1").await.unwrap();
+        home_release_tx.send(()).unwrap();
+        refresh_task.await.unwrap();
+        assert_eq!(
+            store.home_cache("srv-1:usr-1:tv:260x480x1280").unwrap(),
+            None
+        );
     }
 
     #[tokio::test]
@@ -967,7 +1436,7 @@ mod tests {
             ]
         );
 
-        auth.sign_out().unwrap();
+        auth.sign_out().await.unwrap();
         assert_eq!(catalog.cached_home().unwrap(), None);
     }
 
@@ -1042,11 +1511,13 @@ mod tests {
 
         store
             .save_session(&ActiveSession {
+                account_id: ActiveSession::account_id_for("srv-1", "usr-2"),
                 server_url: ServerUrl::parse("https://jf.local").unwrap(),
                 server_name: "Home".into(),
                 server_id: "srv-1".into(),
                 user_id: "usr-2".into(),
                 username: "bob".into(),
+                avatar_url: None,
                 access_token: "tok-456".into(),
             })
             .unwrap();
@@ -1059,11 +1530,13 @@ mod tests {
 
         store
             .save_session(&ActiveSession {
+                account_id: ActiveSession::account_id_for("srv-2", "usr-1"),
                 server_url: ServerUrl::parse("https://jf.local").unwrap(),
                 server_name: "Other".into(),
                 server_id: "srv-2".into(),
                 user_id: "usr-1".into(),
                 username: "alice".into(),
+                avatar_url: None,
                 access_token: "tok-789".into(),
             })
             .unwrap();
@@ -1084,7 +1557,7 @@ mod tests {
         assert_eq!(cached_again.tags, vec!["srv-1:usr-1:lib-1:Movies"]);
         assert_eq!(server.library_filter_requests.lock().unwrap().len(), 5);
 
-        auth.sign_out().unwrap();
+        auth.sign_out().await.unwrap();
         catalog.clear_caches().unwrap();
         auth.sign_in("https://jf.local", "alice", "pw")
             .await
@@ -1215,11 +1688,13 @@ mod tests {
 
         store
             .save_session(&ActiveSession {
+                account_id: ActiveSession::account_id_for("srv-1", "usr-2"),
                 server_url: ServerUrl::parse("https://jf.local").unwrap(),
                 server_name: "Home".into(),
                 server_id: "srv-1".into(),
                 user_id: "usr-2".into(),
                 username: "bob".into(),
+                avatar_url: None,
                 access_token: "tok-456".into(),
             })
             .unwrap();
@@ -1227,17 +1702,19 @@ mod tests {
 
         store
             .save_session(&ActiveSession {
+                account_id: ActiveSession::account_id_for("srv-2", "usr-1"),
                 server_url: ServerUrl::parse("https://jf.local").unwrap(),
                 server_name: "Other".into(),
                 server_id: "srv-2".into(),
                 user_id: "usr-1".into(),
                 username: "alice".into(),
+                avatar_url: None,
                 access_token: "tok-789".into(),
             })
             .unwrap();
         assert!(catalog.library_view_preferences().unwrap().is_empty());
 
-        auth.sign_out().unwrap();
+        auth.sign_out().await.unwrap();
         assert!(catalog.library_view_preferences().unwrap().is_empty());
 
         auth.sign_in("http://192.168.1.50:8096", "alice", "pw")
@@ -1450,6 +1927,7 @@ mod tests {
                 segment_skip_preferences: SegmentSkipPreferences::default(),
                 auto_play_next_episode: true,
                 idle_timeout_minutes: Some(5),
+                startup_behavior: StartupBehavior::AutoSignInLastUser,
             }
         );
 
@@ -1465,6 +1943,7 @@ mod tests {
                 segment_skip_preferences: SegmentSkipPreferences::default(),
                 auto_play_next_episode: true,
                 idle_timeout_minutes: Some(5),
+                startup_behavior: StartupBehavior::AutoSignInLastUser,
             }
         );
 
@@ -1480,6 +1959,7 @@ mod tests {
                 segment_skip_preferences: SegmentSkipPreferences::default(),
                 auto_play_next_episode: true,
                 idle_timeout_minutes: Some(5),
+                startup_behavior: StartupBehavior::AutoSignInLastUser,
             }
         );
 
@@ -1501,6 +1981,7 @@ mod tests {
                 segment_skip_preferences: SegmentSkipPreferences::default(),
                 auto_play_next_episode: true,
                 idle_timeout_minutes: Some(5),
+                startup_behavior: StartupBehavior::AutoSignInLastUser,
             }
         );
 
@@ -1576,6 +2057,21 @@ mod tests {
             ));
         }
         assert_eq!(service.get().unwrap(), idle_1);
+
+        let picker = service
+            .set_startup_behavior(StartupBehavior::ShowProfilePicker)
+            .unwrap();
+        assert_eq!(picker.startup_behavior, StartupBehavior::ShowProfilePicker);
+        assert_eq!(service.get().unwrap(), picker);
+
+        let auto_sign_in = service
+            .set_startup_behavior(StartupBehavior::AutoSignInLastUser)
+            .unwrap();
+        assert_eq!(
+            auto_sign_in.startup_behavior,
+            StartupBehavior::AutoSignInLastUser
+        );
+        assert_eq!(service.get().unwrap(), auto_sign_in);
     }
 
     #[tokio::test]
@@ -1731,11 +2227,13 @@ mod tests {
 
         store
             .save_session(&ActiveSession {
+                account_id: ActiveSession::account_id_for("srv-1", "usr-2"),
                 server_url: ServerUrl::parse("https://jf.local").unwrap(),
                 server_name: "Home".into(),
                 server_id: "srv-1".into(),
                 user_id: "usr-2".into(),
                 username: "bob".into(),
+                avatar_url: None,
                 access_token: "tok-456".into(),
             })
             .unwrap();
@@ -1745,11 +2243,13 @@ mod tests {
 
         store
             .save_session(&ActiveSession {
+                account_id: ActiveSession::account_id_for("srv-2", "usr-1"),
                 server_url: ServerUrl::parse("https://jf.local").unwrap(),
                 server_name: "Other".into(),
                 server_id: "srv-2".into(),
                 user_id: "usr-1".into(),
                 username: "alice".into(),
+                avatar_url: None,
                 access_token: "tok-789".into(),
             })
             .unwrap();

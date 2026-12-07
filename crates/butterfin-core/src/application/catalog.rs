@@ -71,8 +71,14 @@ where
             .media_server
             .home(&session, &self.identity, self.profile.image_widths())
             .await?;
-        let key = self.home_cache_key(&session);
-        self.store.save_home_cache(&key, &feed)?;
+        if self
+            .store
+            .account_session(&session.account_id)?
+            .is_some_and(|current| current.access_token == session.access_token)
+        {
+            let key = self.home_cache_key(&session);
+            self.store.save_home_cache(&key, &feed)?;
+        }
         Ok(feed)
     }
 

@@ -186,7 +186,14 @@ async fn send_and_read(req: reqwest::RequestBuilder) -> Result<String, Butterfin
         reason: e.to_string(),
     })?;
 
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+    classify_http_response(status, body)
+}
+
+fn classify_http_response(
+    status: reqwest::StatusCode,
+    body: String,
+) -> Result<String, ButterfinError> {
+    if status == reqwest::StatusCode::UNAUTHORIZED {
         return Err(ButterfinError::Auth {
             reason: format!("authentication failed (HTTP {})", status.as_u16()),
         });
@@ -228,5 +235,24 @@ mod tests {
 
         let appended = append_query("https://jf.local/Items?UserId=u1", &[("Limit", "5")]);
         assert_eq!(appended, "https://jf.local/Items?UserId=u1&Limit=5");
+    }
+
+    #[test]
+    fn classifies_401_as_auth_and_403_as_http() {
+        assert_eq!(
+            classify_http_response(reqwest::StatusCode::OK, "ok".into()),
+            Ok("ok".into())
+        );
+        assert!(matches!(
+            classify_http_response(reqwest::StatusCode::UNAUTHORIZED, "expired".into()),
+            Err(ButterfinError::Auth { .. })
+        ));
+        assert_eq!(
+            classify_http_response(reqwest::StatusCode::FORBIDDEN, "restricted".into()),
+            Err(ButterfinError::Http {
+                status: 403,
+                reason: "restricted".into(),
+            })
+        );
     }
 }

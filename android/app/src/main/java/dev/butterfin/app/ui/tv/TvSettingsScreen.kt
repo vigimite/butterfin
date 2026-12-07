@@ -78,6 +78,7 @@ import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
 import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.SettingsCategory
+import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
@@ -96,6 +97,8 @@ import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
 import dev.butterfin.app.ui.shared.settingsCategoryIcon
 import dev.butterfin.app.ui.shared.settingsCategoryLabel
+import dev.butterfin.app.ui.shared.startupBehaviorDescription
+import dev.butterfin.app.ui.shared.startupBehaviorLabel
 import dev.butterfin.app.ui.shared.subtitleModeDescription
 import dev.butterfin.app.ui.shared.subtitleModeLabel
 import dev.butterfin.app.ui.shared.withMode
@@ -105,6 +108,7 @@ import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.SessionSummary
+import uniffi.butterfin_core.StartupBehavior
 import uniffi.butterfin_core.SubtitleBackground
 import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
@@ -140,6 +144,8 @@ private sealed interface TvSettingsOverlay {
 
     data object IdleTimeout : TvSettingsOverlay
 
+    data object StartupBehavior : TvSettingsOverlay
+
     data object RescanLibrary : TvSettingsOverlay
 
     data object Licenses : TvSettingsOverlay
@@ -154,6 +160,7 @@ private class TvSettingsFocusTargets {
     val subtitleLanguage: FocusRequester = FocusRequester()
     val subtitleMode: FocusRequester = FocusRequester()
     val idleTimeout: FocusRequester = FocusRequester()
+    val startupBehavior: FocusRequester = FocusRequester()
     val rescanLibrary: FocusRequester = FocusRequester()
     val openSourceLicenses: FocusRequester = FocusRequester()
 }
@@ -212,6 +219,8 @@ internal fun TvSettingsScreen(
 
             TvSettingsOverlay.IdleTimeout -> idleTimeoutOptions.isNotEmpty()
 
+            TvSettingsOverlay.StartupBehavior -> true
+
             TvSettingsOverlay.RescanLibrary -> libraryScan.canScan && libraries.size > 1
 
             TvSettingsOverlay.Licenses -> true
@@ -245,6 +254,7 @@ internal fun TvSettingsScreen(
                 TvSettingsOverlay.SubtitleLanguage -> focusTargets.subtitleLanguage
                 TvSettingsOverlay.SubtitleMode -> focusTargets.subtitleMode
                 TvSettingsOverlay.IdleTimeout -> focusTargets.idleTimeout
+                TvSettingsOverlay.StartupBehavior -> focusTargets.startupBehavior
                 TvSettingsOverlay.RescanLibrary -> focusTargets.rescanLibrary
                 TvSettingsOverlay.Licenses -> focusTargets.openSourceLicenses
                 null -> null
@@ -572,6 +582,7 @@ private fun TvSettingsDetailPane(
                         SettingsCategory.AccountAndServer -> {
                             tvAccountAndServerCategoryItems(
                                 session = session,
+                                settings = settings,
                                 libraryScan = libraryScan,
                                 libraries = libraries,
                                 leftToCategory = leftToCategory,
@@ -947,6 +958,7 @@ private fun LazyListScope.tvAppearanceCategoryItems(
 
 private fun LazyListScope.tvAccountAndServerCategoryItems(
     session: SessionSummary,
+    settings: AppSettings,
     libraryScan: LibraryScanState,
     libraries: List<LibrarySummary>,
     leftToCategory: Modifier,
@@ -956,26 +968,56 @@ private fun LazyListScope.tvAccountAndServerCategoryItems(
 ) {
     item(key = "account-session", contentType = "settings-group") {
         TvSettingsGroupCard(title = stringResource(R.string.settings_group_active_session)) {
-            Column(
+            Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TvMetadataField(
-                    label = stringResource(R.string.settings_server_label),
-                    value = session.serverName,
-                )
-                TvMetadataField(
-                    label = stringResource(R.string.settings_server_url_label),
-                    value = session.serverUrl,
+                UserAvatar(
+                    avatarUrl = session.avatarUrl,
+                    username = session.username,
+                    size = 40.dp,
+                    highlighted = true,
                 )
                 TvMetadataField(
                     label = stringResource(R.string.settings_username_label),
                     value = session.username,
+                    modifier = Modifier.weight(1f),
+                )
+                TvMetadataField(
+                    label = stringResource(R.string.settings_server_label),
+                    value = session.serverName,
+                    modifier = Modifier.weight(1f),
+                )
+                TvMetadataField(
+                    label = stringResource(R.string.settings_server_url_label),
+                    value = session.serverUrl,
+                    modifier = Modifier.weight(1.3f),
                 )
             }
+            TvSettingsRowDivider()
+            TvSettingsActionRow(
+                title = stringResource(R.string.settings_switch_profile),
+                onClick = { dispatch(AppEvent.OpenProfilePicker) },
+                accented = true,
+                modifier = leftToCategory,
+            )
+            TvSettingsRowDivider()
+            TvSettingsActionRow(
+                title = stringResource(R.string.settings_add_account),
+                onClick = { dispatch(AppEvent.OpenAddAccount) },
+                modifier = leftToCategory,
+            )
+            TvSettingsRowDivider()
+            TvSettingsSelectRow(
+                title = stringResource(R.string.settings_startup_behavior_label),
+                value = startupBehaviorLabel(settings.startupBehavior),
+                onClick = { onOpenOverlay(TvSettingsOverlay.StartupBehavior) },
+                modifier = leftToCategory.focusRequester(focusTargets.startupBehavior),
+            )
             TvSettingsRowDivider()
             TvSettingsActionRow(
                 title = stringResource(R.string.settings_sign_out),
@@ -1308,6 +1350,22 @@ private fun TvSettingsOverlayHost(
                 label = { idleTimeoutLabel(it.minutes) },
                 onSelect = { option ->
                     dispatch(AppEvent.SetIdleTimeoutMinutes(option.minutes))
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        TvSettingsOverlay.StartupBehavior -> {
+            TvOptionPickerOverlay(
+                title = stringResource(R.string.settings_startup_behavior_label),
+                options = StartupBehavior.entries,
+                selectedOption = settings.startupBehavior,
+                key = { it.name },
+                label = { startupBehaviorLabel(it) },
+                description = { startupBehaviorDescription(it) },
+                onSelect = { behavior ->
+                    dispatch(AppEvent.SetStartupBehavior(behavior))
                     onDismiss()
                 },
                 onDismiss = onDismiss,

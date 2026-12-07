@@ -82,6 +82,13 @@ fun MobileRoot(
             }
         }
 
+        is AppUiState.ProfilePicker -> {
+            MobileProfilePickerScreen(
+                state = state,
+                dispatch = dispatch,
+            )
+        }
+
         is AppUiState.SignIn -> {
             MobileSignInScreen(
                 state = state,

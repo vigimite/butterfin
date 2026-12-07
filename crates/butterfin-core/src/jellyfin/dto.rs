@@ -64,6 +64,8 @@ pub(super) struct RawAuthResponse {
 pub(super) struct RawAuthUser {
     pub(super) id: String,
     pub(super) name: String,
+    #[serde(default)]
+    pub(super) primary_image_tag: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

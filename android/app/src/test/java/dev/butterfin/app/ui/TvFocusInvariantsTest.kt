@@ -75,6 +75,7 @@ import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.CollectionState
+import dev.butterfin.app.state.DEFAULT_APP_SETTINGS
 import dev.butterfin.app.state.DEFAULT_LIBRARY_FILTERS
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.state.DEFAULT_SUBTITLE_STYLE
@@ -94,6 +95,7 @@ import dev.butterfin.app.state.SeriesState
 import dev.butterfin.app.state.SignInAuthMode
 import dev.butterfin.app.state.withItemFavorite
 import dev.butterfin.app.state.withItemPlayed
+import dev.butterfin.app.ui.mobile.MobileRoot
 import dev.butterfin.app.ui.mobile.MobileSettingsScreen
 import dev.butterfin.app.ui.mobile.openExternalUrl
 import dev.butterfin.app.ui.player.MOBILE_GESTURE_LAYER_TEST_TAG
@@ -121,6 +123,7 @@ import dev.butterfin.app.ui.tv.IdleTracker
 import dev.butterfin.app.ui.tv.LANGUAGE_PICKER_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.OPTION_PICKER_OVERLAY_TEST_TAG
+import dev.butterfin.app.ui.tv.TV_PROFILE_CONTEXT_MENU_TEST_TAG
 import dev.butterfin.app.ui.tv.TvCollectionScreen
 import dev.butterfin.app.ui.tv.TvDetailScreen
 import dev.butterfin.app.ui.tv.TvIdleScreen
@@ -188,6 +191,8 @@ import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.QuickConnectSession
 import uniffi.butterfin_core.RailKind
+import uniffi.butterfin_core.SavedAccount
+import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SeasonSummary
 import uniffi.butterfin_core.SegmentSkipMode
@@ -196,6 +201,7 @@ import uniffi.butterfin_core.ServerConnectionInfo
 import uniffi.butterfin_core.ServerInfo
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.StartupBehavior
 import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitleMode
@@ -825,6 +831,7 @@ class TvFocusInvariantsTest {
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
+                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -836,10 +843,12 @@ class TvFocusInvariantsTest {
         val label45s = composeRule.activity.getString(R.string.settings_seconds, 45)
         val session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             )
 
         composeRule.setContent {
@@ -1149,16 +1158,19 @@ class TvFocusInvariantsTest {
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
+                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
         val autoPlayLabel = composeRule.activity.getString(R.string.settings_auto_play_next_section)
         val session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             )
 
         composeRule.setContent {
@@ -1540,6 +1552,7 @@ class TvFocusInvariantsTest {
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
+                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -1547,10 +1560,12 @@ class TvFocusInvariantsTest {
         val outroLabel = composeRule.activity.getString(R.string.settings_segment_outro)
         val session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             )
 
         composeRule.setContent {
@@ -1679,6 +1694,7 @@ class TvFocusInvariantsTest {
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
+                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
             ),
         )
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
@@ -1689,10 +1705,12 @@ class TvFocusInvariantsTest {
         val positionLabel = composeRule.activity.getString(R.string.settings_subtitle_position_label)
         val session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             )
 
         composeRule.setContent {
@@ -2391,10 +2409,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 backStack = listOf(AppDestination.Settings),
                 bitrateOptions = listOf(BitrateOption(null)),
@@ -2473,10 +2493,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 backStack =
                     listOf(
@@ -2531,10 +2553,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 backStack =
                     listOf(
@@ -2599,10 +2623,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 backStack =
                     listOf(
@@ -2805,10 +2831,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 backStack =
                     listOf(
@@ -2847,10 +2875,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 backStack = listOf(AppDestination.Home, AppDestination.Search),
                 search =
@@ -2950,10 +2980,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 backStack =
                     listOf(
@@ -3018,10 +3050,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 backStack = listOf(AppDestination.Home, AppDestination.Search),
                 search =
@@ -3077,10 +3111,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 backStack = listOf(AppDestination.Home, AppDestination.Search),
                 search =
@@ -4244,10 +4280,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 backStack = listOf(AppDestination.Favorites),
                 favorites =
@@ -4569,10 +4607,12 @@ class TvFocusInvariantsTest {
         )
         val session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             )
 
         composeRule.setContent {
@@ -4600,6 +4640,7 @@ class TvFocusInvariantsTest {
                                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                                 autoPlayNextEpisode = true,
                                 idleTimeoutMinutes = 5u,
+                                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -4753,10 +4794,12 @@ class TvFocusInvariantsTest {
         val rememberSubtitleLabel = composeRule.activity.getString(R.string.settings_remember_subtitle_track)
         val session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             )
 
         composeRule.setContent {
@@ -4784,6 +4827,7 @@ class TvFocusInvariantsTest {
                                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                                 autoPlayNextEpisode = true,
                                 idleTimeoutMinutes = 5u,
+                                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -4958,10 +5002,12 @@ class TvFocusInvariantsTest {
         val audioPrefLabel = composeRule.activity.getString(R.string.settings_preferred_audio_language_label)
         val session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             )
 
         composeRule.setContent {
@@ -4980,6 +5026,7 @@ class TvFocusInvariantsTest {
                             segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                             autoPlayNextEpisode = true,
                             idleTimeoutMinutes = 5u,
+                            startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                         ),
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
@@ -5130,10 +5177,12 @@ class TvFocusInvariantsTest {
         val completeLabel = composeRule.activity.getString(R.string.settings_library_scan_complete)
         val session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             )
 
         composeRule.setContent {
@@ -5161,6 +5210,7 @@ class TvFocusInvariantsTest {
                                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                                 autoPlayNextEpisode = true,
                                 idleTimeoutMinutes = 5u,
+                                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -5590,7 +5640,7 @@ class TvFocusInvariantsTest {
 
         composeRule.runOnIdle { uiState = step2.copy(isSubmitting = true) }
         composeRule.waitForIdle()
-        assertFalse(composeRule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+        assertTrue(composeRule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
 
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
@@ -6271,6 +6321,7 @@ class TvFocusInvariantsTest {
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
+                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
             ),
         )
         val appearanceCategory = composeRule.activity.getString(R.string.settings_category_appearance)
@@ -6280,10 +6331,12 @@ class TvFocusInvariantsTest {
         val idle15MinLabel = composeRule.activity.getString(R.string.settings_idle_screen_minutes, 15)
         val session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             )
 
         composeRule.setContent {
@@ -6514,10 +6567,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 backStack = listOf(AppDestination.Library(collectionsLib.id, collectionsLib.name)),
                 home = HomeState(libraries = listOf(collectionsLib)),
@@ -6793,10 +6848,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 backStack =
                     listOf(
@@ -6858,10 +6915,12 @@ class TvFocusInvariantsTest {
             ReadyState(
                 session =
                     SessionSummary(
+                        accountId = "srv-1:usr-1",
                         serverUrl = "https://jf.local",
                         serverName = "Jellyfin",
                         userId = "usr-1",
                         username = "alice",
+                        avatarUrl = null,
                     ),
                 detailById =
                     mapOf(
@@ -7398,10 +7457,12 @@ class TvFocusInvariantsTest {
         val closeLabel = composeRule.activity.getString(R.string.action_close)
         val session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             )
         val aboutInfo =
             AppAboutInfo(
@@ -7450,6 +7511,7 @@ class TvFocusInvariantsTest {
                                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                                 autoPlayNextEpisode = true,
                                 idleTimeoutMinutes = 5u,
+                                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -7595,10 +7657,12 @@ class TvFocusInvariantsTest {
         val closeLabel = composeRule.activity.getString(R.string.action_close)
         val session =
             SessionSummary(
+                accountId = "srv-secret:usr-secret-999",
                 serverUrl = "https://secret.example.test:8096",
                 serverName = "Private Home",
                 userId = "usr-secret-999",
                 username = "secret-alice",
+                avatarUrl = null,
             )
         val aboutInfo =
             AppAboutInfo(
@@ -7636,6 +7700,7 @@ class TvFocusInvariantsTest {
                             segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                             autoPlayNextEpisode = true,
                             idleTimeoutMinutes = 5u,
+                            startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                         ),
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
@@ -7713,6 +7778,7 @@ class TvFocusInvariantsTest {
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
+                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -7731,10 +7797,12 @@ class TvFocusInvariantsTest {
         val commercialLabel = composeRule.activity.getString(R.string.settings_segment_commercial)
         val session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             )
         val aboutInfo =
             AppAboutInfo(
@@ -7905,10 +7973,12 @@ class TvFocusInvariantsTest {
         val mbps10Label = composeRule.activity.getString(R.string.bitrate_mbps, 10)
         val session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             )
         var settings by mutableStateOf(
             AppSettings(
@@ -7920,6 +7990,7 @@ class TvFocusInvariantsTest {
                 segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
                 autoPlayNextEpisode = true,
                 idleTimeoutMinutes = 5u,
+                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
             ),
         )
         var languageSettings by mutableStateOf(
@@ -8070,6 +8141,651 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText("English / German · Smart").assertIsDisplayed()
         assertTrue(events.any { it == AppEvent.SetMaxBitrate(10_000_000u) })
     }
+
+    @Test
+    fun tvProfilePickerFocusSelectionLongPressContextMenuMultiServerPillAndBackInvariants() {
+        val events = mutableListOf<AppEvent>()
+        val titleLabel = composeRule.activity.getString(R.string.profile_picker_title)
+        val activeLabel = composeRule.activity.getString(R.string.profile_picker_active)
+        val addAccountLabel = composeRule.activity.getString(R.string.profile_picker_add_account)
+        val switchActionLabel = composeRule.activity.getString(R.string.profile_picker_action_switch)
+        val removeActionLabel = composeRule.activity.getString(R.string.profile_picker_action_remove)
+        val alice =
+            SavedAccount(
+                accountId = "srv-1:usr-1",
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "https://home.jf.local",
+                userId = "usr-1",
+                username = "Alice",
+                avatarUrl = null,
+                isActive = false,
+            )
+        val bob =
+            SavedAccount(
+                accountId = "srv-1:usr-2",
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "https://home.jf.local",
+                userId = "usr-2",
+                username = "Bob",
+                avatarUrl = null,
+                isActive = true,
+            )
+        val carol =
+            SavedAccount(
+                accountId = "srv-2:usr-3",
+                serverId = "srv-2",
+                serverName = "Studio Jellyfin",
+                serverUrl = "https://studio.jf.local",
+                userId = "usr-3",
+                username = "Carol",
+                avatarUrl = null,
+                isActive = false,
+            )
+        var pickerState by mutableStateOf(
+            AppUiState.ProfilePicker(
+                accounts = listOf(alice, bob),
+                canCancel = false,
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = pickerState,
+                    dispatch = { event ->
+                        events.add(event)
+                        if (event is AppEvent.RemoveProfile) {
+                            pickerState =
+                                pickerState.copy(
+                                    accounts = pickerState.accounts.filterNot { it.accountId == event.accountId },
+                                )
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(titleLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(activeLabel).assertIsDisplayed()
+        composeRule.onNodeWithText("Bob").assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText("Home Jellyfin").assertDoesNotExist()
+        assertFalse(composeRule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.SelectProfile("srv-1:usr-2")), events)
+
+        events.clear()
+        composeRule.runOnIdle {
+            pickerState =
+                pickerState.copy(
+                    accounts = listOf(alice, bob, carol),
+                    canCancel = true,
+                )
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(2, composeRule.onAllNodesWithText("Home Jellyfin").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Studio Jellyfin").assertIsDisplayed()
+        assertTrue(composeRule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+
+        val aliceNode = composeRule.onNodeWithText("Alice")
+        aliceNode.requestFocus()
+        composeRule.waitForIdle()
+        aliceNode.assertIsFocused()
+        aliceNode.performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.waitForIdle()
+
+        val inMenu = hasAnyAncestor(hasTestTag(TV_PROFILE_CONTEXT_MENU_TEST_TAG))
+        composeRule.onNodeWithTag(TV_PROFILE_CONTEXT_MENU_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText(switchActionLabel) and inMenu).assertIsDisplayed().assertIsFocused()
+        composeRule.onNode(hasText(removeActionLabel) and inMenu).assertIsDisplayed()
+
+        composeRule.runOnUiThread {
+            val activity = composeRule.activity
+            activity.dispatchKeyEvent(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 1),
+            )
+            activity.dispatchKeyEvent(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0),
+            )
+        }
+        composeRule.waitForIdle()
+        assertTrue(events.isEmpty())
+        composeRule.onNode(hasText(switchActionLabel) and inMenu).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_PROFILE_CONTEXT_MENU_TEST_TAG).assertDoesNotExist()
+        assertTrue(events.isEmpty())
+        aliceNode.assertIsFocused()
+
+        aliceNode.performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(removeActionLabel) and inMenu).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(TV_PROFILE_CONTEXT_MENU_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithText("Alice").assertDoesNotExist()
+        composeRule.onNodeWithText("Bob").assertIsFocused()
+        assertEquals(listOf<AppEvent>(AppEvent.RemoveProfile("srv-1:usr-1")), events)
+
+        events.clear()
+        composeRule.onNodeWithText(addAccountLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.OpenAddAccount), events)
+
+        events.clear()
+        composeRule.runOnIdle { pickerState = pickerState.copy(isBusy = true) }
+        composeRule.waitForIdle()
+        assertTrue(composeRule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertTrue(events.isEmpty())
+
+        composeRule.runOnIdle { pickerState = pickerState.copy(isBusy = false) }
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.CancelProfilePicker), events)
+    }
+
+    @Test
+    fun tvLeftRailActiveProfileAvatarPreservesRailFocusAndOpensProfilePicker() {
+        val events = mutableListOf<AppEvent>()
+        var exitCalls = 0
+        val homeLabel = composeRule.activity.getString(R.string.nav_home)
+        val favoritesLabel = composeRule.activity.getString(R.string.nav_favorites)
+        val settingsLabel = composeRule.activity.getString(R.string.settings_title)
+        val switchProfileDesc = composeRule.activity.getString(R.string.nav_switch_profile, "Alice Smith")
+        val homeCard = sampleSearchCard("home-1", "Interstellar")
+        val ready =
+            ReadyState(
+                session =
+                    SessionSummary(
+                        accountId = "srv-1:usr-1",
+                        serverUrl = "https://jf.local",
+                        serverName = "Jellyfin",
+                        userId = "usr-1",
+                        username = "Alice Smith",
+                        avatarUrl = null,
+                    ),
+                backStack = listOf(AppDestination.Home),
+                home =
+                    HomeState(
+                        libraries =
+                            listOf(
+                                LibrarySummary(id = "lib-movies", name = "Movies", kind = LibraryKind.MOVIES),
+                            ),
+                        rails =
+                            listOf(
+                                MediaRail(
+                                    id = "rail-home",
+                                    kind = RailKind.ContinueWatching,
+                                    items = listOf(homeCard),
+                                ),
+                            ),
+                    ),
+            )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(ready),
+                    dispatch = { events.add(it) },
+                    onExitApp = { exitCalls += 1 },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val cardNode = composeRule.onNode(hasContentDescription("Interstellar") and isFocusable())
+        cardNode.assertIsFocused()
+        composeRule.onNodeWithText("AS").assertIsDisplayed()
+        composeRule.onNodeWithText("Alice Smith").assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(homeLabel).filterToOne(isFocusable()).assertIsFocused()
+        composeRule.onNodeWithText("Alice Smith").assertIsDisplayed()
+        assertEquals(0, exitCalls)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(favoritesLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Movies").filterToOne(isFocusable()).assertIsFocused()
+
+        val profileRailNode = composeRule.onNodeWithContentDescription(switchProfileDesc)
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        profileRailNode.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(settingsLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        profileRailNode.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.OpenProfilePicker), events)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        cardNode.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(homeLabel).filterToOne(isFocusable()).assertIsFocused()
+        assertEquals(0, exitCalls)
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(1, exitCalls)
+    }
+
+    @Test
+    fun tvSignInSavedServersQuickSelectDeduplicationAndCancelBackInvariant() {
+        val events = mutableListOf<AppEvent>()
+        val savedServersLabel = composeRule.activity.getString(R.string.sign_in_saved_servers)
+        val savedHomeServer =
+            SavedServer(
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "https://home.jf.local",
+            )
+        var signInState by mutableStateOf(
+            AppUiState.SignIn(
+                serverUrl = "https://home.jf.local",
+                isConnecting = true,
+                canCancelToProfiles = false,
+                error = "Session expired",
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = signInState,
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            signInState =
+                signInState.copy(
+                    isConnecting = false,
+                    savedServers = listOf(savedHomeServer),
+                    discoveredServers =
+                        listOf(
+                            DiscoveredServer(
+                                id = "srv-1",
+                                name = "Home Jellyfin",
+                                url = "https://home.jf.local",
+                            ),
+                            DiscoveredServer(
+                                id = "srv-url-dup",
+                                name = "Duplicate URL Server",
+                                url = "https://HOME.jf.local/",
+                            ),
+                            DiscoveredServer(
+                                id = "srv-2",
+                                name = "Studio Jellyfin",
+                                url = "http://192.168.1.90:8096",
+                            ),
+                        ),
+                    canCancelToProfiles = true,
+                )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(savedServersLabel).assertIsDisplayed()
+        assertEquals(1, composeRule.onAllNodesWithText("Home Jellyfin").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Home Jellyfin").assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText("Duplicate URL Server").assertDoesNotExist()
+        composeRule.onNodeWithText("Studio Jellyfin").assertIsDisplayed()
+        assertTrue(composeRule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+
+        composeRule.runOnIdle { signInState = signInState.copy(isConnecting = true) }
+        composeRule.waitForIdle()
+        assertTrue(composeRule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertTrue(events.isEmpty())
+
+        composeRule.runOnIdle { signInState = signInState.copy(isConnecting = false) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Home Jellyfin").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.ConnectServer("https://home.jf.local")), events)
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.ConnectServer("https://home.jf.local"),
+                AppEvent.CancelAddAccount,
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun tvSettingsAccountAndServerStartupBehaviorPickerAndProfileActions() {
+        val events = mutableListOf<AppEvent>()
+        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val switchProfileLabel = composeRule.activity.getString(R.string.settings_switch_profile)
+        val addAccountLabel = composeRule.activity.getString(R.string.settings_add_account)
+        val startupBehaviorLabel = composeRule.activity.getString(R.string.settings_startup_behavior_label)
+        val autoSignInLabel = composeRule.activity.getString(R.string.settings_startup_auto_sign_in)
+        val askProfileLabel = composeRule.activity.getString(R.string.settings_startup_ask_profile)
+        val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
+        val session =
+            SessionSummary(
+                accountId = "srv-1:usr-1",
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+                avatarUrl = null,
+            )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .focusRequester(railFocus)
+                                .focusable()
+                                .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = settings,
+                        bitrateOptions = listOf(BitrateOption(null)),
+                        seekIntervalOptions = listOf(10u),
+                        dispatch = { event ->
+                            events.add(event)
+                            if (event is AppEvent.SetStartupBehavior) {
+                                settings = settings.copy(startupBehavior = event.behavior)
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        repeat(3) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(accountCategory).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(switchProfileLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(addAccountLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        val startupRow = composeRule.onNodeWithText(startupBehaviorLabel)
+        startupRow.assertIsFocused()
+        composeRule.onNodeWithText(autoSignInLabel).assertIsDisplayed()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        val inOverlay = hasAnyAncestor(hasTestTag(OPTION_PICKER_OVERLAY_TEST_TAG))
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText(autoSignInLabel) and inOverlay).assertIsFocused().assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        startupRow.assertIsFocused()
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.OpenProfilePicker,
+                AppEvent.OpenAddAccount,
+            ),
+            events,
+        )
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText(autoSignInLabel) and inOverlay).assertIsFocused().assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(askProfileLabel) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        startupRow.assertIsFocused()
+        composeRule.onNodeWithText(askProfileLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(signOutLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.OpenProfilePicker,
+                AppEvent.OpenAddAccount,
+                AppEvent.SetStartupBehavior(StartupBehavior.SHOW_PROFILE_PICKER),
+                AppEvent.SignOut,
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun mobileSettingsAccountAndServerStartupBehaviorAndProfileActions() {
+        val events = mutableListOf<AppEvent>()
+        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val switchProfileLabel = composeRule.activity.getString(R.string.settings_switch_profile)
+        val addAccountLabel = composeRule.activity.getString(R.string.settings_add_account)
+        val startupBehaviorLabel = composeRule.activity.getString(R.string.settings_startup_behavior_label)
+        val askProfileLabel = composeRule.activity.getString(R.string.settings_startup_ask_profile)
+        val askProfileDesc = composeRule.activity.getString(R.string.settings_startup_ask_profile_desc)
+        val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
+        val session =
+            SessionSummary(
+                accountId = "srv-1:usr-1",
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+                avatarUrl = null,
+            )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileSettingsScreen(
+                    session = session,
+                    settings = settings,
+                    bitrateOptions = listOf(BitrateOption(null)),
+                    seekIntervalOptions = listOf(10u),
+                    dispatch = { event ->
+                        events.add(event)
+                        if (event is AppEvent.SetStartupBehavior) {
+                            settings = settings.copy(startupBehavior = event.behavior)
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("alice @ Jellyfin").assertIsDisplayed()
+        composeRule.onNodeWithText(accountCategory).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(switchProfileLabel).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(addAccountLabel).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(startupBehaviorLabel).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(askProfileDesc).assertIsDisplayed()
+        composeRule.onNodeWithText(askProfileLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(askProfileLabel).assertIsDisplayed()
+
+        composeRule.onNodeWithText(signOutLabel).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.OpenProfilePicker,
+                AppEvent.OpenAddAccount,
+                AppEvent.SetStartupBehavior(StartupBehavior.SHOW_PROFILE_PICKER),
+                AppEvent.SignOut,
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun mobileProfilePickerSelectionMultiServerBadgeAddAccountRemoveSheetAndBack() {
+        val events = mutableListOf<AppEvent>()
+        val titleLabel = composeRule.activity.getString(R.string.profile_picker_title)
+        val activeLabel = composeRule.activity.getString(R.string.profile_picker_active)
+        val addAccountLabel = composeRule.activity.getString(R.string.profile_picker_add_account)
+        val switchActionLabel = composeRule.activity.getString(R.string.profile_picker_action_switch)
+        val removeActionLabel = composeRule.activity.getString(R.string.profile_picker_action_remove)
+        val manageAliceDesc = composeRule.activity.getString(R.string.profile_picker_manage_profile, "Alice")
+        val backLabel = composeRule.activity.getString(R.string.action_back)
+        val alice =
+            SavedAccount(
+                accountId = "srv-1:usr-1",
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "https://home.jf.local",
+                userId = "usr-1",
+                username = "Alice",
+                avatarUrl = null,
+                isActive = true,
+            )
+        val bobSameServer =
+            SavedAccount(
+                accountId = "srv-1:usr-2",
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "https://home.jf.local",
+                userId = "usr-2",
+                username = "Bob",
+                avatarUrl = null,
+                isActive = false,
+            )
+        val bobOtherServer =
+            SavedAccount(
+                accountId = "srv-2:usr-2",
+                serverId = "srv-2",
+                serverName = "Studio Jellyfin",
+                serverUrl = "https://studio.jf.local",
+                userId = "usr-2",
+                username = "Bob",
+                avatarUrl = null,
+                isActive = false,
+            )
+        var pickerState by mutableStateOf(
+            AppUiState.ProfilePicker(
+                accounts = listOf(alice, bobSameServer),
+                canCancel = false,
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileRoot(
+                    state = pickerState,
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(titleLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(activeLabel).assertIsDisplayed()
+        composeRule.onNodeWithText("Home Jellyfin").assertDoesNotExist()
+        assertFalse(composeRule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+
+        composeRule.runOnIdle {
+            pickerState =
+                pickerState.copy(
+                    accounts = listOf(alice, bobOtherServer),
+                    canCancel = true,
+                )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Home Jellyfin").assertIsDisplayed()
+        composeRule.onNodeWithText("Studio Jellyfin").assertIsDisplayed()
+        assertTrue(composeRule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+
+        composeRule.onNodeWithText("Bob").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(addAccountLabel).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(manageAliceDesc).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(switchActionLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(removeActionLabel).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(backLabel).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.SelectProfile("srv-2:usr-2"),
+                AppEvent.OpenAddAccount,
+                AppEvent.RemoveProfile("srv-1:usr-1"),
+                AppEvent.CancelProfilePicker,
+            ),
+            events,
+        )
+    }
 }
 
 private fun samplePlaybackPlan(): PlaybackPlan =
@@ -8163,10 +8879,12 @@ private fun sampleLibraryReadyState(): ReadyState {
     return ReadyState(
         session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             ),
         backStack =
             listOf(

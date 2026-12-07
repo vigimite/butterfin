@@ -1,12 +1,20 @@
 use std::collections::HashMap;
 
-use crate::domain::{ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences};
+use crate::domain::{
+    ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences, SavedAccount,
+    SavedServer,
+};
 
 pub(crate) trait LocalStore: Send + Sync {
     fn device_id(&self) -> Result<String, ButterfinError>;
     fn session(&self) -> Result<Option<ActiveSession>, ButterfinError>;
+    fn saved_accounts(&self) -> Result<Vec<SavedAccount>, ButterfinError>;
+    fn saved_servers(&self) -> Result<Vec<SavedServer>, ButterfinError>;
+    fn account_session(&self, account_id: &str) -> Result<Option<ActiveSession>, ButterfinError>;
     fn save_session(&self, session: &ActiveSession) -> Result<(), ButterfinError>;
-    fn delete_session(&self) -> Result<(), ButterfinError>;
+    fn set_active_account(&self, account_id: &str) -> Result<ActiveSession, ButterfinError>;
+    fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError>;
+    fn remove_server(&self, server_id: &str) -> Result<(), ButterfinError>;
     fn home_cache(&self, cache_key: &str) -> Result<Option<HomeFeed>, ButterfinError>;
     fn save_home_cache(&self, cache_key: &str, feed: &HomeFeed) -> Result<(), ButterfinError>;
     fn settings(&self) -> Result<AppSettings, ButterfinError>;

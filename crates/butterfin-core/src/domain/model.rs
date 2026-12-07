@@ -400,6 +400,30 @@ fn normalize_language_pref(raw: Option<&str>) -> Option<String> {
         .map(str::to_ascii_lowercase)
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum StartupBehavior {
+    #[default]
+    AutoSignInLastUser,
+    ShowProfilePicker,
+}
+
+impl StartupBehavior {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::AutoSignInLastUser => "auto_sign_in_last_user",
+            Self::ShowProfilePicker => "show_profile_picker",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto_sign_in_last_user" => Some(Self::AutoSignInLastUser),
+            "show_profile_picker" => Some(Self::ShowProfilePicker),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct AppSettings {
     pub accent: AccentPalette,
@@ -410,6 +434,7 @@ pub struct AppSettings {
     pub segment_skip_preferences: SegmentSkipPreferences,
     pub auto_play_next_episode: bool,
     pub idle_timeout_minutes: Option<u32>,
+    pub startup_behavior: StartupBehavior,
 }
 
 impl Default for AppSettings {
@@ -423,6 +448,7 @@ impl Default for AppSettings {
             segment_skip_preferences: SegmentSkipPreferences::default(),
             auto_play_next_episode: true,
             idle_timeout_minutes: Some(DEFAULT_IDLE_TIMEOUT_MINUTES),
+            startup_behavior: StartupBehavior::default(),
         }
     }
 }
@@ -503,31 +529,60 @@ impl DisplayProfile {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ActiveSession {
+    pub(crate) account_id: String,
     pub(crate) server_url: ServerUrl,
     pub(crate) server_name: String,
     pub(crate) server_id: String,
     pub(crate) user_id: String,
     pub(crate) username: String,
+    pub(crate) avatar_url: Option<String>,
     pub(crate) access_token: String,
 }
 
 impl ActiveSession {
+    pub(crate) fn account_id_for(server_id: &str, user_id: &str) -> String {
+        format!("{server_id}:{user_id}")
+    }
+
     pub(crate) fn summary(&self) -> SessionSummary {
         SessionSummary {
+            account_id: self.account_id.clone(),
             server_url: self.server_url.as_str().to_string(),
             server_name: self.server_name.clone(),
             user_id: self.user_id.clone(),
             username: self.username.clone(),
+            avatar_url: self.avatar_url.clone(),
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SessionSummary {
+    pub account_id: String,
     pub server_url: String,
     pub server_name: String,
     pub user_id: String,
     pub username: String,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SavedServer {
+    pub server_id: String,
+    pub server_name: String,
+    pub server_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SavedAccount {
+    pub account_id: String,
+    pub server_id: String,
+    pub server_name: String,
+    pub server_url: String,
+    pub user_id: String,
+    pub username: String,
+    pub avatar_url: Option<String>,
+    pub is_active: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1572,7 +1627,29 @@ mod tests {
                 },
                 auto_play_next_episode: true,
                 idle_timeout_minutes: Some(DEFAULT_IDLE_TIMEOUT_MINUTES),
+                startup_behavior: StartupBehavior::AutoSignInLastUser,
             }
+        );
+    }
+
+    #[test]
+    fn startup_behavior_keys_round_trip_and_reject_unknown() {
+        for behavior in [
+            StartupBehavior::AutoSignInLastUser,
+            StartupBehavior::ShowProfilePicker,
+        ] {
+            assert_eq!(StartupBehavior::from_key(behavior.as_key()), Some(behavior));
+        }
+
+        assert_eq!(
+            StartupBehavior::from_key("  SHOW_PROFILE_PICKER \n"),
+            Some(StartupBehavior::ShowProfilePicker)
+        );
+        assert_eq!(StartupBehavior::from_key("picker"), None);
+        assert_eq!(StartupBehavior::from_key(""), None);
+        assert_eq!(
+            StartupBehavior::default(),
+            StartupBehavior::AutoSignInLastUser
         );
     }
 

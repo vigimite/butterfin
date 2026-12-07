@@ -7,7 +7,8 @@ use crate::domain::presentation::{
 };
 use crate::domain::{
     AccentPalette, AppSettings, ButterfinError, DeviceIdentity, LanguageOption,
-    LanguagePreferences, LocalStore, MediaServer, SegmentSkipPreferences, SubtitleStyle,
+    LanguagePreferences, LocalStore, MediaServer, SegmentSkipPreferences, StartupBehavior,
+    SubtitleStyle,
 };
 
 type LanguagesCacheKey = (String, String);
@@ -168,6 +169,13 @@ where
             });
         }
         self.update(|settings| settings.idle_timeout_minutes = minutes)
+    }
+
+    pub(crate) fn set_startup_behavior(
+        &self,
+        behavior: StartupBehavior,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.update(|settings| settings.startup_behavior = behavior)
     }
 
     fn update(&self, mutate: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, ButterfinError> {

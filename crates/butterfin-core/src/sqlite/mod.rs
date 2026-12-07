@@ -15,11 +15,13 @@ use crate::domain::presentation::{
 };
 use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences,
-    LocalStore, SegmentSkipMode, SegmentSkipPreferences, ServerUrl, SubtitleBackground,
-    SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
+    LocalStore, SavedAccount, SavedServer, SegmentSkipMode, SegmentSkipPreferences, ServerUrl,
+    StartupBehavior, SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition,
+    SubtitleSize, SubtitleStyle,
 };
 
 const DEVICE_ID_KEY: &str = "device_id";
+const ACTIVE_ACCOUNT_ID_KEY: &str = "active_account_id";
 const ACCENT_PALETTE_KEY: &str = "accent_palette";
 const MAX_BITRATE_BPS_KEY: &str = "max_bitrate_bps";
 const SEEK_BACK_SECONDS_KEY: &str = "seek_back_seconds";
@@ -37,6 +39,7 @@ const SEGMENT_SKIP_COMMERCIAL_KEY: &str = "segment_skip_commercial";
 const AUTO_PLAY_NEXT_EPISODE_KEY: &str = "auto_play_next_episode";
 const IDLE_TIMEOUT_MINUTES_KEY: &str = "idle_timeout_minutes";
 const IDLE_TIMEOUT_OFF_VALUE: &str = "off";
+const STARTUP_BEHAVIOR_KEY: &str = "startup_behavior";
 
 pub(crate) struct SqliteStore {
     conn: Mutex<Connection>,
@@ -90,75 +93,232 @@ impl LocalStore for SqliteStore {
 
     fn session(&self) -> Result<Option<ActiveSession>, ButterfinError> {
         let conn = self.lock()?;
-        let row: Option<(String, String, String, String, String, String)> = conn
+        let Some(active_id) = meta_value(&conn, ACTIVE_ACCOUNT_ID_KEY)? else {
+            return Ok(None);
+        };
+        load_account_session(&conn, &active_id)
+    }
+
+    fn saved_accounts(&self) -> Result<Vec<SavedAccount>, ButterfinError> {
+        let conn = self.lock()?;
+        let active_id = meta_value(&conn, ACTIVE_ACCOUNT_ID_KEY)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT
+                    a.account_id,
+                    a.server_id,
+                    s.server_name,
+                    s.server_url,
+                    a.user_id,
+                    a.username,
+                    a.avatar_url
+                 FROM accounts a
+                 INNER JOIN servers s ON s.server_id = a.server_id
+                 ORDER BY a.last_used_at DESC, a.username ASC, a.account_id ASC",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                let account_id: String = row.get(0)?;
+                Ok(SavedAccount {
+                    is_active: active_id.as_deref() == Some(account_id.as_str()),
+                    account_id,
+                    server_id: row.get(1)?,
+                    server_name: row.get(2)?,
+                    server_url: row.get(3)?,
+                    user_id: row.get(4)?,
+                    username: row.get(5)?,
+                    avatar_url: row.get(6)?,
+                })
+            })
+            .map_err(storage_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(storage_err)
+    }
+
+    fn saved_servers(&self) -> Result<Vec<SavedServer>, ButterfinError> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT server_id, server_name, server_url
+                 FROM servers
+                 ORDER BY last_used_at DESC, server_name ASC, server_id ASC",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(SavedServer {
+                    server_id: row.get(0)?,
+                    server_name: row.get(1)?,
+                    server_url: row.get(2)?,
+                })
+            })
+            .map_err(storage_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(storage_err)
+    }
+
+    fn account_session(&self, account_id: &str) -> Result<Option<ActiveSession>, ButterfinError> {
+        let conn = self.lock()?;
+        load_account_session(&conn, account_id)
+    }
+
+    fn save_session(&self, session: &ActiveSession) -> Result<(), ButterfinError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+        let now = next_last_used_at(&tx)?;
+
+        tx.execute(
+            "INSERT INTO servers (server_id, server_url, server_name, last_used_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(server_id) DO UPDATE SET
+                server_url = excluded.server_url,
+                server_name = excluded.server_name,
+                last_used_at = excluded.last_used_at",
+            params![
+                session.server_id,
+                session.server_url.as_str(),
+                session.server_name,
+                now,
+            ],
+        )
+        .map_err(storage_err)?;
+
+        tx.execute(
+            "INSERT INTO accounts
+                (account_id, server_id, user_id, username, avatar_url, access_token, last_used_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(server_id, user_id) DO UPDATE SET
+                account_id = excluded.account_id,
+                username = excluded.username,
+                avatar_url = excluded.avatar_url,
+                access_token = excluded.access_token,
+                last_used_at = excluded.last_used_at",
+            params![
+                session.account_id,
+                session.server_id,
+                session.user_id,
+                session.username,
+                session.avatar_url,
+                session.access_token,
+                now,
+            ],
+        )
+        .map_err(storage_err)?;
+
+        upsert_meta(&tx, ACTIVE_ACCOUNT_ID_KEY, &session.account_id)?;
+        tx.commit().map_err(storage_err)
+    }
+
+    fn set_active_account(&self, account_id: &str) -> Result<ActiveSession, ButterfinError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+        let Some(session) = load_account_session(&tx, account_id)? else {
+            return Err(ButterfinError::InvalidInput {
+                reason: format!("unknown account: {account_id}"),
+            });
+        };
+        let now = next_last_used_at(&tx)?;
+
+        tx.execute(
+            "UPDATE accounts SET last_used_at = ?1 WHERE account_id = ?2",
+            params![now, session.account_id],
+        )
+        .map_err(storage_err)?;
+        tx.execute(
+            "UPDATE servers SET last_used_at = ?1 WHERE server_id = ?2",
+            params![now, session.server_id],
+        )
+        .map_err(storage_err)?;
+        upsert_meta(&tx, ACTIVE_ACCOUNT_ID_KEY, &session.account_id)?;
+        tx.commit().map_err(storage_err)?;
+
+        Ok(session)
+    }
+
+    fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+        let target: Option<(String, String)> = tx
             .query_row(
-                "SELECT server_url, server_name, server_id, user_id, username, access_token
-                 FROM active_session
-                 WHERE id = 1",
-                [],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                    ))
-                },
+                "SELECT server_id, user_id FROM accounts WHERE account_id = ?1",
+                params![account_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(storage_err)?;
 
-        match row {
-            None => Ok(None),
-            Some((server_url, server_name, server_id, user_id, username, access_token)) => {
-                let server_url =
-                    ServerUrl::parse(&server_url).map_err(|e| ButterfinError::Storage {
-                        reason: format!("stored session URL is invalid: {e}"),
-                    })?;
-                Ok(Some(ActiveSession {
-                    server_url,
-                    server_name,
-                    server_id,
-                    user_id,
-                    username,
-                    access_token,
-                }))
-            }
-        }
-    }
+        let Some((server_id, user_id)) = target else {
+            return Ok(());
+        };
 
-    fn save_session(&self, session: &ActiveSession) -> Result<(), ButterfinError> {
-        let conn = self.lock()?;
-        conn.execute(
-            "INSERT INTO active_session
-                (id, server_url, server_name, server_id, user_id, username, access_token)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(id) DO UPDATE SET
-                server_url = excluded.server_url,
-                server_name = excluded.server_name,
-                server_id = excluded.server_id,
-                user_id = excluded.user_id,
-                username = excluded.username,
-                access_token = excluded.access_token",
-            params![
-                session.server_url.as_str(),
-                session.server_name,
-                session.server_id,
-                session.user_id,
-                session.username,
-                session.access_token,
-            ],
+        tx.execute(
+            "DELETE FROM accounts WHERE account_id = ?1",
+            params![account_id],
         )
         .map_err(storage_err)?;
-        Ok(())
+
+        let cache_prefix = home_cache_prefix(&server_id, &user_id);
+        tx.execute(
+            "DELETE FROM home_cache WHERE substr(cache_key, 1, length(?1)) = ?1",
+            params![cache_prefix],
+        )
+        .map_err(storage_err)?;
+
+        if meta_value(&tx, ACTIVE_ACCOUNT_ID_KEY)?.as_deref() == Some(account_id) {
+            tx.execute(
+                "DELETE FROM meta WHERE key = ?1",
+                params![ACTIVE_ACCOUNT_ID_KEY],
+            )
+            .map_err(storage_err)?;
+        }
+
+        tx.commit().map_err(storage_err)
     }
 
-    fn delete_session(&self) -> Result<(), ButterfinError> {
-        let conn = self.lock()?;
-        conn.execute_batch("DELETE FROM active_session; DELETE FROM home_cache;")
-            .map_err(storage_err)
+    fn remove_server(&self, server_id: &str) -> Result<(), ButterfinError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+
+        let account_rows: Vec<(String, String)> = {
+            let mut stmt = tx
+                .prepare("SELECT account_id, user_id FROM accounts WHERE server_id = ?1")
+                .map_err(storage_err)?;
+            let rows = stmt
+                .query_map(params![server_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map_err(storage_err)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(storage_err)?
+        };
+
+        let active_id = meta_value(&tx, ACTIVE_ACCOUNT_ID_KEY)?;
+        let clears_active = active_id.as_deref().is_some_and(|active| {
+            account_rows
+                .iter()
+                .any(|(account_id, _)| account_id == active)
+        });
+
+        for (_, user_id) in &account_rows {
+            let cache_prefix = home_cache_prefix(server_id, user_id);
+            tx.execute(
+                "DELETE FROM home_cache WHERE substr(cache_key, 1, length(?1)) = ?1",
+                params![cache_prefix],
+            )
+            .map_err(storage_err)?;
+        }
+
+        if clears_active {
+            tx.execute(
+                "DELETE FROM meta WHERE key = ?1",
+                params![ACTIVE_ACCOUNT_ID_KEY],
+            )
+            .map_err(storage_err)?;
+        }
+
+        tx.execute(
+            "DELETE FROM servers WHERE server_id = ?1",
+            params![server_id],
+        )
+        .map_err(storage_err)?;
+
+        tx.commit().map_err(storage_err)
     }
 
     fn home_cache(&self, cache_key: &str) -> Result<Option<HomeFeed>, ButterfinError> {
@@ -188,10 +348,7 @@ impl LocalStore for SqliteStore {
         let json = serde_json::to_string(feed).map_err(|e| ButterfinError::Storage {
             reason: format!("serialize home cache: {e}"),
         })?;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs() as i64;
+        let now = unix_timestamp_seconds();
 
         let conn = self.lock()?;
         conn.execute(
@@ -247,6 +404,9 @@ impl LocalStore for SqliteStore {
         };
         let auto_play_next_episode = bool_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, true)?;
         let idle_timeout_minutes = idle_timeout_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY)?;
+        let startup_behavior = meta_value(&conn, STARTUP_BEHAVIOR_KEY)?
+            .and_then(|raw| StartupBehavior::from_key(&raw))
+            .unwrap_or_default();
         Ok(AppSettings {
             accent,
             max_bitrate_bps,
@@ -256,6 +416,7 @@ impl LocalStore for SqliteStore {
             segment_skip_preferences,
             auto_play_next_episode,
             idle_timeout_minutes,
+            startup_behavior,
         })
     }
 
@@ -348,6 +509,11 @@ impl LocalStore for SqliteStore {
             Some(minutes) => upsert_meta(&tx, IDLE_TIMEOUT_MINUTES_KEY, &minutes.to_string())?,
             None => upsert_meta(&tx, IDLE_TIMEOUT_MINUTES_KEY, IDLE_TIMEOUT_OFF_VALUE)?,
         }
+        upsert_meta(
+            &tx,
+            STARTUP_BEHAVIOR_KEY,
+            settings.startup_behavior.as_key(),
+        )?;
 
         tx.commit().map_err(storage_err)
     }
@@ -422,6 +588,100 @@ impl LocalStore for SqliteStore {
         .map_err(storage_err)?;
         Ok(())
     }
+}
+
+struct AccountSessionRow {
+    account_id: String,
+    server_url: String,
+    server_name: String,
+    server_id: String,
+    user_id: String,
+    username: String,
+    avatar_url: Option<String>,
+    access_token: String,
+}
+
+fn load_account_session(
+    conn: &Connection,
+    account_id: &str,
+) -> Result<Option<ActiveSession>, ButterfinError> {
+    let row = conn
+        .query_row(
+            "SELECT
+                a.account_id,
+                s.server_url,
+                s.server_name,
+                a.server_id,
+                a.user_id,
+                a.username,
+                a.avatar_url,
+                a.access_token
+             FROM accounts a
+             INNER JOIN servers s ON s.server_id = a.server_id
+             WHERE a.account_id = ?1",
+            params![account_id],
+            |row| {
+                Ok(AccountSessionRow {
+                    account_id: row.get(0)?,
+                    server_url: row.get(1)?,
+                    server_name: row.get(2)?,
+                    server_id: row.get(3)?,
+                    user_id: row.get(4)?,
+                    username: row.get(5)?,
+                    avatar_url: row.get(6)?,
+                    access_token: row.get(7)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(storage_err)?;
+
+    match row {
+        None => Ok(None),
+        Some(row) => {
+            let server_url =
+                ServerUrl::parse(&row.server_url).map_err(|e| ButterfinError::Storage {
+                    reason: format!("stored session URL is invalid: {e}"),
+                })?;
+            Ok(Some(ActiveSession {
+                account_id: row.account_id,
+                server_url,
+                server_name: row.server_name,
+                server_id: row.server_id,
+                user_id: row.user_id,
+                username: row.username,
+                avatar_url: row.avatar_url,
+                access_token: row.access_token,
+            }))
+        }
+    }
+}
+
+fn unix_timestamp_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn next_last_used_at(conn: &Connection) -> Result<i64, ButterfinError> {
+    let now = unix_timestamp_seconds();
+    let max_existing: i64 = conn
+        .query_row(
+            "SELECT MAX(ts) FROM (
+                SELECT COALESCE(MAX(last_used_at), 0) AS ts FROM servers
+                UNION ALL
+                SELECT COALESCE(MAX(last_used_at), 0) AS ts FROM accounts
+            )",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(storage_err)?;
+    Ok(now.max(max_existing.saturating_add(1)))
+}
+
+fn home_cache_prefix(server_id: &str, user_id: &str) -> String {
+    format!("{server_id}:{user_id}:")
 }
 
 fn upsert_meta(conn: &Connection, key: &str, value: &str) -> Result<(), ButterfinError> {
@@ -587,13 +847,48 @@ mod tests {
 
     fn sample_session() -> ActiveSession {
         ActiveSession {
+            account_id: ActiveSession::account_id_for("srv-1", "usr-1"),
             server_url: ServerUrl::parse("https://jellyfin.example.com").unwrap(),
             server_name: "Home".into(),
             server_id: "srv-1".into(),
             user_id: "usr-1".into(),
             username: "alice".into(),
+            avatar_url: None,
             access_token: "secret-tok".into(),
         }
+    }
+
+    fn make_session(
+        server_id: &str,
+        server_name: &str,
+        server_url: &str,
+        user_id: &str,
+        username: &str,
+        avatar_url: Option<&str>,
+        access_token: &str,
+    ) -> ActiveSession {
+        ActiveSession {
+            account_id: ActiveSession::account_id_for(server_id, user_id),
+            server_url: ServerUrl::parse(server_url).unwrap(),
+            server_name: server_name.into(),
+            server_id: server_id.into(),
+            user_id: user_id.into(),
+            username: username.into(),
+            avatar_url: avatar_url.map(str::to_owned),
+            access_token: access_token.into(),
+        }
+    }
+
+    fn table_exists(conn: &Connection, table: &str) -> bool {
+        let found: Option<String> = conn
+            .query_row(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                params![table],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        found.is_some()
     }
 
     fn read_user_version(conn: &Connection) -> u32 {
@@ -662,10 +957,11 @@ mod tests {
 
         let store2 = SqliteStore::open(data_dir).unwrap();
         assert_eq!(store2.device_id().unwrap(), first_device_id);
-        assert_eq!(store2.session().unwrap(), Some(session));
+        assert_eq!(store2.session().unwrap(), Some(session.clone()));
         assert_eq!(store2.home_cache("srv-1:usr-1:tv").unwrap(), Some(feed));
 
-        store2.delete_session().unwrap();
+        store2.remove_account(&session.account_id).unwrap();
+        store2.remove_account(&session.account_id).unwrap();
         assert!(store2.session().unwrap().is_none());
         assert_eq!(store2.home_cache("srv-1:usr-1:tv").unwrap(), None);
     }
@@ -729,6 +1025,7 @@ mod tests {
                 segment_skip_preferences: SegmentSkipPreferences::default(),
                 auto_play_next_episode: true,
                 idle_timeout_minutes: Some(DEFAULT_IDLE_TIMEOUT_MINUTES),
+                startup_behavior: StartupBehavior::AutoSignInLastUser,
             }
         );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
@@ -833,19 +1130,32 @@ mod tests {
     }
 
     #[test]
-    fn opening_existing_v6_db_preserves_home_cache_without_reapplying() {
+    fn migrating_v6_db_moves_active_session_into_servers_and_accounts_and_preserves_data() {
         let tmp = tempfile::tempdir().unwrap();
         let data_dir = tmp.path().to_str().unwrap();
         let db_path = tmp.path().join("butterfin.db");
         let feed = sample_home_feed();
         let feed_json = serde_json::to_string(&feed).unwrap();
+        let saved_prefs = LibraryViewPreferences {
+            sort_by: LibrarySortBy::DateAdded,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters {
+                watch_status: WatchStatusFilter::Unwatched,
+                favorites_only: true,
+                genres: vec!["Sci-Fi".into()],
+                ..LibraryFilters::default()
+            },
+        };
+        let prefs_json = serde_json::to_string(&saved_prefs).unwrap();
         let original_updated_at = 1_700_000_123_i64;
 
         {
             let conn = Connection::open(&db_path).unwrap();
             conn.execute_batch(
                 "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                 INSERT INTO meta (key, value) VALUES ('device_id', 'v6-dev-id');
+                 INSERT INTO meta (key, value) VALUES
+                     ('device_id', 'v6-dev-id'),
+                     ('accent_palette', 'amber');
                  CREATE TABLE active_session (
                      id INTEGER PRIMARY KEY CHECK (id = 1),
                      server_url TEXT NOT NULL,
@@ -879,33 +1189,112 @@ mod tests {
                 params!["srv-1:usr-1:tv", feed_json, original_updated_at],
             )
             .unwrap();
+            conn.execute(
+                "INSERT INTO library_view_preferences (server_id, user_id, library_id, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params!["srv-1", "usr-1", "lib-mov", prefs_json],
+            )
+            .unwrap();
         }
 
         let store = SqliteStore::open(data_dir).unwrap();
-        assert_eq!(
-            read_user_version(&store.lock().unwrap()),
-            migrations::LATEST_VERSION
-        );
+        {
+            let conn = store.lock().unwrap();
+            assert_eq!(read_user_version(&conn), migrations::LATEST_VERSION);
+            assert!(!table_exists(&conn, "active_session"));
+            assert!(table_exists(&conn, "servers"));
+            assert!(table_exists(&conn, "accounts"));
+            assert_eq!(
+                meta_value(&conn, ACTIVE_ACCOUNT_ID_KEY).unwrap().as_deref(),
+                Some("srv-1:usr-1")
+            );
+            let updated_at: i64 = conn
+                .query_row(
+                    "SELECT updated_at FROM home_cache WHERE cache_key = ?1",
+                    params!["srv-1:usr-1:tv"],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(updated_at, original_updated_at);
+        }
+
         assert_eq!(store.device_id().unwrap(), "v6-dev-id");
+        assert_eq!(store.settings().unwrap().accent, AccentPalette::Amber);
         assert_eq!(store.session().unwrap(), Some(sample_session()));
+        assert_eq!(
+            store.saved_servers().unwrap(),
+            vec![SavedServer {
+                server_id: "srv-1".into(),
+                server_name: "Home".into(),
+                server_url: "https://jellyfin.example.com".into(),
+            }]
+        );
+        assert_eq!(
+            store.saved_accounts().unwrap(),
+            vec![SavedAccount {
+                account_id: "srv-1:usr-1".into(),
+                server_id: "srv-1".into(),
+                server_name: "Home".into(),
+                server_url: "https://jellyfin.example.com".into(),
+                user_id: "usr-1".into(),
+                username: "alice".into(),
+                avatar_url: None,
+                is_active: true,
+            }]
+        );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), Some(feed));
-        assert!(
+        assert_eq!(
             store
                 .library_view_preferences("srv-1", "usr-1")
                 .unwrap()
-                .is_empty()
+                .get("lib-mov"),
+            Some(&saved_prefs)
         );
 
-        let updated_at: i64 = store
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT updated_at FROM home_cache WHERE cache_key = ?1",
-                params!["srv-1:usr-1:tv"],
-                |row| row.get(0),
+        let empty_tmp = tempfile::tempdir().unwrap();
+        let empty_dir = empty_tmp.path().to_str().unwrap();
+        {
+            let conn = Connection::open(empty_tmp.path().join("butterfin.db")).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO meta (key, value) VALUES ('device_id', 'v6-empty-dev');
+                 CREATE TABLE active_session (
+                     id INTEGER PRIMARY KEY CHECK (id = 1),
+                     server_url TEXT NOT NULL,
+                     server_name TEXT NOT NULL,
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     username TEXT NOT NULL,
+                     access_token TEXT NOT NULL
+                 );
+                 CREATE TABLE home_cache (
+                     cache_key TEXT PRIMARY KEY,
+                     payload_json TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE library_view_preferences (
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     library_id TEXT NOT NULL,
+                     payload_json TEXT NOT NULL,
+                     PRIMARY KEY (server_id, user_id, library_id)
+                 );
+                 PRAGMA user_version = 6;",
             )
             .unwrap();
-        assert_eq!(updated_at, original_updated_at);
+        }
+        let empty_store = SqliteStore::open(empty_dir).unwrap();
+        assert_eq!(empty_store.session().unwrap(), None);
+        assert!(empty_store.saved_accounts().unwrap().is_empty());
+        assert!(empty_store.saved_servers().unwrap().is_empty());
+        assert!(!table_exists(
+            &empty_store.lock().unwrap(),
+            "active_session"
+        ));
+        assert_eq!(
+            meta_value(&empty_store.lock().unwrap(), ACTIVE_ACCOUNT_ID_KEY).unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -925,6 +1314,7 @@ mod tests {
             segment_skip_preferences: SegmentSkipPreferences::default(),
             auto_play_next_episode: false,
             idle_timeout_minutes: Some(10),
+            startup_behavior: StartupBehavior::ShowProfilePicker,
         };
         let feed = sample_home_feed();
         store.save_session(&session).unwrap();
@@ -1032,14 +1422,7 @@ mod tests {
         let store1 = SqliteStore::open(data_dir).unwrap();
         assert_eq!(store1.settings().unwrap(), AppSettings::default());
 
-        let session = ActiveSession {
-            server_url: ServerUrl::parse("https://jellyfin.example.com").unwrap(),
-            server_name: "Home".into(),
-            server_id: "srv-1".into(),
-            user_id: "usr-1".into(),
-            username: "alice".into(),
-            access_token: "secret-tok".into(),
-        };
+        let session = sample_session();
         store1.save_session(&session).unwrap();
 
         let custom = AppSettings {
@@ -1063,9 +1446,10 @@ mod tests {
             },
             auto_play_next_episode: false,
             idle_timeout_minutes: None,
+            startup_behavior: StartupBehavior::ShowProfilePicker,
         };
         store1.save_settings(&custom).unwrap();
-        store1.delete_session().unwrap();
+        store1.remove_account(&session.account_id).unwrap();
         drop(store1);
 
         let store2 = SqliteStore::open(data_dir).unwrap();
@@ -1103,6 +1487,7 @@ mod tests {
             },
             auto_play_next_episode: true,
             idle_timeout_minutes: Some(15),
+            startup_behavior: StartupBehavior::AutoSignInLastUser,
         };
         store2.save_settings(&cleared_bitrate).unwrap();
         drop(store2);
@@ -1147,6 +1532,7 @@ mod tests {
         upsert_meta(&conn, SEGMENT_SKIP_COMMERCIAL_KEY, "invalid").unwrap();
         upsert_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, "maybe").unwrap();
         upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "never").unwrap();
+        upsert_meta(&conn, STARTUP_BEHAVIOR_KEY, "always_ask").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1159,6 +1545,7 @@ mod tests {
         upsert_meta(&conn, SEEK_FORWARD_SECONDS_KEY, "121").unwrap();
         upsert_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, "").unwrap();
         upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "0").unwrap();
+        upsert_meta(&conn, STARTUP_BEHAVIOR_KEY, "").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1179,11 +1566,16 @@ mod tests {
         let conn = Connection::open(&db_path).unwrap();
         upsert_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, "  FALSE \n").unwrap();
         upsert_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY, "  OFF \n").unwrap();
+        upsert_meta(&conn, STARTUP_BEHAVIOR_KEY, "  SHOW_PROFILE_PICKER \n").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
         assert!(!reopened.settings().unwrap().auto_play_next_episode);
         assert_eq!(reopened.settings().unwrap().idle_timeout_minutes, None);
+        assert_eq!(
+            reopened.settings().unwrap().startup_behavior,
+            StartupBehavior::ShowProfilePicker
+        );
     }
 
     #[test]
@@ -1226,11 +1618,13 @@ mod tests {
 
         let store1 = SqliteStore::open(data_dir).unwrap();
         let session = ActiveSession {
+            account_id: ActiveSession::account_id_for("srv:1", "usr:a"),
             server_url: ServerUrl::parse("https://jellyfin.example.com").unwrap(),
             server_name: "Home".into(),
             server_id: "srv:1".into(),
             user_id: "usr:a".into(),
             username: "alice".into(),
+            avatar_url: None,
             access_token: "secret-tok".into(),
         };
         store1.save_session(&session).unwrap();
@@ -1246,7 +1640,7 @@ mod tests {
         store1
             .save_library_view_preferences("srv", "1:usr:a", "lib-movies", &colon_collision_prefs)
             .unwrap();
-        store1.delete_session().unwrap();
+        store1.remove_account(&session.account_id).unwrap();
         drop(store1);
 
         let store2 = SqliteStore::open(data_dir).unwrap();
@@ -1356,5 +1750,293 @@ mod tests {
         );
         assert_eq!(loaded.get("lib-corrupt"), None);
         assert_eq!(loaded.get("lib-bad-letter"), None);
+    }
+
+    #[test]
+    fn manages_multi_account_multi_server_ordering_switching_and_scoped_removal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let store = SqliteStore::open(data_dir).unwrap();
+
+        let alice = make_session(
+            "srv_1",
+            "Home",
+            "https://home.example.com",
+            "usr_1",
+            "Alice",
+            Some("https://home.example.com/Users/usr_1/Images/Primary?tag=a1"),
+            "tok-alice",
+        );
+        let bob = make_session(
+            "srv_1",
+            "Home",
+            "https://home.example.com",
+            "usr_2",
+            "Bob",
+            None,
+            "tok-bob",
+        );
+        let carol = make_session(
+            "srvX1",
+            "Cabin",
+            "https://cabin.example.com",
+            "usrX1",
+            "Carol",
+            Some("https://cabin.example.com/Users/usrX1/Images/Primary?tag=c1"),
+            "tok-carol",
+        );
+
+        store.save_session(&alice).unwrap();
+        store.save_session(&bob).unwrap();
+        store.save_session(&carol).unwrap();
+
+        let feed = sample_home_feed();
+        store
+            .save_home_cache("srv_1:usr_1:tv:260x480x1280", &feed)
+            .unwrap();
+        store
+            .save_home_cache("srv_1:usr_2:tv:260x480x1280", &feed)
+            .unwrap();
+        store
+            .save_home_cache("srvX1:usrX1:tv:260x480x1280", &feed)
+            .unwrap();
+
+        assert_eq!(store.session().unwrap(), Some(carol.clone()));
+        let accounts = store.saved_accounts().unwrap();
+        assert_eq!(
+            accounts
+                .iter()
+                .map(|a| (a.account_id.as_str(), a.is_active))
+                .collect::<Vec<_>>(),
+            vec![
+                ("srvX1:usrX1", true),
+                ("srv_1:usr_2", false),
+                ("srv_1:usr_1", false),
+            ]
+        );
+        assert_eq!(
+            accounts[2].avatar_url.as_deref(),
+            Some("https://home.example.com/Users/usr_1/Images/Primary?tag=a1")
+        );
+        assert_eq!(
+            store
+                .saved_servers()
+                .unwrap()
+                .iter()
+                .map(|s| s.server_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["srvX1", "srv_1"]
+        );
+
+        let switched = store.set_active_account(&alice.account_id).unwrap();
+        assert_eq!(switched, alice);
+        assert_eq!(store.session().unwrap(), Some(alice.clone()));
+        assert_eq!(
+            store
+                .saved_accounts()
+                .unwrap()
+                .iter()
+                .map(|a| (a.account_id.as_str(), a.is_active))
+                .collect::<Vec<_>>(),
+            vec![
+                ("srv_1:usr_1", true),
+                ("srvX1:usrX1", false),
+                ("srv_1:usr_2", false),
+            ]
+        );
+        assert_eq!(
+            store
+                .saved_servers()
+                .unwrap()
+                .iter()
+                .map(|s| s.server_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["srv_1", "srvX1"]
+        );
+
+        assert!(matches!(
+            store.set_active_account("missing:account"),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert_eq!(store.session().unwrap(), Some(alice.clone()));
+
+        let alice_refreshed = make_session(
+            "srv_1",
+            "Home Renamed",
+            "https://home-lan.example.com",
+            "usr_1",
+            "Alice Updated",
+            Some("https://home-lan.example.com/Users/usr_1/Images/Primary?tag=a2"),
+            "tok-alice-2",
+        );
+        store.save_session(&alice_refreshed).unwrap();
+        assert_eq!(store.saved_accounts().unwrap().len(), 3);
+        let refreshed_bob = store.account_session(&bob.account_id).unwrap().unwrap();
+        assert_eq!(refreshed_bob.server_name, "Home Renamed");
+        assert_eq!(
+            refreshed_bob.server_url.as_str(),
+            "https://home-lan.example.com"
+        );
+
+        store.remove_account(&alice_refreshed.account_id).unwrap();
+        assert_eq!(store.session().unwrap(), None);
+        assert_eq!(
+            store.home_cache("srv_1:usr_1:tv:260x480x1280").unwrap(),
+            None
+        );
+        assert_eq!(
+            store.home_cache("srv_1:usr_2:tv:260x480x1280").unwrap(),
+            Some(feed.clone())
+        );
+        assert_eq!(
+            store.home_cache("srvX1:usrX1:tv:260x480x1280").unwrap(),
+            Some(feed.clone())
+        );
+        assert_eq!(store.saved_servers().unwrap().len(), 2);
+
+        store.set_active_account(&carol.account_id).unwrap();
+        store.remove_account(&bob.account_id).unwrap();
+        assert_eq!(store.session().unwrap(), Some(carol.clone()));
+        assert_eq!(
+            store.home_cache("srv_1:usr_2:tv:260x480x1280").unwrap(),
+            None
+        );
+        assert_eq!(
+            store.home_cache("srvX1:usrX1:tv:260x480x1280").unwrap(),
+            Some(feed.clone())
+        );
+
+        store.save_session(&alice_refreshed).unwrap();
+        store
+            .save_home_cache("srv_1:usr_1:tv:260x480x1280", &feed)
+            .unwrap();
+        store.set_active_account(&carol.account_id).unwrap();
+
+        store.remove_server("srv_1").unwrap();
+        assert_eq!(store.session().unwrap(), Some(carol.clone()));
+        assert_eq!(
+            store.account_session(&alice_refreshed.account_id).unwrap(),
+            None
+        );
+        assert_eq!(
+            store.home_cache("srv_1:usr_1:tv:260x480x1280").unwrap(),
+            None
+        );
+        assert_eq!(
+            store.home_cache("srvX1:usrX1:tv:260x480x1280").unwrap(),
+            Some(feed)
+        );
+        assert_eq!(store.saved_servers().unwrap().len(), 1);
+
+        store.remove_server("srvX1").unwrap();
+        assert_eq!(store.session().unwrap(), None);
+        assert!(store.saved_accounts().unwrap().is_empty());
+        assert!(store.saved_servers().unwrap().is_empty());
+        assert_eq!(
+            store.home_cache("srvX1:usrX1:tv:260x480x1280").unwrap(),
+            None
+        );
+
+        let tie_zara = make_session(
+            "srv-b",
+            "Zeta Server",
+            "https://zeta.example.com",
+            "usr-z",
+            "Zara",
+            None,
+            "tok-z",
+        );
+        let tie_alex = make_session(
+            "srv-a",
+            "Alpha Server",
+            "https://alpha.example.com",
+            "usr-a",
+            "Alex",
+            None,
+            "tok-a",
+        );
+        store.save_session(&tie_zara).unwrap();
+        store.save_session(&tie_alex).unwrap();
+        {
+            let conn = store.lock().unwrap();
+            conn.execute("UPDATE accounts SET last_used_at = 1700000000", [])
+                .unwrap();
+            conn.execute("UPDATE servers SET last_used_at = 1700000000", [])
+                .unwrap();
+        }
+        assert_eq!(
+            store
+                .saved_accounts()
+                .unwrap()
+                .iter()
+                .map(|a| a.username.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Alex", "Zara"]
+        );
+        assert_eq!(
+            store
+                .saved_servers()
+                .unwrap()
+                .iter()
+                .map(|s| s.server_name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Alpha Server", "Zeta Server"]
+        );
+
+        let conn = store.lock().unwrap();
+        let mut fk_stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        let fk_violations: Vec<String> = fk_stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(fk_violations.is_empty());
+    }
+
+    #[test]
+    fn remove_account_deletes_home_cache_with_exact_case_sensitive_prefix() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let store = SqliteStore::open(data_dir).unwrap();
+
+        let lower = make_session(
+            "srv_1",
+            "Home",
+            "https://home.example.com",
+            "usr_a",
+            "alice",
+            None,
+            "tok-lower",
+        );
+        let upper = make_session(
+            "srv_1",
+            "Home",
+            "https://home.example.com",
+            "USR_A",
+            "ALICE",
+            None,
+            "tok-upper",
+        );
+        store.save_session(&lower).unwrap();
+        store.save_session(&upper).unwrap();
+
+        let feed = sample_home_feed();
+        store
+            .save_home_cache("srv_1:usr_a:tv:260x480x1280", &feed)
+            .unwrap();
+        store
+            .save_home_cache("srv_1:USR_A:tv:260x480x1280", &feed)
+            .unwrap();
+
+        store.remove_account(&lower.account_id).unwrap();
+        assert_eq!(
+            store.home_cache("srv_1:usr_a:tv:260x480x1280").unwrap(),
+            None
+        );
+        assert_eq!(
+            store.home_cache("srv_1:USR_A:tv:260x480x1280").unwrap(),
+            Some(feed)
+        );
+        assert_eq!(store.session().unwrap(), Some(upper));
     }
 }

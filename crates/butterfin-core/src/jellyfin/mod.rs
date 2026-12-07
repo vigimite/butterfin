@@ -193,6 +193,22 @@ impl JellyfinServer {
     }
 }
 
+fn map_sign_in_forbidden(err: ButterfinError) -> ButterfinError {
+    match err {
+        ButterfinError::Http { status: 403, .. } => ButterfinError::Auth {
+            reason: "authentication failed (HTTP 403)".into(),
+        },
+        err @ (ButterfinError::Http { .. }
+        | ButterfinError::InvalidUrl { .. }
+        | ButterfinError::InvalidInput { .. }
+        | ButterfinError::Auth { .. }
+        | ButterfinError::NotSignedIn
+        | ButterfinError::Network { .. }
+        | ButterfinError::Decode { .. }
+        | ButterfinError::Storage { .. }) => err,
+    }
+}
+
 impl MediaServer for JellyfinServer {
     async fn discover_servers(&self) -> Vec<DiscoveredServer> {
         discovery::discover_servers().await
@@ -253,11 +269,14 @@ impl MediaServer for JellyfinServer {
         let auth_url = format!("{base}/Users/AuthenticateWithQuickConnect");
         let auth_req = QuickConnectAuthRequest { secret };
 
-        let (auth_res, public_info) = tokio::try_join!(
+        let auth_future = async {
             self.client
-                .post_json_text(&auth_url, &auth_header, &auth_req),
-            self.ping(server_url),
-        )?;
+                .post_json_text(&auth_url, &auth_header, &auth_req)
+                .await
+                .map_err(map_sign_in_forbidden)
+        };
+
+        let (auth_res, public_info) = tokio::try_join!(auth_future, self.ping(server_url))?;
 
         Ok(build_active_session(
             server_url,
@@ -281,17 +300,29 @@ impl MediaServer for JellyfinServer {
             pw: password,
         };
 
-        let (auth_res, public_info) = tokio::try_join!(
+        let auth_future = async {
             self.client
-                .post_json_text(&auth_url, &auth_header, &auth_req),
-            self.ping(server_url),
-        )?;
+                .post_json_text(&auth_url, &auth_header, &auth_req)
+                .await
+                .map_err(map_sign_in_forbidden)
+        };
+
+        let (auth_res, public_info) = tokio::try_join!(auth_future, self.ping(server_url))?;
 
         Ok(build_active_session(
             server_url,
             decode(&auth_res)?,
             public_info,
         ))
+    }
+
+    async fn logout(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+    ) -> Result<(), ButterfinError> {
+        let (url, auth) = build_logout_request(session, identity);
+        self.client.post_empty(&url, &auth).await
     }
 
     async fn home(
@@ -900,14 +931,32 @@ fn build_active_session(
     parsed: RawAuthResponse,
     public_info: ServerInfo,
 ) -> ActiveSession {
+    let server_id = parsed
+        .server_id
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or(public_info.id);
+    let account_id = ActiveSession::account_id_for(&server_id, &parsed.user.id);
+    let avatar_url = mapper::optional_user_avatar_url(
+        server_url.as_str(),
+        &parsed.user.id,
+        parsed.user.primary_image_tag.as_deref(),
+    );
     ActiveSession {
+        account_id,
         server_url: server_url.clone(),
         server_name: public_info.server_name,
-        server_id: parsed.server_id.unwrap_or(public_info.id),
+        server_id,
         user_id: parsed.user.id,
         username: parsed.user.name,
+        avatar_url,
         access_token: parsed.access_token,
     }
+}
+
+fn build_logout_request(session: &ActiveSession, identity: &DeviceIdentity) -> (String, String) {
+    let url = format!("{}/Sessions/Logout", session.server_url.as_str());
+    let auth = build_auth_header(identity, Some(&session.access_token));
+    (url, auth)
 }
 
 fn build_quick_connect_poll_url(base: &str, secret: &str) -> String {
@@ -3479,7 +3528,7 @@ mod tests {
             &json!({
                 "AccessToken": "tok-qc",
                 "ServerId": "srv-qc",
-                "User": { "Id": "usr-qc", "Name": "Alice" }
+                "User": { "Id": "usr-qc", "Name": "Alice", "PrimaryImageTag": "avatar-tag-1" }
             })
             .to_string(),
         )
@@ -3495,11 +3544,40 @@ mod tests {
                 startup_wizard_completed: true,
             },
         );
+        assert_eq!(session.account_id, "srv-qc:usr-qc");
         assert_eq!(session.server_name, "Home Jellyfin");
         assert_eq!(session.server_id, "srv-qc");
         assert_eq!(session.user_id, "usr-qc");
         assert_eq!(session.username, "Alice");
+        assert_eq!(
+            session.avatar_url.as_deref(),
+            Some(
+                "https://jf.local/Users/usr-qc/Images/Primary?maxWidth=240&quality=90&format=webp&tag=avatar-tag-1"
+            )
+        );
         assert_eq!(session.access_token, "tok-qc");
+
+        let no_avatar_response: RawAuthResponse = decode(
+            &json!({
+                "AccessToken": "tok-2",
+                "User": { "Id": "usr-2", "Name": "Bob", "PrimaryImageTag": "   " }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let fallback_session = build_active_session(
+            &ServerUrl::parse("https://jf.local").unwrap(),
+            no_avatar_response,
+            ServerInfo {
+                id: "srv-fallback".into(),
+                server_name: "Home Jellyfin".into(),
+                version: "10.10.0".into(),
+                product_name: "Jellyfin Server".into(),
+                startup_wizard_completed: true,
+            },
+        );
+        assert_eq!(fallback_session.account_id, "srv-fallback:usr-2");
+        assert_eq!(fallback_session.avatar_url, None);
 
         assert_eq!(
             parse_quick_connect_poll_response(Ok(json!({
@@ -4075,5 +4153,27 @@ mod tests {
             })),
             None
         );
+    }
+
+    #[test]
+    fn builds_sessions_logout_request_with_auth_header() {
+        let identity = DeviceIdentity::new("dev-1".into(), "Shield TV".into());
+        let session = ActiveSession {
+            account_id: ActiveSession::account_id_for("srv-1", "usr-1"),
+            server_url: ServerUrl::parse("https://jf.local/media/").unwrap(),
+            server_name: "Home".into(),
+            server_id: "srv-1".into(),
+            user_id: "usr-1".into(),
+            username: "Alice".into(),
+            avatar_url: None,
+            access_token: "tok-logout-123".into(),
+        };
+
+        let (url, auth) = build_logout_request(&session, &identity);
+        assert_eq!(url, "https://jf.local/media/Sessions/Logout");
+        assert!(auth.starts_with(
+            "MediaBrowser Client=\"Butterfin\", Device=\"Shield TV\", DeviceId=\"dev-1\""
+        ));
+        assert!(auth.ends_with(", Token=\"tok-logout-123\""));
     }
 }

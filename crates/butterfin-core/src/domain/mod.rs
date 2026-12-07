@@ -16,11 +16,12 @@ pub use model::{
     LibraryPageRequest, LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences,
     MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo,
     PersonCredit, PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan,
-    PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SearchScope, SeasonSummary,
-    SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerConnectionInfo, ServerInfo,
-    SessionSummary, SortOrder, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery,
-    SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
-    SubtitleTrack, TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
+    PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SavedAccount, SavedServer,
+    SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
+    ServerConnectionInfo, ServerInfo, SessionSummary, SortOrder, StartupBehavior,
+    SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode,
+    SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
+    TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
 };
 pub(crate) use model::{
     ActiveSession, DeviceIdentity, GenreQuery, ImageWidths, ItemId, LibraryQuery, PlaybackReport,

@@ -204,10 +204,12 @@ private fun sampleFavoritesReadyState(favorites: FavoritesState): ReadyState =
     ReadyState(
         session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             ),
         backStack = listOf(AppDestination.Favorites),
         favorites = favorites,

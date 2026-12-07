@@ -26,6 +26,8 @@ import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.QuickConnectSession
+import uniffi.butterfin_core.SavedAccount
+import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SegmentSkipPreferences
@@ -33,6 +35,7 @@ import uniffi.butterfin_core.SeriesOverview
 import uniffi.butterfin_core.ServerConnectionInfo
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
+import uniffi.butterfin_core.StartupBehavior
 import uniffi.butterfin_core.SubtitleBackground
 import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
@@ -41,6 +44,7 @@ import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleSize
 import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.WatchStatusFilter
+import java.util.Locale
 
 internal const val DEFAULT_SERVER_URL = "https://"
 private const val MAX_CACHED_LIBRARIES = 4
@@ -71,6 +75,7 @@ internal val DEFAULT_APP_SETTINGS =
         segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
         autoPlayNextEpisode = true,
         idleTimeoutMinutes = DEFAULT_IDLE_TIMEOUT_MINUTES,
+        startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
     )
 internal val DEFAULT_LIBRARY_FILTERS =
     LibraryFilters(
@@ -669,15 +674,27 @@ sealed interface AppUiState {
     ) : AppUiState
 
     @Immutable
+    data class ProfilePicker(
+        val accounts: List<SavedAccount>,
+        val servers: List<SavedServer> = emptyList(),
+        val isBusy: Boolean = false,
+        val error: String? = null,
+        val canCancel: Boolean = false,
+        override val settings: AppSettings = DEFAULT_APP_SETTINGS,
+    ) : AppUiState
+
+    @Immutable
     data class SignIn(
         val serverUrl: String = DEFAULT_SERVER_URL,
         val username: String = "",
+        val savedServers: List<SavedServer> = emptyList(),
         val discoveredServers: List<DiscoveredServer> = emptyList(),
         val isDiscovering: Boolean = false,
         val isConnecting: Boolean = false,
         val connection: ServerConnectionInfo? = null,
         val authMode: SignInAuthMode = SignInAuthMode.Picker,
         val isSubmitting: Boolean = false,
+        val canCancelToProfiles: Boolean = false,
         val error: String? = null,
         override val settings: AppSettings = DEFAULT_APP_SETTINGS,
     ) : AppUiState {
@@ -685,6 +702,26 @@ sealed interface AppUiState {
             get() =
                 connection != null &&
                     (connection.publicUsers.isNotEmpty() || connection.quickConnectEnabled)
+
+        val uniqueDiscoveredServers: List<DiscoveredServer>
+            get() {
+                if (savedServers.isEmpty()) return discoveredServers
+                val savedIds = savedServers.mapTo(HashSet()) { it.serverId }
+                val savedUrls =
+                    savedServers.mapTo(HashSet()) {
+                        it.serverUrl
+                            .trim()
+                            .trimEnd('/')
+                            .lowercase(Locale.ROOT)
+                    }
+                return discoveredServers.filterNot { server ->
+                    server.id in savedIds ||
+                        server.url
+                            .trim()
+                            .trimEnd('/')
+                            .lowercase(Locale.ROOT) in savedUrls
+                }
+            }
     }
 
     @Immutable
@@ -698,6 +735,22 @@ sealed interface AppUiState {
 
 @Immutable
 sealed interface AppEvent {
+    data object OpenProfilePicker : AppEvent
+
+    data object CancelProfilePicker : AppEvent
+
+    data class SelectProfile(
+        val accountId: String,
+    ) : AppEvent
+
+    data class RemoveProfile(
+        val accountId: String,
+    ) : AppEvent
+
+    data object OpenAddAccount : AppEvent
+
+    data object CancelAddAccount : AppEvent
+
     data object DiscoverServers : AppEvent
 
     data class ConnectServer(
@@ -770,6 +823,10 @@ sealed interface AppEvent {
 
     data class SetIdleTimeoutMinutes(
         val minutes: UInt?,
+    ) : AppEvent
+
+    data class SetStartupBehavior(
+        val behavior: StartupBehavior,
     ) : AppEvent
 
     data class SelectNav(

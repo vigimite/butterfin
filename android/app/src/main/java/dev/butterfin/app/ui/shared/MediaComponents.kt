@@ -676,6 +676,56 @@ fun PersonAvatar(
 }
 
 @Composable
+fun UserAvatar(
+    avatarUrl: String?,
+    username: String,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+) {
+    val colors = ButterfinTheme.colors
+    val initials = remember(username) { userMonogram(username) }
+    val borderColor = if (highlighted) colors.accent else colors.subtleBorder.copy(alpha = 0.7f)
+    val borderWidth = if (highlighted) 1.5.dp else 1.dp
+    if (avatarUrl != null) {
+        MediaArtwork(
+            url = avatarUrl,
+            contentDescription = username,
+            crossfadeMs = 0,
+            modifier =
+                modifier
+                    .size(size)
+                    .clip(CircleShape)
+                    .border(borderWidth, borderColor, CircleShape),
+        )
+    } else {
+        Box(
+            modifier =
+                modifier
+                    .size(size)
+                    .clip(CircleShape)
+                    .background(
+                        if (highlighted) {
+                            colors.accent.copy(alpha = 0.22f)
+                        } else {
+                            colors.cardPlaceholder
+                        },
+                    ).border(borderWidth, borderColor, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = initials,
+                color = if (highlighted) colors.accent else Color.White.copy(alpha = 0.90f),
+                fontSize = (size.value * 0.34f).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
 fun playActionLabel(resumePositionMs: ULong): String =
     if (resumePositionMs == 0UL) {
         stringResource(R.string.action_play)

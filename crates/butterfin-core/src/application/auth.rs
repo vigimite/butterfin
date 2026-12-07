@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use crate::domain::{
-    ButterfinError, DeviceIdentity, DiscoveredServer, LocalStore, MediaServer, QuickConnectSession,
-    QuickConnectStatus, ServerConnectionInfo, ServerInfo, ServerUrl, SessionSummary,
+    ActiveSession, ButterfinError, DeviceIdentity, DiscoveredServer, LocalStore, MediaServer,
+    QuickConnectSession, QuickConnectStatus, SavedAccount, SavedServer, ServerConnectionInfo,
+    ServerInfo, ServerUrl, SessionSummary,
 };
 
 pub(crate) struct AuthService<M, S> {
@@ -26,6 +27,28 @@ where
 
     pub(crate) fn session(&self) -> Result<Option<SessionSummary>, ButterfinError> {
         Ok(self.store.session()?.map(|s| s.summary()))
+    }
+
+    pub(crate) fn saved_accounts(&self) -> Result<Vec<SavedAccount>, ButterfinError> {
+        self.store.saved_accounts()
+    }
+
+    pub(crate) fn saved_servers(&self) -> Result<Vec<SavedServer>, ButterfinError> {
+        self.store.saved_servers()
+    }
+
+    pub(crate) fn switch_account(
+        &self,
+        account_id: &str,
+    ) -> Result<SessionSummary, ButterfinError> {
+        let account_id = account_id.trim();
+        if account_id.is_empty() {
+            return Err(ButterfinError::InvalidInput {
+                reason: "account ID cannot be empty".into(),
+            });
+        }
+        let session = self.store.set_active_account(account_id)?;
+        Ok(session.summary())
     }
 
     pub(crate) async fn discover_servers(&self) -> Vec<DiscoveredServer> {
@@ -130,7 +153,77 @@ where
         Ok(session.summary())
     }
 
-    pub(crate) fn sign_out(&self) -> Result<(), ButterfinError> {
-        self.store.delete_session()
+    pub(crate) async fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError> {
+        let account_id = account_id.trim();
+        if account_id.is_empty() {
+            return Err(ButterfinError::InvalidInput {
+                reason: "account ID cannot be empty".into(),
+            });
+        }
+        let session = self.store.account_session(account_id)?;
+        self.store.remove_account(account_id)?;
+        if let Some(session) = session {
+            match self.logout_best_effort(&session).await {
+                LogoutOutcome::Done | LogoutOutcome::Unreachable => {}
+            }
+        }
+        Ok(())
     }
+
+    pub(crate) async fn remove_server(&self, server_id: &str) -> Result<(), ButterfinError> {
+        let server_id = server_id.trim();
+        if server_id.is_empty() {
+            return Err(ButterfinError::InvalidInput {
+                reason: "server ID cannot be empty".into(),
+            });
+        }
+        let sessions: Vec<ActiveSession> = self
+            .store
+            .saved_accounts()?
+            .into_iter()
+            .filter(|account| account.server_id == server_id)
+            .filter_map(|account| self.store.account_session(&account.account_id).transpose())
+            .collect::<Result<_, _>>()?;
+        self.store.remove_server(server_id)?;
+        for session in &sessions {
+            match self.logout_best_effort(session).await {
+                LogoutOutcome::Done => {}
+                LogoutOutcome::Unreachable => break,
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn sign_out(&self) -> Result<(), ButterfinError> {
+        let Some(session) = self.store.session()? else {
+            return Ok(());
+        };
+        self.store.remove_account(&session.account_id)?;
+        match self.logout_best_effort(&session).await {
+            LogoutOutcome::Done | LogoutOutcome::Unreachable => {}
+        }
+        Ok(())
+    }
+
+    async fn logout_best_effort(&self, session: &ActiveSession) -> LogoutOutcome {
+        match self.media_server.logout(session, &self.identity).await {
+            Ok(())
+            | Err(
+                ButterfinError::Auth { .. }
+                | ButterfinError::Http { .. }
+                | ButterfinError::Decode { .. }
+                | ButterfinError::InvalidUrl { .. }
+                | ButterfinError::InvalidInput { .. }
+                | ButterfinError::NotSignedIn
+                | ButterfinError::Storage { .. },
+            ) => LogoutOutcome::Done,
+            Err(ButterfinError::Network { .. }) => LogoutOutcome::Unreachable,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LogoutOutcome {
+    Done,
+    Unreachable,
 }

@@ -52,12 +52,15 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SelectableSurfaceDefaults
@@ -74,10 +77,12 @@ import dev.butterfin.app.ui.player.PlayerScreen
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinMark
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.IdleBackdropItem
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaRail
+import uniffi.butterfin_core.SessionSummary
 
 private val RAIL_ITEM_SHAPE = RoundedCornerShape(8.dp)
 private val RAIL_INDICATOR_SHAPE = RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)
@@ -191,6 +196,13 @@ internal fun TvRoot(
                     }
                 }
 
+                is AppUiState.ProfilePicker -> {
+                    TvProfilePickerScreen(
+                        state = state,
+                        dispatch = dispatch,
+                    )
+                }
+
                 is AppUiState.SignIn -> {
                     TvSignInScreen(
                         state = state,
@@ -284,7 +296,7 @@ private fun TvReadyContent(
 ) {
     val dest = ready.currentDestination
     val screenFocus = remember(dest) { FocusRequester() }
-    val browseMemory = remember(ready.session.userId) { TvBrowseFocusMemory() }
+    val browseMemory = remember(ready.session.accountId) { TvBrowseFocusMemory() }
     var previousMenuDest by remember { mutableStateOf<AppDestination?>(null) }
 
     LaunchedEffect(ready.contextMenu != null, dest) {
@@ -531,6 +543,7 @@ private fun TvBrowseShell(
         }
 
         TvOverlayRail(
+            session = ready.session,
             activeNav = ready.activeNav,
             libraries = ready.home.libraries,
             railFocus = railFocus,
@@ -548,6 +561,7 @@ private fun TvBrowseShell(
 
 @Composable
 private fun TvOverlayRail(
+    session: SessionSummary,
     activeNav: NavDestination,
     libraries: List<LibrarySummary>,
     railFocus: FocusRequester,
@@ -666,6 +680,15 @@ private fun TvOverlayRail(
 
             Spacer(Modifier.height(6.dp))
 
+            TvRailProfileItem(
+                session = session,
+                expanded = railHasFocus,
+                onClick = { dispatch(AppEvent.OpenProfilePicker) },
+                modifier = contentRightModifier,
+            )
+
+            Spacer(Modifier.height(4.dp))
+
             val isSettingsSelected = activeNav == NavDestination.Settings
             TvRailItem(
                 icon = ButterfinIcons.Settings,
@@ -685,6 +708,65 @@ private fun TvOverlayRail(
                     .fillMaxHeight()
                     .background(colors.subtleBorder.copy(alpha = 0.45f)),
         )
+    }
+}
+
+@Composable
+private fun TvRailProfileItem(
+    session: SessionSummary,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val switchProfileDescription = stringResource(R.string.nav_switch_profile, session.username)
+    val focusedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = RAIL_ITEM_SHAPE)
+        }
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape = RAIL_ITEM_SHAPE),
+        colors =
+            ClickableSurfaceDefaults.colors(
+                containerColor = Color.Transparent,
+                contentColor = colors.mutedText,
+                focusedContainerColor = colors.accent.copy(alpha = 0.24f),
+                focusedContentColor = Color.White,
+            ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+        border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder),
+        glow = ClickableSurfaceDefaults.glow(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .semantics { contentDescription = switchProfileDescription },
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(start = 7.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            UserAvatar(
+                avatarUrl = session.avatarUrl,
+                username = session.username,
+                size = 21.dp,
+                highlighted = true,
+            )
+            if (expanded) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = session.username,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

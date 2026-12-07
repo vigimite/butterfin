@@ -60,7 +60,6 @@ import dev.butterfin.app.ui.shared.ServerUrlFormFields
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.formatQuickConnectCode
 import dev.butterfin.app.ui.shared.userMonogram
-import uniffi.butterfin_core.DiscoveredServer
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.ServerConnectionInfo
 import androidx.compose.material3.MaterialTheme as M3MaterialTheme
@@ -110,6 +109,11 @@ private fun TvServerConnectStep(
     val connectButtonFocus = remember { FocusRequester() }
     val firstServerFocus = remember { FocusRequester() }
     var wasConnecting by remember { mutableStateOf(false) }
+    val uniqueDiscoveredServers =
+        remember(state.savedServers, state.discoveredServers) {
+            state.uniqueDiscoveredServers
+        }
+    val hasServerChoices = state.savedServers.isNotEmpty() || uniqueDiscoveredServers.isNotEmpty()
     val serverTileShape = ClickableSurfaceDefaults.shape(shape = SERVER_TILE_SHAPE)
     val serverTileColors =
         ClickableSurfaceDefaults.colors(
@@ -134,8 +138,14 @@ private fun TvServerConnectStep(
         )
     val serverTileGlow = ClickableSurfaceDefaults.glow()
 
+    BackHandler(enabled = state.canCancelToProfiles) {
+        if (!state.isConnecting && !state.isSubmitting) {
+            dispatch(AppEvent.CancelAddAccount)
+        }
+    }
+
     LaunchedEffect(Unit) {
-        if (state.discoveredServers.isNotEmpty()) {
+        if (hasServerChoices) {
             requestFocusWithRetry(firstServerFocus)
         } else {
             requestFocusWithRetry(connectButtonFocus)
@@ -149,8 +159,8 @@ private fun TvServerConnectStep(
         }
         if (wasConnecting) {
             wasConnecting = false
-            if (state.error != null && state.discoveredServers.isEmpty()) {
-                requestFocusWithRetry(connectButtonFocus)
+            if (state.error != null) {
+                requestFocusWithRetry(if (hasServerChoices) firstServerFocus else connectButtonFocus)
             }
         }
     }
@@ -209,91 +219,139 @@ private fun TvServerConnectStep(
                         .widthIn(max = 460.dp),
             )
 
-            Column(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .widthIn(max = 460.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+            ProvideTvPivotScroll {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding =
+                        PaddingValues(
+                            start = 6.dp,
+                            top = 6.dp,
+                            end = 6.dp,
+                            bottom = 24.dp,
+                        ),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .widthIn(max = 460.dp),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = stringResource(R.string.sign_in_local_servers),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                        )
-                        if (state.isDiscovering) {
+                    if (state.savedServers.isNotEmpty()) {
+                        item(key = "header-saved-servers", contentType = "server-header") {
                             Text(
-                                text = stringResource(R.string.sign_in_scanning_servers),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.accent,
+                                text = stringResource(R.string.sign_in_saved_servers),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                            )
+                        }
+                        itemsIndexed(
+                            items = state.savedServers,
+                            key = { _, server -> "saved-${server.serverId}" },
+                            contentType = { _, _ -> "saved-server" },
+                        ) { index, server ->
+                            Surface(
+                                onClick = {
+                                    if (!state.isConnecting) {
+                                        dispatch(AppEvent.ConnectServer(server.serverUrl))
+                                    }
+                                },
+                                shape = serverTileShape,
+                                colors = serverTileColors,
+                                scale = serverTileScale,
+                                border = serverTileBorder,
+                                glow = serverTileGlow,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (index == 0) {
+                                                Modifier.focusRequester(firstServerFocus)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                            ) {
+                                TvServerTileContent(
+                                    name = server.serverName,
+                                    url = server.serverUrl,
+                                )
+                            }
+                        }
+                        item(key = "spacer-servers", contentType = "server-spacer") {
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+
+                    item(key = "header-local-servers", contentType = "server-header") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = stringResource(R.string.sign_in_local_servers),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White,
+                                )
+                                if (state.isDiscovering) {
+                                    Text(
+                                        text = stringResource(R.string.sign_in_scanning_servers),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.accent,
+                                    )
+                                }
+                            }
+                            TvActionButton(
+                                label = stringResource(R.string.sign_in_rescan),
+                                onClick = { dispatch(AppEvent.DiscoverServers) },
+                                primary = false,
+                                enabled = !state.isDiscovering && !state.isConnecting,
+                                icon = ButterfinIcons.Replay,
                             )
                         }
                     }
-                    TvActionButton(
-                        label = stringResource(R.string.sign_in_rescan),
-                        onClick = { dispatch(AppEvent.DiscoverServers) },
-                        primary = false,
-                        enabled = !state.isDiscovering && !state.isConnecting,
-                        icon = ButterfinIcons.Replay,
-                    )
-                }
 
-                if (state.discoveredServers.isEmpty()) {
-                    if (!state.isDiscovering) {
-                        Text(
-                            text = stringResource(R.string.sign_in_no_local_servers),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.mutedText,
-                        )
-                    }
-                } else {
-                    ProvideTvPivotScroll {
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding =
-                                PaddingValues(
-                                    start = 6.dp,
-                                    top = 6.dp,
-                                    end = 6.dp,
-                                    bottom = 24.dp,
-                                ),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            itemsIndexed(
-                                items = state.discoveredServers,
-                                key = { _, server -> server.id },
-                                contentType = { _, _ -> "discovered-server" },
-                            ) { index, server ->
-                                Surface(
-                                    onClick = {
-                                        if (!state.isConnecting) {
-                                            dispatch(AppEvent.ConnectServer(server.url))
-                                        }
-                                    },
-                                    shape = serverTileShape,
-                                    colors = serverTileColors,
-                                    scale = serverTileScale,
-                                    border = serverTileBorder,
-                                    glow = serverTileGlow,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .then(
-                                                if (index == 0) {
-                                                    Modifier.focusRequester(firstServerFocus)
-                                                } else {
-                                                    Modifier
-                                                },
-                                            ),
-                                ) {
-                                    TvDiscoveredServerTileContent(server = server)
-                                }
+                    if (uniqueDiscoveredServers.isEmpty()) {
+                        if (!state.isDiscovering && state.discoveredServers.isEmpty()) {
+                            item(key = "empty-local-servers", contentType = "server-empty") {
+                                Text(
+                                    text = stringResource(R.string.sign_in_no_local_servers),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.mutedText,
+                                )
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = uniqueDiscoveredServers,
+                            key = { _, server -> "discovered-${server.id}" },
+                            contentType = { _, _ -> "discovered-server" },
+                        ) { index, server ->
+                            Surface(
+                                onClick = {
+                                    if (!state.isConnecting) {
+                                        dispatch(AppEvent.ConnectServer(server.url))
+                                    }
+                                },
+                                shape = serverTileShape,
+                                colors = serverTileColors,
+                                scale = serverTileScale,
+                                border = serverTileBorder,
+                                glow = serverTileGlow,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (index == 0 && state.savedServers.isEmpty()) {
+                                                Modifier.focusRequester(firstServerFocus)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                            ) {
+                                TvServerTileContent(
+                                    name = server.name,
+                                    url = server.url,
+                                )
                             }
                         }
                     }
@@ -304,7 +362,10 @@ private fun TvServerConnectStep(
 }
 
 @Composable
-private fun TvDiscoveredServerTileContent(server: DiscoveredServer) {
+private fun TvServerTileContent(
+    name: String,
+    url: String,
+) {
     val palette = ButterfinTheme.colors
     Row(
         modifier =
@@ -325,14 +386,14 @@ private fun TvDiscoveredServerTileContent(server: DiscoveredServer) {
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
-                text = server.name,
+                text = name,
                 style = MaterialTheme.typography.titleSmall,
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = server.url,
+                text = url,
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.mutedText,
                 maxLines = 1,
@@ -357,8 +418,10 @@ private fun TvAccountSignInStep(
 ) {
     val colors = ButterfinTheme.colors
 
-    BackHandler(enabled = !state.isSubmitting) {
-        dispatch(AppEvent.SignInBack)
+    BackHandler(enabled = true) {
+        if (!state.isSubmitting) {
+            dispatch(AppEvent.SignInBack)
+        }
     }
 
     Column(

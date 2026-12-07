@@ -192,10 +192,12 @@ private fun sampleReadyState(libraryPrefsById: Map<String, LibraryViewPreference
     ReadyState(
         session =
             SessionSummary(
+                accountId = "srv-1:usr-1",
                 serverUrl = "https://jf.local",
                 serverName = "Jellyfin",
                 userId = "usr-1",
                 username = "alice",
+                avatarUrl = null,
             ),
         home =
             HomeState(

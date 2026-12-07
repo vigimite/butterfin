@@ -16,11 +16,11 @@ pub use crate::domain::{
     LibraryViewPreferences, MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment,
     MediaSegmentKind, MediaStreamInfo, PersonCredit, PlayMethod, PlaybackChapter, PlaybackEvent,
     PlaybackOptions, PlaybackPlan, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind,
-    SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
-    ServerConnectionInfo, ServerInfo, SessionSummary, SortOrder, SubtitleBackground, SubtitleCodec,
-    SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode, SubtitlePosition,
-    SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack, TrickplayTrack,
-    VideoResolutionTier, WatchStatusFilter,
+    SavedAccount, SavedServer, SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences,
+    SeriesOverview, ServerConnectionInfo, ServerInfo, SessionSummary, SortOrder, StartupBehavior,
+    SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode,
+    SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
+    TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -75,6 +75,32 @@ impl ButterfinClient {
         self.auth.session()
     }
 
+    pub fn saved_accounts(&self) -> Result<Vec<SavedAccount>, ButterfinError> {
+        self.auth.saved_accounts()
+    }
+
+    pub fn saved_servers(&self) -> Result<Vec<SavedServer>, ButterfinError> {
+        self.auth.saved_servers()
+    }
+
+    pub fn switch_account(&self, account_id: String) -> Result<SessionSummary, ButterfinError> {
+        let summary = self.auth.switch_account(&account_id)?;
+        self.clear_caches()?;
+        Ok(summary)
+    }
+
+    pub async fn remove_account(&self, account_id: String) -> Result<(), ButterfinError> {
+        self.clear_caches()?;
+        self.auth.remove_account(&account_id).await?;
+        self.clear_caches()
+    }
+
+    pub async fn remove_server(&self, server_id: String) -> Result<(), ButterfinError> {
+        self.clear_caches()?;
+        self.auth.remove_server(&server_id).await?;
+        self.clear_caches()
+    }
+
     pub async fn discover_servers(&self) -> Vec<DiscoveredServer> {
         self.auth.discover_servers().await
     }
@@ -114,7 +140,12 @@ impl ButterfinClient {
         server_url: String,
         secret: String,
     ) -> Result<SessionSummary, ButterfinError> {
-        self.auth.complete_quick_connect(&server_url, &secret).await
+        let summary = self
+            .auth
+            .complete_quick_connect(&server_url, &secret)
+            .await?;
+        self.clear_caches()?;
+        Ok(summary)
     }
 
     pub async fn sign_in(
@@ -123,13 +154,15 @@ impl ButterfinClient {
         username: String,
         password: String,
     ) -> Result<SessionSummary, ButterfinError> {
-        self.auth.sign_in(&server_url, &username, &password).await
+        let summary = self.auth.sign_in(&server_url, &username, &password).await?;
+        self.clear_caches()?;
+        Ok(summary)
     }
 
-    pub fn sign_out(&self) -> Result<(), ButterfinError> {
-        self.auth.sign_out()?;
-        self.catalog.clear_caches()?;
-        self.settings.clear_caches()
+    pub async fn sign_out(&self) -> Result<(), ButterfinError> {
+        self.clear_caches()?;
+        self.auth.sign_out().await?;
+        self.clear_caches()
     }
 
     pub fn settings(&self) -> Result<AppSettings, ButterfinError> {
@@ -194,6 +227,13 @@ impl ButterfinClient {
         minutes: Option<u32>,
     ) -> Result<AppSettings, ButterfinError> {
         self.settings.set_idle_timeout_minutes(minutes)
+    }
+
+    pub fn set_startup_behavior(
+        &self,
+        behavior: StartupBehavior,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_startup_behavior(behavior)
     }
 
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
@@ -359,6 +399,13 @@ impl ButterfinClient {
     }
 }
 
+impl ButterfinClient {
+    fn clear_caches(&self) -> Result<(), ButterfinError> {
+        self.catalog.clear_caches()?;
+        self.settings.clear_caches()
+    }
+}
+
 #[uniffi::export]
 pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -390,8 +437,8 @@ mod tests {
         assert_eq!(version, env!("CARGO_PKG_VERSION"));
     }
 
-    #[test]
-    fn butterfin_client_constructs_and_starts_signed_out() {
+    #[tokio::test]
+    async fn butterfin_client_constructs_and_starts_signed_out() {
         let tmp = tempfile::tempdir().unwrap();
         let data_dir = tmp.path().to_str().unwrap().to_string();
 
@@ -408,6 +455,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(client.active_session().unwrap(), None);
+        assert!(client.saved_accounts().unwrap().is_empty());
+        assert!(client.saved_servers().unwrap().is_empty());
+        assert!(matches!(
+            client.switch_account("srv-1:usr-1".into()),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            client.remove_account("   ".into()).await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            client.remove_server("   ".into()).await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
         assert_eq!(client.cached_home().unwrap(), None);
         assert!(client.library_view_preferences().unwrap().is_empty());
         assert_eq!(
@@ -486,6 +547,13 @@ mod tests {
                 .idle_timeout_minutes,
             Some(10)
         );
+        assert_eq!(
+            client
+                .set_startup_behavior(StartupBehavior::ShowProfilePicker)
+                .unwrap()
+                .startup_behavior,
+            StartupBehavior::ShowProfilePicker
+        );
         assert_eq!(bitrate_presets().first().unwrap().max_bitrate_bps, None);
         assert_eq!(seek_interval_presets(), vec![5, 10, 15, 20, 30, 45, 60]);
         assert_eq!(
@@ -498,7 +566,7 @@ mod tests {
                 IdleTimeoutOption { minutes: Some(15) },
             ]
         );
-        client.sign_out().unwrap();
+        client.sign_out().await.unwrap();
         assert_eq!(
             client.settings().unwrap(),
             AppSettings {
@@ -510,6 +578,7 @@ mod tests {
                 segment_skip_preferences: custom_segments,
                 auto_play_next_episode: false,
                 idle_timeout_minutes: Some(10),
+                startup_behavior: StartupBehavior::ShowProfilePicker,
             }
         );
     }

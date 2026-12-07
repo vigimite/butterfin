@@ -53,6 +53,12 @@ pub(crate) trait MediaServer: Send + Sync {
         password: &str,
     ) -> impl Future<Output = Result<ActiveSession, ButterfinError>> + Send;
 
+    fn logout(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+    ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+
     fn home(
         &self,
         session: &ActiveSession,

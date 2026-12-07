@@ -81,6 +81,7 @@ import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
 import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.SettingsCategory
+import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinColors
@@ -97,6 +98,8 @@ import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
 import dev.butterfin.app.ui.shared.settingsCategoryIcon
 import dev.butterfin.app.ui.shared.settingsCategoryLabel
+import dev.butterfin.app.ui.shared.startupBehaviorDescription
+import dev.butterfin.app.ui.shared.startupBehaviorLabel
 import dev.butterfin.app.ui.shared.subtitleModeDescription
 import dev.butterfin.app.ui.shared.subtitleModeLabel
 import dev.butterfin.app.ui.shared.withMode
@@ -108,6 +111,7 @@ import uniffi.butterfin_core.LanguageOption
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.SessionSummary
+import uniffi.butterfin_core.StartupBehavior
 import uniffi.butterfin_core.SubtitleBackground
 import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
@@ -138,6 +142,8 @@ private sealed interface MobileSettingsSheet {
     data object SubtitleLanguage : MobileSettingsSheet
 
     data object SubtitleMode : MobileSettingsSheet
+
+    data object StartupBehavior : MobileSettingsSheet
 
     data object RescanLibrary : MobileSettingsSheet
 }
@@ -436,6 +442,7 @@ private fun MobileSettingsCategorySubScreen(
                 SettingsCategory.AccountAndServer -> {
                     mobileAccountAndServerCategoryItems(
                         session = session,
+                        settings = settings,
                         libraryScan = libraryScan,
                         libraries = libraries,
                         onOpenSheet = onOpenSheet,
@@ -745,6 +752,7 @@ private fun LazyListScope.mobileAppearanceCategoryItems(
 
 private fun LazyListScope.mobileAccountAndServerCategoryItems(
     session: SessionSummary,
+    settings: AppSettings,
     libraryScan: LibraryScanState,
     libraries: List<LibrarySummary>,
     onOpenSheet: (MobileSettingsSheet) -> Unit,
@@ -759,6 +767,23 @@ private fun LazyListScope.mobileAccountAndServerCategoryItems(
                         .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    UserAvatar(
+                        avatarUrl = session.avatarUrl,
+                        username = session.username,
+                        size = 44.dp,
+                        highlighted = true,
+                    )
+                    MobileMetadataField(
+                        label = stringResource(R.string.settings_username_label),
+                        value = session.username,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 MobileMetadataField(
                     label = stringResource(R.string.settings_server_label),
                     value = session.serverName,
@@ -767,11 +792,24 @@ private fun LazyListScope.mobileAccountAndServerCategoryItems(
                     label = stringResource(R.string.settings_server_url_label),
                     value = session.serverUrl,
                 )
-                MobileMetadataField(
-                    label = stringResource(R.string.settings_username_label),
-                    value = session.username,
-                )
             }
+            MobileSettingsRowDivider()
+            MobileSettingsActionRow(
+                title = stringResource(R.string.settings_switch_profile),
+                accented = true,
+                onClick = { dispatch(AppEvent.OpenProfilePicker) },
+            )
+            MobileSettingsRowDivider()
+            MobileSettingsActionRow(
+                title = stringResource(R.string.settings_add_account),
+                onClick = { dispatch(AppEvent.OpenAddAccount) },
+            )
+            MobileSettingsRowDivider()
+            MobileSettingsSelectRow(
+                title = stringResource(R.string.settings_startup_behavior_label),
+                value = startupBehaviorLabel(settings.startupBehavior),
+                onClick = { onOpenSheet(MobileSettingsSheet.StartupBehavior) },
+            )
             MobileSettingsRowDivider()
             MobileSettingsActionRow(
                 title = stringResource(R.string.settings_sign_out),
@@ -1134,6 +1172,22 @@ private fun MobileSettingsSheetHost(
             }
         }
 
+        MobileSettingsSheet.StartupBehavior -> {
+            MobileOptionPickerSheet(
+                title = stringResource(R.string.settings_startup_behavior_label),
+                options = StartupBehavior.entries,
+                selectedOption = settings.startupBehavior,
+                key = { it.name },
+                label = { startupBehaviorLabel(it) },
+                description = { startupBehaviorDescription(it) },
+                onSelect = { behavior ->
+                    dispatch(AppEvent.SetStartupBehavior(behavior))
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
         MobileSettingsSheet.RescanLibrary -> {
             MobileOptionPickerSheet(
                 title = stringResource(R.string.settings_rescan_a_library),
@@ -1383,10 +1437,14 @@ private fun MobileAccentSwatch(
 private fun MobileMetadataField(
     label: String,
     value: String,
+    modifier: Modifier = Modifier,
     maxLines: Int = 1,
 ) {
     val colors = ButterfinTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,

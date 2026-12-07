@@ -33,6 +33,7 @@
     <string name="nav_home">Home</string>
     <string name="nav_favorites">Favorites</string>
     <string name="nav_libraries">Libraries</string>
+    <string name="nav_switch_profile">Switch profile (%1$s)</string>
     <string name="boot_loading">Loading Butterfin…</string>
     <string name="playback_starting">Starting playback…</string>
     <string name="home_session_header">%1$s · %2$s</string>
@@ -42,10 +43,12 @@
     <string name="sign_in_server_url_label">Server URL</string>
     <string name="sign_in_connect">Connect</string>
     <string name="sign_in_connecting">Connecting…</string>
+    <string name="sign_in_saved_servers">Saved servers</string>
     <string name="sign_in_local_servers">Local servers</string>
     <string name="sign_in_scanning_servers">Scanning local network…</string>
     <string name="sign_in_rescan">Rescan</string>
     <string name="sign_in_no_local_servers">No local servers found. Enter your server address to connect.</string>
+    <string name="sign_in_session_expired">Session expired for %1$s. Please sign in again.</string>
     <string name="sign_in_to_server">Sign in to %1$s</string>
     <string name="sign_in_change_server">Change server</string>
     <string name="sign_in_choose_user">Choose a user</string>
@@ -60,6 +63,17 @@
     <string name="sign_in_password_label">Password</string>
     <string name="sign_in_submit">Sign in</string>
     <string name="sign_in_submitting">Signing in…</string>
+
+    <!-- Profile picker -->
+    <string name="profile_picker_title">Who\'s watching?</string>
+    <string name="profile_picker_tv_hint">Select a profile · Hold Select to manage</string>
+    <string name="profile_picker_mobile_hint">Tap a profile to continue</string>
+    <string name="profile_picker_add_account">Add account</string>
+    <string name="profile_picker_active">Active</string>
+    <string name="profile_picker_switching">Switching profile…</string>
+    <string name="profile_picker_action_switch">Switch to profile</string>
+    <string name="profile_picker_action_remove">Remove profile</string>
+    <string name="profile_picker_manage_profile">Manage %1$s</string>
 
     <!-- Home -->
     <string name="rail_continue_watching">Continue Watching</string>
@@ -348,6 +362,13 @@
     <string name="settings_server_label">Server</string>
     <string name="settings_server_url_label">Server URL</string>
     <string name="settings_username_label">Username</string>
+    <string name="settings_switch_profile">Switch profile</string>
+    <string name="settings_add_account">Add account</string>
+    <string name="settings_startup_behavior_label">Startup behavior</string>
+    <string name="settings_startup_auto_sign_in">Auto-sign in</string>
+    <string name="settings_startup_ask_profile">Ask who\'s watching</string>
+    <string name="settings_startup_auto_sign_in_desc">Open the last active profile automatically on launch.</string>
+    <string name="settings_startup_ask_profile_desc">Show the profile picker whenever the app launches.</string>
     <string name="settings_rescan_all_libraries">Rescan all libraries</string>
     <string name="settings_rescan_a_library">Rescan a library</string>
     <string name="settings_choose_library">Choose</string>
