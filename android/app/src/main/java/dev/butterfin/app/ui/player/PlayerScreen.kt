@@ -107,9 +107,14 @@ import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.state.DEFAULT_SUBTITLE_STYLE
+import dev.butterfin.app.state.LanguageSettingsState
+import dev.butterfin.app.state.RemoteSubtitleSearchState
+import dev.butterfin.app.state.RemoteSubtitleSource
+import dev.butterfin.app.state.canDismissRemoteSubtitleSearch
 import dev.butterfin.app.ui.shared.AnchorBoundsRef
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.RemoteSubtitlesOverlay
 import dev.butterfin.app.ui.shared.captureAnchorBounds
 import dev.butterfin.app.ui.shared.computePlaybackEndsAtEpochMs
 import dev.butterfin.app.ui.shared.currentDisplayLocale
@@ -179,7 +184,13 @@ fun PlayerScreen(
     shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
     onPipStateChanged: (PlayerPipState) -> Unit = {},
     onRegisterPipHandlers: (((PipAction) -> Unit)?, (() -> Unit)?) -> Unit = { _, _ -> },
+    remoteSubtitleSearch: RemoteSubtitleSearchState? = null,
+    languageSettings: LanguageSettingsState = LanguageSettingsState(),
 ) {
+    val isRemoteSubtitleSearchOpen =
+        remoteSubtitleSearch != null &&
+            remoteSubtitleSearch.source == RemoteSubtitleSource.Player &&
+            remoteSubtitleSearch.itemId == plan.itemId
     val controller =
         rememberPlayerController(
             plan = plan,
@@ -195,6 +206,7 @@ fun PlayerScreen(
             audioNormalizationMode = audioNormalizationMode,
             onPlaybackActiveChanged = onPlaybackActiveChanged,
             shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
+            isRemoteSubtitleSearchOpen = isRemoteSubtitleSearchOpen,
         )
     PlayerScreenContent(
         plan = plan,
@@ -209,6 +221,8 @@ fun PlayerScreen(
         isInPictureInPictureMode = isInPictureInPictureMode,
         onPipStateChanged = onPipStateChanged,
         onRegisterPipHandlers = onRegisterPipHandlers,
+        remoteSubtitleSearch = remoteSubtitleSearch,
+        languageSettings = languageSettings,
     )
 }
 
@@ -228,6 +242,8 @@ internal fun PlayerScreenContent(
     onPipStateChanged: (PlayerPipState) -> Unit = {},
     onRegisterPipHandlers: (((PipAction) -> Unit)?, (() -> Unit)?) -> Unit = { _, _ -> },
     nowMsProvider: () -> Long = System::currentTimeMillis,
+    remoteSubtitleSearch: RemoteSubtitleSearchState? = null,
+    languageSettings: LanguageSettingsState = LanguageSettingsState(),
 ) {
     val hudState = controller.hudState
     val colors = ButterfinTheme.colors
@@ -263,9 +279,23 @@ internal fun PlayerScreenContent(
     val brightnessMemory = remember { BrightnessOverrideMemory() }
     val inPip = !isTv && isInPictureInPictureMode
     val touchLocked = !isTv && !inPip && isTouchLocked
-    val activeSyncAdjuster = hudState.activeSyncAdjuster.takeIf { !inPip && !touchLocked }
+    val playerRemoteSubtitleSearch =
+        remoteSubtitleSearch?.takeIf {
+            !inPip &&
+                !touchLocked &&
+                it.source == RemoteSubtitleSource.Player &&
+                it.itemId == plan.itemId
+        }
+    val activeSyncAdjuster = hudState.activeSyncAdjuster.takeIf { !inPip && !touchLocked && playerRemoteSubtitleSearch == null }
     val showHud = hudState.showHud && !inPip && !touchLocked && activeSyncAdjuster == null
-    val activePicker = hudState.activePicker.takeIf { !inPip && !touchLocked && activeSyncAdjuster == null }
+    val activePicker =
+        hudState.activePicker.takeIf {
+            !inPip &&
+                !touchLocked &&
+                !isReloading &&
+                activeSyncAdjuster == null &&
+                playerRemoteSubtitleSearch == null
+        }
     val upNextState = hudState.upNextState
     val showUpNext =
         !inPip &&
@@ -273,6 +303,7 @@ internal fun PlayerScreenContent(
             upNextState != null &&
             hudState.activePicker == null &&
             hudState.activeSyncAdjuster == null &&
+            playerRemoteSubtitleSearch == null &&
             !hudState.isScrubbing &&
             hudState.playbackError == null &&
             !isReloading
@@ -284,6 +315,7 @@ internal fun PlayerScreenContent(
             activeSegment != null &&
             hudState.activePicker == null &&
             hudState.activeSyncAdjuster == null &&
+            playerRemoteSubtitleSearch == null &&
             !hudState.isScrubbing &&
             hudState.playbackError == null &&
             !isReloading
@@ -296,11 +328,16 @@ internal fun PlayerScreenContent(
             autoSkippedNotice != null &&
             hudState.activePicker == null &&
             hudState.activeSyncAdjuster == null &&
+            playerRemoteSubtitleSearch == null &&
             !hudState.isScrubbing &&
             hudState.playbackError == null &&
             !isReloading
     val currentShowUpNext by rememberUpdatedState(showUpNext)
     val currentShowSkipPill by rememberUpdatedState(showSkipPill)
+
+    LaunchedEffect(controller, playerRemoteSubtitleSearch != null) {
+        controller.setRemoteSubtitleSearchOpen(playerRemoteSubtitleSearch != null)
+    }
 
     LaunchedEffect(inPip) {
         if (inPip) {
@@ -310,6 +347,9 @@ internal fun PlayerScreenContent(
             controller.setSpeedHoldBoost(false)
             controller.closeSyncAdjuster()
             controller.closePicker()
+            if (canDismissRemoteSubtitleSearch(remoteSubtitleSearch)) {
+                controller.dismissRemoteSubtitleSearch()
+            }
             controller.hideHud()
         }
     }
@@ -499,6 +539,7 @@ internal fun PlayerScreenContent(
         hudState.showHud,
         hudState.activePicker,
         hudState.activeSyncAdjuster,
+        playerRemoteSubtitleSearch != null,
         displayedPlaybackError != null,
         showUpNext,
         upNextState?.episode?.id,
@@ -516,7 +557,13 @@ internal fun PlayerScreenContent(
         wasPlaybackErrorVisible = hasPlaybackError
         previousPicker = hudState.activePicker
 
-        if (hudState.activePicker != null || hudState.activeSyncAdjuster != null) return@LaunchedEffect
+        if (
+            hudState.activePicker != null ||
+            hudState.activeSyncAdjuster != null ||
+            playerRemoteSubtitleSearch != null
+        ) {
+            return@LaunchedEffect
+        }
 
         if (!hudState.showHud) {
             retryHadFocus = false
@@ -628,6 +675,7 @@ internal fun PlayerScreenContent(
                     (isGestureHorizontalScrubbing || (!controller.isTouchScrubbing && !hudState.isScrubbing)) &&
                         hudState.activePicker == null &&
                         hudState.activeSyncAdjuster == null &&
+                        playerRemoteSubtitleSearch == null &&
                         hudState.playbackError == null,
                 seekBackSeconds = seekBackSeconds,
                 seekForwardSeconds = seekForwardSeconds,
@@ -659,6 +707,7 @@ internal fun PlayerScreenContent(
             !hudState.showHud &&
             hudState.activePicker == null &&
             hudState.activeSyncAdjuster == null &&
+            playerRemoteSubtitleSearch == null &&
             !showSkipPill &&
             !showUpNext
         ) {
@@ -948,6 +997,19 @@ internal fun PlayerScreenContent(
                 onSelectAspectMode = controller::selectAspectMode,
                 onOpenSyncAdjuster = controller::openSyncAdjuster,
                 onDismiss = controller::closePicker,
+                onSearchSubtitles = controller::openRemoteSubtitleSearch,
+            )
+        }
+
+        if (playerRemoteSubtitleSearch != null) {
+            RemoteSubtitlesOverlay(
+                state = playerRemoteSubtitleSearch,
+                languageSettings = languageSettings,
+                isTv = isTv,
+                onSelectLanguage = controller::searchRemoteSubtitles,
+                onRetrySearch = { controller.searchRemoteSubtitles(playerRemoteSubtitleSearch.languageCode) },
+                onDownload = { result -> controller.downloadRemoteSubtitle(result.id) },
+                onDismiss = controller::dismissRemoteSubtitleSearch,
             )
         }
 

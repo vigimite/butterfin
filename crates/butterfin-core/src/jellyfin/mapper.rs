@@ -1,4 +1,4 @@
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
 
 use crate::domain::presentation;
@@ -8,9 +8,10 @@ use crate::domain::{
     ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind,
     LibraryScanStatus, LibrarySummary, MediaBadges, MediaCard, MediaKind, MediaSegment,
     MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit, PlayMethod,
-    PlaybackChapter, PlaybackPlan, PublicUser, QuickConnectSession, SeasonSummary, SeriesOverview,
-    ServerInfo, SubtitleCodec, SubtitleDelivery, SubtitleMode, SubtitleSelection, SubtitleTrack,
-    TrickplayTrack, VideoResolutionTier,
+    PlaybackChapter, PlaybackPlan, PublicUser, QuickConnectSession, RemoteSubtitleResult,
+    SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec, SubtitleDelivery, SubtitleMode,
+    SubtitleSelection, SubtitleTrack, TrickplayTrack, VideoResolutionTier,
+    parse_remote_subtitle_id,
 };
 
 use super::client::append_query;
@@ -18,8 +19,8 @@ use super::dto::{
     RawBaseItem, RawChapterInfo, RawCollectionType, RawCulture, RawDeliveryMethod, RawItemType,
     RawMediaSegment, RawMediaSegmentType, RawMediaSource, RawMediaStream, RawPerson,
     RawPlaybackInfoResponse, RawPublicServerInfo, RawPublicUser, RawQueryFilters,
-    RawQuickConnectResult, RawScheduledTask, RawScheduledTaskState, RawStreamType,
-    RawTrickplayInfo, RawTrickplayMap, RawUserProfile, decode,
+    RawQuickConnectResult, RawRemoteSubtitleInfo, RawScheduledTask, RawScheduledTaskState,
+    RawStreamType, RawTrickplayInfo, RawTrickplayMap, RawUserProfile, decode,
 };
 
 const MAX_DETAIL_GENRES: usize = 5;
@@ -982,6 +983,68 @@ pub(super) struct PlaybackContext<'a> {
     pub(super) previous_episode: Option<AdjacentEpisode>,
     pub(super) next_episode: Option<AdjacentEpisode>,
     pub(super) segments: Vec<MediaSegment>,
+}
+
+pub(super) fn map_remote_subtitles(
+    raw_items: Vec<RawRemoteSubtitleInfo>,
+) -> Vec<RemoteSubtitleResult> {
+    let mut results: Vec<RemoteSubtitleResult> = raw_items
+        .into_iter()
+        .filter_map(|raw| {
+            let id = parse_remote_subtitle_id(raw.id?).ok()?;
+            let name = non_empty_trimmed(raw.name.as_deref()).unwrap_or_else(|| id.clone());
+            let provider_name = non_empty_trimmed(raw.provider_name.as_deref());
+            let format = non_empty_trimmed(raw.format.as_deref())
+                .map(|fmt| fmt.trim_start_matches('.').trim().to_ascii_lowercase())
+                .filter(|fmt| !fmt.is_empty());
+            let language = non_empty_trimmed(raw.three_letter_iso_language_name.as_deref())
+                .or_else(|| non_empty_trimmed(raw.language.as_deref()))
+                .map(|lang| lang.to_ascii_lowercase());
+            let normalized_language = normalize_language_code(language.as_deref());
+            let download_count = raw
+                .download_count
+                .and_then(|count| u32::try_from(count).ok());
+            let community_rating = raw
+                .community_rating
+                .filter(|rating| rating.is_finite() && *rating > 0.0);
+
+            Some(RemoteSubtitleResult {
+                id,
+                name,
+                provider_name,
+                format,
+                language,
+                normalized_language,
+                download_count,
+                community_rating,
+                is_hash_match: raw.is_hash_match.unwrap_or(false),
+                is_forced: raw.forced.or(raw.is_forced).unwrap_or(false),
+                is_hearing_impaired: raw
+                    .hearing_impaired
+                    .or(raw.is_hearing_impaired)
+                    .unwrap_or(false),
+            })
+        })
+        .collect();
+
+    results.sort_by(|a, b| {
+        b.is_hash_match
+            .cmp(&a.is_hash_match)
+            .then_with(|| match (a.community_rating, b.community_rating) {
+                (Some(ra), Some(rb)) => rb.total_cmp(&ra),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            })
+            .then_with(|| b.download_count.cmp(&a.download_count))
+            .then_with(|| super::cmp_ascii_case_insensitive(&a.name, &b.name))
+            .then_with(|| a.id.cmp(&b.id))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+
+    let mut seen_ids = HashSet::with_capacity(results.len());
+    results.retain(|item| seen_ids.insert(item.id.clone()));
+    results
 }
 
 pub(super) fn map_media_segments(raw_items: Vec<RawMediaSegment>) -> Vec<MediaSegment> {
@@ -5918,5 +5981,197 @@ mod tests {
         .unwrap();
         assert_eq!(untagged_plan.media_kind, Some(MediaKind::Movie));
         assert_eq!(untagged_plan.artwork_url, None);
+    }
+
+    #[test]
+    fn maps_and_sorts_remote_subtitles_deterministically_handling_nan_and_missing_fields() {
+        let json_payload = json!([
+            {
+                "Id": "   ",
+                "Name": "Blank ID should be skipped"
+            },
+            {
+                "Id": "..",
+                "Name": "Dot Segment Rejected"
+            },
+            {
+                "Id": ".",
+                "Name": "Single Dot Rejected"
+            },
+            {
+                "Id": "sub\nid",
+                "Name": "Control Char Rejected"
+            },
+            {
+                "Id": "sub-low",
+                "Name": "  zeta.srt ",
+                "ProviderName": "  OpenSubtitles  ",
+                "Format": " .SRT ",
+                "ThreeLetterISOLanguageName": " FRE ",
+                "Language": "eng",
+                "DownloadCount": 40,
+                "CommunityRating": 7.5,
+                "IsHashMatch": false,
+                "Forced": true,
+                "IsForced": false,
+                "HearingImpaired": true,
+                "IsHearingImpaired": false
+            },
+            {
+                "Id": "sub-hash-unrated",
+                "Name": "Hash Match Unrated",
+                "ProviderName": "SubDB",
+                "Format": "ASS",
+                "Language": "ger",
+                "DownloadCount": 5,
+                "IsHashMatch": true
+            },
+            {
+                "Id": "sub-hash-rated",
+                "Name": "Hash Match Rated",
+                "ProviderName": "OpenSubtitles",
+                "Format": "vtt",
+                "ThreeLetterISOLanguageName": "eng",
+                "DownloadCount": 2,
+                "CommunityRating": 9.2,
+                "IsHashMatch": true,
+                "IsForced": false,
+                "IsHearingImpaired": true
+            },
+            {
+                "Id": "sub-high-rating-low-dl",
+                "Name": "Beta Release",
+                "DownloadCount": 10,
+                "CommunityRating": 8.0,
+                "IsHashMatch": false
+            },
+            {
+                "Id": "sub-high-rating-high-dl-b",
+                "Name": "alpha release",
+                "DownloadCount": 500,
+                "CommunityRating": 8.0,
+                "IsHashMatch": false
+            },
+            {
+                "Id": "sub-high-rating-high-dl-a",
+                "Name": "Alpha Release",
+                "DownloadCount": 500,
+                "CommunityRating": 8.0,
+                "IsHashMatch": false
+            },
+            {
+                "Id": "sub-zero-rating-low-dl",
+                "Name": "Zero Rated Low DL",
+                "DownloadCount": 50,
+                "CommunityRating": 0.0,
+                "IsHashMatch": false
+            },
+            {
+                "Id": "sub-negative-rating",
+                "Name": "Negative Rated",
+                "DownloadCount": 150,
+                "CommunityRating": -2.0,
+                "IsHashMatch": false
+            },
+            {
+                "Id": "sub-negative-dl",
+                "Name": "   ",
+                "ProviderName": "   ",
+                "Format": "...",
+                "DownloadCount": -3
+            },
+            {
+                "Id": "sub-hash-rated",
+                "Name": "Duplicate Lower Ranked Entry",
+                "IsHashMatch": false,
+                "DownloadCount": 1
+            }
+        ])
+        .to_string();
+
+        let mut parsed: Vec<RawRemoteSubtitleInfo> = decode(&json_payload).unwrap();
+        parsed.push(RawRemoteSubtitleInfo {
+            id: Some("sub-nan-rating".into()),
+            name: Some("NaN Rating Entry".into()),
+            provider_name: Some("Provider".into()),
+            format: Some("SRT".into()),
+            three_letter_iso_language_name: Some("eng".into()),
+            language: None,
+            download_count: Some(100),
+            community_rating: Some(f32::NAN),
+            is_hash_match: Some(false),
+            forced: Some(false),
+            is_forced: None,
+            hearing_impaired: Some(false),
+            is_hearing_impaired: None,
+        });
+        parsed.push(RawRemoteSubtitleInfo {
+            id: Some("sub-inf-rating".into()),
+            name: Some("Inf Rating Entry".into()),
+            provider_name: None,
+            format: None,
+            three_letter_iso_language_name: None,
+            language: None,
+            download_count: Some(200),
+            community_rating: Some(f32::INFINITY),
+            is_hash_match: Some(false),
+            forced: None,
+            is_forced: None,
+            hearing_impaired: None,
+            is_hearing_impaired: None,
+        });
+
+        let results = map_remote_subtitles(parsed);
+        let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "sub-hash-rated",
+                "sub-hash-unrated",
+                "sub-high-rating-high-dl-a",
+                "sub-high-rating-high-dl-b",
+                "sub-high-rating-low-dl",
+                "sub-low",
+                "sub-inf-rating",
+                "sub-negative-rating",
+                "sub-nan-rating",
+                "sub-zero-rating-low-dl",
+                "sub-negative-dl",
+            ]
+        );
+
+        assert_eq!(
+            results[0],
+            RemoteSubtitleResult {
+                id: "sub-hash-rated".into(),
+                name: "Hash Match Rated".into(),
+                provider_name: Some("OpenSubtitles".into()),
+                format: Some("vtt".into()),
+                language: Some("eng".into()),
+                normalized_language: Some("en".into()),
+                download_count: Some(2),
+                community_rating: Some(9.2),
+                is_hash_match: true,
+                is_forced: false,
+                is_hearing_impaired: true,
+            }
+        );
+        assert_eq!(results[1].language.as_deref(), Some("ger"));
+        assert_eq!(results[1].normalized_language.as_deref(), Some("de"));
+        assert_eq!(results[5].name, "zeta.srt");
+        assert_eq!(results[5].provider_name.as_deref(), Some("OpenSubtitles"));
+        assert_eq!(results[5].format.as_deref(), Some("srt"));
+        assert_eq!(results[5].language.as_deref(), Some("fre"));
+        assert_eq!(results[5].normalized_language.as_deref(), Some("fr"));
+        assert!(results[5].is_forced);
+        assert!(results[5].is_hearing_impaired);
+        assert_eq!(results[6].community_rating, None);
+        assert_eq!(results[7].community_rating, None);
+        assert_eq!(results[8].community_rating, None);
+        assert_eq!(results[9].community_rating, None);
+        assert_eq!(results[10].name, "sub-negative-dl");
+        assert_eq!(results[10].provider_name, None);
+        assert_eq!(results[10].format, None);
+        assert_eq!(results[10].download_count, None);
     }
 }

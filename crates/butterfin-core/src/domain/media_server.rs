@@ -6,7 +6,8 @@ use crate::domain::{
     GenreQuery, HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption,
     LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage, LibraryQuery,
     LibraryScanStatus, MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser,
-    QuickConnectSession, QuickConnectStatus, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
+    QuickConnectSession, QuickConnectStatus, RemoteSubtitleQuery, RemoteSubtitleResult,
+    SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
 };
 
 pub(crate) trait MediaServer: Send + Sync {
@@ -190,6 +191,21 @@ pub(crate) trait MediaServer: Send + Sync {
         session: &ActiveSession,
         identity: &DeviceIdentity,
         report: &PlaybackReport,
+    ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+
+    fn search_remote_subtitles(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        query: &RemoteSubtitleQuery,
+    ) -> impl Future<Output = Result<Vec<RemoteSubtitleResult>, ButterfinError>> + Send;
+
+    fn download_remote_subtitle(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_id: &ItemId,
+        subtitle_id: &str,
     ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
 
     fn user_language_preferences(

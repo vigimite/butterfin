@@ -20,6 +20,7 @@
     <string name="action_details">Details</string>
     <string name="action_episodes">Episodes</string>
     <string name="action_open_collection">Open Collection</string>
+    <string name="action_download_subtitles">Download Subtitles</string>
     <string name="action_trailer">Trailer</string>
     <string name="action_go_to_series">Go to %1$s</string>
     <string name="action_go_to_series_generic">Go to Series</string>
@@ -267,6 +268,7 @@
     <string name="sync_reset">Reset</string>
     <string name="sync_save_default">Save default</string>
     <string name="player_subtitles_off">Off</string>
+    <string name="player_search_subtitles">Search Subtitles…</string>
     <string name="player_subtitle_forced">Forced</string>
     <string name="player_subtitle_burn_in">Burn-in</string>
     <string name="player_method_direct_play">Direct Play</string>
@@ -324,6 +326,26 @@
     <string name="player_brightness">Brightness</string>
     <string name="player_volume">Volume</string>
     <string name="player_percent">%1$d%%</string>
+
+    <!-- Remote subtitles -->
+    <string name="remote_subtitles_title">Search Subtitles</string>
+    <string name="remote_subtitles_language_label">Language</string>
+    <string name="remote_subtitles_language_picker_title">Subtitle language</string>
+    <string name="remote_subtitles_searching">Searching for subtitles…</string>
+    <string name="remote_subtitles_downloading">Downloading…</string>
+    <string name="remote_subtitles_downloaded">Subtitle downloaded to server.</string>
+    <string name="remote_subtitles_badge_hash_match">Hash match</string>
+    <string name="remote_subtitles_badge_forced">Forced</string>
+    <string name="remote_subtitles_badge_hi">HI</string>
+    <plurals name="remote_subtitles_downloads">
+        <item quantity="one">%1$s download</item>
+        <item quantity="other">%1$s downloads</item>
+    </plurals>
+    <string name="remote_subtitles_permission_denied_title">Subtitle downloads not permitted</string>
+    <string name="remote_subtitles_permission_denied_message">Your Jellyfin account doesn\'t have permission to manage subtitles. Ask your server administrator to enable subtitle downloads for your profile.</string>
+    <string name="remote_subtitles_empty_title">No subtitles found</string>
+    <string name="remote_subtitles_empty_message">No matching subtitles were returned for this language. Try another language or check that a subtitle provider plugin (such as OpenSubtitles) is enabled on your Jellyfin server.</string>
+    <string name="remote_subtitles_download_action">Download subtitle</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>

@@ -573,6 +573,7 @@ fn classify_logout_result(result: Result<(), ButterfinError>) -> LogoutOutcome {
         Ok(())
         | Err(
             ButterfinError::Auth { .. }
+            | ButterfinError::PermissionDenied { .. }
             | ButterfinError::Http { .. }
             | ButterfinError::Decode { .. }
             | ButterfinError::InvalidUrl { .. }

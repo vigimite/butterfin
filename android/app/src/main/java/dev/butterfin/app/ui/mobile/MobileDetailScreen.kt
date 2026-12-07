@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -54,8 +55,12 @@ import androidx.compose.ui.unit.sp
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DetailState
+import dev.butterfin.app.state.LanguageSettingsState
+import dev.butterfin.app.state.RemoteSubtitleSearchState
+import dev.butterfin.app.state.RemoteSubtitleSource
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.DETAIL_SUBTITLES_BUTTON_TEST_TAG
 import dev.butterfin.app.ui.shared.DetailBadgesAndGenresRow
 import dev.butterfin.app.ui.shared.FAVORITE_BADGE_TINT
 import dev.butterfin.app.ui.shared.GENRE_PILL_SHAPE
@@ -63,6 +68,7 @@ import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.MediaStatusOverlay
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.PersonAvatar
+import dev.butterfin.app.ui.shared.RemoteSubtitlesOverlay
 import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.mediaVersionSpecLine
@@ -85,9 +91,15 @@ internal fun MobileDetailScreen(
     isOpeningPlayback: Boolean,
     transientError: String?,
     dispatch: (AppEvent) -> Unit,
+    remoteSubtitleSearch: RemoteSubtitleSearchState? = null,
+    languageSettings: LanguageSettingsState = LanguageSettingsState(),
 ) {
     val colors = ButterfinTheme.colors
     val detail = detailState.detail
+    val activeRemoteSubtitleSearch =
+        remoteSubtitleSearch?.takeIf {
+            it.source == RemoteSubtitleSource.Detail && it.itemId == detailState.itemId
+        }
     var chosenMediaSourceId by rememberSaveable(detailState.itemId) { mutableStateOf<String?>(null) }
     val selectedMediaSourceId =
         if (detail != null && detail.mediaVersions.size > 1) {
@@ -101,139 +113,155 @@ internal fun MobileDetailScreen(
             ?: detailState.titleHint
             ?: stringResource(R.string.detail_fallback_title)
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    MobileBackButton(onClick = { dispatch(AppEvent.NavigateBack) })
-                },
-                title = {
-                    Text(
-                        text = barTitle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-            )
-        },
-    ) { innerPadding ->
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-        ) {
-            when {
-                detailState.isLoading && detail == null -> {
-                    CircularProgressIndicator(
-                        modifier = Modifier.align(Alignment.Center),
-                        color = colors.accent,
-                    )
-                }
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = {
+                TopAppBar(
+                    navigationIcon = {
+                        MobileBackButton(onClick = { dispatch(AppEvent.NavigateBack) })
+                    },
+                    title = {
+                        Text(
+                            text = barTitle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            },
+        ) { innerPadding ->
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+            ) {
+                when {
+                    detailState.isLoading && detail == null -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.align(Alignment.Center),
+                            color = colors.accent,
+                        )
+                    }
 
-                detail == null -> {
-                    Text(
-                        text = detailState.error ?: stringResource(R.string.detail_load_error),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier =
-                            Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
-                    )
-                }
+                    detail == null -> {
+                        Text(
+                            text = detailState.error ?: stringResource(R.string.detail_load_error),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .padding(24.dp),
+                        )
+                    }
 
-                else -> {
-                    val error = detailState.error ?: transientError
+                    else -> {
+                        val error = detailState.error ?: transientError
 
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 32.dp),
-                    ) {
-                        item(key = "detail-header", contentType = "header") {
-                            MobileDetailHeader(
-                                detail = detail,
-                                selectedMediaSourceId = selectedMediaSourceId,
-                                onSelectVersion = { chosenMediaSourceId = it },
-                                error = error,
-                                isOpeningPlayback = isOpeningPlayback,
-                                isUpdatingPlayed = detailState.isUpdatingPlayed,
-                                isUpdatingFavorite = detailState.isUpdatingFavorite,
-                                dispatch = dispatch,
-                            )
-                        }
-
-                        if (detail.cast.isNotEmpty()) {
-                            item(key = "detail-cast", contentType = "cast") {
-                                MobileDetailCastSection(
-                                    actors = detail.cast,
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 32.dp),
+                        ) {
+                            item(key = "detail-header", contentType = "header") {
+                                MobileDetailHeader(
+                                    detail = detail,
+                                    selectedMediaSourceId = selectedMediaSourceId,
+                                    onSelectVersion = { chosenMediaSourceId = it },
+                                    error = error,
+                                    isOpeningPlayback = isOpeningPlayback,
+                                    isUpdatingPlayed = detailState.isUpdatingPlayed,
+                                    isUpdatingFavorite = detailState.isUpdatingFavorite,
                                     dispatch = dispatch,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 12.dp),
                                 )
                             }
-                        }
 
-                        if (detail.extras.isNotEmpty()) {
-                            item(key = "detail-extras", contentType = "extras") {
-                                MobileDetailMediaRail(
-                                    heading = stringResource(R.string.detail_extras),
-                                    items = detail.extras,
-                                    forcePoster = false,
-                                    onCardClick = { card -> dispatch(AppEvent.CardClick(card)) },
-                                    onCardLongClick = { card -> dispatch(AppEvent.CardLongPress(card)) },
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 20.dp),
-                                )
+                            if (detail.cast.isNotEmpty()) {
+                                item(key = "detail-cast", contentType = "cast") {
+                                    MobileDetailCastSection(
+                                        actors = detail.cast,
+                                        dispatch = dispatch,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 12.dp),
+                                    )
+                                }
                             }
-                        }
 
-                        if (detail.similar.isNotEmpty()) {
-                            item(key = "detail-similar", contentType = "similar") {
-                                MobileDetailMediaRail(
-                                    heading = stringResource(R.string.detail_more_like_this),
-                                    items = detail.similar,
-                                    forcePoster = true,
-                                    onCardClick = { card ->
-                                        when (card.clickAction) {
-                                            CardClickAction.OPEN_COLLECTION -> {
-                                                dispatch(AppEvent.OpenCollection(card.id, card.title))
-                                            }
+                            if (detail.extras.isNotEmpty()) {
+                                item(key = "detail-extras", contentType = "extras") {
+                                    MobileDetailMediaRail(
+                                        heading = stringResource(R.string.detail_extras),
+                                        items = detail.extras,
+                                        forcePoster = false,
+                                        onCardClick = { card -> dispatch(AppEvent.CardClick(card)) },
+                                        onCardLongClick = { card -> dispatch(AppEvent.CardLongPress(card)) },
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 20.dp),
+                                    )
+                                }
+                            }
 
-                                            CardClickAction.PLAY,
-                                            CardClickAction.OPEN_SERIES,
-                                            -> {
-                                                dispatch(AppEvent.OpenDetail(card.id, card.title))
+                            if (detail.similar.isNotEmpty()) {
+                                item(key = "detail-similar", contentType = "similar") {
+                                    MobileDetailMediaRail(
+                                        heading = stringResource(R.string.detail_more_like_this),
+                                        items = detail.similar,
+                                        forcePoster = true,
+                                        onCardClick = { card ->
+                                            when (card.clickAction) {
+                                                CardClickAction.OPEN_COLLECTION -> {
+                                                    dispatch(AppEvent.OpenCollection(card.id, card.title))
+                                                }
+
+                                                CardClickAction.PLAY,
+                                                CardClickAction.OPEN_SERIES,
+                                                -> {
+                                                    dispatch(AppEvent.OpenDetail(card.id, card.title))
+                                                }
                                             }
-                                        }
-                                    },
-                                    onCardLongClick = { card -> dispatch(AppEvent.CardLongPress(card)) },
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 20.dp),
-                                )
+                                        },
+                                        onCardLongClick = { card -> dispatch(AppEvent.CardLongPress(card)) },
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 20.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            if (isOpeningPlayback || detailState.isUpdatingPlayed || detailState.isUpdatingFavorite) {
-                LinearProgressIndicator(
-                    modifier =
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth(),
-                    color = colors.accent,
-                    trackColor = colors.railSurface,
-                )
+                if (isOpeningPlayback || detailState.isUpdatingPlayed || detailState.isUpdatingFavorite) {
+                    LinearProgressIndicator(
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth(),
+                        color = colors.accent,
+                        trackColor = colors.railSurface,
+                    )
+                }
             }
+        }
+
+        if (activeRemoteSubtitleSearch != null) {
+            RemoteSubtitlesOverlay(
+                state = activeRemoteSubtitleSearch,
+                languageSettings = languageSettings,
+                isTv = false,
+                onSelectLanguage = { dispatch(AppEvent.SearchRemoteSubtitles(it)) },
+                onRetrySearch = {
+                    dispatch(AppEvent.SearchRemoteSubtitles(activeRemoteSubtitleSearch.languageCode))
+                },
+                onDownload = { result -> dispatch(AppEvent.DownloadRemoteSubtitle(result.id)) },
+                onDismiss = { dispatch(AppEvent.DismissRemoteSubtitleSearch) },
+            )
         }
     }
 }
@@ -655,7 +683,19 @@ private fun MobileDetailActionBar(
                     MediaKind.OTHER,
                     -> true
                 }
-        if (showStartOver || trailerId != null || seriesAction != null) {
+        val showDownloadSubtitles =
+            when (detail.kind) {
+                MediaKind.MOVIE,
+                MediaKind.EPISODE,
+                -> true
+
+                MediaKind.SERIES,
+                MediaKind.SEASON,
+                MediaKind.COLLECTION,
+                MediaKind.OTHER,
+                -> false
+            }
+        if (showStartOver || trailerId != null || seriesAction != null || showDownloadSubtitles) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -718,6 +758,33 @@ private fun MobileDetailActionBar(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = seriesAction.first,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (showDownloadSubtitles) {
+                    FilledTonalButton(
+                        onClick = {
+                            dispatch(
+                                AppEvent.OpenRemoteSubtitleSearch(
+                                    itemId = detail.id,
+                                    itemTitle = detail.title,
+                                    source = RemoteSubtitleSource.Detail,
+                                ),
+                            )
+                        },
+                        modifier = Modifier.testTag(DETAIL_SUBTITLES_BUTTON_TEST_TAG),
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Subtitles,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_download_subtitles),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )

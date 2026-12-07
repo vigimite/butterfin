@@ -4,7 +4,8 @@ use crate::application::{LOCAL_PROBE_TIMEOUT, execute_with_failover};
 use crate::domain::{
     ButterfinError, DeviceIdentity, DisplayProfile, HdrCapabilities, ItemId, LocalStore,
     MediaServer, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
-    PlaybackRequest, SubtitleSelection,
+    PlaybackRequest, RemoteSubtitleQuery, RemoteSubtitleResult, SubtitleSelection,
+    parse_remote_subtitle_id,
 };
 
 pub(crate) struct PlaybackService<M, S> {
@@ -134,6 +135,62 @@ where
                 async move {
                     media_server
                         .report_playback(&active_session, identity, report)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn search_remote_subtitles(
+        &self,
+        item_id: String,
+        language_code: String,
+    ) -> Result<Vec<RemoteSubtitleResult>, ButterfinError> {
+        let session = self.store.require_session()?;
+        let query = RemoteSubtitleQuery::new(item_id, language_code)?;
+        let (results, _) = execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let query = &query;
+                async move {
+                    media_server
+                        .search_remote_subtitles(&active_session, identity, query)
+                        .await
+                }
+            },
+        )
+        .await?;
+        Ok(results)
+    }
+
+    pub(crate) async fn download_remote_subtitle(
+        &self,
+        item_id: String,
+        subtitle_id: String,
+    ) -> Result<(), ButterfinError> {
+        let session = self.store.require_session()?;
+        let item_id = ItemId::parse(item_id)?;
+        let subtitle_id = parse_remote_subtitle_id(subtitle_id)?;
+        execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            LOCAL_PROBE_TIMEOUT,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let item_id = &item_id;
+                let subtitle_id = subtitle_id.as_str();
+                async move {
+                    media_server
+                        .download_remote_subtitle(&active_session, identity, item_id, subtitle_id)
                         .await
                 }
             },

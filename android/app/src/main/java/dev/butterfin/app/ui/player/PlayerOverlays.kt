@@ -148,6 +148,7 @@ private val SYNC_BUTTON_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White),
 internal const val SYNC_ADJUSTER_OVERLAY_TEST_TAG = "player-sync-adjuster-overlay"
 internal const val SYNC_ADJUSTER_STEPPER_TEST_TAG = "player-sync-adjuster-stepper"
 internal const val SYNC_ADJUSTER_DISMISS_SCRIM_TEST_TAG = "player-sync-adjuster-dismiss-scrim"
+internal const val PLAYER_SEARCH_SUBTITLES_ROW_TEST_TAG = "player-search-subtitles-row"
 
 internal enum class PlayerPicker {
     Chapters,
@@ -264,6 +265,8 @@ private sealed interface PickerAction {
     data class Subtitle(
         val selection: SubtitleSelection,
     ) : PickerAction
+
+    data object SearchSubtitles : PickerAction
 }
 
 @Immutable
@@ -272,6 +275,9 @@ private data class PickerEntry(
     val title: String,
     val detail: String?,
     val imageUrl: String? = null,
+    val leadingIcon: ImageVector? = null,
+    val showChevron: Boolean = false,
+    val testTag: String? = null,
     val selected: Boolean,
     val action: PickerAction,
 )
@@ -284,6 +290,11 @@ private sealed interface PickerListItem {
     data class SectionHeader(
         override val key: String,
         val title: String,
+    ) : PickerListItem
+
+    @Immutable
+    data class Divider(
+        override val key: String,
     ) : PickerListItem
 
     @Immutable
@@ -320,6 +331,7 @@ internal fun PlayerPickerOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     anchorBounds: AnchorBounds? = null,
+    onSearchSubtitles: () -> Unit = {},
 ) {
     val colors = ButterfinTheme.colors
     val hasMultipleVersions = plan.mediaVersions.size > 1
@@ -371,6 +383,7 @@ internal fun PlayerPickerOverlay(
                 onSelectSubtitle = onSelectSubtitle,
                 onOpenSyncAdjuster = onOpenSyncAdjuster,
                 onSelectAudioNormalizationMode = onSelectAudioNormalizationMode,
+                onSearchSubtitles = onSearchSubtitles,
             )
         }
     }
@@ -468,6 +481,7 @@ private fun StandardListPickerContent(
     onSelectSubtitle: (SubtitleSelection) -> Unit,
     onOpenSyncAdjuster: (SyncAdjusterKind) -> Unit,
     onSelectAudioNormalizationMode: (AudioNormalizationMode) -> Unit,
+    onSearchSubtitles: () -> Unit,
 ) {
     val colors = ButterfinTheme.colors
     val showAudioLeveling = picker == PlayerPicker.Audio
@@ -476,6 +490,7 @@ private fun StandardListPickerContent(
     val currentOnSelectBitrate = rememberUpdatedState(onSelectBitrate)
     val currentOnSelectAudio = rememberUpdatedState(onSelectAudio)
     val currentOnSelectSubtitle = rememberUpdatedState(onSelectSubtitle)
+    val currentOnSearchSubtitles = rememberUpdatedState(onSearchSubtitles)
     val dispatchAction =
         remember {
             { action: PickerAction ->
@@ -485,6 +500,7 @@ private fun StandardListPickerContent(
                     is PickerAction.Bitrate -> currentOnSelectBitrate.value(action.option)
                     is PickerAction.Audio -> currentOnSelectAudio.value(action.track)
                     is PickerAction.Subtitle -> currentOnSelectSubtitle.value(action.selection)
+                    PickerAction.SearchSubtitles -> currentOnSearchSubtitles.value()
                 }
             }
         }
@@ -694,6 +710,10 @@ private fun StandardListPickerContent(
                             "picker-section-header"
                         }
 
+                        is PickerListItem.Divider -> {
+                            "picker-divider"
+                        }
+
                         is PickerListItem.Option -> {
                             if (item.entry.imageUrl != null) "picker-option-thumb" else "picker-option"
                         }
@@ -714,6 +734,17 @@ private fun StandardListPickerContent(
                         )
                     }
 
+                    is PickerListItem.Divider -> {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .height(1.dp)
+                                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
+                        )
+                    }
+
                     is PickerListItem.Option -> {
                         val entry = item.entry
                         val isFirst = index == firstFocusableIndex
@@ -726,6 +757,12 @@ private fun StandardListPickerContent(
                             Modifier
                                 .fillMaxWidth()
                                 .then(
+                                    if (entry.testTag != null) {
+                                        Modifier.testTag(entry.testTag)
+                                    } else {
+                                        Modifier
+                                    },
+                                ).then(
                                     if (index == initialFocusIndex) {
                                         Modifier.focusRequester(activeItemFocus)
                                     } else {
@@ -759,6 +796,8 @@ private fun StandardListPickerContent(
                                     title = entry.title,
                                     detail = entry.detail,
                                     imageUrl = entry.imageUrl,
+                                    leadingIcon = entry.leadingIcon,
+                                    showChevron = entry.showChevron,
                                     selected = entry.selected,
                                     isTv = true,
                                 )
@@ -777,6 +816,8 @@ private fun StandardListPickerContent(
                                     title = entry.title,
                                     detail = entry.detail,
                                     imageUrl = entry.imageUrl,
+                                    leadingIcon = entry.leadingIcon,
+                                    showChevron = entry.showChevron,
                                     selected = entry.selected,
                                     isTv = false,
                                 )
@@ -2459,6 +2500,21 @@ private fun buildPickerListItems(
                         ),
                     )
                 }
+                add(PickerListItem.Divider(key = "s-search-divider"))
+                add(
+                    PickerListItem.Option(
+                        PickerEntry(
+                            key = "s-search-remote",
+                            title = stringResource(R.string.player_search_subtitles),
+                            detail = null,
+                            leadingIcon = ButterfinIcons.Search,
+                            showChevron = true,
+                            testTag = PLAYER_SEARCH_SUBTITLES_ROW_TEST_TAG,
+                            selected = false,
+                            action = PickerAction.SearchSubtitles,
+                        ),
+                    ),
+                )
             }
         }
 
@@ -2473,6 +2529,8 @@ private fun PickerOptionRowContent(
     title: String,
     detail: String?,
     imageUrl: String?,
+    leadingIcon: ImageVector?,
+    showChevron: Boolean,
     selected: Boolean,
     isTv: Boolean,
 ) {
@@ -2484,6 +2542,24 @@ private fun PickerOptionRowContent(
                 .padding(horizontal = 12.dp, vertical = if (isTv) 10.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (leadingIcon != null) {
+            if (isTv) {
+                TvIcon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+            } else {
+                M3Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+        }
         if (imageUrl != null) {
             MediaArtwork(
                 url = imageUrl,
@@ -2553,6 +2629,23 @@ private fun PickerOptionRowContent(
                     contentDescription = null,
                     tint = colors.accent,
                     modifier = Modifier.size(18.dp),
+                )
+            }
+        } else if (showChevron) {
+            Spacer(Modifier.width(10.dp))
+            if (isTv) {
+                TvIcon(
+                    imageVector = ButterfinIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.mutedText,
+                    modifier = Modifier.size(16.dp),
+                )
+            } else {
+                M3Icon(
+                    imageVector = ButterfinIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.mutedText,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }

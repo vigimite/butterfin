@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +43,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -60,18 +62,24 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DetailState
+import dev.butterfin.app.state.LanguageSettingsState
+import dev.butterfin.app.state.RemoteSubtitleSearchState
+import dev.butterfin.app.state.RemoteSubtitleSource
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.DETAIL_SUBTITLES_BUTTON_TEST_TAG
 import dev.butterfin.app.ui.shared.DetailSpecBadgesRow
 import dev.butterfin.app.ui.shared.FAVORITE_BADGE_TINT
 import dev.butterfin.app.ui.shared.GENRE_PILL_SHAPE
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.PersonAvatar
+import dev.butterfin.app.ui.shared.RemoteSubtitlesOverlay
 import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.mediaVersionSpecLine
 import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.playActionLabel
+import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.MediaCard
@@ -97,11 +105,16 @@ private enum class FocusedDetailToggle {
     TRAILER,
     WATCHED,
     FAVORITE,
+    SUBTITLES,
 }
 
 @Stable
 private class FocusedToggleState {
     var focused: FocusedDetailToggle? by mutableStateOf(null)
+}
+
+private class DetailSubtitlesFocusFlag {
+    var focused: Boolean = false
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -118,15 +131,24 @@ internal fun TvDetailScreen(
     dispatch: (AppEvent) -> Unit,
     selectedItemId: String? = null,
     listState: LazyListState? = null,
+    remoteSubtitleSearch: RemoteSubtitleSearchState? = null,
+    languageSettings: LanguageSettingsState = LanguageSettingsState(),
 ) {
     val colors = ButterfinTheme.colors
     val detail = state.detail
+    val activeRemoteSubtitleSearch =
+        remoteSubtitleSearch?.takeIf {
+            it.source == RemoteSubtitleSource.Detail && it.itemId == state.itemId
+        }
     val primaryFocus = remember(state.itemId) { FocusRequester() }
+    val subtitlesFocus = remember(state.itemId) { FocusRequester() }
+    val subtitlesFocusFlag = remember(state.itemId) { DetailSubtitlesFocusFlag() }
     val genresFocus = remember(state.itemId) { FocusRequester() }
     val firstGenreFocus = remember(state.itemId) { FocusRequester() }
     val versionsFocus = remember(state.itemId) { FocusRequester() }
     val selectedVersionFocus = remember(state.itemId) { FocusRequester() }
     var hasFocusedDetail by remember(state.itemId) { mutableStateOf(false) }
+    var hadRemoteSubtitleSearch by remember(state.itemId) { mutableStateOf(false) }
     var chosenMediaSourceId by rememberSaveable(state.itemId) { mutableStateOf<String?>(null) }
     val selectedMediaSourceId =
         if (detail != null && detail.mediaVersions.size > 1) {
@@ -136,10 +158,26 @@ internal fun TvDetailScreen(
             null
         }
 
-    LaunchedEffect(state.itemId, detail?.id) {
-        if (detail == null || hasFocusedDetail) return@LaunchedEffect
+    LaunchedEffect(state.itemId, detail?.id, activeRemoteSubtitleSearch != null) {
+        if (detail == null || hasFocusedDetail || activeRemoteSubtitleSearch != null) return@LaunchedEffect
         if (requestFocusWithRetry(primaryFocus)) {
             hasFocusedDetail = true
+        }
+    }
+
+    LaunchedEffect(activeRemoteSubtitleSearch != null) {
+        if (activeRemoteSubtitleSearch != null) {
+            hadRemoteSubtitleSearch = true
+        } else if (hadRemoteSubtitleSearch) {
+            hadRemoteSubtitleSearch = false
+            if (!subtitlesFocusFlag.focused) {
+                subtitlesFocus.requestFocusSafely()
+            }
+            repeat(3) {
+                if (subtitlesFocusFlag.focused) return@LaunchedEffect
+                withFrameNanos {}
+                subtitlesFocus.requestFocusSafely()
+            }
         }
     }
 
@@ -210,6 +248,8 @@ internal fun TvDetailScreen(
                                 isUpdatingFavorite = state.isUpdatingFavorite,
                                 hasRailsBelowHero = firstRailBelowHero != null,
                                 primaryFocus = primaryFocus,
+                                subtitlesFocus = subtitlesFocus,
+                                onSubtitlesFocusChanged = { subtitlesFocusFlag.focused = it },
                                 genresFocus = genresFocus,
                                 firstGenreFocus = firstGenreFocus,
                                 versionsFocus = versionsFocus,
@@ -338,6 +378,23 @@ internal fun TvDetailScreen(
                 }
             }
         }
+
+        if (activeRemoteSubtitleSearch != null) {
+            RemoteSubtitlesOverlay(
+                state = activeRemoteSubtitleSearch,
+                languageSettings = languageSettings,
+                isTv = true,
+                onSelectLanguage = { dispatch(AppEvent.SearchRemoteSubtitles(it)) },
+                onRetrySearch = {
+                    dispatch(AppEvent.SearchRemoteSubtitles(activeRemoteSubtitleSearch.languageCode))
+                },
+                onDownload = { result -> dispatch(AppEvent.DownloadRemoteSubtitle(result.id)) },
+                onDismiss = {
+                    subtitlesFocus.requestFocusSafely()
+                    dispatch(AppEvent.DismissRemoteSubtitleSearch)
+                },
+            )
+        }
     }
 }
 
@@ -351,6 +408,8 @@ private fun TvDetailHeroBlock(
     isUpdatingFavorite: Boolean,
     hasRailsBelowHero: Boolean,
     primaryFocus: FocusRequester,
+    subtitlesFocus: FocusRequester,
+    onSubtitlesFocusChanged: (Boolean) -> Unit,
     genresFocus: FocusRequester,
     firstGenreFocus: FocusRequester,
     versionsFocus: FocusRequester,
@@ -516,6 +575,8 @@ private fun TvDetailHeroBlock(
                 isUpdatingPlayed = isUpdatingPlayed,
                 isUpdatingFavorite = isUpdatingFavorite,
                 primaryFocus = primaryFocus,
+                subtitlesFocus = subtitlesFocus,
+                onSubtitlesFocusChanged = onSubtitlesFocusChanged,
                 upFocus = if (detail.genres.isNotEmpty()) genresFocus else FocusRequester.Cancel,
                 downFocus = if (hasMultipleVersions) versionsFocus else null,
                 dispatch = dispatch,
@@ -707,6 +768,8 @@ private fun TvDetailActionRow(
     isUpdatingPlayed: Boolean,
     isUpdatingFavorite: Boolean,
     primaryFocus: FocusRequester,
+    subtitlesFocus: FocusRequester,
+    onSubtitlesFocusChanged: (Boolean) -> Unit,
     upFocus: FocusRequester,
     downFocus: FocusRequester?,
     dispatch: (AppEvent) -> Unit,
@@ -730,6 +793,19 @@ private fun TvDetailActionRow(
         stringResource(
             if (detail.isFavorite) R.string.action_remove_favorite else R.string.action_add_favorite,
         )
+    val subtitlesDescription = stringResource(R.string.action_download_subtitles)
+    val showDownloadSubtitles =
+        when (detail.kind) {
+            MediaKind.MOVIE,
+            MediaKind.EPISODE,
+            -> true
+
+            MediaKind.SERIES,
+            MediaKind.SEASON,
+            MediaKind.COLLECTION,
+            MediaKind.OTHER,
+            -> false
+        }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -909,6 +985,38 @@ private fun TvDetailActionRow(
                         },
                 )
             }
+
+            if (showDownloadSubtitles) {
+                item(key = "subtitles", contentType = "icon-button") {
+                    TvIconActionButton(
+                        icon = ButterfinIcons.Subtitles,
+                        contentDescription = subtitlesDescription,
+                        active = false,
+                        onClick = {
+                            dispatch(
+                                AppEvent.OpenRemoteSubtitleSearch(
+                                    itemId = detail.id,
+                                    itemTitle = detail.title,
+                                    source = RemoteSubtitleSource.Detail,
+                                ),
+                            )
+                        },
+                        modifier =
+                            Modifier
+                                .focusRequester(subtitlesFocus)
+                                .testTag(DETAIL_SUBTITLES_BUTTON_TEST_TAG)
+                                .then(actionFocusModifier)
+                                .onFocusChanged { focusState ->
+                                    onSubtitlesFocusChanged(focusState.isFocused)
+                                    if (focusState.isFocused) {
+                                        toggleState.focused = FocusedDetailToggle.SUBTITLES
+                                    } else if (toggleState.focused == FocusedDetailToggle.SUBTITLES) {
+                                        toggleState.focused = null
+                                    }
+                                },
+                    )
+                }
+            }
         }
 
         TvFocusedToggleCaption(
@@ -916,6 +1024,7 @@ private fun TvDetailActionRow(
             trailerLabel = trailerDescription,
             watchedLabel = watchedDescription,
             favoriteLabel = favoriteDescription,
+            subtitlesLabel = subtitlesDescription,
         )
     }
 }
@@ -926,6 +1035,7 @@ private fun TvFocusedToggleCaption(
     trailerLabel: String,
     watchedLabel: String,
     favoriteLabel: String,
+    subtitlesLabel: String,
 ) {
     val colors = ButterfinTheme.colors
     val label =
@@ -933,6 +1043,7 @@ private fun TvFocusedToggleCaption(
             FocusedDetailToggle.TRAILER -> trailerLabel
             FocusedDetailToggle.WATCHED -> watchedLabel
             FocusedDetailToggle.FAVORITE -> favoriteLabel
+            FocusedDetailToggle.SUBTITLES -> subtitlesLabel
             null -> null
         }
     Box(

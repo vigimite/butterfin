@@ -180,7 +180,7 @@ pub(super) fn append_query<V: AsRef<str>>(base_url: &str, query: &[(&str, V)]) -
     out
 }
 
-fn push_percent_encoded(out: &mut String, input: &str) {
+pub(super) fn push_percent_encoded(out: &mut String, input: &str) {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     for &b in input.as_bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {

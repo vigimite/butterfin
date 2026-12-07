@@ -64,6 +64,7 @@ where
             ButterfinError::InvalidUrl { .. }
             | ButterfinError::InvalidInput { .. }
             | ButterfinError::Auth { .. }
+            | ButterfinError::PermissionDenied { .. }
             | ButterfinError::NotSignedIn
             | ButterfinError::Http { .. }
             | ButterfinError::Decode { .. }
@@ -89,12 +90,13 @@ mod tests {
         LibrarySortBy, LibrarySummary, LibraryViewPreferences, LocalStore, MatchFrameRateMode,
         MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo, PlayMethod,
         PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser,
-        QuickConnectSession, QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchQuery,
-        SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerEndpointKind,
-        ServerEndpoints, ServerInfo, ServerUrl, SortOrder, StartupBehavior, StoredAccountPin,
-        SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitleMode, SubtitlePosition,
-        SubtitleSelection, SubtitleSize, SubtitleStyle, TimeFormatPreference, WatchStatusFilter,
-        resolve_endpoint_kind, rewrite_url_base,
+        QuickConnectSession, QuickConnectStatus, RailKind, RemoteSubtitleQuery,
+        RemoteSubtitleResult, SavedAccount, SavedServer, SearchQuery, SearchScope, SegmentSkipMode,
+        SegmentSkipPreferences, SeriesOverview, ServerEndpointKind, ServerEndpoints, ServerInfo,
+        ServerUrl, SortOrder, StartupBehavior, StoredAccountPin, SubtitleBackground, SubtitleColor,
+        SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize,
+        SubtitleStyle, TimeFormatPreference, WatchStatusFilter, resolve_endpoint_kind,
+        rewrite_url_base,
     };
 
     fn make_test_session(
@@ -609,6 +611,9 @@ mod tests {
         playback_requests: Mutex<Vec<PlaybackRequest>>,
         playback_widths: Mutex<Vec<ImageWidths>>,
         reported: Mutex<Vec<PlaybackReport>>,
+        remote_subtitle_results: Mutex<Vec<RemoteSubtitleResult>>,
+        remote_subtitle_search_calls: Mutex<Vec<(String, RemoteSubtitleQuery)>>,
+        remote_subtitle_download_calls: Mutex<Vec<(String, String, String)>>,
         played_updates: Mutex<Vec<(String, bool)>>,
         favorite_updates: Mutex<Vec<(String, bool)>>,
         cleared_resume_items: Mutex<Vec<String>>,
@@ -1142,6 +1147,52 @@ mod tests {
             report: &PlaybackReport,
         ) -> Result<(), ButterfinError> {
             self.reported.lock().unwrap().push(report.clone());
+            Ok(())
+        }
+
+        async fn search_remote_subtitles(
+            &self,
+            session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            query: &RemoteSubtitleQuery,
+        ) -> Result<Vec<RemoteSubtitleResult>, ButterfinError> {
+            self.remote_subtitle_search_calls
+                .lock()
+                .unwrap()
+                .push((session.server_url.as_str().to_string(), query.clone()));
+            if let Some(err) = self
+                .request_errors_by_url
+                .lock()
+                .unwrap()
+                .get(session.server_url.as_str())
+                .cloned()
+            {
+                return Err(err);
+            }
+            Ok(self.remote_subtitle_results.lock().unwrap().clone())
+        }
+
+        async fn download_remote_subtitle(
+            &self,
+            session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            item_id: &ItemId,
+            subtitle_id: &str,
+        ) -> Result<(), ButterfinError> {
+            self.remote_subtitle_download_calls.lock().unwrap().push((
+                session.server_url.as_str().to_string(),
+                item_id.as_str().to_string(),
+                subtitle_id.to_string(),
+            ));
+            if let Some(err) = self
+                .request_errors_by_url
+                .lock()
+                .unwrap()
+                .get(session.server_url.as_str())
+                .cloned()
+            {
+                return Err(err);
+            }
             Ok(())
         }
 
@@ -3484,5 +3535,154 @@ mod tests {
 
         refresh_handle.await.unwrap().unwrap();
         assert_eq!(catalog.cached_home().unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn remote_subtitles_search_and_download_failover_validate_and_preserve_permission_denied()
+    {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let playback = PlaybackService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+            HdrCapabilities {
+                hdr10: false,
+                hdr10_plus: false,
+                hlg: false,
+                dolby_vision: false,
+            },
+        );
+
+        assert_eq!(
+            playback
+                .search_remote_subtitles("mov-1".into(), "eng".into())
+                .await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            playback
+                .download_remote_subtitle("mov-1".into(), "sub-1".into())
+                .await,
+            Err(ButterfinError::NotSignedIn)
+        );
+
+        auth.sign_in("http://192.168.1.50:8096", "alice", "pw")
+            .await
+            .unwrap();
+        auth.update_server_endpoints(
+            "srv-1",
+            Some("http://192.168.1.50:8096"),
+            Some("https://jellyfin.example.com"),
+            false,
+        )
+        .await
+        .unwrap();
+
+        assert!(matches!(
+            playback
+                .search_remote_subtitles("mov-1".into(), "bad/lang".into())
+                .await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            playback
+                .download_remote_subtitle("mov-1".into(), "   ".into())
+                .await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        *server.remote_subtitle_results.lock().unwrap() = vec![RemoteSubtitleResult {
+            id: "opensubtitles:123_en_srt".into(),
+            name: "Dune.2021.srt".into(),
+            provider_name: Some("OpenSubtitles".into()),
+            format: Some("srt".into()),
+            language: Some("eng".into()),
+            normalized_language: Some("en".into()),
+            download_count: Some(900),
+            community_rating: Some(9.5),
+            is_hash_match: true,
+            is_forced: false,
+            is_hearing_impaired: false,
+        }];
+        server.request_errors_by_url.lock().unwrap().insert(
+            "http://192.168.1.50:8096".into(),
+            ButterfinError::Network {
+                reason: "lan unreachable".into(),
+            },
+        );
+
+        let found = playback
+            .search_remote_subtitles(" mov-1 ".into(), " ENG ".into())
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "opensubtitles:123_en_srt");
+        assert_eq!(
+            auth.session().unwrap().unwrap().server_url,
+            "https://jellyfin.example.com"
+        );
+        let search_calls = server.remote_subtitle_search_calls.lock().unwrap().clone();
+        assert_eq!(search_calls.len(), 2);
+        assert_eq!(search_calls[0].0, "http://192.168.1.50:8096");
+        assert_eq!(search_calls[1].0, "https://jellyfin.example.com");
+        assert_eq!(search_calls[1].1.item_id.as_str(), "mov-1");
+        assert_eq!(search_calls[1].1.language_code, "eng");
+
+        server.request_errors_by_url.lock().unwrap().clear();
+        server.request_errors_by_url.lock().unwrap().insert(
+            "https://jellyfin.example.com".into(),
+            ButterfinError::Network {
+                reason: "wan down".into(),
+            },
+        );
+        playback
+            .download_remote_subtitle(" mov-1 ".into(), " opensubtitles:123_en_srt ".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            auth.session().unwrap().unwrap().server_url,
+            "http://192.168.1.50:8096"
+        );
+        let download_calls = server
+            .remote_subtitle_download_calls
+            .lock()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            download_calls,
+            vec![
+                (
+                    "https://jellyfin.example.com".into(),
+                    "mov-1".into(),
+                    "opensubtitles:123_en_srt".into(),
+                ),
+                (
+                    "http://192.168.1.50:8096".into(),
+                    "mov-1".into(),
+                    "opensubtitles:123_en_srt".into(),
+                ),
+            ]
+        );
+
+        server.request_errors_by_url.lock().unwrap().clear();
+        server.probe_calls.lock().unwrap().clear();
+        server.request_errors_by_url.lock().unwrap().insert(
+            "http://192.168.1.50:8096".into(),
+            ButterfinError::PermissionDenied {
+                reason: "forbidden".into(),
+            },
+        );
+        assert_eq!(
+            playback
+                .search_remote_subtitles("mov-1".into(), "eng".into())
+                .await,
+            Err(ButterfinError::PermissionDenied {
+                reason: "forbidden".into(),
+            })
+        );
+        assert!(server.probe_calls.lock().unwrap().is_empty());
     }
 }

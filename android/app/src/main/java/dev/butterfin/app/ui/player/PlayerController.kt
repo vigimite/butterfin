@@ -90,6 +90,7 @@ import dev.butterfin.app.MainActivity
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
+import dev.butterfin.app.state.RemoteSubtitleSource
 import dev.butterfin.app.state.audioCodecMimeTypes
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
@@ -1369,6 +1370,8 @@ internal class PlayerController(
             plan.streamUrl == activePlan.streamUrl &&
             plan.itemId == activePlan.itemId &&
             plan.mediaSourceId == activePlan.mediaSourceId &&
+            plan.subtitleTracks == activePlan.subtitleTracks &&
+            plan.selectedSubtitle == activePlan.selectedSubtitle &&
             hudState.playbackError == null &&
             player.playerError == null
         ) {
@@ -1376,6 +1379,32 @@ internal class PlayerController(
         }
         val isSameItem = plan.itemId == activePlan.itemId
         val isSameMediaSource = isSameItem && plan.mediaSourceId == activePlan.mediaSourceId
+        val preserveSubtitleReloadPlaybackState =
+            pendingSubtitleDownloadReload &&
+                isSameMediaSource &&
+                hudState.playbackError == null &&
+                player.playerError == null
+        pendingSubtitleDownloadReload = false
+        pendingPlaybackEndedWhileRemoteSearchOpen = false
+        val targetPlayWhenReady =
+            if (preserveSubtitleReloadPlaybackState) {
+                player.playWhenReady
+            } else {
+                true
+            }
+        val livePositionMs = currentPositionMs()
+        val rawTargetPositionMs =
+            if (preserveSubtitleReloadPlaybackState && livePositionMs > 0L) {
+                maxOf(plan.resumePositionMs.toLong(), livePositionMs)
+            } else {
+                plan.resumePositionMs.toLong()
+            }
+        val targetPositionMs =
+            plan.durationMs
+                ?.toLong()
+                ?.takeIf { it > 0L }
+                ?.let { rawTargetPositionMs.coerceAtMost(it) }
+                ?: rawTargetPositionMs
         val isEpisodeSwitch =
             !isSameItem && (
                 plan.itemId == activePlan.nextEpisode?.id ||
@@ -1438,9 +1467,8 @@ internal class PlayerController(
         subtitleCues.cues = emptyList()
         subtitleCues.videoAspectRatio = plan.mediaInfo.aspectRatioOrNull()
         videoSize = plan.mediaInfo.toVideoSize()
-        val resumePositionMs = plan.resumePositionMs.toLong()
-        timeline.positionMs = resumePositionMs
-        timeline.bufferedPositionMs = resumePositionMs
+        timeline.positionMs = targetPositionMs
+        timeline.bufferedPositionMs = targetPositionMs
         timeline.durationMs = plan.durationMs?.toLong() ?: 0L
         timeline.scrubPreviewMs = null
         timeline.scrubDeltaMs = 0L
@@ -1468,7 +1496,11 @@ internal class PlayerController(
             )
         hudGeneration += 1
         syncPlaybackLoopMode()
-        loadPlanIntoPlayer(plan)
+        loadPlanIntoPlayer(
+            plan = plan,
+            startPositionMs = targetPositionMs,
+            playWhenReady = targetPlayWhenReady,
+        )
     }
 
     fun togglePlayPause(showHud: Boolean = true) {
@@ -1906,6 +1938,9 @@ internal class PlayerController(
         if (isReloading == reloading) return
         isReloading = reloading
         if (reloading) {
+            if (remoteSubtitleSearchOpen && hudState.activePicker != null) {
+                hudState = hudState.copy(activePicker = null)
+            }
             setActiveSegmentIfChanged(null)
             clearUpNextIfPresent()
         } else {
@@ -1927,7 +1962,7 @@ internal class PlayerController(
     }
 
     internal fun tickUpNextCountdown() {
-        if (closed || isReloading || !isLifecycleStarted || !autoPlayNextEpisode) return
+        if (closed || isReloading || !isLifecycleStarted || !autoPlayNextEpisode || remoteSubtitleSearchOpen) return
         val current = hudState.upNextState ?: return
         if (!current.isPlaybackEnded && !player.isPlaying) return
         val remaining = current.remainingSeconds ?: return
@@ -1979,6 +2014,7 @@ internal class PlayerController(
         if (
             closed ||
             isReloading ||
+            remoteSubtitleSearchOpen ||
             hudState.playbackError != null ||
             timeline.scrubPreviewMs != null ||
             hudState.activePicker != null ||
@@ -2285,6 +2321,77 @@ internal class PlayerController(
         }
     }
 
+    private var remoteSubtitleSearchOpen: Boolean = false
+    private var pendingPlaybackEndedWhileRemoteSearchOpen: Boolean = false
+    private var pendingSubtitleDownloadReload: Boolean = false
+
+    fun setRemoteSubtitleSearchOpen(open: Boolean) {
+        if (remoteSubtitleSearchOpen == open) return
+        remoteSubtitleSearchOpen = open
+        hudGeneration += 1
+        if (open) {
+            setActiveSegmentIfChanged(null)
+            clearUpNextIfPresent()
+        } else if (pendingPlaybackEndedWhileRemoteSearchOpen) {
+            pendingPlaybackEndedWhileRemoteSearchOpen = false
+            if (!closed && !isReloading && player.playbackState == Player.STATE_ENDED) {
+                handlePlaybackEnded()
+            } else {
+                evaluateSegments()
+            }
+        } else {
+            evaluateSegments()
+        }
+    }
+
+    fun openRemoteSubtitleSearch() {
+        swallowKeyCodeUntilUp = null
+        clearSpeedHoldBoost()
+        commitPendingScrub()
+        hudGeneration += 1
+        dispatch(
+            AppEvent.OpenRemoteSubtitleSearch(
+                itemId = activePlan.itemId,
+                itemTitle = activePlan.title,
+                source = RemoteSubtitleSource.Player,
+            ),
+        )
+    }
+
+    fun searchRemoteSubtitles(languageCode: String) {
+        hudGeneration += 1
+        dispatch(AppEvent.SearchRemoteSubtitles(languageCode))
+    }
+
+    fun downloadRemoteSubtitle(subtitleId: String) {
+        hudGeneration += 1
+        val preferTranscode =
+            transcodeFallbackAttemptedForItem == activePlan.itemId ||
+                activePlan.playMethod == PlayMethod.TRANSCODE
+        val audioFallbackKey = "${activePlan.itemId}:${hudState.selectedAudioIndex ?: "any"}"
+        val preferSafeAudio =
+            safeAudioFallbackAttemptedForKey == audioFallbackKey ||
+                normalizationTriggeredSafeAudioForItem == activePlan.itemId ||
+                preferTranscode
+        pendingSubtitleDownloadReload = true
+        dispatch(
+            AppEvent.DownloadRemoteSubtitle(
+                subtitleId = subtitleId,
+                playerPositionMs = currentPositionMs(),
+                playerAudioStreamIndex = hudState.selectedAudioIndex,
+                playerSubtitleSelection = hudState.selectedSubtitle,
+                forceTranscode = preferTranscode,
+                forceSafeAudio = preferSafeAudio,
+            ),
+        )
+    }
+
+    fun dismissRemoteSubtitleSearch() {
+        pendingSubtitleDownloadReload = false
+        hudGeneration += 1
+        dispatch(AppEvent.DismissRemoteSubtitleSearch)
+    }
+
     fun selectBitrate(option: BitrateOption) {
         closePicker()
         if (option.maxBitrateBps == activePlan.maxBitrateBps) return
@@ -2510,6 +2617,8 @@ internal class PlayerController(
     fun finish() {
         if (closed) return
         closed = true
+        pendingPlaybackEndedWhileRemoteSearchOpen = false
+        pendingSubtitleDownloadReload = false
         releaseMediaSession()
         syncPlaybackLoopMode()
         displayRefreshRateController.restore()
@@ -2558,7 +2667,7 @@ internal class PlayerController(
         if (keyEvent.type != KeyEventType.KeyDown) return false
         val hudVisible = hudState.showHud
 
-        if (hudState.activePicker != null) {
+        if (hudState.activePicker != null || remoteSubtitleSearchOpen) {
             hudGeneration += 1
             return false
         }
@@ -2634,6 +2743,7 @@ internal class PlayerController(
             hudState.showHud &&
             hudState.activePicker == null &&
             hudState.activeSyncAdjuster == null &&
+            !remoteSubtitleSearchOpen &&
             !hudState.isScrubbing
         ) {
             hudState = hudState.copy(showHud = false)
@@ -2942,7 +3052,11 @@ internal class PlayerController(
         }
     }
 
-    private fun loadPlanIntoPlayer(plan: PlaybackPlan) {
+    private fun loadPlanIntoPlayer(
+        plan: PlaybackPlan,
+        startPositionMs: Long = plan.resumePositionMs.toLong(),
+        playWhenReady: Boolean = true,
+    ) {
         initialPlanLoaded = true
         httpFactory.setDefaultRequestProperties(mapOf(AUTH_HEADER_NAME to plan.authHeader))
         val selectedSubTrack =
@@ -2994,11 +3108,11 @@ internal class PlayerController(
             itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
 
-        player.setMediaItem(itemBuilder.build(), plan.resumePositionMs.toLong())
+        player.setMediaItem(itemBuilder.build(), startPositionMs)
         sessionPlayer.notifyAvailableCommandsChanged()
         syncRendererOffsets()
         applyEffectivePlaybackSpeed()
-        player.playWhenReady = true
+        player.playWhenReady = playWhenReady
         player.prepare()
     }
 
@@ -3496,6 +3610,11 @@ internal class PlayerController(
 
     private fun handlePlaybackEnded() {
         if (closed || isReloading) return
+        if (remoteSubtitleSearchOpen) {
+            pendingPlaybackEndedWhileRemoteSearchOpen = true
+            return
+        }
+        pendingPlaybackEndedWhileRemoteSearchOpen = false
         resumeAfterScrub = false
         clearSpeedHoldBoost()
         clearScrubState()
@@ -4302,6 +4421,7 @@ internal fun rememberPlayerController(
     audioNormalizationMode: AudioNormalizationMode = AudioNormalizationMode.OFF,
     onPlaybackActiveChanged: (Boolean) -> Unit = {},
     shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
+    isRemoteSubtitleSearchOpen: Boolean = false,
 ): PlayerController {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -4356,6 +4476,10 @@ internal fun rememberPlayerController(
 
     LaunchedEffect(controller, isReloading) {
         controller.setReloading(isReloading)
+    }
+
+    LaunchedEffect(controller, isRemoteSubtitleSearchOpen) {
+        controller.setRemoteSubtitleSearchOpen(isRemoteSubtitleSearchOpen)
     }
 
     DisposableEffect(context) {
@@ -4417,6 +4541,7 @@ internal fun rememberPlayerController(
         hudState.isPlaying,
         controller.isLifecycleStarted,
         isReloading,
+        isRemoteSubtitleSearchOpen,
     ) {
         val upNext = hudState.upNextState
         if (
@@ -4424,7 +4549,8 @@ internal fun rememberPlayerController(
             upNext.remainingSeconds != null &&
             (upNext.isPlaybackEnded || hudState.isPlaying) &&
             controller.isLifecycleStarted &&
-            !isReloading
+            !isReloading &&
+            !isRemoteSubtitleSearchOpen
         ) {
             delay(MS_PER_SECOND)
             controller.tickUpNextCountdown()
@@ -4465,6 +4591,7 @@ internal fun rememberPlayerController(
         hudState.activeSyncAdjuster,
         hudState.isScrubbing,
         isReloading,
+        isRemoteSubtitleSearchOpen,
     ) {
         if (
             hudState.showHud &&
@@ -4473,7 +4600,8 @@ internal fun rememberPlayerController(
             hudState.activePicker == null &&
             hudState.activeSyncAdjuster == null &&
             !hudState.isScrubbing &&
-            !isReloading
+            !isReloading &&
+            !isRemoteSubtitleSearchOpen
         ) {
             delay(HUD_AUTO_HIDE_MS)
             controller.hideHud()

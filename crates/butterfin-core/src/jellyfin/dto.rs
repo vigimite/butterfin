@@ -960,6 +960,37 @@ pub(super) struct RawScheduledTask {
     pub(super) current_progress_percentage: Option<f32>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawRemoteSubtitleInfo {
+    #[serde(default)]
+    pub(super) id: Option<String>,
+    #[serde(default)]
+    pub(super) name: Option<String>,
+    #[serde(default)]
+    pub(super) provider_name: Option<String>,
+    #[serde(default)]
+    pub(super) format: Option<String>,
+    #[serde(rename = "ThreeLetterISOLanguageName", default)]
+    pub(super) three_letter_iso_language_name: Option<String>,
+    #[serde(default)]
+    pub(super) language: Option<String>,
+    #[serde(default)]
+    pub(super) download_count: Option<i64>,
+    #[serde(default)]
+    pub(super) community_rating: Option<f32>,
+    #[serde(default)]
+    pub(super) is_hash_match: Option<bool>,
+    #[serde(default)]
+    pub(super) forced: Option<bool>,
+    #[serde(default)]
+    pub(super) is_forced: Option<bool>,
+    #[serde(default)]
+    pub(super) hearing_impaired: Option<bool>,
+    #[serde(default)]
+    pub(super) is_hearing_impaired: Option<bool>,
+}
+
 pub(super) fn decode<T: DeserializeOwned>(body: &str) -> Result<T, ButterfinError> {
     serde_json::from_str(body).map_err(|err| ButterfinError::Decode {
         reason: err.to_string(),

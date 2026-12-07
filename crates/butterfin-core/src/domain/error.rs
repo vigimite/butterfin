@@ -6,6 +6,8 @@ pub enum ButterfinError {
     InvalidInput { reason: String },
     #[error("authentication error: {reason}")]
     Auth { reason: String },
+    #[error("permission denied: {reason}")]
+    PermissionDenied { reason: String },
     #[error("not signed in")]
     NotSignedIn,
     #[error("network error: {reason}")]

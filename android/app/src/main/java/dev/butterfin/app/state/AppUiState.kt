@@ -25,10 +25,12 @@ import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaRail
+import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.QuickConnectSession
+import uniffi.butterfin_core.RemoteSubtitleResult
 import uniffi.butterfin_core.SavedAccount
 import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.SearchScope
@@ -41,16 +43,19 @@ import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.StartupBehavior
 import uniffi.butterfin_core.SubtitleBackground
 import uniffi.butterfin_core.SubtitleColor
+import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleSize
 import uniffi.butterfin_core.SubtitleStyle
+import uniffi.butterfin_core.SubtitleTrack
 import uniffi.butterfin_core.TimeFormatPreference
 import uniffi.butterfin_core.WatchStatusFilter
 import java.util.Locale
 
 internal const val DEFAULT_SERVER_URL = "https://"
+internal const val DEFAULT_REMOTE_SUBTITLE_LANGUAGE = "eng"
 private const val MAX_CACHED_LIBRARIES = 4
 internal val DEFAULT_SUBTITLE_STYLE =
     SubtitleStyle(
@@ -477,6 +482,197 @@ internal fun SessionSummary.hasDualEndpoints(): Boolean = !localUrl.isNullOrBlan
 
 internal fun canDismissServerEndpointsEditor(editor: ServerEndpointsEditorState?): Boolean = editor != null && !editor.isSaving
 
+enum class RemoteSubtitleSource {
+    Player,
+    Detail,
+}
+
+@Immutable
+data class RemoteSubtitleSearchState(
+    val itemId: String,
+    val itemTitle: String,
+    val languageCode: String,
+    val results: List<RemoteSubtitleResult> = emptyList(),
+    val isSearching: Boolean = false,
+    val hasSearched: Boolean = false,
+    val downloadingSubtitleId: String? = null,
+    val error: String? = null,
+    val isPermissionDenied: Boolean = false,
+    val statusMessage: String? = null,
+    val source: RemoteSubtitleSource,
+)
+
+internal fun canDismissRemoteSubtitleSearch(state: RemoteSubtitleSearchState?): Boolean =
+    state != null && state.downloadingSubtitleId == null
+
+internal fun resolveDefaultRemoteSubtitleLanguage(preferences: LanguagePreferences?): String =
+    preferences
+        ?.subtitleLanguage
+        ?.trim()
+        ?.lowercase(Locale.ROOT)
+        ?.takeIf { it.isNotEmpty() }
+        ?: DEFAULT_REMOTE_SUBTITLE_LANGUAGE
+
+internal fun selectDownloadedSubtitleTrack(
+    previousTrackIndices: Set<UInt>,
+    updatedTracks: List<SubtitleTrack>,
+    searchedLanguageCode: String,
+    downloadedSubtitle: RemoteSubtitleResult? = null,
+): SubtitleTrack? {
+    if (updatedTracks.isEmpty()) return null
+    val targetRaw =
+        (downloadedSubtitle?.language ?: searchedLanguageCode)
+            .trim()
+            .lowercase(Locale.ROOT)
+    val targetNormalized =
+        downloadedSubtitle
+            ?.normalizedLanguage
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() }
+            ?: normalizeRemoteSubtitleLanguageCode(downloadedSubtitle?.language ?: searchedLanguageCode)
+    val addedTracks = updatedTracks.filter { it.index !in previousTrackIndices }
+    if (addedTracks.isNotEmpty()) {
+        addedTracks
+            .firstOrNull {
+                it.delivery == SubtitleDelivery.EXTERNAL &&
+                    it.isText &&
+                    trackMatchesRemoteLanguage(it, targetRaw, targetNormalized)
+            }?.let { return it }
+        addedTracks
+            .firstOrNull { it.delivery == SubtitleDelivery.EXTERNAL && it.isText }
+            ?.let { return it }
+        addedTracks
+            .firstOrNull { it.delivery == SubtitleDelivery.EXTERNAL }
+            ?.let { return it }
+        return addedTracks.first()
+    }
+    val languageMatches =
+        updatedTracks.filter { trackMatchesRemoteLanguage(it, targetRaw, targetNormalized) }
+    if (languageMatches.isEmpty()) return null
+    val wantForced = downloadedSubtitle?.isForced
+    if (wantForced != null) {
+        languageMatches
+            .lastOrNull {
+                it.isForced == wantForced &&
+                    it.delivery == SubtitleDelivery.EXTERNAL &&
+                    it.isText
+            }?.let { return it }
+        languageMatches
+            .lastOrNull { it.isForced == wantForced }
+            ?.let { return it }
+    }
+    languageMatches
+        .lastOrNull { it.delivery == SubtitleDelivery.EXTERNAL && it.isText }
+        ?.let { return it }
+    return languageMatches.lastOrNull()
+}
+
+internal fun canApplyDownloadedSubtitleLocally(
+    resolvedPlan: PlaybackPlan,
+    downloadedTrack: SubtitleTrack,
+): Boolean {
+    if (!downloadedTrack.directPlaySupported) return false
+    return when (resolvedPlan.playMethod) {
+        PlayMethod.DIRECT_PLAY -> true
+
+        PlayMethod.TRANSCODE -> {
+            if (downloadedTrack.delivery != SubtitleDelivery.EXTERNAL) return false
+            when (val existingSelection = resolvedPlan.selectedSubtitle) {
+                SubtitleSelection.Off -> true
+
+                is SubtitleSelection.Track -> {
+                    val existingTrack =
+                        resolvedPlan.subtitleTracks.firstOrNull { it.index == existingSelection.index }
+                    existingTrack?.delivery == SubtitleDelivery.EXTERNAL
+                }
+            }
+        }
+    }
+}
+
+private val ISO_639_2_B_AND_LEGACY_TO_1: Map<String, String> =
+    mapOf(
+        "alb" to "sq",
+        "arm" to "hy",
+        "baq" to "eu",
+        "bur" to "my",
+        "chi" to "zh",
+        "cze" to "cs",
+        "dut" to "nl",
+        "fre" to "fr",
+        "geo" to "ka",
+        "ger" to "de",
+        "gre" to "el",
+        "ice" to "is",
+        "mac" to "mk",
+        "mao" to "mi",
+        "may" to "ms",
+        "mol" to "ro",
+        "per" to "fa",
+        "rum" to "ro",
+        "scc" to "sr",
+        "scr" to "hr",
+        "slo" to "sk",
+        "tib" to "bo",
+        "wel" to "cy",
+        "iw" to "he",
+        "in" to "id",
+        "ji" to "yi",
+        "mo" to "ro",
+    )
+
+private val ISO_639_2_TO_1: Map<String, String> by lazy {
+    buildMap {
+        for (iso1 in Locale.getISOLanguages()) {
+            val canonicalIso1 = ISO_639_2_B_AND_LEGACY_TO_1[iso1] ?: iso1
+            val iso3 = runCatching { Locale.forLanguageTag(canonicalIso1).isO3Language }.getOrNull()
+            if (!iso3.isNullOrBlank()) {
+                put(iso3.lowercase(Locale.ROOT), canonicalIso1)
+            }
+        }
+        putAll(ISO_639_2_B_AND_LEGACY_TO_1)
+    }
+}
+
+private fun normalizeRemoteSubtitleLanguageCode(raw: String?): String? {
+    val trimmed = raw?.trim()?.lowercase(Locale.ROOT) ?: return null
+    val primary = trimmed.substringBefore('-').substringBefore('_')
+    if (primary.isEmpty() || primary == "und" || primary == "unknown") return null
+    return ISO_639_2_TO_1[primary] ?: primary
+}
+
+private fun trackMatchesRemoteLanguage(
+    track: SubtitleTrack,
+    targetRaw: String,
+    targetNormalized: String?,
+): Boolean {
+    if (targetRaw.isEmpty() && targetNormalized == null) return false
+    val trackNormalized =
+        track.normalizedLanguage
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { ISO_639_2_B_AND_LEGACY_TO_1[it] ?: it }
+            ?: normalizeRemoteSubtitleLanguageCode(track.language)
+    if (targetNormalized != null && trackNormalized != null && trackNormalized == targetNormalized) {
+        return true
+    }
+    if (targetRaw.isNotEmpty()) {
+        val targetPrimary = targetRaw.substringBefore('-').substringBefore('_')
+        val rawLanguage = track.language?.trim()?.lowercase(Locale.ROOT)
+        if (rawLanguage != null) {
+            if (rawLanguage == targetRaw || rawLanguage == targetPrimary) return true
+            val rawPrimary = rawLanguage.substringBefore('-').substringBefore('_')
+            if (rawPrimary == targetPrimary) return true
+        }
+        if (trackNormalized != null && (trackNormalized == targetRaw || trackNormalized == targetPrimary)) {
+            return true
+        }
+    }
+    return false
+}
+
 enum class AccountPinFlow {
     Set,
     Change,
@@ -610,6 +806,7 @@ data class ReadyState(
     val genreByName: Map<String, GenreState> = emptyMap(),
     val search: SearchState = SearchState(),
     val contextMenu: ItemContextMenu? = null,
+    val remoteSubtitleSearch: RemoteSubtitleSearchState? = null,
     val isOpeningPlayback: Boolean = false,
     val transientError: String? = null,
     val lastCrashLog: String? = null,
@@ -745,6 +942,7 @@ data class ReadyState(
         return withLibraryState(target).copy(
             backStack = listOf(AppDestination.Library(libraryId, name)),
             contextMenu = null,
+            remoteSubtitleSearch = null,
             transientError = null,
         )
     }
@@ -760,6 +958,7 @@ data class ReadyState(
             backStack = nextBackStack,
             search = SearchState(scope = scope),
             contextMenu = null,
+            remoteSubtitleSearch = null,
             transientError = null,
         )
     }
@@ -784,6 +983,7 @@ data class ReadyState(
                     isSearching = true,
                 ),
             contextMenu = null,
+            remoteSubtitleSearch = null,
             transientError = null,
         )
     }
@@ -1210,4 +1410,25 @@ sealed interface AppEvent {
         val audioStreamIndex: UInt? = plan.selectedAudioIndex,
         val subtitleSelection: SubtitleSelection = plan.selectedSubtitle,
     ) : AppEvent
+
+    data class OpenRemoteSubtitleSearch(
+        val itemId: String,
+        val itemTitle: String,
+        val source: RemoteSubtitleSource,
+    ) : AppEvent
+
+    data class SearchRemoteSubtitles(
+        val languageCode: String,
+    ) : AppEvent
+
+    data class DownloadRemoteSubtitle(
+        val subtitleId: String,
+        val playerPositionMs: Long? = null,
+        val playerAudioStreamIndex: UInt? = null,
+        val playerSubtitleSelection: SubtitleSelection? = null,
+        val forceTranscode: Boolean = false,
+        val forceSafeAudio: Boolean = false,
+    ) : AppEvent
+
+    data object DismissRemoteSubtitleSearch : AppEvent
 }

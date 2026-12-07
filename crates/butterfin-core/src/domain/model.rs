@@ -1690,6 +1690,65 @@ pub struct PlaybackPlan {
     pub media_kind: Option<MediaKind>,
 }
 
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct RemoteSubtitleResult {
+    pub id: String,
+    pub name: String,
+    pub provider_name: Option<String>,
+    pub format: Option<String>,
+    pub language: Option<String>,
+    #[uniffi(default = None)]
+    pub normalized_language: Option<String>,
+    pub download_count: Option<u32>,
+    pub community_rating: Option<f32>,
+    pub is_hash_match: bool,
+    pub is_forced: bool,
+    pub is_hearing_impaired: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RemoteSubtitleQuery {
+    pub(crate) item_id: ItemId,
+    pub(crate) language_code: String,
+}
+
+impl RemoteSubtitleQuery {
+    pub(crate) fn new(
+        item_id: impl Into<String>,
+        language_code: impl Into<String>,
+    ) -> Result<Self, ButterfinError> {
+        let item_id = ItemId::parse(item_id)?;
+        let raw_language = language_code.into();
+        let trimmed = raw_language.trim();
+        if trimmed.is_empty()
+            || !trimmed
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err(ButterfinError::InvalidInput {
+                reason: "language code must contain only ASCII letters, digits, '-' or '_'".into(),
+            });
+        }
+        Ok(Self {
+            item_id,
+            language_code: trimmed.to_ascii_lowercase(),
+        })
+    }
+}
+
+pub(crate) fn parse_remote_subtitle_id(raw: impl Into<String>) -> Result<String, ButterfinError> {
+    let raw = raw.into();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || matches!(trimmed, "." | "..") || trimmed.chars().any(char::is_control)
+    {
+        return Err(ButterfinError::InvalidInput {
+            reason: "subtitle ID cannot be empty, dot-segment, or contain control characters"
+                .into(),
+        });
+    }
+    Ok(trimmed.to_string())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PlaybackReport {
     pub(crate) item_id: ItemId,
@@ -2374,6 +2433,74 @@ mod tests {
                 "expected Remote for {raw}"
             );
         }
+    }
+
+    #[test]
+    fn remote_subtitle_query_and_id_validate_and_normalize() {
+        let query = RemoteSubtitleQuery::new("  mov-42 ", "  ENG  ").unwrap();
+        assert_eq!(query.item_id.as_str(), "mov-42");
+        assert_eq!(query.language_code, "eng");
+
+        let regional = RemoteSubtitleQuery::new("ep-7", "pt-BR_01").unwrap();
+        assert_eq!(regional.language_code, "pt-br_01");
+
+        assert!(matches!(
+            RemoteSubtitleQuery::new("   ", "eng"),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            RemoteSubtitleQuery::new("mov-1", ""),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            RemoteSubtitleQuery::new("mov-1", "   "),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            RemoteSubtitleQuery::new("mov-1", "en/us"),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            RemoteSubtitleQuery::new("mov-1", "eng?foo=1"),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            RemoteSubtitleQuery::new("mov-1", "en us"),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            RemoteSubtitleQuery::new("mov-1", "français"),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        assert_eq!(
+            parse_remote_subtitle_id("  a1b2c3_en_srt  ").unwrap(),
+            "a1b2c3_en_srt"
+        );
+        assert_eq!(
+            parse_remote_subtitle_id("opensubtitles:12345/abc+def=").unwrap(),
+            "opensubtitles:12345/abc+def="
+        );
+        assert!(matches!(
+            parse_remote_subtitle_id(""),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            parse_remote_subtitle_id("   "),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            parse_remote_subtitle_id("sub\nid"),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            parse_remote_subtitle_id("."),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            parse_remote_subtitle_id(" .. "),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
     }
 
     #[test]

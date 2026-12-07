@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -170,6 +171,7 @@ private enum class LoadSlot {
     SEARCH,
     PLAYBACK,
     PLAYBACK_REPORT,
+    REMOTE_SUBTITLES,
     LANGUAGE_SETTINGS,
     LIBRARY_SCAN_CHECK,
     LIBRARY_SCAN,
@@ -193,6 +195,7 @@ private enum class LoadSlot {
             DETAIL,
             SEARCH,
             PLAYBACK,
+            REMOTE_SUBTITLES,
             LANGUAGE_SETTINGS,
             LIBRARY_SCAN_CHECK,
             LIBRARY_SCAN,
@@ -591,6 +594,26 @@ class ButterfinViewModel(
                     audioStreamIndex = event.audioStreamIndex,
                     subtitleSelection = event.subtitleSelection,
                 )
+            }
+
+            is AppEvent.OpenRemoteSubtitleSearch -> {
+                openRemoteSubtitleSearch(
+                    itemId = event.itemId,
+                    itemTitle = event.itemTitle,
+                    source = event.source,
+                )
+            }
+
+            is AppEvent.SearchRemoteSubtitles -> {
+                searchRemoteSubtitles(event.languageCode)
+            }
+
+            is AppEvent.DownloadRemoteSubtitle -> {
+                downloadRemoteSubtitle(event)
+            }
+
+            AppEvent.DismissRemoteSubtitleSearch -> {
+                dismissRemoteSubtitleSearch()
             }
         }
     }
@@ -3406,6 +3429,7 @@ class ButterfinViewModel(
         cancelSlot(LoadSlot.DETAIL)
         cancelSlot(LoadSlot.SEARCH)
         cancelSlot(LoadSlot.PLAYBACK)
+        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         cancelSlot(LoadSlot.ACCOUNT_PIN)
         cancelSlot(LoadSlot.SERVER_ENDPOINTS)
         if (nav != NavDestination.Settings) {
@@ -3420,6 +3444,7 @@ class ButterfinViewModel(
                             accountPin = null,
                             serverEndpointsEditor = null,
                             contextMenu = null,
+                            remoteSubtitleSearch = null,
                             transientError = null,
                         ).pruneOffStackStates()
                 }
@@ -3437,6 +3462,7 @@ class ButterfinViewModel(
                             accountPin = null,
                             serverEndpointsEditor = null,
                             contextMenu = null,
+                            remoteSubtitleSearch = null,
                             transientError = null,
                         ).pruneOffStackStates()
                 }
@@ -3457,6 +3483,7 @@ class ButterfinViewModel(
                                 accountPin = null,
                                 serverEndpointsEditor = null,
                                 contextMenu = null,
+                                remoteSubtitleSearch = null,
                                 transientError = null,
                             ).pruneOffStackStates(),
                     )
@@ -3476,8 +3503,11 @@ class ButterfinViewModel(
                 val target = ready.libraryState(nav.libraryId, nav.name)
                 updateReady { current ->
                     current
-                        .copy(accountPin = null, serverEndpointsEditor = null)
-                        .openLibrary(
+                        .copy(
+                            accountPin = null,
+                            serverEndpointsEditor = null,
+                            remoteSubtitleSearch = null,
+                        ).openLibrary(
                             libraryId = nav.libraryId,
                             name = nav.name,
                         ).pruneOffStackStates()
@@ -3507,6 +3537,7 @@ class ButterfinViewModel(
 
             is AppDestination.Detail -> {
                 cancelSlot(LoadSlot.DETAIL)
+                cancelSlot(LoadSlot.REMOTE_SUBTITLES)
             }
 
             is AppDestination.Collection -> {
@@ -3519,6 +3550,7 @@ class ButterfinViewModel(
 
             is AppDestination.Player -> {
                 cancelSlot(LoadSlot.PLAYBACK)
+                cancelSlot(LoadSlot.REMOTE_SUBTITLES)
             }
 
             AppDestination.Search -> {
@@ -3537,6 +3569,7 @@ class ButterfinViewModel(
                 .copy(
                     backStack = current.backStack.dropLast(1),
                     contextMenu = null,
+                    remoteSubtitleSearch = null,
                     transientError = null,
                 ).pruneOffStackStates()
         }
@@ -4397,9 +4430,11 @@ class ButterfinViewModel(
                 backStack = ready.backStack + AppDestination.Series(seriesId, titleHint),
                 seriesById = ready.seriesById + (seriesId to next),
                 contextMenu = null,
+                remoteSubtitleSearch = null,
                 transientError = null,
             )
         }
+        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         launchSlot(LoadSlot.SERIES) {
             try {
                 val overview = withContext(Dispatchers.IO) { core.seriesOverview(seriesId) }
@@ -4546,9 +4581,11 @@ class ButterfinViewModel(
                 backStack = ready.backStack + AppDestination.Detail(itemId, titleHint),
                 detailById = ready.detailById + (itemId to next),
                 contextMenu = null,
+                remoteSubtitleSearch = null,
                 transientError = null,
             )
         }
+        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         launchSlot(LoadSlot.DETAIL) {
             try {
                 val detail = withContext(Dispatchers.IO) { core.itemDetail(itemId) }
@@ -4613,9 +4650,11 @@ class ButterfinViewModel(
                 backStack = ready.backStack + AppDestination.Collection(trimmedId, titleHint),
                 collectionById = ready.collectionById + (trimmedId to next),
                 contextMenu = null,
+                remoteSubtitleSearch = null,
                 transientError = null,
             )
         }
+        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         launchSlot(LoadSlot.COLLECTION) {
             try {
                 val items = withContext(Dispatchers.IO) { core.collectionItems(trimmedId) }
@@ -4675,9 +4714,11 @@ class ButterfinViewModel(
                 backStack = ready.backStack + AppDestination.Genre(trimmed),
                 genreByName = ready.genreByName + (trimmed to next),
                 contextMenu = null,
+                remoteSubtitleSearch = null,
                 transientError = null,
             )
         }
+        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         launchSlot(LoadSlot.GENRE) {
             try {
                 val items = withContext(Dispatchers.IO) { core.genreItems(trimmed, GENRE_ITEMS_LIMIT) }
@@ -4980,6 +5021,7 @@ class ButterfinViewModel(
     private fun openSearch(scope: SearchScope) {
         pauseLibraryScanPolling()
         cancelSlot(LoadSlot.SEARCH)
+        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         updateReady { ready -> ready.openSearch(scope) }
     }
 
@@ -4992,6 +5034,7 @@ class ButterfinViewModel(
         val trimmedName = personName.trim()
         pauseLibraryScanPolling()
         cancelSlot(LoadSlot.SEARCH)
+        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         updateReady { ready -> ready.openPersonSearch(trimmedId, trimmedName) }
         launchSlot(LoadSlot.SEARCH) {
             executePersonSearch(trimmedId, SearchScope.ALL)
@@ -5115,8 +5158,16 @@ class ButterfinViewModel(
         val expectedGeneration = sessionGeneration
         val app = getApplication<Application>()
         pauseLibraryScanPolling()
+        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         launchSlot(LoadSlot.PLAYBACK) {
-            updateReady { it.copy(isOpeningPlayback = true, contextMenu = null, transientError = null) }
+            updateReady {
+                it.copy(
+                    isOpeningPlayback = true,
+                    contextMenu = null,
+                    remoteSubtitleSearch = null,
+                    transientError = null,
+                )
+            }
             try {
                 val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
                 val plan =
@@ -5224,10 +5275,12 @@ class ButterfinViewModel(
         val core = client ?: return
         if (currentReady()?.currentDestination !is AppDestination.Player) return
         val expectedGeneration = sessionGeneration
+        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         updateReady { ready ->
             val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
             ready.copy(
                 backStack = ready.backStack.dropLast(1) + top.copy(isReloading = true),
+                remoteSubtitleSearch = null,
                 transientError = null,
             )
         }
@@ -5322,10 +5375,12 @@ class ButterfinViewModel(
         val core = client ?: return
         if (currentReady()?.currentDestination !is AppDestination.Player) return
         val expectedGeneration = sessionGeneration
+        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         updateReady { ready ->
             val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
             ready.copy(
                 backStack = ready.backStack.dropLast(1) + top.copy(isReloading = true),
+                remoteSubtitleSearch = null,
                 transientError = null,
             )
         }
@@ -5441,6 +5496,7 @@ class ButterfinViewModel(
         markPlaySessionClosed(plan.playSessionId)
         cancelSlot(LoadSlot.PLAYBACK)
         cancelSlot(LoadSlot.PLAYBACK_REPORT)
+        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         updateReady { ready ->
             val popped =
                 if (ready.currentDestination is AppDestination.Player) {
@@ -5450,6 +5506,7 @@ class ButterfinViewModel(
                 }
             ready.copy(
                 backStack = popped,
+                remoteSubtitleSearch = null,
                 favorites =
                     if (ready.favorites.hasLoaded) {
                         ready.favorites.copy(isStale = true)
@@ -5489,6 +5546,525 @@ class ButterfinViewModel(
             if (sessionGeneration != expectedGeneration) return@launch
             refreshHome()
             refreshActiveBackStack()
+        }
+    }
+
+    private fun openRemoteSubtitleSearch(
+        itemId: String,
+        itemTitle: String,
+        source: RemoteSubtitleSource,
+    ) {
+        val trimmedId = itemId.trim()
+        if (trimmedId.isEmpty()) return
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        val cachedPrefs = ready.languageSettings.preferences
+        val shouldFetchLanguages = ready.languageSettings.availableLanguages.isEmpty()
+        val initialLanguage = resolveDefaultRemoteSubtitleLanguage(cachedPrefs)
+        updateReady { current ->
+            current.copy(
+                contextMenu = null,
+                remoteSubtitleSearch =
+                    RemoteSubtitleSearchState(
+                        itemId = trimmedId,
+                        itemTitle = itemTitle,
+                        languageCode = initialLanguage,
+                        isSearching = true,
+                        source = source,
+                    ),
+            )
+        }
+        if (cachedPrefs != null) {
+            if (shouldFetchLanguages) {
+                loadLanguageSettings()
+            }
+            executeRemoteSubtitleSearch(trimmedId, initialLanguage)
+            return
+        }
+
+        val expectedGeneration = sessionGeneration
+        launchSlot(LoadSlot.REMOTE_SUBTITLES) {
+            val (prefsResult, languagesResult) =
+                coroutineScope {
+                    val prefsDeferred =
+                        async(Dispatchers.IO) {
+                            try {
+                                Result.success(core.userLanguagePreferences())
+                            } catch (t: Throwable) {
+                                Result.failure(t.asCoreErrorOrRethrow())
+                            }
+                        }
+                    val languagesDeferred =
+                        if (shouldFetchLanguages) {
+                            async(Dispatchers.IO) {
+                                try {
+                                    Result.success(core.availableLanguages())
+                                } catch (t: Throwable) {
+                                    Result.failure(t.asCoreErrorOrRethrow())
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                    prefsDeferred.await() to languagesDeferred?.await()
+                }
+            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                return@launchSlot
+            }
+            val prefsError = prefsResult.exceptionOrNull()
+            val languagesError = languagesResult?.exceptionOrNull()
+            if (prefsError != null && handleSessionAuthError(prefsError, expectedGeneration)) {
+                return@launchSlot
+            }
+            if (languagesError != null && handleSessionAuthError(languagesError, expectedGeneration)) {
+                return@launchSlot
+            }
+            val loadedPrefs = prefsResult.getOrNull()
+            val loadedLanguages: List<LanguageOption>? = languagesResult?.getOrNull()
+            if (loadedPrefs != null && pendingLanguageUpdates == 0) {
+                confirmedLanguagePrefs = loadedPrefs
+            }
+            val resolvedLanguage = resolveDefaultRemoteSubtitleLanguage(loadedPrefs)
+            updateReady { current ->
+                val nextLanguageSettings =
+                    current.languageSettings.copy(
+                        preferences =
+                            if (loadedPrefs != null && pendingLanguageUpdates == 0) {
+                                loadedPrefs
+                            } else {
+                                current.languageSettings.preferences
+                            },
+                        availableLanguages = loadedLanguages ?: current.languageSettings.availableLanguages,
+                    )
+                val activeSearch = current.remoteSubtitleSearch
+                val nextSearch =
+                    if (activeSearch != null && activeSearch.itemId == trimmedId && activeSearch.source == source) {
+                        activeSearch.copy(languageCode = resolvedLanguage)
+                    } else {
+                        activeSearch
+                    }
+                current.copy(
+                    languageSettings = nextLanguageSettings,
+                    remoteSubtitleSearch = nextSearch,
+                )
+            }
+            performRemoteSubtitleSearch(
+                core = core,
+                itemId = trimmedId,
+                languageCode = resolvedLanguage,
+                expectedGeneration = expectedGeneration,
+            )
+        }
+    }
+
+    private fun searchRemoteSubtitles(languageCode: String) {
+        val normalized = languageCode.trim().lowercase(Locale.ROOT)
+        if (normalized.isEmpty()) return
+        val active = currentReady()?.remoteSubtitleSearch ?: return
+        if (active.downloadingSubtitleId != null) return
+        updateReady { ready ->
+            val current = ready.remoteSubtitleSearch ?: return@updateReady ready
+            ready.copy(
+                remoteSubtitleSearch =
+                    current.copy(
+                        languageCode = normalized,
+                        results = emptyList(),
+                        isSearching = true,
+                        hasSearched = false,
+                        error = null,
+                        isPermissionDenied = false,
+                        statusMessage = null,
+                    ),
+            )
+        }
+        executeRemoteSubtitleSearch(active.itemId, normalized)
+    }
+
+    private fun executeRemoteSubtitleSearch(
+        itemId: String,
+        languageCode: String,
+    ) {
+        val core = client ?: return
+        val expectedGeneration = sessionGeneration
+        launchSlot(LoadSlot.REMOTE_SUBTITLES) {
+            performRemoteSubtitleSearch(
+                core = core,
+                itemId = itemId,
+                languageCode = languageCode,
+                expectedGeneration = expectedGeneration,
+            )
+        }
+    }
+
+    private suspend fun performRemoteSubtitleSearch(
+        core: ButterfinClient,
+        itemId: String,
+        languageCode: String,
+        expectedGeneration: Long,
+    ) {
+        try {
+            val results =
+                withContext(Dispatchers.IO) {
+                    core.searchRemoteSubtitles(itemId, languageCode)
+                }
+            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                return
+            }
+            updateReady { ready ->
+                val current = ready.remoteSubtitleSearch ?: return@updateReady ready
+                if (current.itemId != itemId || current.languageCode != languageCode) {
+                    return@updateReady ready
+                }
+                ready.copy(
+                    remoteSubtitleSearch =
+                        current.copy(
+                            results = results,
+                            isSearching = false,
+                            hasSearched = true,
+                            error = null,
+                            isPermissionDenied = false,
+                        ),
+                )
+            }
+            syncActiveSessionSummaryIfDual()
+        } catch (t: Throwable) {
+            val e = t.asCoreErrorOrRethrow()
+            if (handleSessionAuthError(e, expectedGeneration)) return
+            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                return
+            }
+            val permissionDenied = e is ButterfinException.PermissionDenied
+            updateReady { ready ->
+                val current = ready.remoteSubtitleSearch ?: return@updateReady ready
+                if (current.itemId != itemId || current.languageCode != languageCode) {
+                    return@updateReady ready
+                }
+                ready.copy(
+                    remoteSubtitleSearch =
+                        current.copy(
+                            results = emptyList(),
+                            isSearching = false,
+                            hasSearched = true,
+                            isPermissionDenied = permissionDenied,
+                            error = if (permissionDenied) null else e.displayMessage(),
+                        ),
+                )
+            }
+        }
+    }
+
+    private fun downloadRemoteSubtitle(event: AppEvent.DownloadRemoteSubtitle) {
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        val active = ready.remoteSubtitleSearch ?: return
+        if (active.downloadingSubtitleId != null) return
+        val trimmedSubtitleId = event.subtitleId.trim()
+        if (trimmedSubtitleId.isEmpty()) return
+        val expectedGeneration = sessionGeneration
+        val selectedResult = active.results.firstOrNull { it.id == trimmedSubtitleId }
+        val itemId = active.itemId
+        val languageCode = active.languageCode
+        val source = active.source
+
+        updateReady { current ->
+            val currentSearch = current.remoteSubtitleSearch ?: return@updateReady current
+            current.copy(
+                remoteSubtitleSearch =
+                    currentSearch.copy(
+                        downloadingSubtitleId = trimmedSubtitleId,
+                        error = null,
+                        isPermissionDenied = false,
+                        statusMessage = null,
+                    ),
+            )
+        }
+
+        launchSlot(LoadSlot.REMOTE_SUBTITLES) {
+            var markedPlayerReloading = false
+            try {
+                withContext(Dispatchers.IO) {
+                    core.downloadRemoteSubtitle(itemId, trimmedSubtitleId)
+                }
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                    return@launchSlot
+                }
+                syncActiveSessionSummaryIfDual()
+
+                when (source) {
+                    RemoteSubtitleSource.Player -> {
+                        val topPlayer = currentReady()?.currentDestination as? AppDestination.Player
+                        if (topPlayer == null || topPlayer.plan.itemId != itemId) {
+                            updateReady { current -> current.copy(remoteSubtitleSearch = null) }
+                            return@launchSlot
+                        }
+                        val currentPlan = topPlayer.plan
+                        val previousTrackIndices = currentPlan.subtitleTracks.mapTo(HashSet()) { it.index }
+                        val resumePositionMs =
+                            (event.playerPositionMs ?: currentPlan.resumePositionMs.toLong()).coerceAtLeast(0L)
+                        val audioStreamIndex = event.playerAudioStreamIndex ?: currentPlan.selectedAudioIndex
+                        val previousSubtitleSelection =
+                            event.playerSubtitleSelection ?: currentPlan.selectedSubtitle
+                        val allowPassthrough =
+                            _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
+                        val app = getApplication<Application>()
+
+                        cancelSlot(LoadSlot.PLAYBACK)
+                        markedPlayerReloading = true
+                        updateReady { current ->
+                            val top = current.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady current
+                            if (top.plan.itemId != itemId) return@updateReady current
+                            current.copy(
+                                backStack = current.backStack.dropLast(1) + top.copy(isReloading = true),
+                                transientError = null,
+                            )
+                        }
+
+                        val audioCodecs =
+                            withContext(Dispatchers.IO) {
+                                if (event.forceSafeAudio) {
+                                    AudioCodecPreference.SafeFallback
+                                } else {
+                                    detectSupportedAudioCodecs(
+                                        app = app,
+                                        allowPassthrough = allowPassthrough,
+                                    )
+                                }
+                            }
+                        val resolvedPlan =
+                            withContext(Dispatchers.IO) {
+                                core.resolvePlayback(
+                                    currentPlan.itemId,
+                                    PlaybackOptions(
+                                        resume = true,
+                                        startPositionMs = resumePositionMs.toULong(),
+                                        maxBitrateBps = currentPlan.maxBitrateBps,
+                                        mediaSourceId = currentPlan.mediaSourceId,
+                                        audioStreamIndex = audioStreamIndex,
+                                        subtitleSelection = previousSubtitleSelection,
+                                        audioCodecs = audioCodecs,
+                                        forceBurnInSubtitles = false,
+                                        forceTranscode = event.forceTranscode,
+                                    ),
+                                )
+                            }
+                        val downloadedTrack =
+                            selectDownloadedSubtitleTrack(
+                                previousTrackIndices = previousTrackIndices,
+                                updatedTracks = resolvedPlan.subtitleTracks,
+                                searchedLanguageCode = languageCode,
+                                downloadedSubtitle = selectedResult,
+                            )
+                        val finalPlan =
+                            if (downloadedTrack == null) {
+                                resolvedPlan
+                            } else {
+                                val targetSelection = SubtitleSelection.Track(downloadedTrack.index)
+                                if (canApplyDownloadedSubtitleLocally(resolvedPlan, downloadedTrack)) {
+                                    resolvedPlan.copy(selectedSubtitle = targetSelection)
+                                } else if (resolvedPlan.selectedSubtitle == targetSelection) {
+                                    resolvedPlan
+                                } else {
+                                    val secondPlan =
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                core.resolvePlayback(
+                                                    currentPlan.itemId,
+                                                    PlaybackOptions(
+                                                        resume = true,
+                                                        startPositionMs = resumePositionMs.toULong(),
+                                                        maxBitrateBps = currentPlan.maxBitrateBps,
+                                                        mediaSourceId = currentPlan.mediaSourceId,
+                                                        audioStreamIndex = audioStreamIndex,
+                                                        subtitleSelection = targetSelection,
+                                                        audioCodecs = audioCodecs,
+                                                        forceBurnInSubtitles = !downloadedTrack.directPlaySupported,
+                                                        forceTranscode = event.forceTranscode,
+                                                    ),
+                                                )
+                                            }
+                                        } catch (t: Throwable) {
+                                            if (resolvedPlan.playSessionId != currentPlan.playSessionId) {
+                                                withContext(NonCancellable) {
+                                                    reportPlaybackStoppedSilently(
+                                                        core = core,
+                                                        plan = resolvedPlan,
+                                                        positionMs = resumePositionMs,
+                                                        audioStreamIndex = audioStreamIndex,
+                                                        subtitleSelection = resolvedPlan.selectedSubtitle,
+                                                        expectedGeneration = expectedGeneration,
+                                                    )
+                                                }
+                                            }
+                                            throw t
+                                        }
+                                    if (
+                                        resolvedPlan.playSessionId != currentPlan.playSessionId &&
+                                        resolvedPlan.playSessionId != secondPlan.playSessionId
+                                    ) {
+                                        reportPlaybackStoppedSilently(
+                                            core = core,
+                                            plan = resolvedPlan,
+                                            positionMs = resumePositionMs,
+                                            audioStreamIndex = audioStreamIndex,
+                                            subtitleSelection = resolvedPlan.selectedSubtitle,
+                                            expectedGeneration = expectedGeneration,
+                                        )
+                                    }
+                                    secondPlan
+                                }
+                            }
+                        if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                            if (
+                                sessionGeneration == expectedGeneration &&
+                                finalPlan.playSessionId != currentPlan.playSessionId
+                            ) {
+                                withContext(NonCancellable) {
+                                    reportPlaybackStoppedSilently(
+                                        core = core,
+                                        plan = finalPlan,
+                                        positionMs = resumePositionMs,
+                                        audioStreamIndex = audioStreamIndex,
+                                        subtitleSelection = finalPlan.selectedSubtitle,
+                                        expectedGeneration = expectedGeneration,
+                                    )
+                                }
+                            }
+                            return@launchSlot
+                        }
+                        val latestTop = currentReady()?.currentDestination as? AppDestination.Player
+                        if (latestTop == null || latestTop.plan.itemId != itemId) {
+                            if (finalPlan.playSessionId != currentPlan.playSessionId) {
+                                reportPlaybackStoppedSilently(
+                                    core = core,
+                                    plan = finalPlan,
+                                    positionMs = resumePositionMs,
+                                    audioStreamIndex = audioStreamIndex,
+                                    subtitleSelection = finalPlan.selectedSubtitle,
+                                    expectedGeneration = expectedGeneration,
+                                )
+                            }
+                            updateReady { current ->
+                                if (current.remoteSubtitleSearch?.itemId == itemId) {
+                                    current.copy(remoteSubtitleSearch = null)
+                                } else {
+                                    current
+                                }
+                            }
+                            return@launchSlot
+                        }
+                        if (finalPlan.playSessionId != currentPlan.playSessionId) {
+                            reportPlaybackStoppedSilently(
+                                core = core,
+                                plan = currentPlan,
+                                positionMs = resumePositionMs,
+                                audioStreamIndex = audioStreamIndex,
+                                subtitleSelection = previousSubtitleSelection,
+                                expectedGeneration = expectedGeneration,
+                            )
+                        }
+                        if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                            if (
+                                sessionGeneration == expectedGeneration &&
+                                finalPlan.playSessionId != currentPlan.playSessionId
+                            ) {
+                                withContext(NonCancellable) {
+                                    reportPlaybackStoppedSilently(
+                                        core = core,
+                                        plan = finalPlan,
+                                        positionMs = resumePositionMs,
+                                        audioStreamIndex = audioStreamIndex,
+                                        subtitleSelection = finalPlan.selectedSubtitle,
+                                        expectedGeneration = expectedGeneration,
+                                    )
+                                }
+                            }
+                            return@launchSlot
+                        }
+                        updateReady { current ->
+                            val top = current.backStack.lastOrNull() as? AppDestination.Player
+                            if (top == null || top.plan.itemId != itemId) {
+                                return@updateReady current.copy(remoteSubtitleSearch = null)
+                            }
+                            current.copy(
+                                backStack =
+                                    current.backStack.dropLast(1) +
+                                        top.copy(
+                                            plan = finalPlan,
+                                            isReloading = false,
+                                        ),
+                                remoteSubtitleSearch = null,
+                                transientError = null,
+                            )
+                        }
+                        syncActiveSessionSummaryIfDual()
+                    }
+
+                    RemoteSubtitleSource.Detail -> {
+                        val confirmation =
+                            getApplication<Application>().getString(R.string.remote_subtitles_downloaded)
+                        updateReady { current ->
+                            val currentSearch = current.remoteSubtitleSearch ?: return@updateReady current
+                            if (currentSearch.itemId != itemId) return@updateReady current
+                            current.copy(
+                                remoteSubtitleSearch =
+                                    currentSearch.copy(
+                                        downloadingSubtitleId = null,
+                                        error = null,
+                                        isPermissionDenied = false,
+                                        statusMessage = confirmation,
+                                    ),
+                            )
+                        }
+                        refreshDetailSilently(itemId)
+                    }
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                    return@launchSlot
+                }
+                val permissionDenied = e is ButterfinException.PermissionDenied
+                updateReady { current ->
+                    val nextBackStack =
+                        if (markedPlayerReloading) {
+                            val top = current.backStack.lastOrNull() as? AppDestination.Player
+                            if (top != null && top.plan.itemId == itemId && top.isReloading) {
+                                current.backStack.dropLast(1) + top.copy(isReloading = false)
+                            } else {
+                                current.backStack
+                            }
+                        } else {
+                            current.backStack
+                        }
+                    val currentSearch = current.remoteSubtitleSearch
+                    current.copy(
+                        backStack = nextBackStack,
+                        remoteSubtitleSearch =
+                            currentSearch
+                                ?.takeIf { it.itemId == itemId }
+                                ?.copy(
+                                    results = if (permissionDenied) emptyList() else currentSearch.results,
+                                    downloadingSubtitleId = null,
+                                    isPermissionDenied = permissionDenied,
+                                    error = if (permissionDenied) null else e.displayMessage(),
+                                    statusMessage = null,
+                                ) ?: currentSearch,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun dismissRemoteSubtitleSearch() {
+        if (!canDismissRemoteSubtitleSearch(currentReady()?.remoteSubtitleSearch)) return
+        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
+        updateReady { ready ->
+            if (ready.remoteSubtitleSearch == null) {
+                ready
+            } else {
+                ready.copy(remoteSubtitleSearch = null)
+            }
         }
     }
 
@@ -5797,6 +6373,7 @@ private fun ButterfinException.isTransientQuickConnectError(): Boolean =
         -> true
 
         is ButterfinException.Auth,
+        is ButterfinException.PermissionDenied,
         is ButterfinException.InvalidUrl,
         is ButterfinException.InvalidInput,
         is ButterfinException.Decode,
@@ -5869,6 +6446,7 @@ internal fun formatServerEndpointsError(
 
         is ButterfinException.InvalidInput,
         is ButterfinException.Auth,
+        is ButterfinException.PermissionDenied,
         is ButterfinException.NotSignedIn,
         is ButterfinException.Http,
         is ButterfinException.Decode,
@@ -6096,6 +6674,7 @@ internal fun ReadyState.normalizedForSuspend(): ReadyState {
         accountPin == null &&
         serverEndpointsEditor == null &&
         contextMenu == null &&
+        remoteSubtitleSearch == null &&
         nextHome === home &&
         nextFavorites === favorites &&
         nextLibrary === library &&
@@ -6115,6 +6694,7 @@ internal fun ReadyState.normalizedForSuspend(): ReadyState {
         accountPin = null,
         serverEndpointsEditor = null,
         contextMenu = null,
+        remoteSubtitleSearch = null,
         home = nextHome,
         favorites = nextFavorites,
         library = nextLibrary,

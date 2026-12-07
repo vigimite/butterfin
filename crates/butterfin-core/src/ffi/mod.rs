@@ -16,12 +16,13 @@ pub use crate::domain::{
     LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences, MatchFrameRateMode,
     MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo,
     MediaVersionOption, PersonCredit, PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions,
-    PlaybackPlan, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SavedAccount,
-    SavedServer, SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences,
-    SeriesOverview, ServerConnectionInfo, ServerEndpointKind, ServerInfo, SessionSummary,
-    SortOrder, StartupBehavior, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery,
-    SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
-    SubtitleTrack, TimeFormatPreference, TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
+    PlaybackPlan, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind,
+    RemoteSubtitleResult, SavedAccount, SavedServer, SearchScope, SeasonSummary, SegmentSkipMode,
+    SegmentSkipPreferences, SeriesOverview, ServerConnectionInfo, ServerEndpointKind, ServerInfo,
+    SessionSummary, SortOrder, StartupBehavior, SubtitleBackground, SubtitleCodec, SubtitleColor,
+    SubtitleDelivery, SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection,
+    SubtitleSize, SubtitleStyle, SubtitleTrack, TimeFormatPreference, TrickplayTrack,
+    VideoResolutionTier, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -497,6 +498,26 @@ impl ButterfinClient {
             )
             .await
     }
+
+    pub async fn search_remote_subtitles(
+        &self,
+        item_id: String,
+        language_code: String,
+    ) -> Result<Vec<RemoteSubtitleResult>, ButterfinError> {
+        self.playback
+            .search_remote_subtitles(item_id, language_code)
+            .await
+    }
+
+    pub async fn download_remote_subtitle(
+        &self,
+        item_id: String,
+        subtitle_id: String,
+    ) -> Result<(), ButterfinError> {
+        self.playback
+            .download_remote_subtitle(item_id, subtitle_id)
+            .await
+    }
 }
 
 impl ButterfinClient {
@@ -607,6 +628,18 @@ mod tests {
         );
         assert_eq!(
             client.clear_resume_progress("mov-1".into()).await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            client
+                .search_remote_subtitles("mov-1".into(), "eng".into())
+                .await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            client
+                .download_remote_subtitle("mov-1".into(), "sub-1".into())
+                .await,
             Err(ButterfinError::NotSignedIn)
         );
         assert_eq!(client.settings().unwrap(), AppSettings::default());

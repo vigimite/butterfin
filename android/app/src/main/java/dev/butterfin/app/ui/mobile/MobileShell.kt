@@ -52,6 +52,7 @@ import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.ItemContextMenu
 import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.state.ReadyState
+import dev.butterfin.app.state.RemoteSubtitleSource
 import dev.butterfin.app.ui.player.PlayerScreen
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
@@ -147,6 +148,11 @@ private fun MobileReadyShell(
                     shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
                     onPipStateChanged = onPipStateChanged,
                     onRegisterPipHandlers = onRegisterPipHandlers,
+                    remoteSubtitleSearch =
+                        ready.remoteSubtitleSearch?.takeIf {
+                            it.source == RemoteSubtitleSource.Player && it.itemId == dest.plan.itemId
+                        },
+                    languageSettings = ready.languageSettings,
                 )
             }
 
@@ -167,6 +173,11 @@ private fun MobileReadyShell(
                     isOpeningPlayback = ready.isOpeningPlayback,
                     transientError = ready.transientError,
                     dispatch = dispatch,
+                    remoteSubtitleSearch =
+                        ready.remoteSubtitleSearch?.takeIf {
+                            it.source == RemoteSubtitleSource.Detail && it.itemId == dest.itemId
+                        },
+                    languageSettings = ready.languageSettings,
                 )
             }
 

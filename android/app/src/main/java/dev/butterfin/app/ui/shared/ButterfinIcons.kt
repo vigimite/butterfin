@@ -582,6 +582,28 @@ object ButterfinIcons {
         }
     }
 
+    val Download: ImageVector by lazy {
+        vector("Download") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(19f, 9f)
+                horizontalLineToRelative(-4f)
+                verticalLineTo(3f)
+                horizontalLineTo(9f)
+                verticalLineToRelative(6f)
+                horizontalLineTo(5f)
+                lineToRelative(7f, 7f)
+                lineToRelative(7f, -7f)
+                close()
+                moveTo(5f, 18f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(14f)
+                verticalLineToRelative(-2f)
+                horizontalLineTo(5f)
+                close()
+            }
+        }
+    }
+
     val Sort: ImageVector by lazy {
         vector("Sort") {
             path(fill = SolidColor(Color.White)) {

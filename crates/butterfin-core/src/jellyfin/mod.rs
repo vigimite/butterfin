@@ -18,16 +18,16 @@ use crate::domain::{
     LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage, LibraryQuery,
     LibraryScanStatus, LibrarySortBy, LibrarySummary, MediaCard, MediaRail, MediaSegment,
     MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport, PlaybackRequest,
-    PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SearchQuery, SearchScope,
-    SearchTarget, SeriesOverview, ServerEndpoints, ServerInfo, ServerUrl, SortOrder,
-    SubtitleSelection, WatchStatusFilter,
+    PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, RemoteSubtitleQuery,
+    RemoteSubtitleResult, SearchQuery, SearchScope, SearchTarget, SeriesOverview, ServerEndpoints,
+    ServerInfo, ServerUrl, SortOrder, SubtitleSelection, WatchStatusFilter,
 };
 
-use client::{HttpClient, append_query, build_auth_header};
+use client::{HttpClient, append_query, build_auth_header, push_percent_encoded};
 use dto::{
     AuthByNameRequest, QuickConnectAuthRequest, RawAuthResponse, RawBaseItem, RawCollectionType,
     RawCulture, RawItemType, RawItemsResponse, RawMediaSegmentsResponse, RawPersonsResponse,
-    RawPublicUser, RawQuickConnectResult, RawScheduledTask, decode,
+    RawPublicUser, RawQuickConnectResult, RawRemoteSubtitleInfo, RawScheduledTask, decode,
 };
 
 const HOME_FIELDS: &str = "Overview,CommunityRating,OfficialRating";
@@ -238,6 +238,7 @@ fn map_sign_in_forbidden(err: ButterfinError) -> ButterfinError {
         | ButterfinError::InvalidUrl { .. }
         | ButterfinError::InvalidInput { .. }
         | ButterfinError::Auth { .. }
+        | ButterfinError::PermissionDenied { .. }
         | ButterfinError::NotSignedIn
         | ButterfinError::Network { .. }
         | ButterfinError::Decode { .. }
@@ -913,6 +914,37 @@ impl MediaServer for JellyfinServer {
             .await
     }
 
+    async fn search_remote_subtitles(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        query: &RemoteSubtitleQuery,
+    ) -> Result<Vec<RemoteSubtitleResult>, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let base = session.server_url.as_str();
+        execute_search_remote_subtitles(base, query, |url| {
+            let auth = auth.clone();
+            async move { self.client.get_text(&url, Some(&auth)).await }
+        })
+        .await
+    }
+
+    async fn download_remote_subtitle(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_id: &ItemId,
+        subtitle_id: &str,
+    ) -> Result<(), ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let base = session.server_url.as_str();
+        execute_download_remote_subtitle(base, item_id, subtitle_id, |url| {
+            let auth = auth.clone();
+            async move { self.client.post_empty(&url, &auth).await }
+        })
+        .await
+    }
+
     async fn user_language_preferences(
         &self,
         session: &ActiveSession,
@@ -1029,6 +1061,76 @@ fn build_logout_request(session: &ActiveSession, identity: &DeviceIdentity) -> (
     let url = format!("{}/Sessions/Logout", session.server_url.as_str());
     let auth = build_auth_header(identity, Some(&session.access_token));
     (url, auth)
+}
+
+fn encode_path_segment(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    push_percent_encoded(&mut out, input);
+    out
+}
+
+fn build_remote_subtitle_search_url(base: &str, query: &RemoteSubtitleQuery) -> String {
+    format!(
+        "{base}/Items/{}/RemoteSearch/Subtitles/{}",
+        encode_path_segment(query.item_id.as_str()),
+        encode_path_segment(&query.language_code)
+    )
+}
+
+fn build_remote_subtitle_download_url(base: &str, item_id: &ItemId, subtitle_id: &str) -> String {
+    format!(
+        "{base}/Items/{}/RemoteSearch/Subtitles/{}",
+        encode_path_segment(item_id.as_str()),
+        encode_path_segment(subtitle_id)
+    )
+}
+
+fn map_remote_subtitle_error(err: ButterfinError) -> ButterfinError {
+    match err {
+        ButterfinError::Http {
+            status: 403,
+            reason,
+        } => ButterfinError::PermissionDenied { reason },
+        err @ (ButterfinError::InvalidUrl { .. }
+        | ButterfinError::InvalidInput { .. }
+        | ButterfinError::Auth { .. }
+        | ButterfinError::PermissionDenied { .. }
+        | ButterfinError::NotSignedIn
+        | ButterfinError::Network { .. }
+        | ButterfinError::Http { .. }
+        | ButterfinError::Decode { .. }
+        | ButterfinError::Storage { .. }
+        | ButterfinError::ServerMismatch { .. }) => err,
+    }
+}
+
+async fn execute_search_remote_subtitles<F, Fut>(
+    base: &str,
+    query: &RemoteSubtitleQuery,
+    fetch: F,
+) -> Result<Vec<RemoteSubtitleResult>, ButterfinError>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<String, ButterfinError>>,
+{
+    let url = build_remote_subtitle_search_url(base, query);
+    let body = fetch(url).await.map_err(map_remote_subtitle_error)?;
+    let raw_items: Vec<RawRemoteSubtitleInfo> = decode(&body)?;
+    Ok(mapper::map_remote_subtitles(raw_items))
+}
+
+async fn execute_download_remote_subtitle<F, Fut>(
+    base: &str,
+    item_id: &ItemId,
+    subtitle_id: &str,
+    post: F,
+) -> Result<(), ButterfinError>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<(), ButterfinError>>,
+{
+    let url = build_remote_subtitle_download_url(base, item_id, subtitle_id);
+    post(url).await.map_err(map_remote_subtitle_error)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -5839,6 +5941,112 @@ mod tests {
             fallback_err,
             Err(ButterfinError::Network {
                 reason: "connection reset".into(),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn execute_remote_subtitle_search_and_download_encode_urls_and_map_403() {
+        let query = RemoteSubtitleQuery::new("item/1 2", "pt-BR").unwrap();
+        let captured_search_url = std::sync::Mutex::new(String::new());
+        let results = execute_search_remote_subtitles("https://jf.local", &query, |url| {
+            *captured_search_url.lock().unwrap() = url;
+            async {
+                Ok(json!([
+                    {
+                        "Id": "sub-2",
+                        "Name": "Standard Release",
+                        "ProviderName": "OpenSubtitles",
+                        "Format": "SRT",
+                        "ThreeLetterISOLanguageName": "por",
+                        "DownloadCount": 300,
+                        "CommunityRating": 8.0,
+                        "IsHashMatch": false
+                    },
+                    {
+                        "Id": "sub-1",
+                        "Name": "Exact Hash Release",
+                        "ProviderName": "OpenSubtitles",
+                        "Format": "srt",
+                        "ThreeLetterISOLanguageName": "por",
+                        "DownloadCount": 12,
+                        "IsHashMatch": true
+                    }
+                ])
+                .to_string())
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(
+            *captured_search_url.lock().unwrap(),
+            "https://jf.local/Items/item%2F1%202/RemoteSearch/Subtitles/pt-br"
+        );
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].id, "sub-1");
+        assert!(results[0].is_hash_match);
+        assert_eq!(results[1].id, "sub-2");
+
+        let search_403 = execute_search_remote_subtitles("https://jf.local", &query, |_| async {
+            Err(ButterfinError::Http {
+                status: 403,
+                reason: "subtitle management forbidden".into(),
+            })
+        })
+        .await;
+        assert_eq!(
+            search_403,
+            Err(ButterfinError::PermissionDenied {
+                reason: "subtitle management forbidden".into(),
+            })
+        );
+
+        let search_500 = execute_search_remote_subtitles("https://jf.local", &query, |_| async {
+            Err(ButterfinError::Http {
+                status: 500,
+                reason: "plugin crashed".into(),
+            })
+        })
+        .await;
+        assert_eq!(
+            search_500,
+            Err(ButterfinError::Http {
+                status: 500,
+                reason: "plugin crashed".into(),
+            })
+        );
+
+        let item_id = ItemId::parse("ep-99").unwrap();
+        let captured_download_url = std::sync::Mutex::new(String::new());
+        execute_download_remote_subtitle(
+            "https://jf.local",
+            &item_id,
+            "opensubtitles:abc/123+def=",
+            |url| {
+                *captured_download_url.lock().unwrap() = url;
+                async { Ok(()) }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            *captured_download_url.lock().unwrap(),
+            "https://jf.local/Items/ep-99/RemoteSearch/Subtitles/opensubtitles%3Aabc%2F123%2Bdef%3D"
+        );
+
+        let download_403 =
+            execute_download_remote_subtitle("https://jf.local", &item_id, "sub-1", |_| async {
+                Err(ButterfinError::Http {
+                    status: 403,
+                    reason: "forbidden".into(),
+                })
+            })
+            .await;
+        assert_eq!(
+            download_403,
+            Err(ButterfinError::PermissionDenied {
+                reason: "forbidden".into(),
             })
         );
     }

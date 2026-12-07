@@ -18,16 +18,16 @@ pub use model::{
     LibrarySummary, LibraryViewPreferences, MatchFrameRateMode, MediaBadges, MediaCard, MediaKind,
     MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit,
     PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, PublicUser,
-    QuickConnectSession, QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchScope,
-    SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerConnectionInfo,
-    ServerEndpointKind, ServerInfo, SessionSummary, SortOrder, StartupBehavior, SubtitleBackground,
-    SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode, SubtitlePosition,
-    SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack, TimeFormatPreference,
-    TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
+    QuickConnectSession, QuickConnectStatus, RailKind, RemoteSubtitleResult, SavedAccount,
+    SavedServer, SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences,
+    SeriesOverview, ServerConnectionInfo, ServerEndpointKind, ServerInfo, SessionSummary,
+    SortOrder, StartupBehavior, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery,
+    SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
+    SubtitleTrack, TimeFormatPreference, TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
 };
 pub(crate) use model::{
     ActiveSession, DeviceIdentity, GenreQuery, ImageWidths, ItemId, LibraryQuery, PlaybackReport,
-    PlaybackRequest, SearchQuery, SearchTarget, ServerEndpoints, ServerUrl, classify_endpoint_kind,
-    resolve_endpoint_kind, rewrite_url_base,
+    PlaybackRequest, RemoteSubtitleQuery, SearchQuery, SearchTarget, ServerEndpoints, ServerUrl,
+    classify_endpoint_kind, parse_remote_subtitle_id, resolve_endpoint_kind, rewrite_url_base,
 };
 pub(crate) use pin::StoredAccountPin;

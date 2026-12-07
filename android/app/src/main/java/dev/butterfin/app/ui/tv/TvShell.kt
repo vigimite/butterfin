@@ -82,6 +82,7 @@ import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.state.ReadyState
+import dev.butterfin.app.state.RemoteSubtitleSource
 import dev.butterfin.app.ui.player.PlayerScreen
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinMark
@@ -389,6 +390,11 @@ private fun TvReadyContent(
                 audioNormalizationMode = ready.settings.audioNormalizationMode,
                 timeFormat = ready.settings.timeFormat,
                 onPlaybackActiveChanged = onPlaybackActiveChanged,
+                remoteSubtitleSearch =
+                    ready.remoteSubtitleSearch?.takeIf {
+                        it.source == RemoteSubtitleSource.Player && it.itemId == dest.plan.itemId
+                    },
+                languageSettings = ready.languageSettings,
             )
         } else {
             val selectedItemId = ready.contextMenu?.itemId
@@ -416,6 +422,11 @@ private fun TvReadyContent(
                             state = ready.detailState(dest.itemId, dest.titleHint),
                             dispatch = dispatch,
                             selectedItemId = selectedItemId,
+                            remoteSubtitleSearch =
+                                ready.remoteSubtitleSearch?.takeIf {
+                                    it.source == RemoteSubtitleSource.Detail && it.itemId == dest.itemId
+                                },
+                            languageSettings = ready.languageSettings,
                         )
                     }
 
