@@ -1374,6 +1374,10 @@ pub struct PlaybackPlan {
     pub trickplay: Option<TrickplayTrack>,
     pub chapters: Vec<PlaybackChapter>,
     pub segments: Vec<MediaSegment>,
+    #[uniffi(default = None)]
+    pub artwork_url: Option<String>,
+    #[uniffi(default = None)]
+    pub media_kind: Option<MediaKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

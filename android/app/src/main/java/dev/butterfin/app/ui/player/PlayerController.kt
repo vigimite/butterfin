@@ -4,8 +4,11 @@ package dev.butterfin.app.ui.player
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -36,19 +39,28 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.DeviceInfo
+import androidx.media3.common.FlagSet
 import androidx.media3.common.Format
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Metadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.exoplayer.BaseRenderer
@@ -72,6 +84,9 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.text.CueDecoder
 import androidx.media3.extractor.text.CuesWithTiming
+import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.session.MediaSession
+import dev.butterfin.app.MainActivity
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
@@ -92,7 +107,9 @@ import uniffi.butterfin_core.AudioCodec
 import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.MatchFrameRateMode
+import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaSegment
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
@@ -108,6 +125,7 @@ import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleTrack
 import java.lang.ref.WeakReference
+import java.util.IdentityHashMap
 import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.roundToLong
@@ -158,6 +176,8 @@ private const val UP_NEXT_FALLBACK_SHORT_WINDOW_MS = 20_000L
 internal const val UP_NEXT_MAX_COUNTDOWN_SECONDS = 10
 internal const val UP_NEXT_ENDED_COUNTDOWN_SECONDS = 5
 private const val EXTERNAL_SUBTITLE_ID_PREFIX = "jf-sub-"
+internal const val MEDIA_SESSION_ID = "butterfin-player"
+private const val MEDIA_SESSION_ACTIVITY_REQUEST_CODE = 100
 
 internal fun resolveActiveChapterIndex(
     chapters: List<PlaybackChapter>,
@@ -1219,6 +1239,28 @@ internal class PlayerController(
 
     val player: ExoPlayer = buildExoPlayer(appContext, httpFactory, audioPipeline)
 
+    internal val sessionPlayer: MediaSessionForwardingPlayer =
+        MediaSessionForwardingPlayer(
+            player = player,
+            hasNextEpisode = { activePlan.nextEpisode != null },
+            hasPreviousEpisode = { activePlan.previousEpisode != null },
+            seekBackIncrementMs = { seekBackMs },
+            seekForwardIncrementMs = { seekForwardMs },
+            onPrepare = ::prepareFromMediaSession,
+            onPlay = ::playFromMediaSession,
+            onPause = ::pauseFromMediaSession,
+            onStop = ::finish,
+            onSeekBack = ::seekBackFromMediaSession,
+            onSeekForward = ::seekForwardFromMediaSession,
+            onSeekTo = ::seekToFromMediaSession,
+            onSeekToDefaultPosition = ::seekToDefaultPositionFromMediaSession,
+            onSeekToNextEpisode = ::switchToNextEpisodeFromMediaSession,
+            onSeekToPreviousEpisode = ::switchToPreviousEpisodeFromMediaSession,
+        )
+
+    internal var mediaSession: MediaSession? = null
+        private set
+
     val subtitleCues: SubtitleCueHolder = SubtitleCueHolder()
 
     val timeline: PlayerTimelineHolder =
@@ -1704,8 +1746,19 @@ internal class PlayerController(
         seekBackSeconds: Int,
         seekForwardSeconds: Int,
     ) {
-        seekBackMs = seekBackSeconds.coerceAtLeast(1) * MS_PER_SECOND
-        seekForwardMs = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
+        val nextBackMs = seekBackSeconds.coerceAtLeast(1) * MS_PER_SECOND
+        val nextForwardMs = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
+        val backChanged = nextBackMs != seekBackMs
+        val forwardChanged = nextForwardMs != seekForwardMs
+        if (!backChanged && !forwardChanged) return
+        seekBackMs = nextBackMs
+        seekForwardMs = nextForwardMs
+        sessionPlayer.notifySeekIncrementsChanged(
+            seekBackMs = nextBackMs,
+            seekForwardMs = nextForwardMs,
+            backChanged = backChanged,
+            forwardChanged = forwardChanged,
+        )
     }
 
     fun updateSegmentSkipPreferences(preferences: SegmentSkipPreferences) {
@@ -2457,6 +2510,7 @@ internal class PlayerController(
     fun finish() {
         if (closed) return
         closed = true
+        releaseMediaSession()
         syncPlaybackLoopMode()
         displayRefreshRateController.restore()
         resumeAfterScrub = false
@@ -2755,33 +2809,49 @@ internal class PlayerController(
 
         player.addListener(playerListener)
         player.addAnalyticsListener(analyticsListener)
-        syncRendererOffsets()
-        if (!initialPlanLoaded) {
-            loadPlanIntoPlayer(activePlan)
-        } else {
-            player.playerError?.let { handlePlayerError(it) }
+        try {
+            releaseMediaSession()
+            mediaSession = buildMediaSession()
+            syncRendererOffsets()
+            if (!initialPlanLoaded) {
+                loadPlanIntoPlayer(activePlan)
+            } else {
+                player.playerError?.let { handlePlayerError(it) }
+            }
+        } catch (t: Throwable) {
+            try {
+                releaseMediaSession()
+            } finally {
+                player.removeAnalyticsListener(analyticsListener)
+                player.removeListener(playerListener)
+            }
+            throw t
         }
         return {
             val finalPos = currentPositionMs()
             try {
                 displayRefreshRateController.restore()
             } finally {
-                player.removeAnalyticsListener(analyticsListener)
-                player.removeListener(playerListener)
-                player.release()
-                notifyPlaybackActive(false)
-                val wasClosed = closed
-                closed = true
-                syncPlaybackLoopMode()
-                if (!wasClosed) {
-                    dispatch(
-                        AppEvent.ClosePlayback(
-                            plan = activePlan,
-                            finalPositionMs = finalPos,
-                            audioStreamIndex = hudState.selectedAudioIndex,
-                            subtitleSelection = hudState.selectedSubtitle,
-                        ),
-                    )
+                try {
+                    releaseMediaSession()
+                } finally {
+                    player.removeAnalyticsListener(analyticsListener)
+                    player.removeListener(playerListener)
+                    player.release()
+                    notifyPlaybackActive(false)
+                    val wasClosed = closed
+                    closed = true
+                    syncPlaybackLoopMode()
+                    if (!wasClosed) {
+                        dispatch(
+                            AppEvent.ClosePlayback(
+                                plan = activePlan,
+                                finalPositionMs = finalPos,
+                                audioStreamIndex = hudState.selectedAudioIndex,
+                                subtitleSelection = hudState.selectedSubtitle,
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -2916,17 +2986,116 @@ internal class PlayerController(
         val itemBuilder =
             MediaItem
                 .Builder()
+                .setMediaId(plan.itemId)
                 .setUri(plan.streamUrl)
+                .setMediaMetadata(buildPlaybackMediaMetadata(appContext, plan))
                 .setSubtitleConfigurations(subtitles)
         if (plan.isHls) {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
 
         player.setMediaItem(itemBuilder.build(), plan.resumePositionMs.toLong())
+        sessionPlayer.notifyAvailableCommandsChanged()
         syncRendererOffsets()
         applyEffectivePlaybackSpeed()
         player.playWhenReady = true
         player.prepare()
+    }
+
+    private fun buildMediaSession(): MediaSession {
+        val artworkDataSourceFactory =
+            DefaultDataSource.Factory(
+                appContext,
+                DefaultHttpDataSource
+                    .Factory()
+                    .setAllowCrossProtocolRedirects(true),
+            )
+        val bitmapLoader =
+            CacheBitmapLoader(
+                DataSourceBitmapLoader
+                    .Builder(appContext)
+                    .setDataSourceFactory(artworkDataSourceFactory)
+                    .setMaximumOutputDimension(MediaSession.getBitmapDimensionLimit(appContext))
+                    .build(),
+            )
+        return MediaSession
+            .Builder(appContext, sessionPlayer)
+            .setId(MEDIA_SESSION_ID)
+            .setSessionActivity(buildSessionActivityPendingIntent(appContext))
+            .setBitmapLoader(bitmapLoader)
+            .build()
+    }
+
+    private fun releaseMediaSession() {
+        val session = mediaSession ?: return
+        mediaSession = null
+        session.release()
+    }
+
+    private fun prepareFromMediaSession() {
+        if (closed || isReloading) return
+        if (hudState.playbackError != null || player.playerError != null) {
+            retryPlayback()
+            return
+        }
+        player.prepare()
+    }
+
+    private fun playFromMediaSession() {
+        if (closed || isReloading) return
+        if (hudState.playbackError != null || player.playerError != null) {
+            retryPlayback()
+            return
+        }
+        if (timeline.scrubPreviewMs != null) {
+            resumeAfterScrub = true
+            commitPendingScrub()
+            return
+        }
+        player.play()
+    }
+
+    private fun pauseFromMediaSession() {
+        if (closed || isReloading) return
+        if (timeline.scrubPreviewMs != null) {
+            resumeAfterScrub = false
+            commitPendingScrub()
+            return
+        }
+        suppressNextUnpausedReport = false
+        clearSpeedHoldBoost()
+        player.pause()
+    }
+
+    private fun seekBackFromMediaSession() {
+        if (closed || isReloading || hudState.playbackError != null || player.playerError != null) return
+        seekBack(showHud = false)
+    }
+
+    private fun seekForwardFromMediaSession() {
+        if (closed || isReloading || hudState.playbackError != null || player.playerError != null) return
+        seekForward(showHud = false)
+    }
+
+    private fun seekToFromMediaSession(positionMs: Long) {
+        if (closed || isReloading || hudState.playbackError != null || player.playerError != null) return
+        val targetMs = if (positionMs == C.TIME_UNSET) 0L else positionMs
+        seekToPosition(targetMs, showHud = false)
+    }
+
+    private fun seekToDefaultPositionFromMediaSession() {
+        if (closed || isReloading || hudState.playbackError != null || player.playerError != null) return
+        seekToPosition(0L, showHud = false)
+    }
+
+    private fun switchToNextEpisodeFromMediaSession() {
+        if (closed || isReloading) return
+        switchToNextEpisode()
+    }
+
+    private fun switchToPreviousEpisodeFromMediaSession() {
+        if (closed || isReloading) return
+        switchToPreviousEpisode()
     }
 
     private fun syncRendererOffsets() {
@@ -3460,6 +3629,554 @@ internal enum class PlaybackLoopMode {
     Active,
     Paused,
     Closed,
+}
+
+@OptIn(UnstableApi::class)
+internal class MediaSessionForwardingPlayer(
+    player: Player,
+    private val hasNextEpisode: () -> Boolean,
+    private val hasPreviousEpisode: () -> Boolean,
+    private val seekBackIncrementMs: () -> Long,
+    private val seekForwardIncrementMs: () -> Long,
+    private val onPrepare: () -> Unit,
+    private val onPlay: () -> Unit,
+    private val onPause: () -> Unit,
+    private val onStop: () -> Unit,
+    private val onSeekBack: () -> Unit,
+    private val onSeekForward: () -> Unit,
+    private val onSeekTo: (Long) -> Unit,
+    private val onSeekToDefaultPosition: () -> Unit,
+    private val onSeekToNextEpisode: () -> Unit,
+    private val onSeekToPreviousEpisode: () -> Unit,
+) : ForwardingPlayer(player) {
+    private val wrappedListeners = IdentityHashMap<Player.Listener, Player.Listener>()
+    private var lastNotifiedCommands: Player.Commands? = null
+
+    private inner class CommandsForwardingListener(
+        private val delegate: Player.Listener,
+    ) : Player.Listener {
+        override fun onEvents(
+            player: Player,
+            events: Player.Events,
+        ) {
+            delegate.onEvents(player, events)
+        }
+
+        override fun onTimelineChanged(
+            timeline: Timeline,
+            reason: Int,
+        ) {
+            delegate.onTimelineChanged(timeline, reason)
+        }
+
+        override fun onMediaItemTransition(
+            mediaItem: MediaItem?,
+            reason: Int,
+        ) {
+            delegate.onMediaItemTransition(mediaItem, reason)
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            delegate.onTracksChanged(tracks)
+        }
+
+        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+            delegate.onMediaMetadataChanged(mediaMetadata)
+        }
+
+        override fun onPlaylistMetadataChanged(mediaMetadata: MediaMetadata) {
+            delegate.onPlaylistMetadataChanged(mediaMetadata)
+        }
+
+        override fun onIsLoadingChanged(isLoading: Boolean) {
+            delegate.onIsLoadingChanged(isLoading)
+        }
+
+        override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+            val augmented = augmentAvailableCommands(availableCommands)
+            lastNotifiedCommands = augmented
+            delegate.onAvailableCommandsChanged(augmented)
+        }
+
+        override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) {
+            delegate.onTrackSelectionParametersChanged(parameters)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            delegate.onPlaybackStateChanged(playbackState)
+        }
+
+        override fun onPlayWhenReadyChanged(
+            playWhenReady: Boolean,
+            reason: Int,
+        ) {
+            delegate.onPlayWhenReadyChanged(playWhenReady, reason)
+        }
+
+        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+            delegate.onPlaybackSuppressionReasonChanged(playbackSuppressionReason)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            delegate.onIsPlayingChanged(isPlaying)
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            delegate.onRepeatModeChanged(repeatMode)
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            delegate.onShuffleModeEnabledChanged(shuffleModeEnabled)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            delegate.onPlayerError(error)
+        }
+
+        override fun onPlayerErrorChanged(error: PlaybackException?) {
+            delegate.onPlayerErrorChanged(error)
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            delegate.onPositionDiscontinuity(oldPosition, newPosition, reason)
+        }
+
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            delegate.onPlaybackParametersChanged(playbackParameters)
+        }
+
+        override fun onSeekBackIncrementChanged(seekBackIncrementMs: Long) {
+            delegate.onSeekBackIncrementChanged(this@MediaSessionForwardingPlayer.seekBackIncrementMs())
+        }
+
+        override fun onSeekForwardIncrementChanged(seekForwardIncrementMs: Long) {
+            delegate.onSeekForwardIncrementChanged(this@MediaSessionForwardingPlayer.seekForwardIncrementMs())
+        }
+
+        override fun onMaxSeekToPreviousPositionChanged(maxSeekToPreviousPositionMs: Long) {
+            delegate.onMaxSeekToPreviousPositionChanged(maxSeekToPreviousPositionMs)
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            delegate.onAudioSessionIdChanged(audioSessionId)
+        }
+
+        override fun onAudioAttributesChanged(audioAttributes: AudioAttributes) {
+            delegate.onAudioAttributesChanged(audioAttributes)
+        }
+
+        override fun onVolumeChanged(volume: Float) {
+            delegate.onVolumeChanged(volume)
+        }
+
+        override fun onSkipSilenceEnabledChanged(skipSilenceEnabled: Boolean) {
+            delegate.onSkipSilenceEnabledChanged(skipSilenceEnabled)
+        }
+
+        override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) {
+            delegate.onDeviceInfoChanged(deviceInfo)
+        }
+
+        override fun onDeviceVolumeChanged(
+            volume: Int,
+            muted: Boolean,
+        ) {
+            delegate.onDeviceVolumeChanged(volume, muted)
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            delegate.onVideoSizeChanged(videoSize)
+        }
+
+        override fun onSurfaceSizeChanged(
+            width: Int,
+            height: Int,
+        ) {
+            delegate.onSurfaceSizeChanged(width, height)
+        }
+
+        override fun onRenderedFirstFrame() {
+            delegate.onRenderedFirstFrame()
+        }
+
+        override fun onCues(cueGroup: CueGroup) {
+            delegate.onCues(cueGroup)
+        }
+
+        override fun onMetadata(metadata: Metadata) {
+            delegate.onMetadata(metadata)
+        }
+    }
+
+    override fun addListener(listener: Player.Listener) {
+        if (wrappedListeners.containsKey(listener)) return
+        val wrapped = CommandsForwardingListener(listener)
+        wrappedListeners[listener] = wrapped
+        super.addListener(wrapped)
+    }
+
+    override fun removeListener(listener: Player.Listener) {
+        val wrapped = wrappedListeners.remove(listener) ?: return
+        if (wrappedListeners.isEmpty()) {
+            lastNotifiedCommands = null
+        }
+        super.removeListener(wrapped)
+    }
+
+    override fun getAvailableCommands(): Player.Commands = augmentAvailableCommands(super.getAvailableCommands())
+
+    override fun isCommandAvailable(command: Int): Boolean =
+        when (command) {
+            Player.COMMAND_SET_REPEAT_MODE,
+            Player.COMMAND_SET_SHUFFLE_MODE,
+            Player.COMMAND_SET_SPEED_AND_PITCH,
+            -> false
+
+            Player.COMMAND_SEEK_TO_NEXT,
+            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            -> hasNextEpisode()
+
+            Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            -> hasPreviousEpisode()
+
+            else -> super.isCommandAvailable(command)
+        }
+
+    override fun hasNextMediaItem(): Boolean = hasNextEpisode()
+
+    override fun hasPreviousMediaItem(): Boolean = hasPreviousEpisode()
+
+    override fun getSeekBackIncrement(): Long = seekBackIncrementMs()
+
+    override fun getSeekForwardIncrement(): Long = seekForwardIncrementMs()
+
+    override fun prepare() {
+        onPrepare()
+    }
+
+    override fun play() {
+        onPlay()
+    }
+
+    override fun pause() {
+        onPause()
+    }
+
+    override fun stop() {
+        onStop()
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        if (playWhenReady) {
+            onPlay()
+        } else {
+            onPause()
+        }
+    }
+
+    override fun setRepeatMode(repeatMode: Int) = Unit
+
+    override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) = Unit
+
+    override fun setPlaybackParameters(playbackParameters: PlaybackParameters) = Unit
+
+    override fun setPlaybackSpeed(speed: Float) = Unit
+
+    override fun seekBack() {
+        onSeekBack()
+    }
+
+    override fun seekForward() {
+        onSeekForward()
+    }
+
+    override fun seekTo(positionMs: Long) {
+        onSeekTo(positionMs)
+    }
+
+    override fun seekTo(
+        mediaItemIndex: Int,
+        positionMs: Long,
+    ) {
+        if (mediaItemIndex == C.INDEX_UNSET || mediaItemIndex == currentMediaItemIndex) {
+            onSeekTo(positionMs)
+        }
+    }
+
+    override fun seekToDefaultPosition() {
+        onSeekToDefaultPosition()
+    }
+
+    override fun seekToDefaultPosition(mediaItemIndex: Int) {
+        if (mediaItemIndex == C.INDEX_UNSET || mediaItemIndex == currentMediaItemIndex) {
+            onSeekToDefaultPosition()
+        }
+    }
+
+    override fun seekToNext() {
+        if (hasNextEpisode()) {
+            onSeekToNextEpisode()
+        }
+    }
+
+    override fun seekToNextMediaItem() {
+        if (hasNextEpisode()) {
+            onSeekToNextEpisode()
+        }
+    }
+
+    override fun seekToPrevious() {
+        if (hasPreviousEpisode()) {
+            onSeekToPreviousEpisode()
+        }
+    }
+
+    override fun seekToPreviousMediaItem() {
+        if (hasPreviousEpisode()) {
+            onSeekToPreviousEpisode()
+        }
+    }
+
+    fun notifyAvailableCommandsChanged() {
+        val updated = availableCommands
+        if (updated == lastNotifiedCommands) return
+        lastNotifiedCommands = updated
+        val listeners = wrappedListeners.keys.toList()
+        if (listeners.isEmpty()) return
+        val events =
+            Player.Events(
+                FlagSet
+                    .Builder()
+                    .add(Player.EVENT_AVAILABLE_COMMANDS_CHANGED)
+                    .build(),
+            )
+        for (listener in listeners) {
+            listener.onAvailableCommandsChanged(updated)
+            listener.onEvents(this, events)
+        }
+    }
+
+    fun notifySeekIncrementsChanged(
+        seekBackMs: Long,
+        seekForwardMs: Long,
+        backChanged: Boolean,
+        forwardChanged: Boolean,
+    ) {
+        if (!backChanged && !forwardChanged) return
+        val listeners = wrappedListeners.keys.toList()
+        if (listeners.isEmpty()) return
+        val events =
+            Player.Events(
+                FlagSet
+                    .Builder()
+                    .addIf(Player.EVENT_SEEK_BACK_INCREMENT_CHANGED, backChanged)
+                    .addIf(Player.EVENT_SEEK_FORWARD_INCREMENT_CHANGED, forwardChanged)
+                    .build(),
+            )
+        for (listener in listeners) {
+            if (backChanged) {
+                listener.onSeekBackIncrementChanged(seekBackMs)
+            }
+            if (forwardChanged) {
+                listener.onSeekForwardIncrementChanged(seekForwardMs)
+            }
+            listener.onEvents(this, events)
+        }
+    }
+
+    private fun augmentAvailableCommands(base: Player.Commands): Player.Commands {
+        val next = hasNextEpisode()
+        val previous = hasPreviousEpisode()
+        return base
+            .buildUpon()
+            .remove(Player.COMMAND_SET_REPEAT_MODE)
+            .remove(Player.COMMAND_SET_SHUFFLE_MODE)
+            .remove(Player.COMMAND_SET_SPEED_AND_PITCH)
+            .remove(Player.COMMAND_SEEK_TO_NEXT)
+            .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+            .remove(Player.COMMAND_SEEK_TO_PREVIOUS)
+            .remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            .addIf(Player.COMMAND_SEEK_TO_NEXT, next)
+            .addIf(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, next)
+            .addIf(Player.COMMAND_SEEK_TO_PREVIOUS, previous)
+            .addIf(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, previous)
+            .build()
+    }
+}
+
+internal fun buildPlaybackMediaMetadata(
+    context: Context,
+    plan: PlaybackPlan,
+): MediaMetadata {
+    val baseTitle = plan.title.trim().takeIf { it.isNotEmpty() }
+    val builder =
+        MediaMetadata
+            .Builder()
+            .setMediaType(resolveMediaMetadataType(plan))
+
+    val title: String?
+    val subtitle: String?
+    val albumTitle: String?
+    when (val planSubtitle = plan.subtitle) {
+        null -> {
+            title = baseTitle
+            subtitle = null
+            albumTitle = null
+        }
+
+        is ItemSubtitle.Year -> {
+            title = baseTitle
+            subtitle = planSubtitle.year.takeIf { it > 0u }?.toString()
+            albumTitle = null
+            if (planSubtitle.year > 0u) {
+                builder.setRecordingYear(planSubtitle.year.toInt())
+            }
+        }
+
+        is ItemSubtitle.Season -> {
+            title = baseTitle
+            subtitle =
+                planSubtitle.seasonTitle?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: planSubtitle.seasonNumber?.let {
+                        context.getString(R.string.season_number_label, it.toInt())
+                    }
+            albumTitle = baseTitle
+        }
+
+        is ItemSubtitle.Episode -> {
+            val code = formatEpisodeCode(context, planSubtitle.seasonNumber, planSubtitle.episodeNumber)
+            val episodeTitle = planSubtitle.episodeTitle?.trim()?.takeIf { it.isNotEmpty() }
+            if (episodeTitle != null) {
+                title = episodeTitle
+                subtitle =
+                    when {
+                        baseTitle != null && code != null -> {
+                            context.getString(R.string.episode_subtitle_with_title, baseTitle, code)
+                        }
+
+                        baseTitle != null -> {
+                            baseTitle
+                        }
+
+                        else -> {
+                            code
+                        }
+                    }
+            } else {
+                title = baseTitle
+                subtitle = code
+            }
+            albumTitle = baseTitle
+        }
+    }
+
+    if (title != null) {
+        builder.setTitle(title)
+        builder.setDisplayTitle(title)
+    }
+    if (subtitle != null) {
+        builder.setSubtitle(subtitle)
+        builder.setArtist(subtitle)
+    }
+    if (albumTitle != null) {
+        builder.setAlbumTitle(albumTitle)
+    }
+    val durationMs = plan.durationMs?.takeIf { it > 0UL && it <= Long.MAX_VALUE.toULong() }?.toLong()
+    if (durationMs != null) {
+        builder.setDurationMs(durationMs)
+    }
+    parseArtworkUri(plan.artworkUrl)?.let(builder::setArtworkUri)
+    return builder.build()
+}
+
+private fun resolveMediaMetadataType(plan: PlaybackPlan): Int =
+    when (plan.mediaKind) {
+        MediaKind.MOVIE -> {
+            MediaMetadata.MEDIA_TYPE_MOVIE
+        }
+
+        MediaKind.EPISODE,
+        MediaKind.SERIES,
+        MediaKind.SEASON,
+        -> {
+            MediaMetadata.MEDIA_TYPE_TV_SHOW
+        }
+
+        MediaKind.COLLECTION,
+        MediaKind.OTHER,
+        -> {
+            MediaMetadata.MEDIA_TYPE_VIDEO
+        }
+
+        null -> {
+            when {
+                plan.subtitle is ItemSubtitle.Episode ||
+                    plan.subtitle is ItemSubtitle.Season ||
+                    plan.previousEpisode != null ||
+                    plan.nextEpisode != null -> {
+                    MediaMetadata.MEDIA_TYPE_TV_SHOW
+                }
+
+                plan.subtitle is ItemSubtitle.Year -> {
+                    MediaMetadata.MEDIA_TYPE_MOVIE
+                }
+
+                else -> {
+                    MediaMetadata.MEDIA_TYPE_VIDEO
+                }
+            }
+        }
+    }
+
+private fun formatEpisodeCode(
+    context: Context,
+    seasonNumber: UInt?,
+    episodeNumber: UInt?,
+): String? =
+    when {
+        seasonNumber != null && episodeNumber != null -> {
+            context.getString(R.string.episode_season_number, seasonNumber.toInt(), episodeNumber.toInt())
+        }
+
+        episodeNumber != null -> {
+            context.getString(R.string.episode_number_only, episodeNumber.toInt())
+        }
+
+        seasonNumber != null -> {
+            context.getString(R.string.episode_season_only, seasonNumber.toInt())
+        }
+
+        else -> {
+            null
+        }
+    }
+
+private fun parseArtworkUri(artworkUrl: String?): Uri? {
+    val trimmed = artworkUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val uri = trimmed.toUri()
+    val scheme = uri.scheme?.lowercase(Locale.ROOT)
+    return if (scheme == "http" || scheme == "https") uri else null
+}
+
+private fun buildSessionActivityPendingIntent(context: Context): PendingIntent {
+    val intent =
+        Intent(context, MainActivity::class.java)
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            )
+    return PendingIntent.getActivity(
+        context,
+        MEDIA_SESSION_ACTIVITY_REQUEST_CODE,
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 }
 
 internal fun resolvePlaybackLoopMode(

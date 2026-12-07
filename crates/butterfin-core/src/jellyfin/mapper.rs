@@ -78,6 +78,15 @@ const EPISODE_SLOTS: &[ImageSlot] = &[
     ImageSlot::ParentThumb,
 ];
 
+const PLAYBACK_EPISODE_ARTWORK_SLOTS: &[ImageSlot] = &[
+    ImageSlot::Primary,
+    ImageSlot::SeriesPrimary,
+    ImageSlot::Thumb,
+    ImageSlot::Backdrop,
+    ImageSlot::ParentThumb,
+    ImageSlot::ParentBackdrop,
+];
+
 pub(super) fn map_server_info(raw: RawPublicServerInfo) -> ServerInfo {
     ServerInfo {
         id: raw.id,
@@ -964,6 +973,7 @@ pub(super) struct PlaybackContext<'a> {
     pub(super) base_url: &'a str,
     pub(super) device_id: &'a str,
     pub(super) auth_header: &'a str,
+    pub(super) image_widths: ImageWidths,
     pub(super) max_bitrate_bps: Option<u32>,
     pub(super) media_source_id: Option<&'a str>,
     pub(super) audio_stream_index: Option<u32>,
@@ -1204,6 +1214,25 @@ pub(super) fn map_playback_plan(
         item.trickplay.as_ref(),
     );
     let chapters = map_chapters(ctx.base_url, &item.id, &item.chapters);
+    let artwork_url = match item.item_type {
+        RawItemType::Episode => resolve_image_url(
+            ctx.base_url,
+            item,
+            ctx.image_widths.card_px,
+            PLAYBACK_EPISODE_ARTWORK_SLOTS,
+        ),
+        RawItemType::Movie
+        | RawItemType::Series
+        | RawItemType::Season
+        | RawItemType::BoxSet
+        | RawItemType::Other => resolve_image_url(
+            ctx.base_url,
+            item,
+            ctx.image_widths.poster_px,
+            POSTER_CARD_SLOTS,
+        ),
+    };
+    let media_kind = Some(map_media_kind(item.item_type));
 
     Ok(PlaybackPlan {
         item_id: item.id.clone(),
@@ -1230,6 +1259,8 @@ pub(super) fn map_playback_plan(
         trickplay,
         chapters,
         segments: ctx.segments,
+        artwork_url,
+        media_kind,
     })
 }
 
@@ -2855,6 +2886,7 @@ mod tests {
             base_url: "https://jf.local",
             device_id: "dev-1",
             auth_header: "MediaBrowser ...",
+            image_widths: DisplayProfile::Tv.image_widths(),
             max_bitrate_bps: None,
             media_source_id: None,
             audio_stream_index: None,
@@ -5761,5 +5793,130 @@ mod tests {
         assert_eq!(detail.similar, similar);
         assert_eq!(detail.extras, extras);
         assert_eq!(detail.local_trailer_id.as_deref(), Some("trl-1"));
+    }
+
+    #[test]
+    fn maps_playback_plan_artwork_url_and_media_kind_for_movies_and_episodes() {
+        let playback_json = json!({
+            "PlaySessionId": "sess-art",
+            "MediaSources": [{
+                "Id": "src-art",
+                "Container": "mkv",
+                "SupportsDirectPlay": true,
+                "MediaStreams": []
+            }]
+        })
+        .to_string();
+
+        let movie_item: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-7",
+                "Name": "Arrival",
+                "Type": "Movie",
+                "ProductionYear": 2016,
+                "ImageTags": { "Primary": "mov-tag" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let tv_widths = DisplayProfile::Tv.image_widths();
+        let movie_plan = map_playback_plan(
+            PlaybackContext {
+                image_widths: tv_widths,
+                ..default_playback_context()
+            },
+            &movie_item,
+            decode(&playback_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(movie_plan.media_kind, Some(MediaKind::Movie));
+        assert_eq!(
+            movie_plan.artwork_url.as_deref(),
+            Some(
+                "https://jf.local/Items/mov-7/Images/Primary?maxWidth=320&quality=85&format=webp&tag=mov-tag"
+            )
+        );
+
+        let episode_item: RawBaseItem = decode(
+            &json!({
+                "Id": "ep-4",
+                "Name": "The You You Are",
+                "Type": "Episode",
+                "SeriesId": "ser-1",
+                "SeriesName": "Severance",
+                "ParentIndexNumber": 1,
+                "IndexNumber": 4,
+                "ImageTags": { "Primary": "ep-tag" },
+                "SeriesPrimaryImageTag": "ser-tag"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mobile_widths = DisplayProfile::Mobile.image_widths();
+        let episode_plan = map_playback_plan(
+            PlaybackContext {
+                image_widths: mobile_widths,
+                ..default_playback_context()
+            },
+            &episode_item,
+            decode(&playback_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(episode_plan.media_kind, Some(MediaKind::Episode));
+        assert_eq!(
+            episode_plan.artwork_url.as_deref(),
+            Some(
+                "https://jf.local/Items/ep-4/Images/Primary?maxWidth=360&quality=85&format=webp&tag=ep-tag"
+            )
+        );
+
+        let fallback_episode_item: RawBaseItem = decode(
+            &json!({
+                "Id": "ep-5",
+                "Name": "The Grim Barbarity of Optics and Design",
+                "Type": "Episode",
+                "SeriesId": "ser-1",
+                "SeriesName": "Severance",
+                "ParentIndexNumber": 1,
+                "IndexNumber": 5,
+                "SeriesPrimaryImageTag": "ser-tag"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let fallback_episode_plan = map_playback_plan(
+            PlaybackContext {
+                image_widths: tv_widths,
+                ..default_playback_context()
+            },
+            &fallback_episode_item,
+            decode(&playback_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(fallback_episode_plan.media_kind, Some(MediaKind::Episode));
+        assert_eq!(
+            fallback_episode_plan.artwork_url.as_deref(),
+            Some(
+                "https://jf.local/Items/ser-1/Images/Primary?maxWidth=560&quality=85&format=webp&tag=ser-tag"
+            )
+        );
+
+        let untagged_movie: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-empty",
+                "Name": "No Art",
+                "Type": "Movie"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let untagged_plan = map_playback_plan(
+            default_playback_context(),
+            &untagged_movie,
+            decode(&playback_json).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(untagged_plan.media_kind, Some(MediaKind::Movie));
+        assert_eq!(untagged_plan.artwork_url, None);
     }
 }

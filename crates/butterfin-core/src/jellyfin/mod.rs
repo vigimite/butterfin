@@ -851,6 +851,7 @@ impl MediaServer for JellyfinServer {
                 base_url: base,
                 device_id: &identity.device_id,
                 auth_header: &auth,
+                image_widths: widths,
                 max_bitrate_bps: request.max_bitrate_bps,
                 media_source_id: request.media_source_id.as_deref(),
                 audio_stream_index: request.audio_stream_index,

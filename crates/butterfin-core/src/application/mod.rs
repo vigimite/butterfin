@@ -839,6 +839,8 @@ mod tests {
                     trickplay: None,
                     chapters: Vec::new(),
                     segments: Vec::new(),
+                    artwork_url: None,
+                    media_kind: Some(MediaKind::Movie),
                 }))
         }
 
