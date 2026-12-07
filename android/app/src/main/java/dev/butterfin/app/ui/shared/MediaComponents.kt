@@ -1456,7 +1456,7 @@ fun MediaArtwork(
     } else if (request != null) {
         AsyncImage(
             model = request,
-            contentDescription = contentDescription,
+            contentDescription = contentDescription.takeIf { it.isNotBlank() },
             contentScale = contentScale,
             placeholder = placeholderPainter,
             onSuccess = { loadFailed = false },

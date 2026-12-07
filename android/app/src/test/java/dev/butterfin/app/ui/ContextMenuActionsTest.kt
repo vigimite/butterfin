@@ -394,7 +394,7 @@ private fun sampleHomeReadyState(
                         ),
                         MediaRail(
                             id = "latest-movies",
-                            kind = RailKind.Latest("Movies"),
+                            kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                             items = latest,
                         ),
                     ),

@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinIcons
@@ -29,6 +30,18 @@ import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
 
 private val CARD_SHAPE = RoundedCornerShape(10.dp)
+internal val MOBILE_POSTER_CARD_WIDTH = 124.dp
+internal val MOBILE_HOME_POSTER_CARD_WIDTH = 132.dp
+internal val MOBILE_LANDSCAPE_CARD_WIDTH = 220.dp
+internal val MOBILE_LANDSCAPE_CARD_HEIGHT = 124.dp
+internal val MOBILE_OVERLAY_LANDSCAPE_CARD_WIDTH = 264.dp
+internal val MOBILE_OVERLAY_LANDSCAPE_CARD_HEIGHT = 148.dp
+private const val MOBILE_POSTER_HEIGHT_RATIO = 1.5f
+
+internal enum class MobileCardCaptionMode {
+    Standard,
+    Overlay,
+}
 
 @Composable
 internal fun MobileMediaCard(
@@ -38,6 +51,8 @@ internal fun MobileMediaCard(
     modifier: Modifier = Modifier,
     forcePoster: Boolean = false,
     fillWidth: Boolean = forcePoster,
+    captionMode: MobileCardCaptionMode = MobileCardCaptionMode.Standard,
+    posterWidth: Dp = MOBILE_POSTER_CARD_WIDTH,
 ) {
     val usePoster =
         forcePoster ||
@@ -47,60 +62,102 @@ internal fun MobileMediaCard(
             }
     val (cardWidth, artworkHeight) =
         if (usePoster) {
-            124.dp to 186.dp
+            posterWidth to (posterWidth * MOBILE_POSTER_HEIGHT_RATIO)
         } else {
-            220.dp to 124.dp
-        }
-    val cardModifier =
-        if (fillWidth) {
-            modifier.fillMaxWidth()
-        } else {
-            modifier.width(cardWidth)
-        }
-    val artworkModifier =
-        if (fillWidth) {
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(if (usePoster) 2f / 3f else 16f / 9f)
-        } else {
-            Modifier
-                .fillMaxWidth()
-                .height(artworkHeight)
+            when (captionMode) {
+                MobileCardCaptionMode.Overlay -> {
+                    MOBILE_OVERLAY_LANDSCAPE_CARD_WIDTH to MOBILE_OVERLAY_LANDSCAPE_CARD_HEIGHT
+                }
+
+                MobileCardCaptionMode.Standard -> {
+                    MOBILE_LANDSCAPE_CARD_WIDTH to MOBILE_LANDSCAPE_CARD_HEIGHT
+                }
+            }
         }
 
-    Column(
-        modifier =
-            cardModifier
-                .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-    ) {
-        MediaThumbnailBox(
-            imageUrl = card.imageUrl,
-            contentDescription = card.title,
-            mediaKind = card.kind,
-            placeholderTitle = card.title,
-            isPlayed = card.isPlayed,
-            isFavorite = card.isFavorite,
-            remainingBadge = remainingBadgeText(card.badge),
-            progressFraction = card.progressFraction,
-            modifier = artworkModifier.clip(CARD_SHAPE),
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = card.title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        val subtitle = itemSubtitleText(card.subtitle)
-        if (!subtitle.isNullOrBlank()) {
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = ButterfinTheme.colors.mutedText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+    when (captionMode) {
+        MobileCardCaptionMode.Overlay -> {
+            val boxModifier =
+                if (fillWidth) {
+                    modifier
+                        .fillMaxWidth()
+                        .aspectRatio(if (usePoster) 2f / 3f else 16f / 9f)
+                } else {
+                    modifier
+                        .width(cardWidth)
+                        .height(artworkHeight)
+                }
+            MediaThumbnailBox(
+                imageUrl = card.imageUrl,
+                contentDescription = "",
+                mediaKind = card.kind,
+                placeholderTitle = null,
+                isPlayed = card.isPlayed,
+                isFavorite = card.isFavorite,
+                remainingBadge = remainingBadgeText(card.badge),
+                progressFraction = card.progressFraction,
+                overlayCaptionTitle = card.title,
+                overlayCaptionSubtitle = itemSubtitleText(card.subtitle, includeYear = false),
+                modifier =
+                    boxModifier
+                        .clip(CARD_SHAPE)
+                        .combinedClickable(onClick = onClick, onLongClick = onLongClick),
             )
+        }
+
+        MobileCardCaptionMode.Standard -> {
+            val cardModifier =
+                if (fillWidth) {
+                    modifier.fillMaxWidth()
+                } else {
+                    modifier.width(cardWidth)
+                }
+            val artworkModifier =
+                if (fillWidth) {
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(if (usePoster) 2f / 3f else 16f / 9f)
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .height(artworkHeight)
+                }
+
+            Column(
+                modifier =
+                    cardModifier
+                        .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            ) {
+                MediaThumbnailBox(
+                    imageUrl = card.imageUrl,
+                    contentDescription = card.title,
+                    mediaKind = card.kind,
+                    placeholderTitle = card.title,
+                    isPlayed = card.isPlayed,
+                    isFavorite = card.isFavorite,
+                    remainingBadge = remainingBadgeText(card.badge),
+                    progressFraction = card.progressFraction,
+                    modifier = artworkModifier.clip(CARD_SHAPE),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = card.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val subtitle = itemSubtitleText(card.subtitle)
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ButterfinTheme.colors.mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

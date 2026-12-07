@@ -33,6 +33,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -208,7 +209,7 @@ class MobileUiFixesTest {
                             listOf(
                                 MediaRail(
                                     id = "latest-movies",
-                                    kind = RailKind.Latest(libraryName = "Movies"),
+                                    kind = RailKind.Latest(libraryId = moviesLib.id, libraryName = "Movies"),
                                     items = listOf(homeCard),
                                 ),
                             ),
@@ -273,7 +274,7 @@ class MobileUiFixesTest {
         composeRule.runOnIdle { screenState = AppUiState.Ready(baseReady) }
         composeRule.waitForIdle()
         assertTextColor(latestMoviesLabel, Color.White)
-        assertTextColor("Arrival", Color.White)
+        assertAllTextColor("Arrival", Color.White)
 
         composeRule.runOnIdle {
             screenState =
@@ -1038,6 +1039,21 @@ class MobileUiFixesTest {
                 .fetchSemanticsNode()
         val layout = getTextLayoutResult(node)
         assertEquals(expectedColor, layout.layoutInput.style.color)
+    }
+
+    private fun assertAllTextColor(
+        text: String,
+        expectedColor: Color,
+    ) {
+        val nodes =
+            composeRule
+                .onAllNodesWithText(text, useUnmergedTree = true)
+                .fetchSemanticsNodes()
+        assertTrue(nodes.isNotEmpty())
+        for (node in nodes) {
+            val layout = getTextLayoutResult(node)
+            assertEquals(expectedColor, layout.layoutInput.style.color)
+        }
     }
 
     private fun getTextLayoutResult(node: SemanticsNode): TextLayoutResult {

@@ -624,7 +624,7 @@ class TvBackdropCrossfadeTest {
                     listOf(
                         MediaRail(
                             id = "latest-movies",
-                            kind = RailKind.Latest(libraryName = "Movies"),
+                            kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                             items =
                                 listOf(
                                     sampleCard("m-a", "Arrival", backdropUrl = urlA, imageUrl = imgA),

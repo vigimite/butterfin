@@ -1304,7 +1304,11 @@ pub enum RailKind {
     ContinueWatching,
     Favorites,
     Collections,
-    Latest { library_name: String },
+    Latest {
+        #[serde(default)]
+        library_id: String,
+        library_name: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
@@ -3284,5 +3288,26 @@ mod tests {
         assert!(custom.is_section_visible(&HomeSectionId::ContinueWatching));
         assert!(custom.is_section_visible(&HomeSectionId::Favorites));
         assert!(!custom.is_section_visible(&HomeSectionId::Collections));
+    }
+
+    #[test]
+    fn rail_kind_latest_deserializes_legacy_json_without_library_id() {
+        let legacy: RailKind =
+            serde_json::from_str(r#"{"Latest":{"library_name":"Movies"}}"#).unwrap();
+        assert_eq!(
+            legacy,
+            RailKind::Latest {
+                library_id: String::new(),
+                library_name: "Movies".into(),
+            }
+        );
+
+        let current = RailKind::Latest {
+            library_id: "lib-movies".into(),
+            library_name: "Movies".into(),
+        };
+        let encoded = serde_json::to_string(&current).unwrap();
+        let decoded: RailKind = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, current);
     }
 }

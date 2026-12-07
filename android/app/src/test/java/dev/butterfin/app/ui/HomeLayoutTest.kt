@@ -45,7 +45,9 @@ import dev.butterfin.app.state.defaultHomeLayoutSections
 import dev.butterfin.app.state.isDefaultHomeLayout
 import dev.butterfin.app.state.moveHomeSection
 import dev.butterfin.app.state.reconcileHomeLayoutSections
+import dev.butterfin.app.ui.mobile.MOBILE_HOME_CARD_TAG_PREFIX
 import dev.butterfin.app.ui.mobile.MOBILE_HOME_LAYOUT_SHEET_TEST_TAG
+import dev.butterfin.app.ui.mobile.MOBILE_HOME_LIST_TEST_TAG
 import dev.butterfin.app.ui.mobile.MobileHomeScreen
 import dev.butterfin.app.ui.mobile.MobileSettingsScreen
 import dev.butterfin.app.ui.shared.ButterfinTheme
@@ -253,7 +255,7 @@ class HomeLayoutTest {
                         ),
                         MediaRail(
                             id = "latest-lib-shows",
-                            kind = RailKind.Latest(libraryName = "TV Shows"),
+                            kind = RailKind.Latest(libraryId = "lib-shows", libraryName = "TV Shows"),
                             items = listOf(showCard),
                         ),
                         MediaRail(
@@ -338,7 +340,7 @@ class HomeLayoutTest {
                         ),
                         MediaRail(
                             id = "latest-lib-movies",
-                            kind = RailKind.Latest(libraryName = "Movies"),
+                            kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                             items = listOf(sampleCard(id = "mov-1", title = "Blade Runner", kind = MediaKind.MOVIE)),
                         ),
                     ),
@@ -360,7 +362,19 @@ class HomeLayoutTest {
                 .assertIsDisplayed()
                 .getUnclippedBoundsInRoot()
                 .top
-        val collectionsTop =
+        val collectionsTopBeforeScroll =
+            composeRule
+                .onNodeWithText(collectionsLabel)
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+                .top
+        assertTrue(favoritesTop < collectionsTopBeforeScroll)
+        composeRule.onNodeWithTag("${MOBILE_HOME_CARD_TAG_PREFIX}favorites-mov-fav").assertIsDisplayed()
+
+        composeRule.onNodeWithTag(MOBILE_HOME_LIST_TEST_TAG).performScrollToKey("latest-lib-movies")
+        composeRule.waitForIdle()
+
+        val collectionsTopAfterScroll =
             composeRule
                 .onNodeWithText(collectionsLabel)
                 .assertIsDisplayed()
@@ -372,11 +386,9 @@ class HomeLayoutTest {
                 .assertIsDisplayed()
                 .getUnclippedBoundsInRoot()
                 .top
-        assertTrue(favoritesTop < collectionsTop)
-        assertTrue(collectionsTop < latestMoviesTop)
-        composeRule.onNodeWithText("Arrival").assertIsDisplayed()
-        composeRule.onNodeWithText("Dune Collection").assertIsDisplayed()
-        composeRule.onNodeWithText("Blade Runner").assertIsDisplayed()
+        assertTrue(collectionsTopAfterScroll < latestMoviesTop)
+        composeRule.onNodeWithTag("${MOBILE_HOME_CARD_TAG_PREFIX}collections-col-1").assertIsDisplayed()
+        composeRule.onNodeWithTag("${MOBILE_HOME_CARD_TAG_PREFIX}latest-lib-movies-mov-1").assertIsDisplayed()
     }
 
     @Test

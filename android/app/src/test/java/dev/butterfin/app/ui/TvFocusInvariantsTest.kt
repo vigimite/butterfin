@@ -6308,7 +6308,7 @@ class TvFocusInvariantsTest {
                 ),
                 MediaRail(
                     id = "latest",
-                    kind = RailKind.Latest(libraryName = "Movies"),
+                    kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                     items =
                         listOf(
                             sampleSearchCard("m-1", "Arrival").copy(backdropUrl = "http://127.0.0.1:1/arrival.webp"),
@@ -11351,7 +11351,7 @@ class TvFocusInvariantsTest {
         val homeRail =
             MediaRail(
                 id = "rail-latest",
-                kind = RailKind.Latest("Movies"),
+                kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                 items = listOf(sampleCard),
             )
         var readyState by mutableStateOf(
@@ -12700,7 +12700,7 @@ class TvFocusInvariantsTest {
                                 ),
                                 MediaRail(
                                     id = "latest-movies",
-                                    kind = RailKind.Latest(libraryName = "Movies"),
+                                    kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                                     items = listOf(latestMovie),
                                 ),
                             ),

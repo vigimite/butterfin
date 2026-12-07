@@ -20,6 +20,7 @@
     <string name="action_remove_continue_watching">Remove from Continue Watching</string>
     <string name="action_details">Details</string>
     <string name="action_episodes">Episodes</string>
+    <string name="action_open">Open</string>
     <string name="action_open_collection">Open Collection</string>
     <string name="action_download_subtitles">Download Subtitles</string>
     <string name="action_trailer">Trailer</string>
@@ -110,6 +111,10 @@
     <string name="rail_latest_in">Latest in %1$s</string>
     <string name="rail_latest_library_fallback">Latest in Library</string>
     <string name="home_rail_collections">Collections</string>
+    <string name="home_hero_open_details">Open details for %1$s</string>
+    <string name="home_hero_page_indicator">Featured item %1$d of %2$d</string>
+    <string name="home_rail_open_library">Open %1$s library</string>
+    <string name="home_rail_open_favorites">Open Favorites</string>
     <string name="home_loading_libraries">Loading your libraries…</string>
     <string name="home_no_libraries">No video libraries found for this user.</string>
     <string name="home_all_rows_hidden">All Home rows are hidden. Re-enable them in Settings → Appearance.</string>

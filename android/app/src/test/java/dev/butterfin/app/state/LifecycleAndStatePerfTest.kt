@@ -83,7 +83,7 @@ class LifecycleAndStatePerfTest {
                                 ),
                                 MediaRail(
                                     id = "latest-movies",
-                                    kind = RailKind.Latest("Movies"),
+                                    kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                                     items = listOf(latestCard),
                                 ),
                             ),
@@ -242,12 +242,12 @@ class LifecycleAndStatePerfTest {
                                 ),
                                 MediaRail(
                                     id = "latest-movies",
-                                    kind = RailKind.Latest("Movies"),
+                                    kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                                     items = listOf(resumableMovie, untouchedCard),
                                 ),
                                 MediaRail(
                                     id = "latest-shows",
-                                    kind = RailKind.Latest("TV Shows"),
+                                    kind = RailKind.Latest(libraryId = "lib-shows", libraryName = "TV Shows"),
                                     items = listOf(nextUpCard),
                                 ),
                             ),
@@ -472,7 +472,7 @@ class LifecycleAndStatePerfTest {
                                 ),
                                 MediaRail(
                                     id = "latest-movies",
-                                    kind = RailKind.Latest("Movies"),
+                                    kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                                     items = listOf(rewatchedMovie),
                                 ),
                             ),
@@ -582,7 +582,7 @@ class LifecycleAndStatePerfTest {
                             listOf(
                                 MediaRail(
                                     id = "latest",
-                                    kind = RailKind.Latest("Movies"),
+                                    kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                                     items = listOf(card),
                                 ),
                             ),

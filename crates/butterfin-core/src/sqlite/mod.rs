@@ -1854,6 +1854,7 @@ mod tests {
                 MediaRail {
                     id: "latest-lib-mov".into(),
                     kind: RailKind::Latest {
+                        library_id: "lib-mov".into(),
                         library_name: "Movies".into(),
                     },
                     items: Vec::new(),
@@ -4648,5 +4649,34 @@ mod tests {
                 .unwrap();
             assert_eq!(remaining, 0);
         }
+    }
+
+    #[test]
+    fn home_cache_loads_legacy_latest_rail_json_without_library_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(tmp.path().to_str().unwrap()).unwrap();
+        let legacy_json = r#"{
+            "libraries":[{"id":"lib-mov","name":"Movies","kind":"Movies"}],
+            "rails":[{"id":"latest-lib-mov","kind":{"Latest":{"library_name":"Movies"}},"items":[]}]
+        }"#;
+        {
+            let state = store.lock().unwrap();
+            state
+                .conn
+                .execute(
+                    "INSERT INTO home_cache (cache_key, payload_json, updated_at) VALUES (?1, ?2, 1)",
+                    rusqlite::params!["srv-1:usr-1:mobile", legacy_json],
+                )
+                .unwrap();
+        }
+
+        let loaded = store.home_cache("srv-1:usr-1:mobile").unwrap().unwrap();
+        assert_eq!(
+            loaded.rails[0].kind,
+            RailKind::Latest {
+                library_id: String::new(),
+                library_name: "Movies".into(),
+            }
+        );
     }
 }

@@ -2068,7 +2068,10 @@ where
                 {
                     rails.push(MediaRail {
                         id: format!("{RAIL_LATEST}-{library_id}"),
-                        kind: RailKind::Latest { library_name },
+                        kind: RailKind::Latest {
+                            library_id,
+                            library_name,
+                        },
                         items,
                     });
                 }
@@ -6365,12 +6368,15 @@ mod tests {
             vec![
                 &RailKind::ContinueWatching,
                 &RailKind::Latest {
+                    library_id: "lib-movies".into(),
                     library_name: "Movies".into(),
                 },
                 &RailKind::Latest {
+                    library_id: "lib-shows".into(),
                     library_name: "TV Shows".into(),
                 },
                 &RailKind::Latest {
+                    library_id: "lib-kids".into(),
                     library_name: "Kids".into(),
                 },
             ]
@@ -6466,6 +6472,7 @@ mod tests {
                 (
                     "latest-lib-shows",
                     &RailKind::Latest {
+                        library_id: "lib-shows".into(),
                         library_name: "TV Shows".into(),
                     }
                 ),
@@ -6473,6 +6480,7 @@ mod tests {
                 (
                     "latest-lib-kids",
                     &RailKind::Latest {
+                        library_id: "lib-kids".into(),
                         library_name: "Kids".into(),
                     }
                 ),

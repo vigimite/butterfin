@@ -1,6 +1,8 @@
 package dev.butterfin.app.ui.mobile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,13 +10,20 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -32,14 +41,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,6 +80,12 @@ import uniffi.butterfin_core.SearchScope
 private val MOBILE_MENU_SHEET_SHAPE = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
 private val MOBILE_MENU_ROW_SHAPE = RoundedCornerShape(10.dp)
 private val MOBILE_LIBRARY_SWITCHER_SHAPE = RoundedCornerShape(8.dp)
+private const val HOME_TOP_BAR_TRANSITION_MS = 220
+private const val HOME_TOP_BAR_SCROLLED_ALPHA = 0.94f
+private val MOBILE_HOME_TOP_BAR_HEIGHT = 64.dp
+internal const val MOBILE_HOME_TOP_BAR_TEST_TAG = "mobile-home-top-bar"
+internal const val MOBILE_HOME_TOP_BAR_OVERLAY_TEST_TAG = "mobile-home-top-bar-overlay"
+internal const val MOBILE_HOME_TOP_BAR_SCROLLED_TEST_TAG = "mobile-home-top-bar-scrolled"
 
 @Composable
 fun MobileRoot(
@@ -341,6 +362,12 @@ private fun MobileTabbedScaffold(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
+    val homeListState = key(ready.session.accountId) { rememberLazyListState() }
+    val homeHeroItems =
+        remember(ready.home.rails) {
+            buildMobileHomeHeroItems(ready.home.rails)
+        }
+    val hasHomeHero = homeHeroItems.isNotEmpty()
     val targetLibrary =
         ready.library
             ?.takeIf { active ->
@@ -358,105 +385,108 @@ private fun MobileTabbedScaffold(
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
-            TopAppBar(
-                colors =
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                    ),
-                title = {
-                    when (activeNav) {
-                        NavDestination.Home -> {
-                            Column {
-                                Text(
-                                    text = stringResource(R.string.app_name),
-                                    style = MaterialTheme.typography.titleLarge,
-                                )
-                                Text(
-                                    text =
-                                        stringResource(
-                                            R.string.home_session_header,
-                                            ready.session.serverName,
-                                            ready.session.username,
-                                        ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.mutedText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+            when (activeNav) {
+                NavDestination.Home -> {
+                    MobileHomeFloatingTopBar(
+                        serverName = ready.session.serverName,
+                        username = ready.session.username,
+                        listState = homeListState,
+                        hasHero = hasHomeHero,
+                        onOpenSearch = { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) },
+                    )
+                }
 
-                        NavDestination.Favorites -> {
-                            Text(
-                                text = stringResource(R.string.nav_favorites),
-                                style = MaterialTheme.typography.titleLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-
-                        is NavDestination.Library -> {
-                            if (ready.home.libraries.size > 1) {
-                                MobileLibrarySwitcherTitle(
-                                    activeLibraryId = activeNav.libraryId,
-                                    activeLibraryName = activeNav.name,
-                                    libraries = ready.home.libraries,
-                                    onSelectLibrary = { library ->
-                                        dispatch(AppEvent.SelectNav(NavDestination.Library(library.id, library.name)))
-                                    },
-                                )
-                            } else {
-                                Text(
-                                    text = activeNav.name,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-
-                        NavDestination.Settings -> {
-                            Text(
-                                text = stringResource(R.string.settings_title),
-                                style = MaterialTheme.typography.titleLarge,
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    when (activeNav) {
-                        NavDestination.Home,
-                        NavDestination.Favorites,
-                        -> {
-                            IconButton(onClick = { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) }) {
-                                Icon(
-                                    imageVector = ButterfinIcons.Search,
-                                    contentDescription = stringResource(R.string.search_title),
-                                )
-                            }
-                        }
-
-                        is NavDestination.Library -> {
-                            IconButton(
-                                onClick = {
-                                    dispatch(
-                                        AppEvent.OpenSearch(
-                                            ready.defaultSearchScope(activeNav.libraryId),
-                                        ),
+                NavDestination.Favorites,
+                is NavDestination.Library,
+                NavDestination.Settings,
+                -> {
+                    TopAppBar(
+                        colors =
+                            TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                titleContentColor = MaterialTheme.colorScheme.onBackground,
+                                actionIconContentColor = MaterialTheme.colorScheme.onBackground,
+                                navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                            ),
+                        title = {
+                            when (activeNav) {
+                                NavDestination.Favorites -> {
+                                    Text(
+                                        text = stringResource(R.string.nav_favorites),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = ButterfinIcons.Search,
-                                    contentDescription = stringResource(R.string.search_title),
-                                )
-                            }
-                        }
+                                }
 
-                        NavDestination.Settings -> Unit
-                    }
-                },
-            )
+                                is NavDestination.Library -> {
+                                    if (ready.home.libraries.size > 1) {
+                                        MobileLibrarySwitcherTitle(
+                                            activeLibraryId = activeNav.libraryId,
+                                            activeLibraryName = activeNav.name,
+                                            libraries = ready.home.libraries,
+                                            onSelectLibrary = { library ->
+                                                dispatch(
+                                                    AppEvent.SelectNav(NavDestination.Library(library.id, library.name)),
+                                                )
+                                            },
+                                        )
+                                    } else {
+                                        Text(
+                                            text = activeNav.name,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+
+                                NavDestination.Settings -> {
+                                    Text(
+                                        text = stringResource(R.string.settings_title),
+                                        style = MaterialTheme.typography.titleLarge,
+                                    )
+                                }
+
+                                NavDestination.Home -> Unit
+                            }
+                        },
+                        actions = {
+                            when (activeNav) {
+                                NavDestination.Favorites -> {
+                                    IconButton(onClick = { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) }) {
+                                        Icon(
+                                            imageVector = ButterfinIcons.Search,
+                                            contentDescription = stringResource(R.string.search_title),
+                                        )
+                                    }
+                                }
+
+                                is NavDestination.Library -> {
+                                    IconButton(
+                                        onClick = {
+                                            dispatch(
+                                                AppEvent.OpenSearch(
+                                                    ready.defaultSearchScope(activeNav.libraryId),
+                                                ),
+                                            )
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = ButterfinIcons.Search,
+                                            contentDescription = stringResource(R.string.search_title),
+                                        )
+                                    }
+                                }
+
+                                NavDestination.Home,
+                                NavDestination.Settings,
+                                -> Unit
+                            }
+                        },
+                    )
+                }
+            }
         },
         bottomBar = {
             val homeLabel = stringResource(R.string.nav_home)
@@ -496,75 +526,288 @@ private fun MobileTabbedScaffold(
             }
         },
     ) { innerPadding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-        ) {
-            if (ready.isOpeningPlayback) {
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = colors.accent,
-                    trackColor = colors.railSurface,
-                )
+        when (activeNav) {
+            NavDestination.Home -> {
+                if (hasHomeHero) {
+                    val layoutDirection = LocalLayoutDirection.current
+                    val topBarInset = innerPadding.calculateTopPadding()
+                    val homeBodyPadding =
+                        PaddingValues(
+                            start = innerPadding.calculateStartPadding(layoutDirection),
+                            end = innerPadding.calculateEndPadding(layoutDirection),
+                            bottom = innerPadding.calculateBottomPadding(),
+                        )
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(homeBodyPadding),
+                    ) {
+                        MobileHomeScreen(
+                            home = ready.home,
+                            dispatch = dispatch,
+                            listState = homeListState,
+                            topBarInset = topBarInset,
+                            isOpeningPlayback = ready.isOpeningPlayback,
+                            heroItems = homeHeroItems,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (ready.isOpeningPlayback || ready.transientError != null) {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .padding(top = topBarInset),
+                            ) {
+                                if (ready.isOpeningPlayback) {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = colors.accent,
+                                        trackColor = colors.railSurface,
+                                    )
+                                }
+                                if (ready.transientError != null) {
+                                    Text(
+                                        text = ready.transientError,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .background(colors.background.copy(alpha = 0.92f))
+                                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding),
+                    ) {
+                        if (ready.isOpeningPlayback) {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = colors.accent,
+                                trackColor = colors.railSurface,
+                            )
+                        }
+                        if (ready.transientError != null) {
+                            Text(
+                                text = ready.transientError,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                        MobileHomeScreen(
+                            home = ready.home,
+                            dispatch = dispatch,
+                            listState = homeListState,
+                            topBarInset = 0.dp,
+                            isOpeningPlayback = ready.isOpeningPlayback,
+                            heroItems = homeHeroItems,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
 
-            if (ready.transientError != null) {
-                Text(
-                    text = ready.transientError,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
+            NavDestination.Favorites,
+            is NavDestination.Library,
+            NavDestination.Settings,
+            -> {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                ) {
+                    if (ready.isOpeningPlayback) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = colors.accent,
+                            trackColor = colors.railSurface,
+                        )
+                    }
 
-            when (activeNav) {
-                NavDestination.Home -> {
-                    MobileHomeScreen(
-                        home = ready.home,
-                        dispatch = dispatch,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                    if (ready.transientError != null) {
+                        Text(
+                            text = ready.transientError,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
 
-                NavDestination.Favorites -> {
-                    MobileFavoritesScreen(
-                        favorites = ready.favorites,
-                        dispatch = dispatch,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                    when (activeNav) {
+                        NavDestination.Favorites -> {
+                            MobileFavoritesScreen(
+                                favorites = ready.favorites,
+                                dispatch = dispatch,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
 
-                is NavDestination.Library -> {
-                    MobileLibraryScreen(
-                        library = ready.libraryState(activeNav.libraryId, activeNav.name),
-                        dispatch = dispatch,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                        is NavDestination.Library -> {
+                            MobileLibraryScreen(
+                                library = ready.libraryState(activeNav.libraryId, activeNav.name),
+                                dispatch = dispatch,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
 
-                NavDestination.Settings -> {
-                    MobileSettingsScreen(
-                        session = ready.session,
-                        settings = ready.settings,
-                        bitrateOptions = ready.bitrateOptions,
-                        seekIntervalOptions = ready.seekIntervalOptions,
-                        dispatch = dispatch,
-                        modifier = Modifier.weight(1f),
-                        languageSettings = ready.languageSettings,
-                        libraryScan = ready.libraryScan,
-                        libraries = ready.home.libraries,
-                        homeLayout = ready.homeLayout,
-                        accountPin = ready.accountPin,
-                        serverEndpointsEditor = ready.serverEndpointsEditor,
-                        lastCrashLog = ready.lastCrashLog,
-                        aboutInfo = ready.aboutInfo,
-                    )
+                        NavDestination.Settings -> {
+                            MobileSettingsScreen(
+                                session = ready.session,
+                                settings = ready.settings,
+                                bitrateOptions = ready.bitrateOptions,
+                                seekIntervalOptions = ready.seekIntervalOptions,
+                                dispatch = dispatch,
+                                modifier = Modifier.weight(1f),
+                                languageSettings = ready.languageSettings,
+                                libraryScan = ready.libraryScan,
+                                libraries = ready.home.libraries,
+                                homeLayout = ready.homeLayout,
+                                accountPin = ready.accountPin,
+                                serverEndpointsEditor = ready.serverEndpointsEditor,
+                                lastCrashLog = ready.lastCrashLog,
+                                aboutInfo = ready.aboutInfo,
+                            )
+                        }
+
+                        NavDestination.Home -> Unit
+                    }
                 }
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MobileHomeFloatingTopBar(
+    serverName: String,
+    username: String,
+    listState: LazyListState,
+    hasHero: Boolean,
+    onOpenSearch: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    Box(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(MOBILE_HOME_TOP_BAR_TEST_TAG),
+    ) {
+        MobileHomeTopBarBackdrop(
+            listState = listState,
+            hasHero = hasHero,
+            backgroundColor = colors.background,
+            modifier = Modifier.matchParentSize(),
+        )
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                    .height(MOBILE_HOME_TOP_BAR_HEIGHT)
+                    .padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.home_session_header, serverName, username),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.84f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onOpenSearch) {
+                Icon(
+                    imageVector = ButterfinIcons.Search,
+                    contentDescription = stringResource(R.string.search_title),
+                    tint = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileHomeTopBarBackdrop(
+    listState: LazyListState,
+    hasHero: Boolean,
+    backgroundColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val isScrolled by
+        remember(listState, hasHero) {
+            derivedStateOf {
+                if (!hasHero) {
+                    true
+                } else if (listState.firstVisibleItemIndex > 0) {
+                    true
+                } else {
+                    val heroSize =
+                        listState.layoutInfo.visibleItemsInfo
+                            .firstOrNull { it.index == 0 }
+                            ?.size
+                            ?: 0
+                    heroSize > 0 && listState.firstVisibleItemScrollOffset >= heroSize / 2
+                }
+            }
+        }
+    val solidAlpha =
+        animateFloatAsState(
+            targetValue = if (isScrolled) 1f else 0f,
+            animationSpec = tween(durationMillis = HOME_TOP_BAR_TRANSITION_MS),
+            label = "mobileHomeTopBarBackdrop",
+        )
+    val solidBarColor =
+        remember(backgroundColor) {
+            backgroundColor.copy(alpha = HOME_TOP_BAR_SCROLLED_ALPHA)
+        }
+
+    Box(
+        modifier =
+            modifier
+                .testTag(
+                    if (isScrolled) {
+                        MOBILE_HOME_TOP_BAR_SCROLLED_TEST_TAG
+                    } else {
+                        MOBILE_HOME_TOP_BAR_OVERLAY_TEST_TAG
+                    },
+                ).drawWithCache {
+                    val topScrim =
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.76f),
+                            0.78f to Color.Black.copy(alpha = 0.44f),
+                            1.0f to Color.Transparent,
+                        )
+                    onDrawBehind {
+                        val progress = solidAlpha.value
+                        if (progress < 1f) {
+                            drawRect(brush = topScrim, alpha = 1f - progress)
+                        }
+                        if (progress > 0f) {
+                            drawRect(color = solidBarColor, alpha = progress)
+                        }
+                    }
+                },
+    )
 }
 
 @Composable
