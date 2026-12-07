@@ -70,6 +70,7 @@ import dev.butterfin.app.ui.player.subtitleColorLabel
 import dev.butterfin.app.ui.player.subtitleEdgeLabel
 import dev.butterfin.app.ui.player.subtitlePositionLabel
 import dev.butterfin.app.ui.player.subtitleSizeLabel
+import dev.butterfin.app.ui.shared.AUDIO_NORMALIZATION_MODES
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_STEP_MS
@@ -86,6 +87,8 @@ import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
+import dev.butterfin.app.ui.shared.audioNormalizationModeDescription
+import dev.butterfin.app.ui.shared.audioNormalizationModeLabel
 import dev.butterfin.app.ui.shared.audioSyncHintLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinColors
@@ -111,6 +114,7 @@ import dev.butterfin.app.ui.shared.withMode
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
+import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.LanguageOption
 import uniffi.butterfin_core.LibrarySummary
@@ -141,6 +145,8 @@ private sealed interface MobileSettingsSheet {
     data class SkipSegment(
         val kind: MediaSegmentKind,
     ) : MobileSettingsSheet
+
+    data object AudioLeveling : MobileSettingsSheet
 
     data object AudioLanguage : MobileSettingsSheet
 
@@ -253,7 +259,7 @@ private fun MobileSettingsCategoryHub(
             ),
         )
     val prefs = languageSettings.preferences
-    val audioSubtitlesSummary =
+    val baseAudioSubtitlesSummary =
         if (prefs == null) {
             stringResource(R.string.settings_subtitle_mode_default)
         } else {
@@ -274,6 +280,16 @@ private fun MobileSettingsCategoryHub(
                 audioName,
                 subtitleName,
                 subtitleModeLabel(prefs.subtitleMode),
+            )
+        }
+    val audioSubtitlesSummary =
+        if (settings.audioNormalizationMode == AudioNormalizationMode.OFF) {
+            baseAudioSubtitlesSummary
+        } else {
+            stringResource(
+                R.string.settings_summary_audio_subtitles_with_leveling,
+                baseAudioSubtitlesSummary,
+                audioNormalizationModeLabel(settings.audioNormalizationMode),
             )
         }
     val appearanceSummary = accentLabel(settings.accent)
@@ -534,9 +550,16 @@ private fun LazyListScope.mobileAudioAndSubtitlesCategoryItems(
 ) {
     val prefs = languageSettings.preferences
 
-    item(key = "audio-sync", contentType = "settings-group") {
+    item(key = "audio-group", contentType = "settings-group") {
         val offsetMs = settings.audioOffsetMs
         MobileSettingsGroupCard(title = stringResource(R.string.settings_group_audio)) {
+            MobileSettingsSelectRow(
+                title = stringResource(R.string.settings_audio_leveling_label),
+                subtitle = audioNormalizationModeDescription(settings.audioNormalizationMode),
+                value = audioNormalizationModeLabel(settings.audioNormalizationMode),
+                onClick = { onOpenSheet(MobileSettingsSheet.AudioLeveling) },
+            )
+            MobileSettingsRowDivider()
             MobileSettingsStepperRow(
                 title = stringResource(R.string.settings_default_audio_offset_label),
                 subtitle = audioSyncHintLabel(offsetMs),
@@ -559,7 +582,6 @@ private fun LazyListScope.mobileAudioAndSubtitlesCategoryItems(
             )
         }
     }
-
     item(key = "audio-language-preferences", contentType = "settings-group") {
         val colors = ButterfinTheme.colors
         MobileSettingsGroupCard(title = stringResource(R.string.settings_group_language_preferences)) {
@@ -1142,6 +1164,22 @@ private fun MobileSettingsSheetHost(
                             settings.segmentSkipPreferences.withMode(kind, mode),
                         ),
                     )
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        MobileSettingsSheet.AudioLeveling -> {
+            MobileOptionPickerSheet(
+                title = stringResource(R.string.settings_audio_leveling_label),
+                options = AUDIO_NORMALIZATION_MODES,
+                selectedOption = settings.audioNormalizationMode,
+                key = { it.name },
+                label = { audioNormalizationModeLabel(it) },
+                description = { audioNormalizationModeDescription(it) },
+                onSelect = { mode ->
+                    dispatch(AppEvent.SetAudioNormalizationMode(mode))
                     onDismiss()
                 },
                 onDismiss = onDismiss,

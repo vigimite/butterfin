@@ -334,6 +334,7 @@ private fun TvReadyContent(
                 autoPlayNextEpisode = ready.settings.autoPlayNextEpisode,
                 matchFrameRateMode = ready.settings.matchFrameRateMode,
                 defaultAudioOffsetMs = ready.settings.audioOffsetMs,
+                audioNormalizationMode = ready.settings.audioNormalizationMode,
                 onPlaybackActiveChanged = onPlaybackActiveChanged,
             )
         } else {

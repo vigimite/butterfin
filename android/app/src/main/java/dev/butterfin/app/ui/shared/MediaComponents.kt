@@ -66,6 +66,7 @@ import dev.butterfin.app.state.LibraryScanState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AudioChannelLayout
+import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.EpisodeItem
@@ -294,6 +295,47 @@ internal fun segmentSkipModeLabel(mode: SegmentSkipMode): String =
             SegmentSkipMode.ASK -> R.string.settings_segment_mode_ask
             SegmentSkipMode.AUTO_SKIP -> R.string.settings_segment_mode_auto_skip
             SegmentSkipMode.OFF -> R.string.settings_segment_mode_off
+        },
+    )
+
+internal val AUDIO_NORMALIZATION_MODES: List<AudioNormalizationMode> =
+    listOf(
+        AudioNormalizationMode.OFF,
+        AudioNormalizationMode.DIALOGUE_BOOST,
+        AudioNormalizationMode.NIGHT_MODE,
+    )
+
+internal fun AudioNormalizationMode.nextMode(): AudioNormalizationMode =
+    when (this) {
+        AudioNormalizationMode.OFF -> AudioNormalizationMode.DIALOGUE_BOOST
+        AudioNormalizationMode.DIALOGUE_BOOST -> AudioNormalizationMode.NIGHT_MODE
+        AudioNormalizationMode.NIGHT_MODE -> AudioNormalizationMode.OFF
+    }
+
+internal fun AudioNormalizationMode.previousMode(): AudioNormalizationMode =
+    when (this) {
+        AudioNormalizationMode.OFF -> AudioNormalizationMode.NIGHT_MODE
+        AudioNormalizationMode.DIALOGUE_BOOST -> AudioNormalizationMode.OFF
+        AudioNormalizationMode.NIGHT_MODE -> AudioNormalizationMode.DIALOGUE_BOOST
+    }
+
+@Composable
+internal fun audioNormalizationModeLabel(mode: AudioNormalizationMode): String =
+    stringResource(
+        when (mode) {
+            AudioNormalizationMode.OFF -> R.string.settings_audio_leveling_off
+            AudioNormalizationMode.DIALOGUE_BOOST -> R.string.settings_audio_leveling_dialogue_boost
+            AudioNormalizationMode.NIGHT_MODE -> R.string.settings_audio_leveling_night_mode
+        },
+    )
+
+@Composable
+internal fun audioNormalizationModeDescription(mode: AudioNormalizationMode): String =
+    stringResource(
+        when (mode) {
+            AudioNormalizationMode.OFF -> R.string.settings_audio_leveling_desc_off
+            AudioNormalizationMode.DIALOGUE_BOOST -> R.string.settings_audio_leveling_desc_dialogue_boost
+            AudioNormalizationMode.NIGHT_MODE -> R.string.settings_audio_leveling_desc_night_mode
         },
     )
 

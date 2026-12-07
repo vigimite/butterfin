@@ -16,9 +16,9 @@ mod tests {
     use super::*;
     use crate::domain::{
         AccentPalette, ActiveSession, AppSettings, AudioCodec, AudioCodecPreference,
-        ButterfinError, CardAspect, CardClickAction, DeviceIdentity, DiscoveredServer,
-        DisplayProfile, EpisodeItem, FavoritesFeed, GenreQuery, HdrCapabilities, HomeFeed,
-        IdleBackdropItem, ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle,
+        AudioNormalizationMode, ButterfinError, CardAspect, CardClickAction, DeviceIdentity,
+        DiscoveredServer, DisplayProfile, EpisodeItem, FavoritesFeed, GenreQuery, HdrCapabilities,
+        HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle,
         LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters, LibraryKind,
         LibraryPage, LibraryPageRequest, LibraryQuery, LibraryScanStatus, LibrarySortBy,
         LibrarySummary, LibraryViewPreferences, LocalStore, MatchFrameRateMode, MediaBadges,
@@ -1933,6 +1933,7 @@ mod tests {
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
                 match_frame_rate_mode: MatchFrameRateMode::Off,
                 audio_offset_ms: 0,
+                audio_normalization_mode: AudioNormalizationMode::Off,
             }
         );
 
@@ -1951,6 +1952,7 @@ mod tests {
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
                 match_frame_rate_mode: MatchFrameRateMode::Off,
                 audio_offset_ms: 0,
+                audio_normalization_mode: AudioNormalizationMode::Off,
             }
         );
 
@@ -1969,6 +1971,7 @@ mod tests {
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
                 match_frame_rate_mode: MatchFrameRateMode::Off,
                 audio_offset_ms: 0,
+                audio_normalization_mode: AudioNormalizationMode::Off,
             }
         );
 
@@ -1993,6 +1996,7 @@ mod tests {
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
                 match_frame_rate_mode: MatchFrameRateMode::Off,
                 audio_offset_ms: 0,
+                audio_normalization_mode: AudioNormalizationMode::Off,
             }
         );
 
@@ -2123,6 +2127,33 @@ mod tests {
             ));
         }
         assert_eq!(service.get().unwrap(), offset_zero);
+
+        let dialogue_boost = service
+            .set_audio_normalization_mode(AudioNormalizationMode::DialogueBoost)
+            .unwrap();
+        assert_eq!(
+            dialogue_boost.audio_normalization_mode,
+            AudioNormalizationMode::DialogueBoost
+        );
+        assert_eq!(service.get().unwrap(), dialogue_boost);
+
+        let night_mode = service
+            .set_audio_normalization_mode(AudioNormalizationMode::NightMode)
+            .unwrap();
+        assert_eq!(
+            night_mode.audio_normalization_mode,
+            AudioNormalizationMode::NightMode
+        );
+        assert_eq!(service.get().unwrap(), night_mode);
+
+        let off_mode = service
+            .set_audio_normalization_mode(AudioNormalizationMode::Off)
+            .unwrap();
+        assert_eq!(
+            off_mode.audio_normalization_mode,
+            AudioNormalizationMode::Off
+        );
+        assert_eq!(service.get().unwrap(), off_mode);
     }
 
     #[tokio::test]

@@ -69,9 +69,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioOutput
+import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppDestination
@@ -102,6 +107,7 @@ import dev.butterfin.app.ui.mobile.MobileDetailScreen
 import dev.butterfin.app.ui.mobile.MobileRoot
 import dev.butterfin.app.ui.mobile.MobileSettingsScreen
 import dev.butterfin.app.ui.mobile.openExternalUrl
+import dev.butterfin.app.ui.player.AudioNormalizationOutputProvider
 import dev.butterfin.app.ui.player.MOBILE_GESTURE_LAYER_TEST_TAG
 import dev.butterfin.app.ui.player.MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG
 import dev.butterfin.app.ui.player.MOBILE_UNLOCK_PILL_TEST_TAG
@@ -163,6 +169,7 @@ import uniffi.butterfin_core.AdjacentEpisode
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.AudioChannelLayout
 import uniffi.butterfin_core.AudioCodec
+import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.CardAspect
@@ -847,6 +854,7 @@ class TvFocusInvariantsTest {
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
                 audioOffsetMs = 0,
+                audioNormalizationMode = AudioNormalizationMode.OFF,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -1178,6 +1186,7 @@ class TvFocusInvariantsTest {
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
                 audioOffsetMs = 0,
+                audioNormalizationMode = AudioNormalizationMode.OFF,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -1574,6 +1583,7 @@ class TvFocusInvariantsTest {
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
                 audioOffsetMs = 0,
+                audioNormalizationMode = AudioNormalizationMode.OFF,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -1718,6 +1728,7 @@ class TvFocusInvariantsTest {
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
                 audioOffsetMs = 0,
+                audioNormalizationMode = AudioNormalizationMode.OFF,
             ),
         )
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
@@ -1774,6 +1785,8 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(previewSample).assertIsDisplayed()
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
@@ -2479,6 +2492,8 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(audioCategory).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
@@ -4670,6 +4685,7 @@ class TvFocusInvariantsTest {
                                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                                 matchFrameRateMode = MatchFrameRateMode.OFF,
                                 audioOffsetMs = 0,
+                                audioNormalizationMode = AudioNormalizationMode.OFF,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -4859,6 +4875,7 @@ class TvFocusInvariantsTest {
                                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                                 matchFrameRateMode = MatchFrameRateMode.OFF,
                                 audioOffsetMs = 0,
+                                audioNormalizationMode = AudioNormalizationMode.OFF,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -4882,6 +4899,8 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(audioCategory).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
@@ -5062,6 +5081,7 @@ class TvFocusInvariantsTest {
                             startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                             matchFrameRateMode = MatchFrameRateMode.OFF,
                             audioOffsetMs = 0,
+                            audioNormalizationMode = AudioNormalizationMode.OFF,
                         ),
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
@@ -5077,6 +5097,8 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
@@ -5250,6 +5272,7 @@ class TvFocusInvariantsTest {
                                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                                 matchFrameRateMode = MatchFrameRateMode.OFF,
                                 audioOffsetMs = 0,
+                                audioNormalizationMode = AudioNormalizationMode.OFF,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -6363,6 +6386,7 @@ class TvFocusInvariantsTest {
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
                 audioOffsetMs = 0,
+                audioNormalizationMode = AudioNormalizationMode.OFF,
             ),
         )
         val appearanceCategory = composeRule.activity.getString(R.string.settings_category_appearance)
@@ -7555,6 +7579,7 @@ class TvFocusInvariantsTest {
                                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                                 matchFrameRateMode = MatchFrameRateMode.OFF,
                                 audioOffsetMs = 0,
+                                audioNormalizationMode = AudioNormalizationMode.OFF,
                             ),
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -7746,6 +7771,7 @@ class TvFocusInvariantsTest {
                             startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                             matchFrameRateMode = MatchFrameRateMode.OFF,
                             audioOffsetMs = 0,
+                            audioNormalizationMode = AudioNormalizationMode.OFF,
                         ),
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
@@ -7826,6 +7852,7 @@ class TvFocusInvariantsTest {
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
                 audioOffsetMs = 0,
+                audioNormalizationMode = AudioNormalizationMode.OFF,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -7840,7 +7867,7 @@ class TvFocusInvariantsTest {
         val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
         val applicationGroupLabel = composeRule.activity.getString(R.string.settings_group_application)
         val subtitleAppearanceLabel = composeRule.activity.getString(R.string.settings_subtitles_section)
-        val sizeLabel = composeRule.activity.getString(R.string.settings_subtitle_size_label)
+        val audioLevelingLabel = composeRule.activity.getString(R.string.settings_audio_leveling_label)
         val commercialLabel = composeRule.activity.getString(R.string.settings_segment_commercial)
         val session =
             SessionSummary(
@@ -7909,10 +7936,9 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(audioCategory).assertIsFocused().assertIsSelected()
         composeRule.onNodeWithText(subtitleAppearanceLabel).assertIsDisplayed()
 
-        val defaultAudioOffsetLabel = composeRule.activity.getString(R.string.settings_default_audio_offset_label)
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(defaultAudioOffsetLabel).assertIsFocused()
+        composeRule.onNodeWithText(audioLevelingLabel).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
         composeRule.onNodeWithText(audioCategory).assertIsFocused()
@@ -8011,6 +8037,8 @@ class TvFocusInvariantsTest {
         val introLabel = composeRule.activity.getString(R.string.settings_segment_intro)
         val autoSkipLabel = composeRule.activity.getString(R.string.settings_segment_mode_auto_skip)
         val subtitleModeRowLabel = composeRule.activity.getString(R.string.settings_subtitle_mode_label)
+        val audioLevelingLabel = composeRule.activity.getString(R.string.settings_audio_leveling_label)
+        val dialogueBoostLabel = composeRule.activity.getString(R.string.settings_audio_leveling_dialogue_boost)
         val smartModeLabel = composeRule.activity.getString(R.string.settings_subtitle_mode_smart)
         val smartModeDesc = composeRule.activity.getString(R.string.settings_subtitle_mode_desc_smart)
         val rememberAudioLabel = composeRule.activity.getString(R.string.settings_remember_audio_track)
@@ -8041,6 +8069,7 @@ class TvFocusInvariantsTest {
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
                 audioOffsetMs = 0,
+                audioNormalizationMode = AudioNormalizationMode.OFF,
             ),
         )
         var languageSettings by mutableStateOf(
@@ -8093,6 +8122,10 @@ class TvFocusInvariantsTest {
 
                             is AppEvent.SetSubtitleStyle -> {
                                 settings = settings.copy(subtitleStyle = event.style)
+                            }
+
+                            is AppEvent.SetAudioNormalizationMode -> {
+                                settings = settings.copy(audioNormalizationMode = event.mode)
                             }
 
                             is AppEvent.UpdateLanguagePreferences -> {
@@ -8162,7 +8195,13 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(audioCategory).performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText(subtitleModeRowLabel).performClick()
+        composeRule.onNodeWithText(audioLevelingLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(dialogueBoostLabel).performClick()
+        composeRule.waitForIdle()
+        assertEquals(AudioNormalizationMode.DIALOGUE_BOOST, settings.audioNormalizationMode)
+
+        composeRule.onNodeWithText(subtitleModeRowLabel).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText(smartModeDesc).assertIsDisplayed()
         composeRule.onNodeWithText(smartModeLabel).performClick()
@@ -8191,8 +8230,456 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("English / German · Smart").assertIsDisplayed()
+        composeRule.onNodeWithText("English / German · Smart · Dialogue boost").assertIsDisplayed()
         assertTrue(events.any { it == AppEvent.SetMaxBitrate(10_000_000u) })
+        assertTrue(events.any { it == AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.DIALOGUE_BOOST) })
+    }
+
+    @Test
+    fun tvSettingsAudioAndSubtitlesAudioLevelingSelectsRestoresFocusAndDispatches() {
+        val tvEvents = mutableListOf<AppEvent>()
+        var tvSettings by mutableStateOf(
+            AppSettings(
+                accent = AccentPalette.LAVENDER,
+                maxBitrateBps = null,
+                seekBackSeconds = 10u,
+                seekForwardSeconds = 30u,
+                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
+                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
+                autoPlayNextEpisode = true,
+                idleTimeoutMinutes = 5u,
+                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
+                matchFrameRateMode = MatchFrameRateMode.OFF,
+                audioOffsetMs = 0,
+                audioNormalizationMode = AudioNormalizationMode.OFF,
+            ),
+        )
+        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
+        val audioLevelingLabel = composeRule.activity.getString(R.string.settings_audio_leveling_label)
+        val offLabel = composeRule.activity.getString(R.string.settings_audio_leveling_off)
+        val dialogueBoostLabel = composeRule.activity.getString(R.string.settings_audio_leveling_dialogue_boost)
+        val nightModeLabel = composeRule.activity.getString(R.string.settings_audio_leveling_night_mode)
+        val nightModeDesc = composeRule.activity.getString(R.string.settings_audio_leveling_desc_night_mode)
+        val session =
+            SessionSummary(
+                accountId = "srv-1:usr-1",
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+                avatarUrl = null,
+            )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .focusRequester(railFocus)
+                                .focusable()
+                                .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = tvSettings,
+                        bitrateOptions = listOf(BitrateOption(null)),
+                        seekIntervalOptions = listOf(10u),
+                        dispatch = { event ->
+                            tvEvents.add(event)
+                            if (event is AppEvent.SetAudioNormalizationMode) {
+                                tvSettings = tvSettings.copy(audioNormalizationMode = event.mode)
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioCategory).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        val levelingRow = composeRule.onNodeWithText(audioLevelingLabel)
+        levelingRow.assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        val inOverlay = hasAnyAncestor(hasTestTag(OPTION_PICKER_OVERLAY_TEST_TAG))
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText(offLabel) and inOverlay).assertIsFocused().assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        levelingRow.assertIsFocused()
+        assertTrue(tvEvents.isEmpty())
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(dialogueBoostLabel) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        levelingRow.assertIsFocused()
+        composeRule.onNodeWithText(dialogueBoostLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(nightModeLabel) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
+        levelingRow.assertIsFocused()
+        composeRule.onNodeWithText(nightModeLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(nightModeDesc).assertIsDisplayed()
+        assertEquals(
+            listOf(
+                AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.DIALOGUE_BOOST),
+                AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.NIGHT_MODE),
+            ),
+            tvEvents,
+        )
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun playerAudioPickerAudioLevelingCyclesLiveWithoutClosingPickerAndRestoresFocus() {
+        val events = mutableListOf<AppEvent>()
+        val audioLabel = composeRule.activity.getString(R.string.player_audio)
+        val audioLevelingLabel = composeRule.activity.getString(R.string.player_audio_leveling)
+        val offLabel = composeRule.activity.getString(R.string.settings_audio_leveling_off)
+        val dialogueBoostLabel = composeRule.activity.getString(R.string.settings_audio_leveling_dialogue_boost)
+        val nightModeLabel = composeRule.activity.getString(R.string.settings_audio_leveling_night_mode)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val plan = samplePlaybackPlan()
+                val controller =
+                    rememberPlayerController(
+                        plan = plan,
+                        isReloading = false,
+                        dispatch = { events.add(it) },
+                        audioNormalizationMode = AudioNormalizationMode.OFF,
+                    )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val audioNode = composeRule.onNodeWithContentDescription(audioLabel)
+        audioNode.requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("English").assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText(audioLevelingLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(offLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioLevelingLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(dialogueBoostLabel).assertIsDisplayed()
+        assertEquals(AudioNormalizationMode.DIALOGUE_BOOST, controllerRef.hudState.audioNormalizationMode)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(nightModeLabel).assertIsDisplayed()
+        assertEquals(AudioNormalizationMode.NIGHT_MODE, controllerRef.hudState.audioNormalizationMode)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(offLabel).assertIsDisplayed()
+        assertEquals(AudioNormalizationMode.OFF, controllerRef.hudState.audioNormalizationMode)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(dialogueBoostLabel).assertIsDisplayed()
+        assertEquals(AudioNormalizationMode.DIALOGUE_BOOST, controllerRef.hudState.audioNormalizationMode)
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, repeatCount = 1)
+        composeRule.waitForIdle()
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(dialogueBoostLabel).assertIsDisplayed()
+        assertEquals(AudioNormalizationMode.DIALOGUE_BOOST, controllerRef.hudState.audioNormalizationMode)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(offLabel).assertIsDisplayed()
+        assertEquals(AudioNormalizationMode.OFF, controllerRef.hudState.audioNormalizationMode)
+
+        assertEquals(
+            listOf(
+                AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.DIALOGUE_BOOST),
+                AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.NIGHT_MODE),
+                AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.OFF),
+                AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.DIALOGUE_BOOST),
+                AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.OFF),
+            ),
+            events.filterIsInstance<AppEvent.SetAudioNormalizationMode>(),
+        )
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(audioLevelingLabel).assertDoesNotExist()
+        audioNode.assertIsFocused()
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun playerAudioNormalizationLiveTogglePreservesActivePlaybackWithoutSpuriousReports() {
+        val events = mutableListOf<AppEvent>()
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val plan = samplePlaybackPlan()
+                val controller =
+                    rememberPlayerController(
+                        plan = plan,
+                        isReloading = false,
+                        dispatch = { events.add(it) },
+                        audioNormalizationMode = AudioNormalizationMode.OFF,
+                    )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        prepareReadyPlayingMedia(controllerRef, durationMs = 180_000L, positionMs = 120_000L)
+
+        composeRule.runOnIdle {
+            events.clear()
+            controllerRef.setAudioNormalizationMode(AudioNormalizationMode.DIALOGUE_BOOST)
+        }
+        waitUntilPlaying(controllerRef)
+        composeRule.runOnIdle {
+            assertEquals(AudioNormalizationMode.DIALOGUE_BOOST, controllerRef.hudState.audioNormalizationMode)
+            assertTrue(controllerRef.player.currentPosition >= 115_000L)
+            controllerRef.setAudioNormalizationMode(AudioNormalizationMode.NIGHT_MODE)
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertEquals(AudioNormalizationMode.NIGHT_MODE, controllerRef.hudState.audioNormalizationMode)
+            assertTrue(controllerRef.player.isPlaying)
+            assertTrue(controllerRef.player.currentPosition >= 115_000L)
+            controllerRef.setAudioNormalizationMode(AudioNormalizationMode.OFF)
+        }
+        waitUntilPlaying(controllerRef)
+        composeRule.runOnIdle {
+            assertEquals(AudioNormalizationMode.OFF, controllerRef.hudState.audioNormalizationMode)
+            assertTrue(controllerRef.player.currentPosition >= 115_000L)
+            val pauseOrResumeReports =
+                events
+                    .filterIsInstance<AppEvent.ReportPlayback>()
+                    .filter { it.event == PlaybackEvent.PAUSED || it.event == PlaybackEvent.UNPAUSED }
+            assertTrue("Unexpected pause/resume reports: $pauseOrResumeReports", pauseOrResumeReports.isEmpty())
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun playerAudioNormalizationTriggersSafeAudioFallbackAndRecoversPassthroughOnOff() {
+        val events = mutableListOf<AppEvent>()
+        val dtsTrack =
+            AudioTrack(
+                index = 1u,
+                title = "English DTS",
+                language = "ENG",
+                normalizedLanguage = "en",
+                codec = "DTS",
+                codecKind = AudioCodec.DTS,
+                channels = 6u,
+                channelLayout = "5.1",
+                isDefault = true,
+            )
+        val eac3Track =
+            AudioTrack(
+                index = 2u,
+                title = "English EAC3",
+                language = "ENG",
+                normalizedLanguage = "en",
+                codec = "EAC3",
+                codecKind = AudioCodec.EAC3,
+                channels = 6u,
+                channelLayout = "5.1",
+                isDefault = false,
+            )
+        val dtsDirectPlan =
+            samplePlaybackPlan().copy(
+                playMethod = PlayMethod.DIRECT_PLAY,
+                audioTracks = listOf(dtsTrack, eac3Track),
+                selectedAudioIndex = 1u,
+            )
+        val decoderMimes = setOf(MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_E_AC3)
+        lateinit var controller: PlayerController
+        composeRule.runOnUiThread {
+            controller =
+                PlayerController(
+                    context = composeRule.activity,
+                    initialPlan = dtsDirectPlan,
+                    dispatch = { events.add(it) },
+                    audioNormalizationMode = AudioNormalizationMode.OFF,
+                    localAudioDecoderMimeTypes = { decoderMimes },
+                )
+        }
+        try {
+            composeRule.runOnUiThread {
+                controller.setAudioNormalizationMode(AudioNormalizationMode.DIALOGUE_BOOST)
+            }
+            val setBoostIndex = events.indexOfFirst { it == AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.DIALOGUE_BOOST) }
+            val safeReloadIndex =
+                events.indexOfFirst {
+                    it is AppEvent.ReloadPlayback && it.forceSafeAudio
+                }
+            assertTrue(setBoostIndex >= 0)
+            assertTrue(safeReloadIndex > setBoostIndex)
+
+            val transcodedPlan =
+                dtsDirectPlan.copy(
+                    playSessionId = "session-2",
+                    streamUrl = "http://127.0.0.1:1/master.m3u8",
+                    playMethod = PlayMethod.TRANSCODE,
+                    isHls = true,
+                    maxBitrateBps = null,
+                )
+            composeRule.runOnUiThread {
+                events.clear()
+                controller.applyPlan(transcodedPlan)
+                controller.setAudioNormalizationMode(AudioNormalizationMode.OFF)
+            }
+            val setOffIndex = events.indexOfFirst { it == AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.OFF) }
+            val passthroughReloadIndex =
+                events.indexOfFirst {
+                    it is AppEvent.ReloadPlayback && !it.forceSafeAudio
+                }
+            assertTrue(setOffIndex >= 0)
+            assertTrue(passthroughReloadIndex > setOffIndex)
+
+            val eac3DirectPlan =
+                dtsDirectPlan.copy(
+                    playSessionId = "session-3",
+                    selectedAudioIndex = 2u,
+                )
+            composeRule.runOnUiThread {
+                events.clear()
+                controller.applyPlan(eac3DirectPlan)
+                controller.setAudioNormalizationMode(AudioNormalizationMode.DIALOGUE_BOOST)
+            }
+            assertTrue(events.none { it is AppEvent.ReloadPlayback })
+        } finally {
+            composeRule.runOnUiThread {
+                controller.player.release()
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun audioNormalizationOutputProviderDisablesPassthroughWhenActiveAndRestoresWhenOff() {
+        val passthroughSupport =
+            AudioOutputProvider.FormatSupport
+                .Builder()
+                .setFormatSupportLevel(AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY)
+                .build()
+        val delegate =
+            object : AudioOutputProvider {
+                override fun getFormatSupport(formatConfig: AudioOutputProvider.FormatConfig): AudioOutputProvider.FormatSupport =
+                    passthroughSupport
+
+                override fun getOutputConfig(formatConfig: AudioOutputProvider.FormatConfig): AudioOutputProvider.OutputConfig =
+                    throw UnsupportedOperationException()
+
+                override fun getAudioOutput(outputConfig: AudioOutputProvider.OutputConfig): AudioOutput =
+                    throw UnsupportedOperationException()
+
+                override fun addListener(listener: AudioOutputProvider.Listener) = Unit
+
+                override fun removeListener(listener: AudioOutputProvider.Listener) = Unit
+
+                override fun release() = Unit
+            }
+        val provider = AudioNormalizationOutputProvider(delegate, AudioNormalizationMode.OFF)
+        var supportChangedCount = 0
+        val listener = AudioOutputProvider.Listener { supportChangedCount += 1 }
+        provider.addListener(listener)
+
+        val ac3Config =
+            AudioOutputProvider.FormatConfig
+                .Builder(
+                    Format
+                        .Builder()
+                        .setSampleMimeType(MimeTypes.AUDIO_AC3)
+                        .setChannelCount(6)
+                        .setSampleRate(48_000)
+                        .build(),
+                ).build()
+        val pcmConfig =
+            AudioOutputProvider.FormatConfig
+                .Builder(
+                    Format
+                        .Builder()
+                        .setSampleMimeType(MimeTypes.AUDIO_RAW)
+                        .setPcmEncoding(C.ENCODING_PCM_16BIT)
+                        .setChannelCount(2)
+                        .setSampleRate(48_000)
+                        .build(),
+                ).build()
+
+        assertEquals(passthroughSupport, provider.getFormatSupport(ac3Config))
+        assertEquals(passthroughSupport, provider.getFormatSupport(pcmConfig))
+
+        provider.mode = AudioNormalizationMode.DIALOGUE_BOOST
+        provider.notifyFormatSupportChanged()
+        assertEquals(AudioOutputProvider.FormatSupport.UNSUPPORTED, provider.getFormatSupport(ac3Config))
+        assertEquals(passthroughSupport, provider.getFormatSupport(pcmConfig))
+        assertEquals(1, supportChangedCount)
+
+        provider.mode = AudioNormalizationMode.NIGHT_MODE
+        assertEquals(AudioOutputProvider.FormatSupport.UNSUPPORTED, provider.getFormatSupport(ac3Config))
+        assertEquals(passthroughSupport, provider.getFormatSupport(pcmConfig))
+
+        provider.mode = AudioNormalizationMode.OFF
+        provider.notifyFormatSupportChanged()
+        assertEquals(passthroughSupport, provider.getFormatSupport(ac3Config))
+        assertEquals(2, supportChangedCount)
+
+        provider.removeListener(listener)
+        provider.notifyFormatSupportChanged()
+        assertEquals(2, supportChangedCount)
     }
 
     @Test
@@ -9203,6 +9690,7 @@ class TvFocusInvariantsTest {
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
                 audioOffsetMs = 0,
+                audioNormalizationMode = AudioNormalizationMode.OFF,
             ),
         )
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
@@ -9365,6 +9853,8 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(audioSyncLabel).assertIsDisplayed()
         sendKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
         composeRule.onNodeWithText(audioSyncLabel).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -9519,6 +10009,7 @@ class TvFocusInvariantsTest {
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
                 audioOffsetMs = 0,
+                audioNormalizationMode = AudioNormalizationMode.OFF,
             ),
         )
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
@@ -9576,6 +10067,8 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(audioCategory).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText(audioGroup).assertIsDisplayed()
@@ -9699,6 +10192,7 @@ class TvFocusInvariantsTest {
                 startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
                 matchFrameRateMode = MatchFrameRateMode.OFF,
                 audioOffsetMs = 0,
+                audioNormalizationMode = AudioNormalizationMode.OFF,
             ),
         )
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
@@ -9739,7 +10233,7 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(audioCategory).performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("audio-sync")
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("audio-group")
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText(offsetLabel).assertIsDisplayed()

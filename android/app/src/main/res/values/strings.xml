@@ -219,6 +219,7 @@
     <string name="player_version">Version</string>
     <string name="player_version_and_quality">Version &amp; Quality</string>
     <string name="player_audio">Audio</string>
+    <string name="player_audio_leveling">Audio leveling</string>
     <string name="player_subtitles">Subtitles</string>
     <string name="player_audio_sync">Audio sync</string>
     <string name="player_subtitle_sync">Subtitle sync</string>
@@ -303,8 +304,8 @@
     <string name="settings_group_streaming">Streaming</string>
     <string name="settings_group_streaming_display">Streaming &amp; display</string>
     <string name="settings_group_controls">Controls</string>
-    <string name="settings_group_language_preferences">Language preferences</string>
     <string name="settings_group_audio">Audio</string>
+    <string name="settings_group_language_preferences">Language preferences</string>
     <string name="settings_default_audio_offset_label">Default audio offset</string>
     <string name="settings_group_theme">Theme</string>
     <string name="settings_group_screen">Screen</string>
@@ -362,6 +363,13 @@
     <string name="settings_segment_mode_auto_skip">Auto-skip</string>
     <string name="settings_segment_mode_off">Off</string>
     <string name="settings_audio_subtitles_section">Audio &amp; subtitles</string>
+    <string name="settings_audio_leveling_label">Audio leveling</string>
+    <string name="settings_audio_leveling_off">Off</string>
+    <string name="settings_audio_leveling_dialogue_boost">Dialogue boost</string>
+    <string name="settings_audio_leveling_night_mode">Night mode</string>
+    <string name="settings_audio_leveling_desc_off">Original dynamic range and surround passthrough.</string>
+    <string name="settings_audio_leveling_desc_dialogue_boost">Stereo downmix with clearer voices and gentle volume leveling.</string>
+    <string name="settings_audio_leveling_desc_night_mode">Stronger volume leveling for quiet late-night viewing.</string>
     <string name="settings_preferred_audio_language_label">Preferred audio language</string>
     <string name="settings_preferred_subtitle_language_label">Preferred subtitle language</string>
     <string name="settings_language_original_default">Original / Default</string>
@@ -432,6 +440,7 @@
     <string name="settings_about_open_source_licenses">Open-Source Licenses</string>
     <string name="settings_summary_playback">%1$s · Auto-play: %2$s</string>
     <string name="settings_summary_audio_subtitles">%1$s / %2$s · %3$s</string>
+    <string name="settings_summary_audio_subtitles_with_leveling">%1$s · %2$s</string>
     <string name="settings_summary_account">%1$s @ %2$s</string>
     <string name="settings_summary_about_version">v%1$s</string>
     <string name="settings_previous_option">Previous %1$s</string>

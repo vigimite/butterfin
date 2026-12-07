@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import dev.butterfin.app.ui.shared.AppAboutInfo
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
+import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.DiscoveredServer
 import uniffi.butterfin_core.EpisodeItem
@@ -79,6 +80,7 @@ internal val DEFAULT_APP_SETTINGS =
         startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
         matchFrameRateMode = MatchFrameRateMode.OFF,
         audioOffsetMs = 0,
+        audioNormalizationMode = AudioNormalizationMode.OFF,
     )
 internal val DEFAULT_LIBRARY_FILTERS =
     LibraryFilters(
@@ -838,6 +840,10 @@ sealed interface AppEvent {
 
     data class SetAudioOffsetMs(
         val offsetMs: Int,
+    ) : AppEvent
+
+    data class SetAudioNormalizationMode(
+        val mode: AudioNormalizationMode,
     ) : AppEvent
 
     data class SelectNav(

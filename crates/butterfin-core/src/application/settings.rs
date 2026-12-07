@@ -7,9 +7,9 @@ use crate::domain::presentation::{
     is_valid_idle_timeout_minutes, is_valid_seek_interval,
 };
 use crate::domain::{
-    AccentPalette, AppSettings, ButterfinError, DeviceIdentity, LanguageOption,
-    LanguagePreferences, LocalStore, MatchFrameRateMode, MediaServer, SegmentSkipPreferences,
-    StartupBehavior, SubtitleStyle,
+    AccentPalette, AppSettings, AudioNormalizationMode, ButterfinError, DeviceIdentity,
+    LanguageOption, LanguagePreferences, LocalStore, MatchFrameRateMode, MediaServer,
+    SegmentSkipPreferences, StartupBehavior, SubtitleStyle,
 };
 
 type LanguagesCacheKey = (String, String);
@@ -198,6 +198,13 @@ where
             });
         }
         self.update(|settings| settings.audio_offset_ms = offset_ms)
+    }
+
+    pub(crate) fn set_audio_normalization_mode(
+        &self,
+        mode: AudioNormalizationMode,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.update(|settings| settings.audio_normalization_mode = mode)
     }
 
     fn update(&self, mutate: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, ButterfinError> {

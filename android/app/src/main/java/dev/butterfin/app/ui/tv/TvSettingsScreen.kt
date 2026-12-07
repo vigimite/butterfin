@@ -69,6 +69,7 @@ import dev.butterfin.app.ui.player.subtitleColorLabel
 import dev.butterfin.app.ui.player.subtitleEdgeLabel
 import dev.butterfin.app.ui.player.subtitlePositionLabel
 import dev.butterfin.app.ui.player.subtitleSizeLabel
+import dev.butterfin.app.ui.shared.AUDIO_NORMALIZATION_MODES
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_STEP_MS
@@ -84,6 +85,8 @@ import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
+import dev.butterfin.app.ui.shared.audioNormalizationModeDescription
+import dev.butterfin.app.ui.shared.audioNormalizationModeLabel
 import dev.butterfin.app.ui.shared.audioSyncHintLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
@@ -151,6 +154,8 @@ private sealed interface TvSettingsOverlay {
 
     data object SeekForward : TvSettingsOverlay
 
+    data object AudioLeveling : TvSettingsOverlay
+
     data object AudioLanguage : TvSettingsOverlay
 
     data object SubtitleLanguage : TvSettingsOverlay
@@ -172,6 +177,7 @@ private class TvSettingsFocusTargets {
     val matchFrameRate: FocusRequester = FocusRequester()
     val seekBack: FocusRequester = FocusRequester()
     val seekForward: FocusRequester = FocusRequester()
+    val audioLeveling: FocusRequester = FocusRequester()
     val audioLanguage: FocusRequester = FocusRequester()
     val subtitleLanguage: FocusRequester = FocusRequester()
     val subtitleMode: FocusRequester = FocusRequester()
@@ -231,6 +237,8 @@ internal fun TvSettingsScreen(
             TvSettingsOverlay.SeekForward,
             -> seekIntervalOptions.isNotEmpty()
 
+            TvSettingsOverlay.AudioLeveling -> true
+
             TvSettingsOverlay.AudioLanguage,
             TvSettingsOverlay.SubtitleLanguage,
             TvSettingsOverlay.SubtitleMode,
@@ -270,6 +278,7 @@ internal fun TvSettingsScreen(
                 TvSettingsOverlay.MatchFrameRate -> focusTargets.matchFrameRate
                 TvSettingsOverlay.SeekBack -> focusTargets.seekBack
                 TvSettingsOverlay.SeekForward -> focusTargets.seekForward
+                TvSettingsOverlay.AudioLeveling -> focusTargets.audioLeveling
                 TvSettingsOverlay.AudioLanguage -> focusTargets.audioLanguage
                 TvSettingsOverlay.SubtitleLanguage -> focusTargets.subtitleLanguage
                 TvSettingsOverlay.SubtitleMode -> focusTargets.subtitleMode
@@ -726,7 +735,7 @@ private fun LazyListScope.tvAudioAndSubtitlesCategoryItems(
 ) {
     val prefs = languageSettings.preferences
 
-    item(key = "audio-sync", contentType = "settings-group") {
+    item(key = "audio-group", contentType = "settings-group") {
         var localOffsetMs by remember { mutableIntStateOf(settings.audioOffsetMs) }
         var lastObservedOffsetMs by remember { mutableIntStateOf(settings.audioOffsetMs) }
         if (settings.audioOffsetMs != lastObservedOffsetMs) {
@@ -735,6 +744,14 @@ private fun LazyListScope.tvAudioAndSubtitlesCategoryItems(
         }
         val offsetMs = localOffsetMs
         TvSettingsGroupCard(title = stringResource(R.string.settings_group_audio)) {
+            TvSettingsSelectRow(
+                title = stringResource(R.string.settings_audio_leveling_label),
+                subtitle = audioNormalizationModeDescription(settings.audioNormalizationMode),
+                value = audioNormalizationModeLabel(settings.audioNormalizationMode),
+                onClick = { onOpenOverlay(TvSettingsOverlay.AudioLeveling) },
+                modifier = leftToCategory.focusRequester(focusTargets.audioLeveling),
+            )
+            TvSettingsRowDivider()
             TvSettingsStepperRow(
                 title = stringResource(R.string.settings_default_audio_offset_label),
                 subtitle = audioSyncHintLabel(offsetMs),
@@ -776,7 +793,6 @@ private fun LazyListScope.tvAudioAndSubtitlesCategoryItems(
             }
         }
     }
-
     item(key = "audio-language-preferences", contentType = "settings-group") {
         val colors = ButterfinTheme.colors
         TvSettingsGroupCard(title = stringResource(R.string.settings_group_language_preferences)) {
@@ -1375,6 +1391,22 @@ private fun TvSettingsOverlayHost(
                 label = { stringResource(R.string.settings_seconds, it.toInt()) },
                 onSelect = { seconds ->
                     dispatch(AppEvent.SetSeekForwardSeconds(seconds))
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        TvSettingsOverlay.AudioLeveling -> {
+            TvOptionPickerOverlay(
+                title = stringResource(R.string.settings_audio_leveling_label),
+                options = AUDIO_NORMALIZATION_MODES,
+                selectedOption = settings.audioNormalizationMode,
+                key = { it.name },
+                label = { audioNormalizationModeLabel(it) },
+                description = { audioNormalizationModeDescription(it) },
+                onSelect = { mode ->
+                    dispatch(AppEvent.SetAudioNormalizationMode(mode))
                     onDismiss()
                 },
                 onDismiss = onDismiss,

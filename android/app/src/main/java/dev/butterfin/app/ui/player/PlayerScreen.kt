@@ -94,6 +94,7 @@ import dev.butterfin.app.ui.shared.captureAnchorBounds
 import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackPlan
@@ -127,6 +128,7 @@ fun PlayerScreen(
     autoPlayNextEpisode: Boolean = true,
     matchFrameRateMode: MatchFrameRateMode = MatchFrameRateMode.OFF,
     defaultAudioOffsetMs: Int = 0,
+    audioNormalizationMode: AudioNormalizationMode = AudioNormalizationMode.OFF,
     onPlaybackActiveChanged: (Boolean) -> Unit = {},
     isInPictureInPictureMode: Boolean = false,
     shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
@@ -145,6 +147,7 @@ fun PlayerScreen(
             isTv = isTv,
             matchFrameRateMode = matchFrameRateMode,
             defaultAudioOffsetMs = defaultAudioOffsetMs,
+            audioNormalizationMode = audioNormalizationMode,
             onPlaybackActiveChanged = onPlaybackActiveChanged,
             shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
         )
@@ -788,6 +791,7 @@ internal fun PlayerScreenContent(
                 activeChapterIndex = activeChapterIndex,
                 selectedAudioIndex = hudState.selectedAudioIndex,
                 selectedSubtitle = hudState.selectedSubtitle,
+                selectedAudioNormalizationMode = hudState.audioNormalizationMode,
                 selectedSpeed = hudState.playbackSpeed,
                 selectedAspectMode = hudState.aspectMode,
                 audioOffsetMs = hudState.audioOffsetMs,
@@ -799,6 +803,7 @@ internal fun PlayerScreenContent(
                 onSelectBitrate = controller::selectBitrate,
                 onSelectAudio = controller::selectAudioTrack,
                 onSelectSubtitle = controller::selectSubtitleTrack,
+                onSelectAudioNormalizationMode = controller::setAudioNormalizationMode,
                 onSelectSpeed = controller::selectPlaybackSpeed,
                 onSelectAspectMode = controller::selectAspectMode,
                 onOpenSyncAdjuster = controller::openSyncAdjuster,
@@ -1282,6 +1287,9 @@ private fun PlayerBottomHud(
                     icon = ButterfinIcons.AudioTrack,
                     contentDescription = stringResource(R.string.player_audio),
                     isTv = isTv,
+                    active =
+                        hudState.audioNormalizationMode != AudioNormalizationMode.OFF ||
+                            hudState.audioOffsetMs != 0,
                     highlighted = hudState.activePicker == PlayerPicker.Audio,
                     onClick = { onOpenPicker(PlayerPicker.Audio, audioAnchor.snapshot()) },
                     modifier =

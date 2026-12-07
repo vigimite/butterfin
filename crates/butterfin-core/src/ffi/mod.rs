@@ -8,20 +8,20 @@ use crate::sqlite::SqliteStore;
 
 pub use crate::domain::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioChannelLayout, AudioCodec,
-    AudioCodecPreference, AudioTrack, BitrateOption, ButterfinError, CardAspect, CardBadge,
-    CardClickAction, DiscoveredServer, DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities,
-    HomeFeed, IdleBackdropItem, IdleTimeoutOption, ItemDetail, ItemMetadata, ItemSubtitle,
-    LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters, LibraryKind,
-    LibraryPage, LibraryPageRequest, LibraryScanStatus, LibrarySortBy, LibrarySummary,
-    LibraryViewPreferences, MatchFrameRateMode, MediaBadges, MediaCard, MediaKind, MediaRail,
-    MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit, PlayMethod,
-    PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, PublicUser, QuickConnectSession,
-    QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchScope, SeasonSummary,
-    SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerConnectionInfo, ServerInfo,
-    SessionSummary, SortOrder, StartupBehavior, SubtitleBackground, SubtitleCodec, SubtitleColor,
-    SubtitleDelivery, SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection,
-    SubtitleSize, SubtitleStyle, SubtitleTrack, TrickplayTrack, VideoResolutionTier,
-    WatchStatusFilter,
+    AudioCodecPreference, AudioNormalizationMode, AudioTrack, BitrateOption, ButterfinError,
+    CardAspect, CardBadge, CardClickAction, DiscoveredServer, DisplayProfile, EpisodeItem,
+    FavoritesFeed, HdrCapabilities, HomeFeed, IdleBackdropItem, IdleTimeoutOption, ItemDetail,
+    ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions,
+    LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibraryScanStatus, LibrarySortBy,
+    LibrarySummary, LibraryViewPreferences, MatchFrameRateMode, MediaBadges, MediaCard, MediaKind,
+    MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit,
+    PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, PublicUser,
+    QuickConnectSession, QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchScope,
+    SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerConnectionInfo,
+    ServerInfo, SessionSummary, SortOrder, StartupBehavior, SubtitleBackground, SubtitleCodec,
+    SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode, SubtitlePosition,
+    SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack, TrickplayTrack,
+    VideoResolutionTier, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -246,6 +246,13 @@ impl ButterfinClient {
 
     pub fn set_audio_offset_ms(&self, offset_ms: i32) -> Result<AppSettings, ButterfinError> {
         self.settings.set_audio_offset_ms(offset_ms)
+    }
+
+    pub fn set_audio_normalization_mode(
+        &self,
+        mode: AudioNormalizationMode,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_audio_normalization_mode(mode)
     }
 
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
@@ -581,6 +588,13 @@ mod tests {
             client.set_audio_offset_ms(5_001),
             Err(ButterfinError::InvalidInput { .. })
         ));
+        assert_eq!(
+            client
+                .set_audio_normalization_mode(AudioNormalizationMode::NightMode)
+                .unwrap()
+                .audio_normalization_mode,
+            AudioNormalizationMode::NightMode
+        );
         assert_eq!(bitrate_presets().first().unwrap().max_bitrate_bps, None);
         assert_eq!(seek_interval_presets(), vec![5, 10, 15, 20, 30, 45, 60]);
         assert_eq!(
@@ -608,6 +622,7 @@ mod tests {
                 startup_behavior: StartupBehavior::ShowProfilePicker,
                 match_frame_rate_mode: MatchFrameRateMode::Always,
                 audio_offset_ms: -150,
+                audio_normalization_mode: AudioNormalizationMode::NightMode,
             }
         );
     }

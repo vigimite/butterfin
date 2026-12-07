@@ -59,6 +59,9 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.metadata.MetadataOutput
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
@@ -70,6 +73,7 @@ import androidx.media3.extractor.text.CuesWithTiming
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
+import dev.butterfin.app.state.audioCodecMimeTypes
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_STEP_MS
@@ -80,6 +84,7 @@ import dev.butterfin.app.ui.shared.modeFor
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AdjacentEpisode
 import uniffi.butterfin_core.AudioCodec
+import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.MatchFrameRateMode
@@ -731,47 +736,6 @@ internal class SyncOffsetTextRenderer(
     }
 }
 
-@OptIn(UnstableApi::class)
-private class SyncOffsetRenderersFactory(
-    context: Context,
-) : DefaultRenderersFactory(context) {
-    override fun buildTextRenderers(
-        context: Context,
-        output: TextOutput,
-        outputLooper: Looper,
-        extensionRendererMode: Int,
-        out: ArrayList<Renderer>,
-    ) {
-        out.add(SyncOffsetTextRenderer(output, outputLooper))
-        super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
-    }
-
-    override fun createRenderers(
-        eventHandler: Handler,
-        videoRendererEventListener: VideoRendererEventListener,
-        audioRendererEventListener: AudioRendererEventListener,
-        textRendererOutput: TextOutput,
-        metadataRendererOutput: MetadataOutput,
-    ): Array<Renderer> {
-        val renderers =
-            super.createRenderers(
-                eventHandler,
-                videoRendererEventListener,
-                audioRendererEventListener,
-                textRendererOutput,
-                metadataRendererOutput,
-            )
-        return Array(renderers.size) { index ->
-            val renderer = renderers[index]
-            if (renderer.trackType == C.TRACK_TYPE_VIDEO) {
-                OffsetForwardingRenderer(renderer)
-            } else {
-                renderer
-            }
-        }
-    }
-}
-
 @Immutable
 internal data class PlayerTelemetry(
     val videoDecoderName: String? = null,
@@ -806,6 +770,7 @@ internal data class PlayerHudState(
     val subtitleOffsetMs: Int = 0,
     val selectedAudioIndex: UInt? = null,
     val selectedSubtitle: SubtitleSelection = SubtitleSelection.Off,
+    val audioNormalizationMode: AudioNormalizationMode = AudioNormalizationMode.OFF,
     val playbackSpeed: PlaybackSpeed = PlaybackSpeed.Default,
     val aspectMode: VideoAspectMode = VideoAspectMode.Fit,
     val telemetry: PlayerTelemetry = PlayerTelemetry(),
@@ -847,16 +812,19 @@ internal class PlayerController(
     private val displayRefreshRateController: DisplayRefreshRateController =
         DisplayRefreshRateController(WeakReference(context.findActivity())::get),
     defaultAudioOffsetMs: Int = 0,
+    audioNormalizationMode: AudioNormalizationMode = AudioNormalizationMode.OFF,
+    private val localAudioDecoderMimeTypes: () -> Set<String>? = ::cachedLocalAudioDecoderMimeTypesOrNull,
     private val onPlaybackActiveChanged: (Boolean) -> Unit = {},
 ) {
     private val appContext: Context = context.applicationContext
+    private val audioPipeline: AudioNormalizationPipeline = AudioNormalizationPipeline(audioNormalizationMode)
     private val httpFactory: DefaultHttpDataSource.Factory =
         DefaultHttpDataSource
             .Factory()
             .setDefaultRequestProperties(mapOf(AUTH_HEADER_NAME to initialPlan.authHeader))
             .setAllowCrossProtocolRedirects(true)
 
-    val player: ExoPlayer = buildExoPlayer(appContext, httpFactory)
+    val player: ExoPlayer = buildExoPlayer(appContext, httpFactory, audioPipeline)
 
     val subtitleCues: SubtitleCueHolder = SubtitleCueHolder()
 
@@ -879,6 +847,7 @@ internal class PlayerController(
             subtitleOffsetMs = 0,
             selectedAudioIndex = initialPlan.selectedAudioIndex,
             selectedSubtitle = initialPlan.selectedSubtitle,
+            audioNormalizationMode = audioNormalizationMode,
         ),
     )
         private set
@@ -917,6 +886,8 @@ internal class PlayerController(
     private var closed: Boolean = false
     private var resumeAfterScrub: Boolean = false
     private var suppressNextUnpausedReport: Boolean = false
+    private var suppressAudioReconfigureReport: Boolean = false
+    private var normalizationTriggeredSafeAudioForItem: String? = null
     private var appliedInitialTracksForSession: String? = null
     private var safeAudioFallbackAttemptedForKey: String? = null
     private var subtitleFallbackAttemptedForKey: String? = null
@@ -994,6 +965,9 @@ internal class PlayerController(
             safeAudioFallbackAttemptedForKey = null
             subtitleFallbackAttemptedForKey = null
             transcodeFallbackAttemptedForItem = null
+            normalizationTriggeredSafeAudioForItem = null
+        } else if (plan.playMethod == PlayMethod.DIRECT_PLAY) {
+            normalizationTriggeredSafeAudioForItem = null
         }
         lastVideoFrameRateHz = null
         if (!isSameItem && !isEpisodeSwitch) {
@@ -1106,6 +1080,138 @@ internal class PlayerController(
             hudState = hudState.copy(aspectMode = mode)
         }
         bumpHud()
+    }
+
+    fun setAudioNormalizationMode(mode: AudioNormalizationMode) {
+        if (closed) return
+        dispatch(AppEvent.SetAudioNormalizationMode(mode))
+        applyAudioNormalizationMode(mode)
+        bumpHud()
+    }
+
+    fun updateAudioNormalizationMode(mode: AudioNormalizationMode) {
+        if (closed) return
+        applyAudioNormalizationMode(mode)
+    }
+
+    private fun applyAudioNormalizationMode(mode: AudioNormalizationMode) {
+        val previous = hudState.audioNormalizationMode
+        if (previous == mode && audioPipeline.mode == mode) return
+        hudState = hudState.copy(audioNormalizationMode = mode)
+        audioPipeline.setMode(mode)
+        val crossesOffBoundary = (previous == AudioNormalizationMode.OFF) != (mode == AudioNormalizationMode.OFF)
+        if (!crossesOffBoundary) return
+        if (mode != AudioNormalizationMode.OFF && needsSafeAudioReloadForNormalization()) {
+            notifyAudioFormatSupportChangedOnPlaybackLooper()
+            normalizationTriggeredSafeAudioForItem = activePlan.itemId
+            safeAudioFallbackAttemptedForKey = "${activePlan.itemId}:${hudState.selectedAudioIndex ?: "any"}"
+            reloadCurrent(
+                maxBitrateBps = activePlan.maxBitrateBps,
+                audioStreamIndex = hudState.selectedAudioIndex,
+                subtitleSelection = hudState.selectedSubtitle,
+                persistBitrate = false,
+                forceSafeAudio = true,
+                positionOverrideMs = retryPositionMs(),
+            )
+            return
+        }
+        if (mode == AudioNormalizationMode.OFF && shouldReloadForPassthroughRecovery()) {
+            notifyAudioFormatSupportChangedOnPlaybackLooper()
+            normalizationTriggeredSafeAudioForItem = null
+            safeAudioFallbackAttemptedForKey = null
+            reloadCurrent(
+                maxBitrateBps = activePlan.maxBitrateBps,
+                audioStreamIndex = hudState.selectedAudioIndex,
+                subtitleSelection = hudState.selectedSubtitle,
+                persistBitrate = false,
+                forceSafeAudio = false,
+                positionOverrideMs = retryPositionMs(),
+            )
+            return
+        }
+        if (!reconfigureAudioSinkAtCurrentPosition()) {
+            notifyAudioFormatSupportChangedOnPlaybackLooper()
+        }
+    }
+
+    private fun notifyAudioFormatSupportChangedOnPlaybackLooper() {
+        val playbackLooper = player.playbackLooper
+        if (Looper.myLooper() == playbackLooper) {
+            audioPipeline.notifyFormatSupportChanged()
+        } else {
+            Handler(playbackLooper).post {
+                if (!closed) {
+                    audioPipeline.notifyFormatSupportChanged()
+                }
+            }
+        }
+    }
+
+    private fun reconfigureAudioSinkAtCurrentPosition(): Boolean {
+        if (
+            isReloading ||
+            player.playbackState == Player.STATE_IDLE ||
+            player.playbackState == Player.STATE_ENDED ||
+            player.playerError != null
+        ) {
+            return false
+        }
+        val positionMs = retryPositionMs()
+        val shouldPlay = player.playWhenReady
+        appliedInitialTracksForSession = null
+        suppressAudioReconfigureReport = true
+        suppressNextUnpausedReport = shouldPlay
+        try {
+            player.stop()
+            player.seekTo(positionMs)
+            player.playWhenReady = shouldPlay
+            player.prepare()
+        } finally {
+            suppressAudioReconfigureReport = false
+        }
+        return true
+    }
+
+    private fun needsSafeAudioReloadForNormalization(): Boolean {
+        if (activePlan.playMethod != PlayMethod.DIRECT_PLAY) return false
+        val decoderMimes = localAudioDecoderMimeTypes() ?: return false
+        if (decoderMimes.isEmpty()) return false
+        val selectedTrackMime =
+            collectTrackCandidates(player.currentTracks, C.TRACK_TYPE_AUDIO)
+                .firstOrNull { it.isSelected }
+                ?.format
+                ?.sampleMimeType
+        if (selectedTrackMime != null) {
+            return !hasLocalAudioDecoder(selectedTrackMime, decoderMimes)
+        }
+        val selectedCodec =
+            hudState.selectedAudioIndex
+                ?.let { idx -> activePlan.audioTracks.firstOrNull { it.index == idx } }
+                ?.codecKind
+                ?: return false
+        return audioCodecMimeTypes(selectedCodec).none { hasLocalAudioDecoder(it, decoderMimes) }
+    }
+
+    private fun shouldReloadForPassthroughRecovery(): Boolean {
+        if (activePlan.playMethod != PlayMethod.TRANSCODE) return false
+        if (activePlan.maxBitrateBps != null) return false
+        if (transcodeFallbackAttemptedForItem == activePlan.itemId) return false
+        val hasBurnInSubtitle =
+            (hudState.selectedSubtitle as? SubtitleSelection.Track)?.let { selection ->
+                activePlan.subtitleTracks
+                    .firstOrNull { it.index == selection.index }
+                    ?.let { !it.directPlaySupported }
+            } == true
+        if (hasBurnInSubtitle) return false
+        if (normalizationTriggeredSafeAudioForItem == activePlan.itemId) return true
+        val decoderMimes = localAudioDecoderMimeTypes() ?: return false
+        if (decoderMimes.isEmpty()) return false
+        val selectedCodec =
+            hudState.selectedAudioIndex
+                ?.let { idx -> activePlan.audioTracks.firstOrNull { it.index == idx } }
+                ?.codecKind
+                ?: return false
+        return audioCodecMimeTypes(selectedCodec).none { hasLocalAudioDecoder(it, decoderMimes) }
     }
 
     fun setSpeedHoldBoost(active: Boolean) {
@@ -2123,7 +2229,7 @@ internal class PlayerController(
                     if (!playing && !player.playWhenReady) {
                         clearSpeedHoldBoost()
                     }
-                    if (hudState.scrubPreviewMs != null) return
+                    if (suppressAudioReconfigureReport || hudState.scrubPreviewMs != null) return
                     if (
                         !playing &&
                         player.playWhenReady &&
@@ -3062,6 +3168,7 @@ internal fun rememberPlayerController(
     isTv: Boolean = false,
     matchFrameRateMode: MatchFrameRateMode = MatchFrameRateMode.OFF,
     defaultAudioOffsetMs: Int = 0,
+    audioNormalizationMode: AudioNormalizationMode = AudioNormalizationMode.OFF,
     onPlaybackActiveChanged: (Boolean) -> Unit = {},
     shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
 ): PlayerController {
@@ -3084,6 +3191,7 @@ internal fun rememberPlayerController(
                 isTv = isTv,
                 matchFrameRateMode = matchFrameRateMode,
                 defaultAudioOffsetMs = defaultAudioOffsetMs,
+                audioNormalizationMode = audioNormalizationMode,
                 onPlaybackActiveChanged = { playing -> currentOnPlaybackActiveChanged.value(playing) },
             )
         }
@@ -3108,6 +3216,9 @@ internal fun rememberPlayerController(
         controller.updateDefaultAudioOffsetMs(defaultAudioOffsetMs)
     }
 
+    LaunchedEffect(controller, audioNormalizationMode) {
+        controller.updateAudioNormalizationMode(audioNormalizationMode)
+    }
     LaunchedEffect(controller, plan) {
         controller.applyPlan(plan)
     }
@@ -3242,16 +3353,79 @@ internal fun rememberPlayerController(
 }
 
 @OptIn(UnstableApi::class)
+private class ButterfinRenderersFactory(
+    context: Context,
+    private val audioPipeline: AudioNormalizationPipeline,
+) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+    ): AudioSink {
+        val baseProvider = AudioTrackAudioOutputProvider.Builder(context).build()
+        val outputProvider = audioPipeline.attachOutputProvider(baseProvider)
+        return DefaultAudioSink
+            .Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
+            .setAudioOutputProvider(outputProvider)
+            .setAudioProcessors(
+                arrayOf(
+                    audioPipeline.downmixProcessor,
+                    audioPipeline.compressorProcessor,
+                ),
+            ).build()
+    }
+
+    override fun buildTextRenderers(
+        context: Context,
+        output: TextOutput,
+        outputLooper: Looper,
+        extensionRendererMode: Int,
+        out: ArrayList<Renderer>,
+    ) {
+        out.add(SyncOffsetTextRenderer(output, outputLooper))
+        super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+    }
+
+    override fun createRenderers(
+        eventHandler: Handler,
+        videoRendererEventListener: VideoRendererEventListener,
+        audioRendererEventListener: AudioRendererEventListener,
+        textRendererOutput: TextOutput,
+        metadataRendererOutput: MetadataOutput,
+    ): Array<Renderer> {
+        val renderers =
+            super.createRenderers(
+                eventHandler,
+                videoRendererEventListener,
+                audioRendererEventListener,
+                textRendererOutput,
+                metadataRendererOutput,
+            )
+        return Array(renderers.size) { index ->
+            val renderer = renderers[index]
+            if (renderer.trackType == C.TRACK_TYPE_VIDEO) {
+                OffsetForwardingRenderer(renderer)
+            } else {
+                renderer
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
 private fun buildExoPlayer(
     context: Context,
     httpFactory: DefaultHttpDataSource.Factory,
+    audioPipeline: AudioNormalizationPipeline,
 ): ExoPlayer {
     val mediaSourceFactory =
         DefaultMediaSourceFactory(context)
             .setDataSourceFactory(httpFactory)
 
     val renderersFactory =
-        SyncOffsetRenderersFactory(context)
+        ButterfinRenderersFactory(context, audioPipeline)
             .setEnableDecoderFallback(true)
 
     val trackSelector =

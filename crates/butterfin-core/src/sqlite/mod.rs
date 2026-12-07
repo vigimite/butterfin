@@ -14,10 +14,10 @@ use crate::domain::presentation::{
     is_valid_audio_offset_ms, is_valid_idle_timeout_minutes, is_valid_seek_interval,
 };
 use crate::domain::{
-    AccentPalette, ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences,
-    LocalStore, MatchFrameRateMode, SavedAccount, SavedServer, SegmentSkipMode,
-    SegmentSkipPreferences, ServerUrl, StartupBehavior, SubtitleBackground, SubtitleColor,
-    SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
+    AccentPalette, ActiveSession, AppSettings, AudioNormalizationMode, ButterfinError, HomeFeed,
+    LibraryViewPreferences, LocalStore, MatchFrameRateMode, SavedAccount, SavedServer,
+    SegmentSkipMode, SegmentSkipPreferences, ServerUrl, StartupBehavior, SubtitleBackground,
+    SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
 };
 
 const DEVICE_ID_KEY: &str = "device_id";
@@ -42,6 +42,7 @@ const IDLE_TIMEOUT_OFF_VALUE: &str = "off";
 const STARTUP_BEHAVIOR_KEY: &str = "startup_behavior";
 const MATCH_FRAME_RATE_MODE_KEY: &str = "match_frame_rate_mode";
 const AUDIO_OFFSET_MS_KEY: &str = "audio_offset_ms";
+const AUDIO_NORMALIZATION_MODE_KEY: &str = "audio_normalization_mode";
 
 pub(crate) struct SqliteStore {
     conn: Mutex<Connection>,
@@ -413,6 +414,9 @@ impl LocalStore for SqliteStore {
             .and_then(|raw| MatchFrameRateMode::from_key(&raw))
             .unwrap_or_default();
         let audio_offset_ms = audio_offset_meta(&conn, AUDIO_OFFSET_MS_KEY)?;
+        let audio_normalization_mode = meta_value(&conn, AUDIO_NORMALIZATION_MODE_KEY)?
+            .and_then(|raw| AudioNormalizationMode::from_key(&raw))
+            .unwrap_or_default();
         Ok(AppSettings {
             accent,
             max_bitrate_bps,
@@ -425,6 +429,7 @@ impl LocalStore for SqliteStore {
             startup_behavior,
             match_frame_rate_mode,
             audio_offset_ms,
+            audio_normalization_mode,
         })
     }
 
@@ -540,6 +545,11 @@ impl LocalStore for SqliteStore {
                 &settings.audio_offset_ms.to_string(),
             )?;
         }
+        upsert_meta(
+            &tx,
+            AUDIO_NORMALIZATION_MODE_KEY,
+            settings.audio_normalization_mode.as_key(),
+        )?;
 
         tx.commit().map_err(storage_err)
     }
@@ -1061,6 +1071,7 @@ mod tests {
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
                 match_frame_rate_mode: MatchFrameRateMode::Off,
                 audio_offset_ms: 0,
+                audio_normalization_mode: AudioNormalizationMode::Off,
             }
         );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
@@ -1352,6 +1363,7 @@ mod tests {
             startup_behavior: StartupBehavior::ShowProfilePicker,
             match_frame_rate_mode: MatchFrameRateMode::SeamlessOnly,
             audio_offset_ms: -125,
+            audio_normalization_mode: AudioNormalizationMode::DialogueBoost,
         };
         let feed = sample_home_feed();
         store.save_session(&session).unwrap();
@@ -1486,6 +1498,7 @@ mod tests {
             startup_behavior: StartupBehavior::ShowProfilePicker,
             match_frame_rate_mode: MatchFrameRateMode::Always,
             audio_offset_ms: -250,
+            audio_normalization_mode: AudioNormalizationMode::NightMode,
         };
         store1.save_settings(&custom).unwrap();
         store1.remove_account(&session.account_id).unwrap();
@@ -1521,6 +1534,15 @@ mod tests {
             .optional()
             .unwrap();
         assert_eq!(audio_offset_row.as_deref(), Some("-250"));
+        let norm_row: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![AUDIO_NORMALIZATION_MODE_KEY],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(norm_row.as_deref(), Some("night_mode"));
         drop(conn);
 
         let cleared_bitrate = AppSettings {
@@ -1547,6 +1569,7 @@ mod tests {
             startup_behavior: StartupBehavior::AutoSignInLastUser,
             match_frame_rate_mode: MatchFrameRateMode::SeamlessOnly,
             audio_offset_ms: 0,
+            audio_normalization_mode: AudioNormalizationMode::DialogueBoost,
         };
         store2.save_settings(&cleared_bitrate).unwrap();
         drop(store2);
@@ -1603,6 +1626,7 @@ mod tests {
         upsert_meta(&conn, STARTUP_BEHAVIOR_KEY, "always_ask").unwrap();
         upsert_meta(&conn, MATCH_FRAME_RATE_MODE_KEY, "auto").unwrap();
         upsert_meta(&conn, AUDIO_OFFSET_MS_KEY, "bad").unwrap();
+        upsert_meta(&conn, AUDIO_NORMALIZATION_MODE_KEY, "cinema_loud").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1643,6 +1667,7 @@ mod tests {
         upsert_meta(&conn, STARTUP_BEHAVIOR_KEY, "  SHOW_PROFILE_PICKER \n").unwrap();
         upsert_meta(&conn, MATCH_FRAME_RATE_MODE_KEY, "  SEAMLESS_ONLY \n").unwrap();
         upsert_meta(&conn, AUDIO_OFFSET_MS_KEY, "  +175 \n").unwrap();
+        upsert_meta(&conn, AUDIO_NORMALIZATION_MODE_KEY, "  DIALOGUE_BOOST \n").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -1657,6 +1682,10 @@ mod tests {
             MatchFrameRateMode::SeamlessOnly
         );
         assert_eq!(reopened.settings().unwrap().audio_offset_ms, 175);
+        assert_eq!(
+            reopened.settings().unwrap().audio_normalization_mode,
+            AudioNormalizationMode::DialogueBoost
+        );
     }
 
     #[test]

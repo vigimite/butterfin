@@ -71,6 +71,7 @@ import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_STEP_MS
+import dev.butterfin.app.ui.shared.audioNormalizationModeLabel
 import dev.butterfin.app.ui.shared.audioSyncHintLabel
 import dev.butterfin.app.ui.shared.bitrateBpsLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
@@ -78,8 +79,11 @@ import dev.butterfin.app.ui.shared.episodeCodeText
 import dev.butterfin.app.ui.shared.formatSyncOffsetMs
 import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.mediaVersionSpecLine
+import dev.butterfin.app.ui.shared.nextMode
+import dev.butterfin.app.ui.shared.previousMode
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.subtitleSyncHintLabel
+import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.MediaSegmentKind
@@ -203,6 +207,7 @@ internal fun PlayerPickerOverlay(
     activeChapterIndex: Int,
     selectedAudioIndex: UInt?,
     selectedSubtitle: SubtitleSelection,
+    selectedAudioNormalizationMode: AudioNormalizationMode,
     selectedSpeed: PlaybackSpeed,
     selectedAspectMode: VideoAspectMode,
     audioOffsetMs: Int,
@@ -213,6 +218,7 @@ internal fun PlayerPickerOverlay(
     onSelectBitrate: (BitrateOption) -> Unit,
     onSelectAudio: (AudioTrack) -> Unit,
     onSelectSubtitle: (SubtitleSelection) -> Unit,
+    onSelectAudioNormalizationMode: (AudioNormalizationMode) -> Unit,
     onSelectSpeed: (PlaybackSpeed) -> Unit,
     onSelectAspectMode: (VideoAspectMode) -> Unit,
     onOpenSyncAdjuster: (SyncAdjusterKind) -> Unit,
@@ -261,6 +267,7 @@ internal fun PlayerPickerOverlay(
                 selectedSubtitle = selectedSubtitle,
                 audioOffsetMs = audioOffsetMs,
                 subtitleOffsetMs = subtitleOffsetMs,
+                selectedAudioNormalizationMode = selectedAudioNormalizationMode,
                 isTv = isTv,
                 onSelectChapter = onSelectChapter,
                 onSelectVersion = onSelectVersion,
@@ -268,6 +275,7 @@ internal fun PlayerPickerOverlay(
                 onSelectAudio = onSelectAudio,
                 onSelectSubtitle = onSelectSubtitle,
                 onOpenSyncAdjuster = onOpenSyncAdjuster,
+                onSelectAudioNormalizationMode = onSelectAudioNormalizationMode,
             )
         }
     }
@@ -354,6 +362,7 @@ private fun StandardListPickerContent(
     selectedSubtitle: SubtitleSelection,
     audioOffsetMs: Int,
     subtitleOffsetMs: Int,
+    selectedAudioNormalizationMode: AudioNormalizationMode,
     isTv: Boolean,
     onSelectChapter: (PlaybackChapter) -> Unit,
     onSelectVersion: (MediaVersionOption) -> Unit,
@@ -361,8 +370,10 @@ private fun StandardListPickerContent(
     onSelectAudio: (AudioTrack) -> Unit,
     onSelectSubtitle: (SubtitleSelection) -> Unit,
     onOpenSyncAdjuster: (SyncAdjusterKind) -> Unit,
+    onSelectAudioNormalizationMode: (AudioNormalizationMode) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
+    val showAudioLeveling = picker == PlayerPicker.Audio
     val emptyText =
         when (picker) {
             PlayerPicker.Chapters -> stringResource(R.string.player_no_chapters)
@@ -410,18 +421,25 @@ private fun StandardListPickerContent(
                 .takeIf { it >= 0 }
                 ?: firstFocusableIndex.coerceAtLeast(0)
         }
-    val initialScrollIndex =
+    val baseScrollIndex =
         when {
             initialFocusIndex <= 2 -> 0
             items[initialFocusIndex - 1] is PickerListItem.SectionHeader -> initialFocusIndex - 1
             else -> initialFocusIndex
         }
+    val initialScrollIndex =
+        if (showAudioLeveling && baseScrollIndex > 0) {
+            baseScrollIndex + 2
+        } else {
+            baseScrollIndex
+        }
     val syncRowFocus = remember(picker) { FocusRequester() }
+    val levelingRowFocus = remember(picker) { FocusRequester() }
     val activeItemFocus = remember(picker) { FocusRequester() }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIndex)
 
-    LaunchedEffect(picker, items.size, syncEnabled) {
-        if (firstFocusableIndex >= 0) {
+    LaunchedEffect(picker, items.size, syncEnabled, showAudioLeveling) {
+        if (firstFocusableIndex >= 0 || showAudioLeveling) {
             if (listState.firstVisibleItemIndex != initialScrollIndex) {
                 listState.scrollToItem(initialScrollIndex)
             }
@@ -463,8 +481,9 @@ private fun StandardListPickerContent(
                             left = FocusRequester.Cancel
                             right = FocusRequester.Cancel
                             up = FocusRequester.Cancel
-                            if (firstFocusableIndex < 0) {
-                                down = FocusRequester.Cancel
+                            when {
+                                showAudioLeveling -> down = levelingRowFocus
+                                firstFocusableIndex < 0 -> down = FocusRequester.Cancel
                             }
                         }
                 } else {
@@ -480,7 +499,7 @@ private fun StandardListPickerContent(
         )
     }
 
-    if (firstFocusableIndex < 0) {
+    if (firstFocusableIndex < 0 && !showAudioLeveling) {
         Text(
             text = emptyText,
             style = MaterialTheme.typography.bodyMedium,
@@ -493,6 +512,51 @@ private fun StandardListPickerContent(
             contentPadding = PaddingValues(vertical = 2.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (showAudioLeveling) {
+                item(key = "audio-leveling", contentType = "picker-audio-leveling") {
+                    AudioLevelingPickerRow(
+                        mode = selectedAudioNormalizationMode,
+                        isTv = isTv,
+                        onSelectMode = onSelectAudioNormalizationMode,
+                        modifier =
+                            Modifier
+                                .focusRequester(levelingRowFocus)
+                                .then(
+                                    if (firstFocusableIndex < 0) {
+                                        Modifier.focusRequester(activeItemFocus)
+                                    } else {
+                                        Modifier
+                                    },
+                                ).focusProperties {
+                                    left = FocusRequester.Cancel
+                                    right = FocusRequester.Cancel
+                                    up = if (syncEnabled) syncRowFocus else FocusRequester.Cancel
+                                    if (firstFocusableIndex < 0) down = FocusRequester.Cancel
+                                },
+                    )
+                }
+                if (firstFocusableIndex >= 0) {
+                    item(key = "audio-leveling-divider", contentType = "picker-divider") {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .height(1.dp)
+                                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
+                        )
+                    }
+                } else {
+                    item(key = "audio-tracks-empty", contentType = "picker-empty") {
+                        Text(
+                            text = emptyText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.mutedText,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
             itemsIndexed(
                 items = items,
                 key = { _, item -> item.key },
@@ -545,7 +609,12 @@ private fun StandardListPickerContent(
                                         left = FocusRequester.Cancel
                                         right = FocusRequester.Cancel
                                         if (isFirst) {
-                                            up = if (syncEnabled) syncRowFocus else FocusRequester.Cancel
+                                            up =
+                                                when {
+                                                    showAudioLeveling -> levelingRowFocus
+                                                    syncEnabled -> syncRowFocus
+                                                    else -> FocusRequester.Cancel
+                                                }
                                         }
                                         if (isLast) down = FocusRequester.Cancel
                                     },
@@ -1130,6 +1199,168 @@ private fun SyncAdjusterActionButton(
                 maxLines = 1,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun AudioLevelingPickerRow(
+    mode: AudioNormalizationMode,
+    isTv: Boolean,
+    onSelectMode: (AudioNormalizationMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val active = mode != AudioNormalizationMode.OFF
+    val valueText = audioNormalizationModeLabel(mode)
+    val valueColor = if (active) colors.accent else colors.mutedText
+    if (isTv) {
+        val focusedBorder =
+            remember(colors.accent) {
+                Border(BorderStroke(2.dp, colors.accent), shape = PICKER_ROW_SHAPE)
+            }
+        val activeBorder =
+            remember(colors.accent) {
+                Border(BorderStroke(1.dp, colors.accent.copy(alpha = 0.55f)), shape = PICKER_ROW_SHAPE)
+            }
+        Surface(
+            onClick = { onSelectMode(mode.nextMode()) },
+            shape = ClickableSurfaceDefaults.shape(shape = PICKER_ROW_SHAPE),
+            colors =
+                ClickableSurfaceDefaults.colors(
+                    containerColor = if (active) colors.accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.06f),
+                    contentColor = Color.White,
+                    focusedContainerColor = colors.cardPlaceholder,
+                    focusedContentColor = Color.White,
+                ),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+            border =
+                ClickableSurfaceDefaults.border(
+                    border = if (active) activeBorder else Border.None,
+                    focusedBorder = focusedBorder,
+                ),
+            glow = ClickableSurfaceDefaults.glow(),
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type != KeyEventType.KeyDown) {
+                            false
+                        } else {
+                            when (keyEvent.nativeKeyEvent.keyCode) {
+                                AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                    if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                                        onSelectMode(mode.nextMode())
+                                    }
+                                    true
+                                }
+
+                                AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                                    if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                                        onSelectMode(mode.previousMode())
+                                    }
+                                    true
+                                }
+
+                                else -> {
+                                    false
+                                }
+                            }
+                        }
+                    },
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvText(
+                    text = stringResource(R.string.player_audio_leveling),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvIcon(
+                        imageVector = ButterfinIcons.ChevronLeft,
+                        contentDescription = null,
+                        tint = colors.mutedText,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    TvText(
+                        text = valueText,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = valueColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TvIcon(
+                        imageVector = ButterfinIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = colors.mutedText,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    } else {
+        M3Surface(
+            onClick = { onSelectMode(mode.nextMode()) },
+            shape = PICKER_ROW_SHAPE,
+            color = if (active) colors.accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
+            contentColor = Color.White,
+            border = if (active) BorderStroke(1.dp, colors.accent.copy(alpha = 0.55f)) else null,
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.player_audio_leveling),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = valueText,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = valueColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    M3Icon(
+                        imageVector = ButterfinIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = colors.mutedText,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
 }

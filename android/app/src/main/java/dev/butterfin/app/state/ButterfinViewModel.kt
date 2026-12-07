@@ -2,7 +2,6 @@ package dev.butterfin.app.state
 
 import android.app.Application
 import android.hardware.display.DisplayManager
-import android.media.MediaCodecList
 import android.os.Build
 import android.util.Log
 import android.view.Display
@@ -17,6 +16,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import dev.butterfin.app.CrashLog
 import dev.butterfin.app.R
+import dev.butterfin.app.ui.player.hasLocalAudioDecoder
+import dev.butterfin.app.ui.player.queryLocalAudioDecoderMimeTypes
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.AppAboutInfo
@@ -42,6 +43,7 @@ import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.AudioCodec
 import uniffi.butterfin_core.AudioCodecPreference
+import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.ButterfinClient
 import uniffi.butterfin_core.ButterfinException
@@ -81,7 +83,6 @@ import uniffi.butterfin_core.bitratePresets
 import uniffi.butterfin_core.coreVersion
 import uniffi.butterfin_core.idleTimeoutPresets
 import uniffi.butterfin_core.seekIntervalPresets
-import java.util.Locale
 
 private const val TAG = "ButterfinViewModel"
 private const val LIBRARY_PAGE_SIZE: UInt = 120u
@@ -295,6 +296,10 @@ class ButterfinViewModel(
 
             is AppEvent.SetAudioOffsetMs -> {
                 setAudioOffsetMs(event.offsetMs)
+            }
+
+            is AppEvent.SetAudioNormalizationMode -> {
+                setAudioNormalizationMode(event.mode)
             }
 
             is AppEvent.SelectNav -> {
@@ -1304,6 +1309,13 @@ class ButterfinViewModel(
             pendingSettingUpdates -= 1
         }
     }
+
+    private fun setAudioNormalizationMode(mode: AudioNormalizationMode) =
+        updateSetting(
+            isUnchanged = { it.audioNormalizationMode == mode },
+            optimistic = { it.copy(audioNormalizationMode = mode) },
+            persist = { it.setAudioNormalizationMode(mode) },
+        )
 
     private fun updateSetting(
         isUnchanged: (AppSettings) -> Boolean,
@@ -3629,9 +3641,13 @@ class ButterfinViewModel(
         launchSlot(LoadSlot.PLAYBACK) {
             updateReady { it.copy(isOpeningPlayback = true, contextMenu = null, transientError = null) }
             try {
+                val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
                 val audioCodecs =
                     withContext(Dispatchers.Default) {
-                        detectSupportedAudioCodecs(getApplication())
+                        detectSupportedAudioCodecs(
+                            app = getApplication(),
+                            allowPassthrough = allowPassthrough,
+                        )
                     }
                 val plan =
                     withContext(Dispatchers.IO) {
@@ -3758,12 +3774,16 @@ class ButterfinViewModel(
                 }
             }
             try {
+                val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
                 val audioCodecs =
                     if (event.forceSafeAudio) {
                         AudioCodecPreference.SafeFallback
                     } else {
                         withContext(Dispatchers.Default) {
-                            detectSupportedAudioCodecs(getApplication())
+                            detectSupportedAudioCodecs(
+                                app = getApplication(),
+                                allowPassthrough = allowPassthrough,
+                            )
                         }
                     }
                 val targetMediaSourceId = event.mediaSourceId ?: event.currentPlan.mediaSourceId
@@ -3844,9 +3864,13 @@ class ButterfinViewModel(
                 expectedGeneration = expectedGeneration,
             )
             try {
+                val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
                 val audioCodecs =
                     withContext(Dispatchers.Default) {
-                        detectSupportedAudioCodecs(getApplication())
+                        detectSupportedAudioCodecs(
+                            app = getApplication(),
+                            allowPassthrough = allowPassthrough,
+                        )
                     }
                 val nextPlan =
                     withContext(Dispatchers.IO) {
@@ -4487,7 +4511,10 @@ private fun queryDisplayHdrCapabilities(app: Application): HdrCapabilities {
 @OptIn(UnstableApi::class)
 internal fun detectSupportedAudioCodecs(
     app: Application,
-    query: (Application) -> AudioCodecPreference = ::queryDeviceAudioCodecs,
+    allowPassthrough: Boolean = true,
+    query: (Application) -> AudioCodecPreference = { target ->
+        queryDeviceAudioCodecs(target, allowPassthrough)
+    },
 ): AudioCodecPreference =
     try {
         query(app)
@@ -4497,16 +4524,11 @@ internal fun detectSupportedAudioCodecs(
     }
 
 @OptIn(UnstableApi::class)
-private fun queryDeviceAudioCodecs(app: Application): AudioCodecPreference {
-    val decoderMimeTypes =
-        buildSet {
-            for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
-                if (info.isEncoder) continue
-                for (type in info.supportedTypes) {
-                    add(type.lowercase(Locale.ROOT))
-                }
-            }
-        }
+private fun queryDeviceAudioCodecs(
+    app: Application,
+    allowPassthrough: Boolean,
+): AudioCodecPreference {
+    val decoderMimeTypes = queryLocalAudioDecoderMimeTypes()
     val audioAttributes =
         AudioAttributes
             .Builder()
@@ -4514,21 +4536,25 @@ private fun queryDeviceAudioCodecs(app: Application): AudioCodecPreference {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
     val capabilities =
-        AudioCapabilities.getCapabilities(
-            app,
-            audioAttributes,
-            null,
-            emptyList(),
-        )
+        if (allowPassthrough) {
+            AudioCapabilities.getCapabilities(
+                app,
+                audioAttributes,
+                null,
+                emptyList(),
+            )
+        } else {
+            null
+        }
 
     val supported =
         AudioCodec.entries.filter { codec ->
             audioCodecMimeTypes(codec).any { mime ->
-                mime in decoderMimeTypes ||
-                    capabilities.isPassthroughPlaybackSupported(
+                hasLocalAudioDecoder(mime, decoderMimeTypes) ||
+                    capabilities?.isPassthroughPlaybackSupported(
                         Format.Builder().setSampleMimeType(mime).build(),
                         audioAttributes,
-                    )
+                    ) == true
             }
         }
     return if (supported.isEmpty()) {
@@ -4538,7 +4564,7 @@ private fun queryDeviceAudioCodecs(app: Application): AudioCodecPreference {
     }
 }
 
-private fun audioCodecMimeTypes(codec: AudioCodec): List<String> =
+internal fun audioCodecMimeTypes(codec: AudioCodec): List<String> =
     when (codec) {
         AudioCodec.AAC -> listOf(MimeTypes.AUDIO_AAC)
         AudioCodec.MP3 -> listOf(MimeTypes.AUDIO_MPEG)

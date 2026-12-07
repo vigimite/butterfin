@@ -451,6 +451,33 @@ impl MatchFrameRateMode {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AudioNormalizationMode {
+    #[default]
+    Off,
+    DialogueBoost,
+    NightMode,
+}
+
+impl AudioNormalizationMode {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::DialogueBoost => "dialogue_boost",
+            Self::NightMode => "night_mode",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" => Some(Self::Off),
+            "dialogue_boost" => Some(Self::DialogueBoost),
+            "night_mode" => Some(Self::NightMode),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct AppSettings {
     pub accent: AccentPalette,
@@ -464,6 +491,7 @@ pub struct AppSettings {
     pub startup_behavior: StartupBehavior,
     pub match_frame_rate_mode: MatchFrameRateMode,
     pub audio_offset_ms: i32,
+    pub audio_normalization_mode: AudioNormalizationMode,
 }
 
 impl Default for AppSettings {
@@ -480,6 +508,7 @@ impl Default for AppSettings {
             startup_behavior: StartupBehavior::default(),
             match_frame_rate_mode: MatchFrameRateMode::default(),
             audio_offset_ms: 0,
+            audio_normalization_mode: AudioNormalizationMode::default(),
         }
     }
 }
@@ -1674,6 +1703,7 @@ mod tests {
                 startup_behavior: StartupBehavior::AutoSignInLastUser,
                 match_frame_rate_mode: MatchFrameRateMode::Off,
                 audio_offset_ms: 0,
+                audio_normalization_mode: AudioNormalizationMode::Off,
             }
         );
     }
@@ -1721,6 +1751,33 @@ mod tests {
         assert_eq!(MatchFrameRateMode::from_key("auto"), None);
         assert_eq!(MatchFrameRateMode::from_key(""), None);
         assert_eq!(MatchFrameRateMode::default(), MatchFrameRateMode::Off);
+    }
+
+    #[test]
+    fn audio_normalization_mode_keys_round_trip_and_reject_unknown() {
+        let all = [
+            AudioNormalizationMode::Off,
+            AudioNormalizationMode::DialogueBoost,
+            AudioNormalizationMode::NightMode,
+        ];
+        for mode in all {
+            assert_eq!(AudioNormalizationMode::from_key(mode.as_key()), Some(mode));
+        }
+
+        assert_eq!(
+            AudioNormalizationMode::from_key("  DIALOGUE_BOOST \n"),
+            Some(AudioNormalizationMode::DialogueBoost)
+        );
+        assert_eq!(
+            AudioNormalizationMode::from_key(" night_mode "),
+            Some(AudioNormalizationMode::NightMode)
+        );
+        assert_eq!(AudioNormalizationMode::from_key("unknown"), None);
+        assert_eq!(AudioNormalizationMode::from_key(""), None);
+        assert_eq!(
+            AudioNormalizationMode::default(),
+            AudioNormalizationMode::Off
+        );
     }
 
     #[test]
