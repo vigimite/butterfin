@@ -1110,8 +1110,6 @@ internal class SyncOffsetTextRenderer(
 internal data class PlayerTelemetry(
     val videoDecoderName: String? = null,
     val audioDecoderName: String? = null,
-    val bufferedAheadMs: Long = 0L,
-    val droppedFrames: Int = 0,
 )
 
 @Immutable
@@ -1125,12 +1123,7 @@ internal data class UpNextState(
 internal data class PlayerHudState(
     val isPlaying: Boolean,
     val isBuffering: Boolean,
-    val positionMs: Long,
-    val bufferedPositionMs: Long,
-    val durationMs: Long,
-    val scrubPreviewMs: Long? = null,
-    val scrubDeltaMs: Long = 0L,
-    val scrubDirection: Int = 0,
+    val isScrubbing: Boolean = false,
     val playbackError: String? = null,
     val showHud: Boolean = true,
     val showStatsForNerds: Boolean = false,
@@ -1167,6 +1160,36 @@ internal class SubtitleCueHolder {
         internal set
 }
 
+@Stable
+internal class PlayerTimelineHolder(
+    initialPositionMs: Long = 0L,
+    initialDurationMs: Long = 0L,
+) {
+    var positionMs: Long by mutableLongStateOf(initialPositionMs)
+        internal set
+
+    var bufferedPositionMs: Long by mutableLongStateOf(initialPositionMs)
+        internal set
+
+    var durationMs: Long by mutableLongStateOf(initialDurationMs)
+        internal set
+
+    var scrubPreviewMs: Long? by mutableStateOf(null)
+        internal set
+
+    var scrubDeltaMs: Long by mutableLongStateOf(0L)
+        internal set
+
+    var scrubDirection: Int by mutableIntStateOf(0)
+        internal set
+
+    var bufferedAheadMs: Long by mutableLongStateOf(0L)
+        internal set
+
+    var droppedFrames: Int by mutableIntStateOf(0)
+        internal set
+}
+
 @OptIn(UnstableApi::class)
 @Stable
 internal class PlayerController(
@@ -1198,6 +1221,12 @@ internal class PlayerController(
 
     val subtitleCues: SubtitleCueHolder = SubtitleCueHolder()
 
+    val timeline: PlayerTimelineHolder =
+        PlayerTimelineHolder(
+            initialPositionMs = initialPlan.resumePositionMs.toLong(),
+            initialDurationMs = initialPlan.durationMs?.toLong() ?: 0L,
+        )
+
     var activePlan: PlaybackPlan = initialPlan
         private set
 
@@ -1210,9 +1239,6 @@ internal class PlayerController(
         PlayerHudState(
             isPlaying = false,
             isBuffering = true,
-            positionMs = initialPlan.resumePositionMs.toLong(),
-            bufferedPositionMs = initialPlan.resumePositionMs.toLong(),
-            durationMs = initialPlan.durationMs?.toLong() ?: 0L,
             audioOffsetMs = defaultAudioOffsetMs.coerceIn(AUDIO_OFFSET_MIN_MS, AUDIO_OFFSET_MAX_MS),
             subtitleOffsetMs = 0,
             selectedAudioIndex = initialPlan.selectedAudioIndex,
@@ -1370,16 +1396,20 @@ internal class PlayerController(
         subtitleCues.cues = emptyList()
         subtitleCues.videoAspectRatio = plan.mediaInfo.aspectRatioOrNull()
         videoSize = plan.mediaInfo.toVideoSize()
+        val resumePositionMs = plan.resumePositionMs.toLong()
+        timeline.positionMs = resumePositionMs
+        timeline.bufferedPositionMs = resumePositionMs
+        timeline.durationMs = plan.durationMs?.toLong() ?: 0L
+        timeline.scrubPreviewMs = null
+        timeline.scrubDeltaMs = 0L
+        timeline.scrubDirection = 0
+        timeline.bufferedAheadMs = 0L
+        timeline.droppedFrames = 0
         hudState =
             hudState.copy(
                 isPlaying = false,
                 isBuffering = true,
-                positionMs = plan.resumePositionMs.toLong(),
-                bufferedPositionMs = plan.resumePositionMs.toLong(),
-                durationMs = plan.durationMs?.toLong() ?: 0L,
-                scrubPreviewMs = null,
-                scrubDeltaMs = 0L,
-                scrubDirection = 0,
+                isScrubbing = false,
                 playbackError = null,
                 activePicker = null,
                 activeSyncAdjuster = null,
@@ -1404,7 +1434,7 @@ internal class PlayerController(
             retryPlayback()
             return
         }
-        if (hudState.scrubPreviewMs != null) {
+        if (timeline.scrubPreviewMs != null) {
             resumeAfterScrub = !resumeAfterScrub
             commitPendingScrub()
             return
@@ -1867,12 +1897,9 @@ internal class PlayerController(
         val willBePlaying = player.playWhenReady || player.isPlaying
         report(target, if (willBePlaying) PlaybackEvent.PROGRESS else PlaybackEvent.PAUSED)
         if (hudState.showHud) {
-            hudState =
-                hudState.copy(
-                    positionMs = target,
-                    bufferedPositionMs = player.bufferedPosition.coerceAtLeast(target),
-                    activeSegment = null,
-                )
+            timeline.positionMs = target
+            timeline.bufferedPositionMs = player.bufferedPosition.coerceAtLeast(target)
+            hudState = hudState.copy(activeSegment = null)
             hudGeneration += 1
         } else {
             hudState = hudState.copy(activeSegment = null)
@@ -1900,7 +1927,7 @@ internal class PlayerController(
             closed ||
             isReloading ||
             hudState.playbackError != null ||
-            hudState.scrubPreviewMs != null ||
+            timeline.scrubPreviewMs != null ||
             hudState.activePicker != null ||
             hudState.activeSyncAdjuster != null
         ) {
@@ -2012,7 +2039,7 @@ internal class PlayerController(
         val now = SystemClock.elapsedRealtime()
         val duration = effectiveDurationMs()
         val currentPos = currentPositionMs()
-        val existingPreview = hudState.scrubPreviewMs
+        val existingPreview = timeline.scrubPreviewMs
         var pauseForScrub = false
         if (existingPreview == null) {
             pauseForScrub = player.playWhenReady || player.isPlaying
@@ -2040,19 +2067,27 @@ internal class PlayerController(
         val base = existingPreview ?: currentPos
         val nextPreview = clampPosition(base + stepDirection * stepMs, duration)
         isTouchScrubbing = false
-        hudState =
-            hudState.copy(
-                positionMs = currentPos,
-                durationMs = duration,
-                scrubPreviewMs = nextPreview,
-                scrubDeltaMs = nextPreview - scrubAnchorMs,
-                scrubDirection = stepDirection,
-                showHud = true,
-                activeSegment = null,
-                upNextState = null,
-            )
+        timeline.positionMs = currentPos
+        timeline.durationMs = duration
+        timeline.scrubPreviewMs = nextPreview
+        timeline.scrubDeltaMs = nextPreview - scrubAnchorMs
+        timeline.scrubDirection = stepDirection
+        if (
+            !hudState.isScrubbing ||
+            !hudState.showHud ||
+            hudState.activeSegment != null ||
+            hudState.upNextState != null
+        ) {
+            hudState =
+                hudState.copy(
+                    isScrubbing = true,
+                    showHud = true,
+                    activeSegment = null,
+                    upNextState = null,
+                )
+            hudGeneration += 1
+        }
         scrubGeneration += 1
-        hudGeneration += 1
         if (pauseForScrub) {
             player.pause()
         }
@@ -2062,7 +2097,7 @@ internal class PlayerController(
         clearSpeedHoldBoost()
         val currentPos = currentPositionMs()
         val duration = effectiveDurationMs()
-        val enteringScrub = hudState.scrubPreviewMs == null
+        val enteringScrub = timeline.scrubPreviewMs == null
         val pauseForScrub = enteringScrub && (player.playWhenReady || player.isPlaying)
         if (enteringScrub) {
             resumeAfterScrub = pauseForScrub
@@ -2071,19 +2106,27 @@ internal class PlayerController(
         resetScrubStreak()
         isTouchScrubbing = true
         val clamped = clampPosition(targetMs, duration)
-        val referencePos = hudState.scrubPreviewMs ?: currentPos
+        val referencePos = timeline.scrubPreviewMs ?: currentPos
         val direction = clamped.compareTo(referencePos)
-        hudState =
-            hudState.copy(
-                positionMs = currentPos,
-                durationMs = duration,
-                scrubPreviewMs = clamped,
-                scrubDeltaMs = clamped - scrubAnchorMs,
-                scrubDirection = direction,
-                showHud = true,
-                activeSegment = null,
-                upNextState = null,
-            )
+        timeline.positionMs = currentPos
+        timeline.durationMs = duration
+        timeline.scrubPreviewMs = clamped
+        timeline.scrubDeltaMs = clamped - scrubAnchorMs
+        timeline.scrubDirection = direction
+        if (
+            !hudState.isScrubbing ||
+            !hudState.showHud ||
+            hudState.activeSegment != null ||
+            hudState.upNextState != null
+        ) {
+            hudState =
+                hudState.copy(
+                    isScrubbing = true,
+                    showHud = true,
+                    activeSegment = null,
+                    upNextState = null,
+                )
+        }
         hudGeneration += 1
         if (pauseForScrub) {
             player.pause()
@@ -2094,22 +2137,20 @@ internal class PlayerController(
         if (!isTouchScrubbing) return
         val duration = effectiveDurationMs()
         val clamped = clampPosition(targetMs, duration)
-        val prev = hudState.scrubPreviewMs ?: hudState.positionMs
+        val prev = timeline.scrubPreviewMs ?: timeline.positionMs
         val direction =
             when {
                 clamped > prev -> 1
                 clamped < prev -> -1
-                else -> hudState.scrubDirection
+                else -> timeline.scrubDirection
             }
-        hudState =
-            hudState.copy(
-                durationMs = duration,
-                scrubPreviewMs = clamped,
-                scrubDeltaMs = clamped - scrubAnchorMs,
-                scrubDirection = direction,
-                showHud = true,
-            )
-        hudGeneration += 1
+        timeline.durationMs = duration
+        timeline.scrubPreviewMs = clamped
+        timeline.scrubDeltaMs = clamped - scrubAnchorMs
+        timeline.scrubDirection = direction
+        if (!hudState.isScrubbing || !hudState.showHud) {
+            hudState = hudState.copy(isScrubbing = true, showHud = true)
+        }
     }
 
     fun onTimelineActivate() {
@@ -2119,18 +2160,19 @@ internal class PlayerController(
     }
 
     fun commitPendingScrub(): Boolean {
-        val target = hudState.scrubPreviewMs ?: return false
+        val target = timeline.scrubPreviewMs ?: return false
         val shouldResume = resumeAfterScrub
         resumeAfterScrub = false
         isTouchScrubbing = false
         resetScrubStreak()
         val clamped = clampPosition(target, effectiveDurationMs())
+        timeline.positionMs = clamped
+        timeline.scrubPreviewMs = null
+        timeline.scrubDeltaMs = 0L
+        timeline.scrubDirection = 0
         hudState =
             hudState.copy(
-                positionMs = clamped,
-                scrubPreviewMs = null,
-                scrubDeltaMs = 0L,
-                scrubDirection = 0,
+                isScrubbing = false,
                 upNextState = null,
             )
         suppressNextUnpausedReport = shouldResume
@@ -2146,7 +2188,7 @@ internal class PlayerController(
     }
 
     fun cancelScrub() {
-        val wasScrubbing = hudState.scrubPreviewMs != null || resumeAfterScrub
+        val wasScrubbing = timeline.scrubPreviewMs != null || resumeAfterScrub
         val shouldResume = resumeAfterScrub
         resumeAfterScrub = false
         clearScrubState()
@@ -2161,17 +2203,9 @@ internal class PlayerController(
     fun toggleStatsForNerds() {
         val nextShow = !hudState.showStatsForNerds
         val current = currentPositionMs()
-        val bufferedAhead = (player.bufferedPosition - current).coerceAtLeast(0L)
-        val dropped = player.videoDecoderCounters?.droppedBufferCount ?: hudState.telemetry.droppedFrames
-        hudState =
-            hudState.copy(
-                showStatsForNerds = nextShow,
-                telemetry =
-                    hudState.telemetry.copy(
-                        bufferedAheadMs = bufferedAhead,
-                        droppedFrames = dropped,
-                    ),
-            )
+        timeline.bufferedAheadMs = (player.bufferedPosition - current).coerceAtLeast(0L)
+        timeline.droppedFrames = player.videoDecoderCounters?.droppedBufferCount ?: timeline.droppedFrames
+        hudState = hudState.copy(showStatsForNerds = nextShow)
         bumpHud()
     }
 
@@ -2411,13 +2445,12 @@ internal class PlayerController(
     fun bumpHud(positionOverrideMs: Long? = null) {
         val current = positionOverrideMs ?: currentPositionMs()
         val knownDuration = effectiveDurationMs()
-        hudState =
-            hudState.copy(
-                positionMs = current,
-                bufferedPositionMs = player.bufferedPosition.coerceAtLeast(current),
-                durationMs = knownDuration,
-                showHud = true,
-            )
+        timeline.positionMs = current
+        timeline.bufferedPositionMs = player.bufferedPosition.coerceAtLeast(current)
+        timeline.durationMs = knownDuration
+        if (!hudState.showHud) {
+            hudState = hudState.copy(showHud = true)
+        }
         hudGeneration += 1
     }
 
@@ -2547,7 +2580,7 @@ internal class PlayerController(
             hudState.showHud &&
             hudState.activePicker == null &&
             hudState.activeSyncAdjuster == null &&
-            hudState.scrubPreviewMs == null
+            !hudState.isScrubbing
         ) {
             hudState = hudState.copy(showHud = false)
         }
@@ -2573,18 +2606,17 @@ internal class PlayerController(
             object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     val buffering = playbackState == Player.STATE_BUFFERING
-                    val knownDuration =
-                        if (playbackState == Player.STATE_READY && player.duration > 0L) {
-                            player.duration
-                        } else {
-                            hudState.durationMs
-                        }
-                    hudState =
-                        hudState.copy(
-                            isBuffering = buffering,
-                            durationMs = knownDuration,
-                            playbackError = if (playbackState == Player.STATE_READY) null else hudState.playbackError,
-                        )
+                    if (playbackState == Player.STATE_READY && player.duration > 0L) {
+                        timeline.durationMs = player.duration
+                    }
+                    val nextError = if (playbackState == Player.STATE_READY) null else hudState.playbackError
+                    if (hudState.isBuffering != buffering || hudState.playbackError != nextError) {
+                        hudState =
+                            hudState.copy(
+                                isBuffering = buffering,
+                                playbackError = nextError,
+                            )
+                    }
                     when (playbackState) {
                         Player.STATE_READY -> {
                             if (!reportedStart) {
@@ -2614,7 +2646,7 @@ internal class PlayerController(
                     if (!playing && !player.playWhenReady) {
                         clearSpeedHoldBoost()
                     }
-                    if (suppressAudioReconfigureReport || hudState.scrubPreviewMs != null) return
+                    if (suppressAudioReconfigureReport || timeline.scrubPreviewMs != null) return
                     if (
                         !playing &&
                         player.playWhenReady &&
@@ -3200,56 +3232,25 @@ internal class PlayerController(
     private fun syncTimelineAndTelemetry(currentPosition: Long) {
         val knownDuration = effectiveDurationMs()
         val bufferedPos = player.bufferedPosition.coerceAtLeast(currentPosition)
-        var nextState = hudState
-
-        if (nextState.showHud) {
-            if (
-                nextState.positionMs != currentPosition ||
-                nextState.bufferedPositionMs != bufferedPos ||
-                nextState.durationMs != knownDuration
-            ) {
-                nextState =
-                    nextState.copy(
-                        positionMs = currentPosition,
-                        bufferedPositionMs = bufferedPos,
-                        durationMs = knownDuration,
-                    )
-            }
+        if (hudState.showHud) {
+            timeline.positionMs = currentPosition
+            timeline.bufferedPositionMs = bufferedPos
+            timeline.durationMs = knownDuration
         }
-
-        if (nextState.showStatsForNerds) {
-            val bufferedAhead = (bufferedPos - currentPosition).coerceAtLeast(0L)
-            val dropped = player.videoDecoderCounters?.droppedBufferCount ?: nextState.telemetry.droppedFrames
-            if (
-                nextState.telemetry.bufferedAheadMs != bufferedAhead ||
-                nextState.telemetry.droppedFrames != dropped
-            ) {
-                nextState =
-                    nextState.copy(
-                        telemetry =
-                            nextState.telemetry.copy(
-                                bufferedAheadMs = bufferedAhead,
-                                droppedFrames = dropped,
-                            ),
-                    )
-            }
-        }
-
-        if (nextState != hudState) {
-            hudState = nextState
+        if (hudState.showStatsForNerds) {
+            timeline.bufferedAheadMs = (bufferedPos - currentPosition).coerceAtLeast(0L)
+            timeline.droppedFrames = player.videoDecoderCounters?.droppedBufferCount ?: timeline.droppedFrames
         }
     }
 
     private fun clearScrubState() {
         isTouchScrubbing = false
         resetScrubStreak()
-        if (hudState.scrubPreviewMs != null || hudState.scrubDeltaMs != 0L || hudState.scrubDirection != 0) {
-            hudState =
-                hudState.copy(
-                    scrubPreviewMs = null,
-                    scrubDeltaMs = 0L,
-                    scrubDirection = 0,
-                )
+        timeline.scrubPreviewMs = null
+        timeline.scrubDeltaMs = 0L
+        timeline.scrubDirection = 0
+        if (hudState.isScrubbing) {
+            hudState = hudState.copy(isScrubbing = false)
         }
     }
 
@@ -3398,27 +3399,21 @@ internal class PlayerController(
         player.seekTo(target)
         report(target, PlaybackEvent.PROGRESS)
         autoSkippedNoticeGeneration += 1
+        if (hudState.showHud) {
+            timeline.positionMs = target
+            timeline.bufferedPositionMs = player.bufferedPosition.coerceAtLeast(target)
+        }
         hudState =
-            if (hudState.showHud) {
-                hudState.copy(
-                    positionMs = target,
-                    bufferedPositionMs = player.bufferedPosition.coerceAtLeast(target),
-                    activeSegment = null,
-                    autoSkippedNotice = segment.kind,
-                    upNextState = null,
-                )
-            } else {
-                hudState.copy(
-                    activeSegment = null,
-                    autoSkippedNotice = segment.kind,
-                    upNextState = null,
-                )
-            }
+            hudState.copy(
+                activeSegment = null,
+                autoSkippedNotice = segment.kind,
+                upNextState = null,
+            )
     }
 
     private fun isPlaybackActiveForAutoSkip(): Boolean = player.isPlaying
 
-    internal fun effectiveDurationMs(): Long = player.duration.takeIf { it > 0L } ?: hudState.durationMs
+    internal fun effectiveDurationMs(): Long = player.duration.takeIf { it > 0L } ?: timeline.durationMs
 
     private fun clampPosition(
         positionMs: Long,
@@ -3432,8 +3427,8 @@ internal class PlayerController(
 
     private fun retryPositionMs(): Long {
         val current = currentPositionMs()
-        return if (!reportedStart && current == 0L && hudState.positionMs > 0L) {
-            hudState.positionMs
+        return if (!reportedStart && current == 0L && timeline.positionMs > 0L) {
+            timeline.positionMs
         } else {
             current
         }
@@ -3733,11 +3728,11 @@ internal fun rememberPlayerController(
 
     LaunchedEffect(
         controller,
-        hudState.scrubPreviewMs,
+        hudState.isScrubbing,
         controller.scrubGeneration,
         controller.isTouchScrubbing,
     ) {
-        if (hudState.scrubPreviewMs != null && !controller.isTouchScrubbing) {
+        if (hudState.isScrubbing && !controller.isTouchScrubbing) {
             delay(SCRUB_SETTLE_MS)
             controller.commitPendingScrub()
         }
@@ -3751,7 +3746,7 @@ internal fun rememberPlayerController(
         hudState.playbackError,
         hudState.activePicker,
         hudState.activeSyncAdjuster,
-        hudState.scrubPreviewMs,
+        hudState.isScrubbing,
         isReloading,
     ) {
         if (
@@ -3760,7 +3755,7 @@ internal fun rememberPlayerController(
             hudState.playbackError == null &&
             hudState.activePicker == null &&
             hudState.activeSyncAdjuster == null &&
-            hudState.scrubPreviewMs == null &&
+            !hudState.isScrubbing &&
             !isReloading
         ) {
             delay(HUD_AUTO_HIDE_MS)

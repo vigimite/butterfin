@@ -18,20 +18,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,11 +64,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.TrickplayTrack
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private const val TRICKPLAY_AUTH_HEADER = "Authorization"
+private const val SCRUB_MS_PER_SECOND = 1_000L
 private const val CONSTRAINED_MEMORY_CLASS_MB = 192
 internal const val DEFAULT_MAX_CACHED_TILES = 3
 internal const val LOW_RAM_MAX_CACHED_TILES = 2
@@ -541,31 +545,75 @@ internal fun rememberTrickplayTileCache(
     return cache
 }
 
+@Immutable
+private data class ScrubPreviewSnapshot(
+    val previewSeconds: Long,
+    val deltaNegative: Boolean,
+    val deltaSeconds: Long,
+    val spec: TrickplayFrameSpec?,
+    val chapterIndex: Int,
+)
+
 @Composable
 internal fun TrickplayScrubPreview(
-    previewMs: Long,
-    deltaMs: Long,
-    playedFraction: Float,
+    timeline: PlayerTimelineHolder,
+    chapters: List<PlaybackChapter>,
     track: TrickplayTrack?,
     tileCache: TrickplayTileCache?,
-    scrubDirection: Int,
     isTv: Boolean,
     modifier: Modifier = Modifier,
-    chapterTitle: String? = null,
 ) {
+    val snapshot by remember(timeline, chapters, track) {
+        derivedStateOf {
+            val previewMs = timeline.scrubPreviewMs ?: return@derivedStateOf null
+            val deltaMs = timeline.scrubDeltaMs
+            ScrubPreviewSnapshot(
+                previewSeconds = (previewMs / SCRUB_MS_PER_SECOND).coerceAtLeast(0L),
+                deltaNegative = deltaMs < 0L,
+                deltaSeconds = abs(deltaMs) / SCRUB_MS_PER_SECOND,
+                spec = track?.let { resolveTrickplayFrame(it, previewMs, timeline.scrubDirection) },
+                chapterIndex = resolveActiveChapterIndex(chapters, previewMs),
+            )
+        }
+    }
+    val currentSnapshot = snapshot ?: return
     val colors = ButterfinTheme.colors
-    val sign = if (deltaMs >= 0L) "+" else "-"
-    val deltaText = formatTimestampMs(abs(deltaMs))
+    val sign = if (currentSnapshot.deltaNegative) "-" else "+"
+    val deltaText = formatTimestampMs(currentSnapshot.deltaSeconds * SCRUB_MS_PER_SECOND)
     val previewLabel =
         stringResource(
             R.string.player_scrub_preview,
-            formatTimestampMs(previewMs),
+            formatTimestampMs(currentSnapshot.previewSeconds * SCRUB_MS_PER_SECOND),
             sign,
             deltaText,
         )
-    val alignment = BiasAlignment((playedFraction * 2f - 1f).coerceIn(-1f, 1f), 0f)
-    val spec = track?.let { resolveTrickplayFrame(it, previewMs, scrubDirection) }
-    val normalizedChapter = chapterTitle?.takeIf { it.isNotBlank() }
+    val spec = currentSnapshot.spec
+    val normalizedChapter =
+        if (currentSnapshot.chapterIndex in chapters.indices) {
+            chapterDisplayTitle(chapters[currentSnapshot.chapterIndex], currentSnapshot.chapterIndex + 1)
+                .takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+    val positionModifier =
+        remember(timeline) {
+            Modifier.layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minWidth = 0))
+                val containerWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else placeable.width
+                val maxOffset = (containerWidth - placeable.width).coerceAtLeast(0)
+                layout(containerWidth, placeable.height) {
+                    val durationMs = timeline.durationMs
+                    val previewMs = timeline.scrubPreviewMs ?: 0L
+                    val fraction =
+                        if (durationMs > 0L) {
+                            (previewMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                    placeable.placeRelative((maxOffset * fraction).roundToInt(), 0)
+                }
+            }
+        }
 
     if (tileCache != null) {
         DisposableEffect(tileCache) {
@@ -578,35 +626,34 @@ internal fun TrickplayScrubPreview(
 
     if (track == null || spec == null || tileCache == null || tileCache.hasFailed(spec.tileUrl)) {
         val pillShape = if (normalizedChapter != null) PREVIEW_CARD_SHAPE else SCRUB_PILL_SHAPE
-        Box(modifier = modifier.fillMaxWidth()) {
-            Column(
-                modifier =
-                    Modifier
-                        .align(alignment)
-                        .widthIn(max = if (isTv) 280.dp else 220.dp)
-                        .clip(pillShape)
-                        .background(colors.railSurface.copy(alpha = 0.94f))
-                        .border(1.dp, colors.accent, pillShape)
-                        .padding(horizontal = 12.dp, vertical = if (normalizedChapter != null) 6.dp else 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
+        Column(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .then(positionModifier)
+                    .widthIn(max = if (isTv) 280.dp else 220.dp)
+                    .clip(pillShape)
+                    .background(colors.railSurface.copy(alpha = 0.94f))
+                    .border(1.dp, colors.accent, pillShape)
+                    .padding(horizontal = 12.dp, vertical = if (normalizedChapter != null) 6.dp else 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = previewLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.accent,
+                maxLines = 1,
+                softWrap = false,
+            )
+            if (normalizedChapter != null) {
                 Text(
-                    text = previewLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.accent,
+                    text = normalizedChapter,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.88f),
                     maxLines = 1,
-                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                if (normalizedChapter != null) {
-                    Text(
-                        text = normalizedChapter,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.88f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
         return
@@ -626,63 +673,62 @@ internal fun TrickplayScrubPreview(
     val cardPadding = if (isTv) 6.dp else 5.dp
     val labelMaxWidth = thumbWidth.coerceAtLeast(if (isTv) 160.dp else 132.dp)
 
-    Box(modifier = modifier.fillMaxWidth()) {
-        Column(
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .then(positionModifier)
+                .clip(PREVIEW_CARD_SHAPE)
+                .background(colors.railSurface.copy(alpha = 0.94f))
+                .border(1.dp, colors.accent.copy(alpha = 0.72f), PREVIEW_CARD_SHAPE)
+                .padding(cardPadding),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (isTv) 6.dp else 4.dp),
+    ) {
+        Box(
             modifier =
                 Modifier
-                    .align(alignment)
-                    .clip(PREVIEW_CARD_SHAPE)
-                    .background(colors.railSurface.copy(alpha = 0.94f))
-                    .border(1.dp, colors.accent.copy(alpha = 0.72f), PREVIEW_CARD_SHAPE)
-                    .padding(cardPadding),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (isTv) 6.dp else 4.dp),
+                    .size(width = thumbWidth, height = thumbHeight)
+                    .clip(PREVIEW_IMAGE_SHAPE)
+                    .background(colors.cardPlaceholder),
         ) {
-            Box(
-                modifier =
-                    Modifier
-                        .size(width = thumbWidth, height = thumbHeight)
-                        .clip(PREVIEW_IMAGE_SHAPE)
-                        .background(colors.cardPlaceholder),
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val sheetBitmap = tileCache.bitmapFor(spec.tileUrl) ?: return@Canvas
-                    val dstWidth = size.width.roundToInt()
-                    val dstHeight = size.height.roundToInt()
-                    val srcRect =
-                        resolveTrickplaySourceRect(
-                            spec = spec,
-                            track = track,
-                            sheetWidthPx = sheetBitmap.width,
-                            sheetHeightPx = sheetBitmap.height,
-                        )
-                    if (dstWidth > 0 && dstHeight > 0 && srcRect != null) {
-                        drawImage(
-                            image = sheetBitmap,
-                            srcOffset = srcRect.offset,
-                            srcSize = srcRect.size,
-                            dstSize = IntSize(dstWidth, dstHeight),
-                        )
-                    }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val sheetBitmap = tileCache.bitmapFor(spec.tileUrl) ?: return@Canvas
+                val dstWidth = size.width.roundToInt()
+                val dstHeight = size.height.roundToInt()
+                val srcRect =
+                    resolveTrickplaySourceRect(
+                        spec = spec,
+                        track = track,
+                        sheetWidthPx = sheetBitmap.width,
+                        sheetHeightPx = sheetBitmap.height,
+                    )
+                if (dstWidth > 0 && dstHeight > 0 && srcRect != null) {
+                    drawImage(
+                        image = sheetBitmap,
+                        srcOffset = srcRect.offset,
+                        srcSize = srcRect.size,
+                        dstSize = IntSize(dstWidth, dstHeight),
+                    )
                 }
             }
+        }
+        Text(
+            text = previewLabel,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.accent,
+            maxLines = 1,
+            softWrap = false,
+        )
+        if (normalizedChapter != null) {
             Text(
-                text = previewLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.accent,
+                text = normalizedChapter,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.88f),
                 maxLines = 1,
-                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = labelMaxWidth),
             )
-            if (normalizedChapter != null) {
-                Text(
-                    text = normalizedChapter,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.88f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = labelMaxWidth),
-                )
-            }
         }
     }
 }

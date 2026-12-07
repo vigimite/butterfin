@@ -117,7 +117,7 @@ internal fun TvFavoritesScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                .butterfinAmbientBackground(colors)
+                .butterfinAmbientBackground(colors, fillBase = false)
                 .padding(top = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -361,7 +361,7 @@ internal fun TvFavoritesScreen(
                                             onCardLongClick = onCardLongClick,
                                             onCardFocused = onCardFocused,
                                             horizontalBringIntoView = horizontalBringIntoView,
-                                            railFocus = railFocus,
+                                            railLeftModifier = railLeftModifier,
                                             initialCardIndex = targetCardIndex,
                                             initialCardFocus = if (targetCardIndex >= 0) initialFocus else null,
                                         )
@@ -453,15 +453,12 @@ private fun TvFavoritesRail(
     onCardLongClick: (MediaCard, AnchorBounds?) -> Unit,
     onCardFocused: (FavoritesSection, MediaCard) -> Unit,
     horizontalBringIntoView: BringIntoViewSpec,
-    railFocus: FocusRequester,
     initialCardIndex: Int,
     initialCardFocus: FocusRequester?,
+    modifier: Modifier = Modifier,
+    railLeftModifier: Modifier = Modifier,
 ) {
-    val railLeftModifier =
-        remember(railFocus) {
-            Modifier.focusProperties { left = railFocus }
-        }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = favoritesSectionLabel(section),
             style = MaterialTheme.typography.titleSmall,

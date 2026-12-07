@@ -44,6 +44,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -233,7 +234,10 @@ fun butterfinColors(accent: AccentPalette): ButterfinColors =
         }
     }
 
-fun Modifier.butterfinAmbientBackground(colors: ButterfinColors): Modifier =
+fun Modifier.butterfinAmbientBackground(
+    colors: ButterfinColors,
+    fillBase: Boolean = true,
+): Modifier =
     drawWithCache {
         val brush =
             Brush.radialGradient(
@@ -247,7 +251,9 @@ fun Modifier.butterfinAmbientBackground(colors: ButterfinColors): Modifier =
                 radius = size.maxDimension * 0.85f,
             )
         onDrawBehind {
-            drawRect(colors.background)
+            if (fillBase) {
+                drawRect(colors.background)
+            }
             drawRect(brush = brush)
         }
     }
@@ -1173,85 +1179,105 @@ fun buildActiveFilterPills(
     onUpdateFilters: (LibraryFilters) -> Unit,
     includeUnwatched: Boolean = true,
     includeFavorites: Boolean = true,
-): List<ActiveFilterPill> =
-    buildList {
-        val showWatchStatus =
-            when (filters.watchStatus) {
-                WatchStatusFilter.ALL -> false
+): List<ActiveFilterPill> {
+    val currentOnUpdateFilters by rememberUpdatedState(onUpdateFilters)
+    val statusLabel =
+        when (filters.watchStatus) {
+            WatchStatusFilter.ALL -> null
 
-                WatchStatusFilter.UNWATCHED -> includeUnwatched
+            WatchStatusFilter.UNWATCHED -> if (includeUnwatched) watchStatusLabel(filters.watchStatus) else null
 
-                WatchStatusFilter.WATCHED,
-                WatchStatusFilter.RESUMABLE,
-                -> true
-            }
-        if (showWatchStatus) {
-            add(
-                ActiveFilterPill(
-                    key = "status-${filters.watchStatus.name}",
-                    label = watchStatusLabel(filters.watchStatus),
-                    onRemove = { onUpdateFilters(filters.copy(watchStatus = WatchStatusFilter.ALL)) },
-                ),
-            )
+            WatchStatusFilter.WATCHED,
+            WatchStatusFilter.RESUMABLE,
+            -> watchStatusLabel(filters.watchStatus)
         }
+    val favoritesLabel =
         if (includeFavorites && filters.favoritesOnly) {
-            add(
-                ActiveFilterPill(
-                    key = "favorites",
-                    label = stringResource(R.string.library_filter_section_favorites),
-                    onRemove = { onUpdateFilters(filters.copy(favoritesOnly = false)) },
-                ),
-            )
+            stringResource(R.string.library_filter_section_favorites)
+        } else {
+            null
         }
-        for (genre in filters.genres) {
-            add(
-                ActiveFilterPill(
-                    key = "genre-$genre",
-                    label = genre,
-                    onRemove = { onUpdateFilters(filters.copy(genres = filters.genres - genre)) },
-                ),
-            )
-        }
-        for (year in filters.years) {
-            add(
-                ActiveFilterPill(
-                    key = "year-$year",
-                    label = year.toString(),
-                    onRemove = { onUpdateFilters(filters.copy(years = filters.years - year)) },
-                ),
-            )
-        }
-        for (rating in filters.officialRatings) {
-            add(
-                ActiveFilterPill(
-                    key = "rating-$rating",
-                    label = rating,
-                    onRemove = {
-                        onUpdateFilters(filters.copy(officialRatings = filters.officialRatings - rating))
-                    },
-                ),
-            )
-        }
-        for (tag in filters.tags) {
-            add(
-                ActiveFilterPill(
-                    key = "tag-$tag",
-                    label = tag,
-                    onRemove = { onUpdateFilters(filters.copy(tags = filters.tags - tag)) },
-                ),
-            )
-        }
-        val startsWith = filters.startsWith
-        if (startsWith != null) {
-            add(
-                ActiveFilterPill(
-                    key = "letter-$startsWith",
-                    label = startsWith,
-                    onRemove = { onUpdateFilters(filters.copy(startsWith = null)) },
-                ),
-            )
+    return remember(filters, statusLabel, favoritesLabel) {
+        buildList {
+            if (statusLabel != null) {
+                add(
+                    ActiveFilterPill(
+                        key = "status-${filters.watchStatus.name}",
+                        label = statusLabel,
+                        onRemove = {
+                            currentOnUpdateFilters(filters.copy(watchStatus = WatchStatusFilter.ALL))
+                        },
+                    ),
+                )
+            }
+            if (favoritesLabel != null) {
+                add(
+                    ActiveFilterPill(
+                        key = "favorites",
+                        label = favoritesLabel,
+                        onRemove = { currentOnUpdateFilters(filters.copy(favoritesOnly = false)) },
+                    ),
+                )
+            }
+            for (genre in filters.genres) {
+                add(
+                    ActiveFilterPill(
+                        key = "genre-$genre",
+                        label = genre,
+                        onRemove = {
+                            currentOnUpdateFilters(filters.copy(genres = filters.genres - genre))
+                        },
+                    ),
+                )
+            }
+            for (year in filters.years) {
+                add(
+                    ActiveFilterPill(
+                        key = "year-$year",
+                        label = year.toString(),
+                        onRemove = {
+                            currentOnUpdateFilters(filters.copy(years = filters.years - year))
+                        },
+                    ),
+                )
+            }
+            for (rating in filters.officialRatings) {
+                add(
+                    ActiveFilterPill(
+                        key = "rating-$rating",
+                        label = rating,
+                        onRemove = {
+                            currentOnUpdateFilters(
+                                filters.copy(officialRatings = filters.officialRatings - rating),
+                            )
+                        },
+                    ),
+                )
+            }
+            for (tag in filters.tags) {
+                add(
+                    ActiveFilterPill(
+                        key = "tag-$tag",
+                        label = tag,
+                        onRemove = {
+                            currentOnUpdateFilters(filters.copy(tags = filters.tags - tag))
+                        },
+                    ),
+                )
+            }
+            val startsWith = filters.startsWith
+            if (startsWith != null) {
+                add(
+                    ActiveFilterPill(
+                        key = "letter-$startsWith",
+                        label = startsWith,
+                        onRemove = { currentOnUpdateFilters(filters.copy(startsWith = null)) },
+                    ),
+                )
+            }
         }
     }
+}
 
 fun <T> List<T>.toggleSelection(item: T): List<T> = if (item in this) this - item else this + item
 
@@ -1313,34 +1339,33 @@ fun MediaArtwork(
             }
         }
     val displayPlaceholder = showPlaceholder && (request == null || loadFailed)
-    val baseModifier =
-        if (displayPlaceholder) {
-            modifier
-        } else if (showPlaceholder) {
-            modifier.background(colors.cardPlaceholder)
+    val placeholderPainter =
+        if (showPlaceholder && !displayPlaceholder && request != null) {
+            remember(colors.cardPlaceholder) { ColorPainter(colors.cardPlaceholder) }
         } else {
-            modifier
+            null
         }
 
-    Box(modifier = baseModifier) {
-        if (displayPlaceholder) {
-            MediaArtworkPlaceholder(
-                contentDescription = contentDescription,
-                mediaKind = mediaKind,
-                fallbackTitle = placeholderTitle,
-                compact = compactPlaceholder,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else if (request != null) {
-            AsyncImage(
-                model = request,
-                contentDescription = contentDescription,
-                contentScale = contentScale,
-                onSuccess = { loadFailed = false },
-                onError = { loadFailed = true },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+    if (displayPlaceholder) {
+        MediaArtworkPlaceholder(
+            contentDescription = contentDescription,
+            mediaKind = mediaKind,
+            fallbackTitle = placeholderTitle,
+            compact = compactPlaceholder,
+            modifier = modifier,
+        )
+    } else if (request != null) {
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            placeholder = placeholderPainter,
+            onSuccess = { loadFailed = false },
+            onError = { loadFailed = true },
+            modifier = modifier,
+        )
+    } else {
+        Spacer(modifier = modifier)
     }
 }
 

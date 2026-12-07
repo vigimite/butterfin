@@ -26,6 +26,7 @@ import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.railTitle
 import uniffi.butterfin_core.MediaRail
+import uniffi.butterfin_core.RailKind
 
 internal const val MOBILE_HOME_PULL_REFRESH_TEST_TAG = "mobile-home-pull-refresh"
 
@@ -62,7 +63,7 @@ internal fun MobileHomeScreen(
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             if (home.error != null) {
-                item(key = "home-error") {
+                item(key = "home-error", contentType = "home-error") {
                     Text(
                         text = home.error,
                         color = MaterialTheme.colorScheme.error,
@@ -73,7 +74,7 @@ internal fun MobileHomeScreen(
             }
 
             if (home.rails.isEmpty() && !home.isRefreshing) {
-                item(key = "home-empty") {
+                item(key = "home-empty", contentType = "home-empty") {
                     Text(
                         text = stringResource(R.string.home_no_libraries),
                         style = MaterialTheme.typography.bodyLarge,
@@ -83,7 +84,16 @@ internal fun MobileHomeScreen(
                 }
             }
 
-            items(items = home.rails, key = { it.id }) { rail ->
+            items(
+                items = home.rails,
+                key = { it.id },
+                contentType = { rail ->
+                    when (rail.kind) {
+                        RailKind.ContinueWatching -> "continue-watching-rail"
+                        is RailKind.Latest -> "latest-rail"
+                    }
+                },
+            ) { rail ->
                 MobileHomeRail(rail = rail, dispatch = dispatch)
             }
         }

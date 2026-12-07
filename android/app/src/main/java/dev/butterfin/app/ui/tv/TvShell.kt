@@ -2,6 +2,7 @@ package dev.butterfin.app.ui.tv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -47,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -97,6 +99,7 @@ private val TV_EXPANDED_RAIL_WIDTH = 212.dp
 private val TV_COLLAPSED_SCRIM_WIDTH = 88.dp
 private val TV_EXPANDED_SCRIM_WIDTH = 300.dp
 private val RAIL_ITEM_SHAPE = RoundedCornerShape(999.dp)
+private val TRANSIENT_OVERLAY_SHAPE = RoundedCornerShape(10.dp)
 private const val RAIL_ANIMATION_MS = 180
 private const val IDLE_OVERLAY_ENTER_FADE_MS = 600
 private const val IDLE_OVERLAY_EXIT_FADE_MS = 220
@@ -176,6 +179,7 @@ internal fun TvRoot(
 ) {
     val rootContentFocus = remember { FocusRequester() }
     val rootFocusFlag = remember { FocusFlag() }
+    val idleVisibilityState = remember(idleTracker) { MutableTransitionState(false) }
     val onPlaybackActiveChanged =
         remember(idleTracker) {
             { isPlaying: Boolean -> idleTracker?.setPlaybackActive(isPlaying) ?: Unit }
@@ -186,7 +190,17 @@ internal fun TvRoot(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .onFocusChanged { rootFocusFlag.isFocused = it.hasFocus }
+                    .drawWithContent {
+                        val occluded =
+                            idleTracker != null &&
+                                state is AppUiState.Ready &&
+                                idleTracker.isIdle &&
+                                idleVisibilityState.currentState &&
+                                idleVisibilityState.targetState
+                        if (!occluded) {
+                            drawContent()
+                        }
+                    }.onFocusChanged { rootFocusFlag.isFocused = it.hasFocus }
                     .focusRequester(rootContentFocus)
                     .focusRestorer()
                     .focusGroup(),
@@ -237,6 +251,7 @@ internal fun TvRoot(
             val ready = (state as? AppUiState.Ready)?.ready
             TvIdleOverlayHost(
                 idleTracker = idleTracker,
+                idleVisibilityState = idleVisibilityState,
                 enabled = ready != null,
                 timeoutMinutes = state.settings.idleTimeoutMinutes,
                 homeRails = ready?.home?.rails.orEmpty(),
@@ -251,6 +266,7 @@ internal fun TvRoot(
 @Composable
 private fun TvIdleOverlayHost(
     idleTracker: IdleTracker,
+    idleVisibilityState: MutableTransitionState<Boolean>,
     enabled: Boolean,
     timeoutMinutes: UInt?,
     homeRails: List<MediaRail>,
@@ -271,7 +287,12 @@ private fun TvIdleOverlayHost(
     }
 
     val isIdle = idleTracker.isIdle
+    val showIdleOverlay = isIdle && activeEnabled
     var wasIdle by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showIdleOverlay) {
+        idleVisibilityState.targetState = showIdleOverlay
+    }
 
     LaunchedEffect(isIdle, activeEnabled) {
         if (isIdle && activeEnabled) {
@@ -288,7 +309,7 @@ private fun TvIdleOverlayHost(
     }
 
     AnimatedVisibility(
-        visible = isIdle && activeEnabled,
+        visibleState = idleVisibilityState,
         enter = fadeIn(animationSpec = tween(durationMillis = IDLE_OVERLAY_ENTER_FADE_MS)),
         exit = fadeOut(animationSpec = tween(durationMillis = IDLE_OVERLAY_EXIT_FADE_MS)),
     ) {
@@ -330,7 +351,13 @@ private fun TvReadyContent(
         modifier =
             Modifier
                 .fillMaxSize()
-                .background(ButterfinTheme.colors.background),
+                .then(
+                    if (dest !is AppDestination.Player) {
+                        Modifier.background(ButterfinTheme.colors.background)
+                    } else {
+                        Modifier
+                    },
+                ),
     ) {
         if (dest is AppDestination.Player) {
             PlayerScreen(
@@ -1018,14 +1045,13 @@ private fun TvTransientOverlay(
         }
     }
 
-    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier =
             modifier
                 .widthIn(max = 560.dp)
-                .clip(shape)
+                .clip(TRANSIENT_OVERLAY_SHAPE)
                 .background(colors.railSurface.copy(alpha = 0.94f))
-                .border(1.dp, accentColor, shape)
+                .border(1.dp, accentColor, TRANSIENT_OVERLAY_SHAPE)
                 .padding(horizontal = 20.dp, vertical = 10.dp),
     ) {
         Text(

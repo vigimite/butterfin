@@ -87,6 +87,9 @@ private const val VERTICAL_LOCK_RATIO = 1.25f
 private const val HORIZONTAL_LOCK_RATIO = 1.25f
 private const val VERTICAL_SPAN_FRACTION = 0.65f
 private const val MIN_WINDOW_BRIGHTNESS = 0.01f
+private const val MAX_WINDOW_BRIGHTNESS = 1f
+private const val BRIGHTNESS_QUANTIZATION_STEPS = 100f
+private const val BRIGHTNESS_APPLY_EPSILON = 0.005f
 private const val SEEK_PILL_PULSE_START = 0.88f
 private const val SEEK_PILL_PULSE_DURATION_MS = 140
 private val HORIZONTAL_EDGE_INSET = 32.dp
@@ -252,6 +255,10 @@ internal fun computeAdjustedFraction(
     val deltaFraction = -dragDeltaY / gestureSpanPx
     return (clampedStart + deltaFraction).coerceIn(0f, 1f)
 }
+
+internal fun quantizeWindowBrightness(fraction: Float): Float =
+    ((fraction.coerceIn(0f, 1f) * BRIGHTNESS_QUANTIZATION_STEPS).roundToInt().toFloat() / BRIGHTNESS_QUANTIZATION_STEPS)
+        .coerceIn(MIN_WINDOW_BRIGHTNESS, MAX_WINDOW_BRIGHTNESS)
 
 @Stable
 private class MobileGestureFeedbackState {
@@ -437,6 +444,10 @@ internal fun MobilePlayerGestureLayer(
 
                         var mode = GestureMode.Pending
                         var startFraction = 0f
+                        var dragWindow: Window? = null
+                        var lastAppliedBrightness = Float.NaN
+                        var dragVolumeFixed = true
+                        var dragVolumeMax = 0
                         var lastAppliedVolumeIndex = -1
                         var horizontalSeekStartMs = 0L
                         var horizontalSeekDurationMs = 0L
@@ -461,8 +472,14 @@ internal fun MobilePlayerGestureLayer(
                         fun applyVerticalAdjustment(fraction: Float) {
                             when (verticalZone) {
                                 VerticalDragZone.Brightness -> {
-                                    val applied = applyWindowBrightness(context, fraction)
+                                    val applied =
+                                        applyWindowBrightness(
+                                            window = dragWindow,
+                                            fraction = fraction,
+                                            lastAppliedBrightness = lastAppliedBrightness,
+                                        )
                                     if (applied != null) {
+                                        lastAppliedBrightness = applied
                                         brightnessMemory.overrideBrightness = applied
                                     }
                                 }
@@ -472,17 +489,24 @@ internal fun MobilePlayerGestureLayer(
                                         applyMediaVolume(
                                             audioManager = audioManager,
                                             fraction = fraction,
+                                            maxVolume = dragVolumeMax,
+                                            isVolumeFixed = dragVolumeFixed,
                                             lastAppliedIndex = lastAppliedVolumeIndex,
                                         )
                                 }
 
                                 VerticalDragZone.None -> Unit
                             }
-                            feedback.verticalFeedback =
-                                VerticalAdjustmentFeedback(
-                                    zone = verticalZone,
-                                    fraction = fraction,
-                                )
+                            if (
+                                feedback.verticalFeedback?.zone != verticalZone ||
+                                feedback.verticalFeedback?.fraction != fraction
+                            ) {
+                                feedback.verticalFeedback =
+                                    VerticalAdjustmentFeedback(
+                                        zone = verticalZone,
+                                        fraction = fraction,
+                                    )
+                            }
                         }
 
                         try {
@@ -593,18 +617,44 @@ internal fun MobilePlayerGestureLayer(
                                                         feedback.seekFeedback = null
                                                         mode = GestureMode.VerticalDrag
                                                         verticalHideJob?.cancel()
-                                                        startFraction =
-                                                            when (verticalZone) {
-                                                                VerticalDragZone.Brightness -> readWindowBrightness(context)
-                                                                VerticalDragZone.Volume -> readMediaVolumeFraction(audioManager)
-                                                                VerticalDragZone.None -> 0f
+                                                        when (verticalZone) {
+                                                            VerticalDragZone.Brightness -> {
+                                                                dragWindow = context.findActivityWindow()
+                                                                val windowBrightness = dragWindow?.attributes?.screenBrightness
+                                                                lastAppliedBrightness =
+                                                                    if (windowBrightness != null && windowBrightness >= 0f) {
+                                                                        windowBrightness.coerceIn(MIN_WINDOW_BRIGHTNESS, 1f)
+                                                                    } else {
+                                                                        Float.NaN
+                                                                    }
+                                                                startFraction = readWindowBrightness(context, dragWindow)
                                                             }
-                                                        lastAppliedVolumeIndex =
-                                                            if (verticalZone == VerticalDragZone.Volume) {
-                                                                audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: -1
-                                                            } else {
-                                                                -1
+
+                                                            VerticalDragZone.Volume -> {
+                                                                dragVolumeFixed = audioManager?.isVolumeFixed ?: true
+                                                                dragVolumeMax =
+                                                                    audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
+                                                                val currentVolume =
+                                                                    if (audioManager != null && dragVolumeMax > 0) {
+                                                                        audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                                                    } else {
+                                                                        0
+                                                                    }
+                                                                startFraction =
+                                                                    if (dragVolumeMax > 0) {
+                                                                        (currentVolume.toFloat() / dragVolumeMax.toFloat())
+                                                                            .coerceIn(0f, 1f)
+                                                                    } else {
+                                                                        0f
+                                                                    }
+                                                                lastAppliedVolumeIndex =
+                                                                    if (dragVolumeMax > 0) currentVolume else -1
                                                             }
+
+                                                            VerticalDragZone.None -> {
+                                                                startFraction = 0f
+                                                            }
+                                                        }
                                                         applyVerticalAdjustment(
                                                             computeAdjustedFraction(startFraction, dy, gestureSpanPx),
                                                         )
@@ -1016,12 +1066,16 @@ internal fun setWindowBrightnessOverride(
 ) {
     val window = context.findActivityWindow() ?: return
     val params = window.attributes
+    if (params.screenBrightness == brightness) return
     params.screenBrightness = brightness
     window.attributes = params
 }
 
-private fun readWindowBrightness(context: Context): Float {
-    val current = readWindowBrightnessOverride(context)
+private fun readWindowBrightness(
+    context: Context,
+    window: Window? = context.findActivityWindow(),
+): Float {
+    val current = window?.attributes?.screenBrightness
     if (current != null && current >= 0f) {
         return current.coerceIn(0f, 1f)
     }
@@ -1034,35 +1088,41 @@ private fun readWindowBrightness(context: Context): Float {
     return (raw.toFloat() / 255f).coerceIn(0.05f, 1f)
 }
 
-private fun applyWindowBrightness(
-    context: Context,
+internal fun applyWindowBrightness(
+    window: Window?,
     fraction: Float,
+    lastAppliedBrightness: Float,
 ): Float? {
-    val window = context.findActivityWindow() ?: return null
-    val clamped = fraction.coerceIn(MIN_WINDOW_BRIGHTNESS, 1f)
+    if (window == null) return null
+    val target = quantizeWindowBrightness(fraction)
+    val atBoundary = target == MIN_WINDOW_BRIGHTNESS || target == MAX_WINDOW_BRIGHTNESS
+    val skipWrite =
+        !lastAppliedBrightness.isNaN() &&
+            if (atBoundary) {
+                target == lastAppliedBrightness
+            } else {
+                abs(target - lastAppliedBrightness) < BRIGHTNESS_APPLY_EPSILON
+            }
+    if (skipWrite) {
+        return lastAppliedBrightness
+    }
     val params = window.attributes
-    params.screenBrightness = clamped
-    window.attributes = params
-    return clamped
+    if (params.screenBrightness != target) {
+        params.screenBrightness = target
+        window.attributes = params
+    }
+    return target
 }
 
-private fun readMediaVolumeFraction(audioManager: AudioManager?): Float {
-    if (audioManager == null) return 0f
-    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-    if (max <= 0) return 0f
-    val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-    return (current.toFloat() / max.toFloat()).coerceIn(0f, 1f)
-}
-
-private fun applyMediaVolume(
+internal fun applyMediaVolume(
     audioManager: AudioManager?,
     fraction: Float,
+    maxVolume: Int,
+    isVolumeFixed: Boolean,
     lastAppliedIndex: Int,
 ): Int {
-    if (audioManager == null || audioManager.isVolumeFixed) return lastAppliedIndex
-    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-    if (max <= 0) return lastAppliedIndex
-    val targetIndex = (fraction.coerceIn(0f, 1f) * max.toFloat()).roundToInt().coerceIn(0, max)
+    if (audioManager == null || isVolumeFixed || maxVolume <= 0) return lastAppliedIndex
+    val targetIndex = (fraction.coerceIn(0f, 1f) * maxVolume.toFloat()).roundToInt().coerceIn(0, maxVolume)
     if (targetIndex == lastAppliedIndex) return lastAppliedIndex
     try {
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)

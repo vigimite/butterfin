@@ -113,6 +113,7 @@ internal class DisplayRefreshRateController(
     constructor(activityProvider: () -> Activity?) : this(ActivityDisplayModeHost(activityProvider))
 
     private var appliedModeId: Int? = null
+    private var appliedFrameRateHz: Float? = null
     private var pendingRestoreModeId: Int? = null
 
     fun applyForVideoFrameRate(
@@ -132,6 +133,15 @@ internal class DisplayRefreshRateController(
         }
         if (!frameRateHz.isFinite() || frameRateHz <= 0f) {
             restore()
+            return
+        }
+        val activeAppliedModeId = appliedModeId
+        if (
+            !forceApply &&
+            activeAppliedModeId != null &&
+            appliedFrameRateHz == frameRateHz &&
+            host.preferredDisplayModeId() == activeAppliedModeId
+        ) {
             return
         }
         val currentMode = host.currentMode() ?: return
@@ -154,16 +164,19 @@ internal class DisplayRefreshRateController(
             return
         }
         if (appliedModeId == selected.modeId && currentPreferred == selected.modeId) {
+            appliedFrameRateHz = frameRateHz
             return
         }
         host.setPreferredDisplayModeId(selected.modeId)
         appliedModeId = selected.modeId
+        appliedFrameRateHz = frameRateHz
         pendingRestoreModeId = null
     }
 
     fun restore() {
         val previousAppliedModeId = appliedModeId ?: return
         appliedModeId = null
+        appliedFrameRateHz = null
         if (host.preferredDisplayModeId() != DEFAULT_DISPLAY_MODE_ID) {
             host.setPreferredDisplayModeId(DEFAULT_DISPLAY_MODE_ID)
             pendingRestoreModeId = previousAppliedModeId

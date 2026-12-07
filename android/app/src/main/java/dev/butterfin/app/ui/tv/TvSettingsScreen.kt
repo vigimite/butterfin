@@ -45,6 +45,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -116,6 +119,7 @@ import dev.butterfin.app.ui.shared.startupBehaviorLabel
 import dev.butterfin.app.ui.shared.subtitleModeDescription
 import dev.butterfin.app.ui.shared.subtitleModeLabel
 import dev.butterfin.app.ui.shared.withMode
+import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
@@ -129,6 +133,7 @@ import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSize
+import android.view.KeyEvent as AndroidKeyEvent
 
 private val CATEGORY_ITEM_SHAPE = RoundedCornerShape(10.dp)
 private val CATEGORY_INDICATOR_SHAPE = RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)
@@ -149,6 +154,7 @@ private val MATCH_FRAME_RATE_MODES: List<MatchFrameRateMode> =
         MatchFrameRateMode.ALWAYS,
     )
 internal const val OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG = "tv-open-source-licenses-overlay"
+internal const val TV_SETTINGS_CATEGORY_DEBOUNCE_MS = 100L
 
 private sealed interface TvSettingsOverlay {
     data object Bitrate : TvSettingsOverlay
@@ -215,14 +221,18 @@ internal fun TvSettingsScreen(
     autoFocusContent: Boolean = true,
 ) {
     val colors = ButterfinTheme.colors
+    var pendingCategory by remember { mutableStateOf(SettingsCategory.Playback) }
     var selectedCategory by remember { mutableStateOf(SettingsCategory.Playback) }
+    var pendingFocusDetailCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var isDetailPaneFocused by remember { mutableStateOf(false) }
     var activeOverlay by remember { mutableStateOf<TvSettingsOverlay?>(null) }
     var lastPinFlow by remember { mutableStateOf<AccountPinFlow?>(null) }
 
     val detailPaneFocus = remember(selectedCategory) { FocusRequester() }
-    val hasFocusableDetail =
-        selectedCategory != SettingsCategory.About || aboutInfo != null || lastCrashLog != null
+    val hasFocusableDetailFor: (SettingsCategory) -> Boolean = { category ->
+        category != SettingsCategory.About || aboutInfo != null || lastCrashLog != null
+    }
+    val hasFocusableDetail = hasFocusableDetailFor(selectedCategory)
     val focusTargets = remember { TvSettingsFocusTargets() }
     val categoryRequesters =
         remember(initialFocus) {
@@ -234,7 +244,24 @@ internal fun TvSettingsScreen(
                 }
             }
         }
-    val activeCategoryFocus = categoryRequesters.getValue(selectedCategory)
+    val activeCategoryFocus = categoryRequesters.getValue(pendingCategory)
+
+    LaunchedEffect(pendingCategory, selectedCategory) {
+        if (pendingCategory != selectedCategory) {
+            delay(TV_SETTINGS_CATEGORY_DEBOUNCE_MS)
+            selectedCategory = pendingCategory
+        }
+    }
+
+    LaunchedEffect(selectedCategory, pendingFocusDetailCategory, detailPaneFocus) {
+        val targetCategory = pendingFocusDetailCategory
+        if (targetCategory != null && targetCategory == selectedCategory) {
+            pendingFocusDetailCategory = null
+            if (hasFocusableDetailFor(selectedCategory)) {
+                requestFocusWithRetry(detailPaneFocus)
+            }
+        }
+    }
     val hasVisibleOverlay =
         when (activeOverlay) {
             null -> false
@@ -342,28 +369,39 @@ internal fun TvSettingsScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                .butterfinAmbientBackground(colors),
+                .butterfinAmbientBackground(colors, fillBase = false),
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
             TvSettingsCategoryRail(
-                selectedCategory = selectedCategory,
+                selectedCategory = pendingCategory,
+                committedCategory = selectedCategory,
                 categoryRequesters = categoryRequesters,
                 activeCategoryFocus = activeCategoryFocus,
                 railFocus = railFocus,
                 detailPaneFocus = detailPaneFocus,
                 hasFocusableDetail = hasFocusableDetail,
                 onCategoryFocused = { category ->
-                    selectedCategory = category
+                    pendingCategory = category
+                    pendingFocusDetailCategory = null
                     isDetailPaneFocused = false
                 },
+                onCategoryCommitAndEnterDetail = { category ->
+                    pendingCategory = category
+                    selectedCategory = category
+                    isDetailPaneFocused = false
+                    pendingFocusDetailCategory = if (hasFocusableDetailFor(category)) category else null
+                },
                 onCategoryActivated = { category ->
+                    pendingCategory = category
                     if (selectedCategory == category) {
-                        if (hasFocusableDetail && !detailPaneFocus.restoreFocusedChild()) {
+                        pendingFocusDetailCategory = null
+                        if (hasFocusableDetailFor(category) && !detailPaneFocus.restoreFocusedChild()) {
                             detailPaneFocus.requestFocusSafely()
                         }
                     } else {
                         selectedCategory = category
                         isDetailPaneFocused = false
+                        pendingFocusDetailCategory = if (hasFocusableDetailFor(category)) category else null
                     }
                 },
             )
@@ -449,12 +487,14 @@ internal fun TvSettingsScreen(
 @Composable
 private fun TvSettingsCategoryRail(
     selectedCategory: SettingsCategory,
+    committedCategory: SettingsCategory,
     categoryRequesters: Map<SettingsCategory, FocusRequester>,
     activeCategoryFocus: FocusRequester,
     railFocus: FocusRequester,
     detailPaneFocus: FocusRequester,
     hasFocusableDetail: Boolean,
     onCategoryFocused: (SettingsCategory) -> Unit,
+    onCategoryCommitAndEnterDetail: (SettingsCategory) -> Unit,
     onCategoryActivated: (SettingsCategory) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
@@ -530,7 +570,18 @@ private fun TvSettingsCategoryRail(
                                 .fillMaxWidth()
                                 .height(44.dp)
                                 .focusRequester(categoryRequesters.getValue(category))
-                                .onFocusChanged { focusState ->
+                                .onPreviewKeyEvent { keyEvent ->
+                                    if (
+                                        keyEvent.type == KeyEventType.KeyDown &&
+                                        keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT &&
+                                        category != committedCategory
+                                    ) {
+                                        onCategoryCommitAndEnterDetail(category)
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }.onFocusChanged { focusState ->
                                     if (focusState.isFocused) {
                                         onCategoryFocused(category)
                                     }
@@ -794,12 +845,7 @@ private fun LazyListScope.tvAudioAndSubtitlesCategoryItems(
     val prefs = languageSettings.preferences
 
     item(key = "audio-group", contentType = "settings-group") {
-        var localOffsetMs by remember { mutableIntStateOf(settings.audioOffsetMs) }
-        var lastObservedOffsetMs by remember { mutableIntStateOf(settings.audioOffsetMs) }
-        if (settings.audioOffsetMs != lastObservedOffsetMs) {
-            lastObservedOffsetMs = settings.audioOffsetMs
-            localOffsetMs = settings.audioOffsetMs
-        }
+        var localOffsetMs by remember(settings.audioOffsetMs) { mutableIntStateOf(settings.audioOffsetMs) }
         val offsetMs = localOffsetMs
         TvSettingsGroupCard(title = stringResource(R.string.settings_group_audio)) {
             TvSettingsSelectRow(
@@ -885,18 +931,24 @@ private fun LazyListScope.tvAudioAndSubtitlesCategoryItems(
                     )
                 }
             } else {
+                val audioDefaultLabel = stringResource(R.string.settings_language_original_default)
+                val subtitleDefaultLabel = stringResource(R.string.settings_language_none)
                 val audioValue =
-                    resolveLanguageDisplayName(
-                        code = prefs.audioLanguage,
-                        availableLanguages = languageSettings.availableLanguages,
-                        defaultLabel = stringResource(R.string.settings_language_original_default),
-                    )
+                    remember(prefs.audioLanguage, languageSettings.availableLanguages, audioDefaultLabel) {
+                        resolveLanguageDisplayName(
+                            code = prefs.audioLanguage,
+                            availableLanguages = languageSettings.availableLanguages,
+                            defaultLabel = audioDefaultLabel,
+                        )
+                    }
                 val subtitleValue =
-                    resolveLanguageDisplayName(
-                        code = prefs.subtitleLanguage,
-                        availableLanguages = languageSettings.availableLanguages,
-                        defaultLabel = stringResource(R.string.settings_language_none),
-                    )
+                    remember(prefs.subtitleLanguage, languageSettings.availableLanguages, subtitleDefaultLabel) {
+                        resolveLanguageDisplayName(
+                            code = prefs.subtitleLanguage,
+                            availableLanguages = languageSettings.availableLanguages,
+                            defaultLabel = subtitleDefaultLabel,
+                        )
+                    }
                 if (languageSettings.error != null) {
                     Text(
                         text = languageSettings.error,

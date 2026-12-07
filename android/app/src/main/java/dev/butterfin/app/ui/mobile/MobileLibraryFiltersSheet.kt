@@ -3,14 +3,16 @@ package dev.butterfin.app.ui.mobile
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -30,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,6 +52,13 @@ import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.WatchStatusFilter
 
 private val MOBILE_OPTION_ROW_SHAPE = RoundedCornerShape(10.dp)
+
+private enum class MobileFilterFacetSection {
+    Genres,
+    Years,
+    OfficialRatings,
+    Tags,
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -160,6 +170,27 @@ internal fun MobileLibraryFilterSheet(
     val colors = ButterfinTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draft by remember(filters) { mutableStateOf(filters) }
+    var expandedSections by remember { mutableStateOf(emptySet<MobileFilterFacetSection>()) }
+    val selectedGenres = remember(draft.genres) { draft.genres.toSet() }
+    val selectedYears = remember(draft.years) { draft.years.toSet() }
+    val selectedRatings = remember(draft.officialRatings) { draft.officialRatings.toSet() }
+    val selectedTags = remember(draft.tags) { draft.tags.toSet() }
+    val onToggleSection: (MobileFilterFacetSection) -> Unit = { section ->
+        expandedSections =
+            if (section in expandedSections) {
+                expandedSections - section
+            } else {
+                expandedSections + section
+            }
+    }
+    val statusTitle = stringResource(R.string.library_filter_section_status)
+    val favoritesTitle = stringResource(R.string.library_filter_section_favorites)
+    val favoritesOnlyLabel = stringResource(R.string.library_filter_favorites_only)
+    val loadingOptionsLabel = stringResource(R.string.library_filter_loading_options)
+    val genresTitle = stringResource(R.string.library_filter_section_genres)
+    val yearsTitle = stringResource(R.string.library_filter_section_years)
+    val ratingsTitle = stringResource(R.string.library_filter_section_ratings)
+    val tagsTitle = stringResource(R.string.library_filter_section_tags)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -182,92 +213,108 @@ internal fun MobileLibraryFilterSheet(
                 color = Color.White,
             )
 
-            Column(
+            LazyColumn(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                        .weight(1f, fill = false),
+                contentPadding = PaddingValues(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                MobileFilterSection(
-                    title = stringResource(R.string.library_filter_section_status),
-                    colors = colors,
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                item(key = "section-status", contentType = "status-section") {
+                    MobileFilterSection(
+                        title = statusTitle,
+                        colors = colors,
                     ) {
-                        for (status in WatchStatusFilter.entries) {
-                            FilterChip(
-                                selected = draft.watchStatus == status,
-                                onClick = { draft = draft.copy(watchStatus = status) },
-                                label = { Text(watchStatusLabel(status)) },
-                            )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            for (status in WatchStatusFilter.entries) {
+                                FilterChip(
+                                    selected = draft.watchStatus == status,
+                                    onClick = { draft = draft.copy(watchStatus = status) },
+                                    label = { Text(watchStatusLabel(status)) },
+                                )
+                            }
                         }
                     }
                 }
 
-                MobileFilterSection(
-                    title = stringResource(R.string.library_filter_section_favorites),
-                    colors = colors,
-                ) {
-                    FilterChip(
-                        selected = draft.favoritesOnly,
-                        onClick = { draft = draft.copy(favoritesOnly = !draft.favoritesOnly) },
-                        label = { Text(stringResource(R.string.library_filter_favorites_only)) },
-                    )
+                item(key = "section-favorites", contentType = "favorites-section") {
+                    MobileFilterSection(
+                        title = favoritesTitle,
+                        colors = colors,
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) {
+                        FilterChip(
+                            selected = draft.favoritesOnly,
+                            onClick = { draft = draft.copy(favoritesOnly = !draft.favoritesOnly) },
+                            label = { Text(favoritesOnlyLabel) },
+                        )
+                    }
                 }
 
                 if (isLoadingFilterOptions && filterOptions == null) {
-                    Text(
-                        text = stringResource(R.string.library_filter_loading_options),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.mutedText,
-                    )
+                    item(key = "loading-options", contentType = "status-text") {
+                        Text(
+                            text = loadingOptionsLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.mutedText,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
                 }
 
                 if (filterOptions != null) {
-                    MobileFacetChipSection(
-                        title = stringResource(R.string.library_filter_section_genres),
+                    mobileExpandableFacetSection(
+                        section = MobileFilterFacetSection.Genres,
+                        title = genresTitle,
                         options = filterOptions.genres,
-                        selectedValues = draft.genres,
+                        selectedValues = selectedGenres,
+                        expandedSections = expandedSections,
                         colors = colors,
-                        labelFor = { it },
-                        onToggle = { genre ->
+                        onToggleSection = onToggleSection,
+                        onToggleValue = { genre ->
                             draft = draft.copy(genres = draft.genres.toggleSelection(genre))
                         },
                     )
-                    MobileFacetChipSection(
-                        title = stringResource(R.string.library_filter_section_years),
+                    mobileExpandableFacetSection(
+                        section = MobileFilterFacetSection.Years,
+                        title = yearsTitle,
                         options = filterOptions.years,
-                        selectedValues = draft.years,
+                        selectedValues = selectedYears,
+                        expandedSections = expandedSections,
                         colors = colors,
-                        labelFor = { it.toString() },
-                        onToggle = { year ->
+                        onToggleSection = onToggleSection,
+                        onToggleValue = { year ->
                             draft = draft.copy(years = draft.years.toggleSelection(year))
                         },
                     )
-                    MobileFacetChipSection(
-                        title = stringResource(R.string.library_filter_section_ratings),
+                    mobileExpandableFacetSection(
+                        section = MobileFilterFacetSection.OfficialRatings,
+                        title = ratingsTitle,
                         options = filterOptions.officialRatings,
-                        selectedValues = draft.officialRatings,
+                        selectedValues = selectedRatings,
+                        expandedSections = expandedSections,
                         colors = colors,
-                        labelFor = { it },
-                        onToggle = { rating ->
+                        onToggleSection = onToggleSection,
+                        onToggleValue = { rating ->
                             draft =
                                 draft.copy(
                                     officialRatings = draft.officialRatings.toggleSelection(rating),
                                 )
                         },
                     )
-                    MobileFacetChipSection(
-                        title = stringResource(R.string.library_filter_section_tags),
+                    mobileExpandableFacetSection(
+                        section = MobileFilterFacetSection.Tags,
+                        title = tagsTitle,
                         options = filterOptions.tags,
-                        selectedValues = draft.tags,
+                        selectedValues = selectedTags,
+                        expandedSections = expandedSections,
                         colors = colors,
-                        labelFor = { it },
-                        onToggle = { tag ->
+                        onToggleSection = onToggleSection,
+                        onToggleValue = { tag ->
                             draft = draft.copy(tags = draft.tags.toggleSelection(tag))
                         },
                     )
@@ -301,9 +348,13 @@ internal fun MobileLibraryFilterSheet(
 private fun MobileFilterSection(
     title: String,
     colors: ButterfinColors,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelLarge,
@@ -313,27 +364,112 @@ private fun MobileFilterSection(
     }
 }
 
-@Composable
-private fun <T> MobileFacetChipSection(
+private fun <T> LazyListScope.mobileExpandableFacetSection(
+    section: MobileFilterFacetSection,
     title: String,
     options: List<T>,
-    selectedValues: List<T>,
+    selectedValues: Set<T>,
+    expandedSections: Set<MobileFilterFacetSection>,
     colors: ButterfinColors,
-    labelFor: (T) -> String,
-    onToggle: (T) -> Unit,
+    onToggleSection: (MobileFilterFacetSection) -> Unit,
+    onToggleValue: (T) -> Unit,
 ) {
     if (options.isEmpty()) return
-    MobileFilterSection(title = title, colors = colors) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+    val expanded = section in expandedSections
+    val selectedCount = if (selectedValues.isEmpty()) 0 else options.count { it in selectedValues }
+    item(
+        key = "facet-${section.name}",
+        contentType = "facet-header",
+    ) {
+        val headerLabel =
+            if (selectedCount > 0) {
+                stringResource(R.string.library_filter_section_count, title, selectedCount)
+            } else {
+                title
+            }
+        Surface(
+            onClick = { onToggleSection(section) },
+            shape = MOBILE_OPTION_ROW_SHAPE,
+            color = colors.background.copy(alpha = 0.5f),
+            contentColor = if (selectedCount > 0) colors.accent else Color.White,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
         ) {
-            for (option in options) {
-                FilterChip(
-                    selected = option in selectedValues,
-                    onClick = { onToggle(option) },
-                    label = { Text(labelFor(option)) },
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = headerLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                Icon(
+                    imageVector = ButterfinIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = if (selectedCount > 0) colors.accent else colors.mutedText,
+                    modifier =
+                        Modifier
+                            .size(20.dp)
+                            .graphicsLayer { rotationZ = if (expanded) 90f else 0f },
+                )
+            }
+        }
+    }
+
+    if (expanded) {
+        items(
+            items = options,
+            key = { value -> "${section.name}-$value" },
+            contentType = { "facet-option" },
+        ) { value ->
+            val selected = value in selectedValues
+            Surface(
+                selected = selected,
+                onClick = { onToggleValue(value) },
+                shape = MOBILE_OPTION_ROW_SHAPE,
+                color = if (selected) colors.accent.copy(alpha = 0.16f) else Color.Transparent,
+                contentColor = if (selected) colors.accent else Color.White,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp),
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = value.toString(),
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                    )
+                    if (selected) {
+                        Icon(
+                            imageVector = ButterfinIcons.Check,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             }
         }
     }

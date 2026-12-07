@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,10 +45,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceBorder
+import androidx.tv.material3.ClickableSurfaceColors
 import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.ClickableSurfaceGlow
+import androidx.tv.material3.ClickableSurfaceScale
+import androidx.tv.material3.ClickableSurfaceShape
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.SelectableSurfaceBorder
+import androidx.tv.material3.SelectableSurfaceColors
 import androidx.tv.material3.SelectableSurfaceDefaults
+import androidx.tv.material3.SelectableSurfaceGlow
+import androidx.tv.material3.SelectableSurfaceScale
+import androidx.tv.material3.SelectableSurfaceShape
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import dev.butterfin.app.R
@@ -78,6 +89,101 @@ private enum class TvFilterFacetSection {
     Tags,
 }
 
+@Immutable
+private data class TvOverlayRowStyle(
+    val shape: SelectableSurfaceShape,
+    val colors: SelectableSurfaceColors,
+    val scale: SelectableSurfaceScale,
+    val border: SelectableSurfaceBorder,
+    val glow: SelectableSurfaceGlow,
+)
+
+@Immutable
+private data class TvOverlayHeaderStyle(
+    val shape: ClickableSurfaceShape,
+    val defaultColors: ClickableSurfaceColors,
+    val activeColors: ClickableSurfaceColors,
+    val scale: ClickableSurfaceScale,
+    val border: ClickableSurfaceBorder,
+    val glow: ClickableSurfaceGlow,
+)
+
+@Composable
+private fun rememberTvOverlayRowStyle(colors: ButterfinColors): TvOverlayRowStyle {
+    val focusedRowBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = OVERLAY_ROW_SHAPE)
+        }
+    val shape = SelectableSurfaceDefaults.shape(shape = OVERLAY_ROW_SHAPE)
+    val surfaceColors =
+        SelectableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+            selectedContainerColor = colors.accent.copy(alpha = 0.16f),
+            selectedContentColor = colors.accent,
+            focusedSelectedContainerColor = colors.cardPlaceholder,
+            focusedSelectedContentColor = Color.White,
+        )
+    val scale =
+        SelectableSurfaceDefaults.scale(
+            focusedScale = 1.01f,
+            focusedSelectedScale = 1.01f,
+        )
+    val border =
+        SelectableSurfaceDefaults.border(
+            focusedBorder = focusedRowBorder,
+            focusedSelectedBorder = focusedRowBorder,
+        )
+    val glow = SelectableSurfaceDefaults.glow()
+    return remember(shape, surfaceColors, scale, border, glow) {
+        TvOverlayRowStyle(
+            shape = shape,
+            colors = surfaceColors,
+            scale = scale,
+            border = border,
+            glow = glow,
+        )
+    }
+}
+
+@Composable
+private fun rememberTvOverlayHeaderStyle(colors: ButterfinColors): TvOverlayHeaderStyle {
+    val focusedRowBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = OVERLAY_ROW_SHAPE)
+        }
+    val shape = ClickableSurfaceDefaults.shape(shape = OVERLAY_ROW_SHAPE)
+    val defaultColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = colors.background.copy(alpha = 0.5f),
+            contentColor = Color.White,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+        )
+    val activeColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = colors.background.copy(alpha = 0.5f),
+            contentColor = colors.accent,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+        )
+    val scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
+    val border = ClickableSurfaceDefaults.border(focusedBorder = focusedRowBorder)
+    val glow = ClickableSurfaceDefaults.glow()
+    return remember(shape, defaultColors, activeColors, scale, border, glow) {
+        TvOverlayHeaderStyle(
+            shape = shape,
+            defaultColors = defaultColors,
+            activeColors = activeColors,
+            scale = scale,
+            border = border,
+            glow = glow,
+        )
+    }
+}
+
 @Composable
 internal fun TvLibrarySortOverlay(
     sortBy: LibrarySortBy,
@@ -93,10 +199,7 @@ internal fun TvLibrarySortOverlay(
     val activeIndex = sortEntries.indexOf(sortBy).coerceAtLeast(0)
     val activeSortFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
-    val focusedRowBorder =
-        remember(colors.accent) {
-            Border(BorderStroke(2.dp, colors.accent), shape = OVERLAY_ROW_SHAPE)
-        }
+    val rowStyle = rememberTvOverlayRowStyle(colors)
 
     LaunchedEffect(Unit) {
         listState.scrollToItem(activeIndex)
@@ -139,8 +242,8 @@ internal fun TvLibrarySortOverlay(
                 TvOverlaySelectableRow(
                     label = librarySortLabel(option),
                     selected = option == sortBy,
-                    colors = colors,
-                    focusedBorder = focusedRowBorder,
+                    accentColor = colors.accent,
+                    rowStyle = rowStyle,
                     onClick = {
                         val nextOrder = if (option == sortBy) sortOrder else defaultSortOrder(option)
                         onSelect(option, nextOrder)
@@ -182,16 +285,26 @@ internal fun TvLibraryFilterOverlay(
     val statusAllFocus = remember { FocusRequester() }
     val resetFocus = remember { FocusRequester() }
     val applyFocus = remember { FocusRequester() }
-    val focusedRowBorder =
-        remember(colors.accent) {
-            Border(BorderStroke(2.dp, colors.accent), shape = OVERLAY_ROW_SHAPE)
-        }
+    val rowStyle = rememberTvOverlayRowStyle(colors)
+    val headerStyle = rememberTvOverlayHeaderStyle(colors)
+    val selectedGenres = remember(draft.genres) { draft.genres.toSet() }
+    val selectedYears = remember(draft.years) { draft.years.toSet() }
+    val selectedRatings = remember(draft.officialRatings) { draft.officialRatings.toSet() }
+    val selectedTags = remember(draft.tags) { draft.tags.toSet() }
     val horizontalTrap =
         remember {
             Modifier.focusProperties {
                 left = FocusRequester.Cancel
                 right = FocusRequester.Cancel
             }
+        }
+    val indentedHorizontalTrap =
+        remember(horizontalTrap) {
+            horizontalTrap.padding(start = 12.dp)
+        }
+    val headerModifier =
+        remember(horizontalTrap) {
+            horizontalTrap.padding(top = 2.dp)
         }
     val onToggleSection: (TvFilterFacetSection) -> Unit = { section ->
         expandedSections =
@@ -269,8 +382,8 @@ internal fun TvLibraryFilterOverlay(
                     TvOverlaySelectableRow(
                         label = favoritesOnlyLabel,
                         selected = draft.favoritesOnly,
-                        colors = colors,
-                        focusedBorder = focusedRowBorder,
+                        accentColor = colors.accent,
+                        rowStyle = rowStyle,
                         onClick = { draft = draft.copy(favoritesOnly = !draft.favoritesOnly) },
                         modifier = horizontalTrap,
                     )
@@ -292,11 +405,13 @@ internal fun TvLibraryFilterOverlay(
                         section = TvFilterFacetSection.Genres,
                         title = genresTitle,
                         options = filterOptions.genres,
-                        selectedValues = draft.genres,
+                        selectedValues = selectedGenres,
                         expandedSections = expandedSections,
                         colors = colors,
-                        focusedBorder = focusedRowBorder,
-                        rowModifier = horizontalTrap,
+                        headerStyle = headerStyle,
+                        rowStyle = rowStyle,
+                        headerModifier = headerModifier,
+                        optionRowModifier = indentedHorizontalTrap,
                         onToggleSection = onToggleSection,
                         onToggleValue = { draft = draft.copy(genres = draft.genres.toggleSelection(it)) },
                     )
@@ -304,11 +419,13 @@ internal fun TvLibraryFilterOverlay(
                         section = TvFilterFacetSection.Years,
                         title = yearsTitle,
                         options = filterOptions.years,
-                        selectedValues = draft.years,
+                        selectedValues = selectedYears,
                         expandedSections = expandedSections,
                         colors = colors,
-                        focusedBorder = focusedRowBorder,
-                        rowModifier = horizontalTrap,
+                        headerStyle = headerStyle,
+                        rowStyle = rowStyle,
+                        headerModifier = headerModifier,
+                        optionRowModifier = indentedHorizontalTrap,
                         onToggleSection = onToggleSection,
                         onToggleValue = { draft = draft.copy(years = draft.years.toggleSelection(it)) },
                     )
@@ -316,11 +433,13 @@ internal fun TvLibraryFilterOverlay(
                         section = TvFilterFacetSection.OfficialRatings,
                         title = ratingsTitle,
                         options = filterOptions.officialRatings,
-                        selectedValues = draft.officialRatings,
+                        selectedValues = selectedRatings,
                         expandedSections = expandedSections,
                         colors = colors,
-                        focusedBorder = focusedRowBorder,
-                        rowModifier = horizontalTrap,
+                        headerStyle = headerStyle,
+                        rowStyle = rowStyle,
+                        headerModifier = headerModifier,
+                        optionRowModifier = indentedHorizontalTrap,
                         onToggleSection = onToggleSection,
                         onToggleValue = {
                             draft = draft.copy(officialRatings = draft.officialRatings.toggleSelection(it))
@@ -330,11 +449,13 @@ internal fun TvLibraryFilterOverlay(
                         section = TvFilterFacetSection.Tags,
                         title = tagsTitle,
                         options = filterOptions.tags,
-                        selectedValues = draft.tags,
+                        selectedValues = selectedTags,
                         expandedSections = expandedSections,
                         colors = colors,
-                        focusedBorder = focusedRowBorder,
-                        rowModifier = horizontalTrap,
+                        headerStyle = headerStyle,
+                        rowStyle = rowStyle,
+                        headerModifier = headerModifier,
+                        optionRowModifier = indentedHorizontalTrap,
                         onToggleSection = onToggleSection,
                         onToggleValue = { draft = draft.copy(tags = draft.tags.toggleSelection(it)) },
                     )
@@ -485,17 +606,19 @@ private fun <T> LazyListScope.tvExpandableFacetSection(
     section: TvFilterFacetSection,
     title: String,
     options: List<T>,
-    selectedValues: List<T>,
+    selectedValues: Set<T>,
     expandedSections: Set<TvFilterFacetSection>,
     colors: ButterfinColors,
-    focusedBorder: Border,
-    rowModifier: Modifier,
+    headerStyle: TvOverlayHeaderStyle,
+    rowStyle: TvOverlayRowStyle,
+    headerModifier: Modifier,
+    optionRowModifier: Modifier,
     onToggleSection: (TvFilterFacetSection) -> Unit,
     onToggleValue: (T) -> Unit,
 ) {
     if (options.isEmpty()) return
     val expanded = section in expandedSections
-    val selectedCount = selectedValues.count { it in options }
+    val selectedCount = if (selectedValues.isEmpty()) 0 else options.count { it in selectedValues }
     item(
         key = "facet-${section.name}",
         contentType = "facet-header",
@@ -508,21 +631,12 @@ private fun <T> LazyListScope.tvExpandableFacetSection(
             }
         Surface(
             onClick = { onToggleSection(section) },
-            shape = ClickableSurfaceDefaults.shape(shape = OVERLAY_ROW_SHAPE),
-            colors =
-                ClickableSurfaceDefaults.colors(
-                    containerColor = colors.background.copy(alpha = 0.5f),
-                    contentColor = if (selectedCount > 0) colors.accent else Color.White,
-                    focusedContainerColor = colors.cardPlaceholder,
-                    focusedContentColor = Color.White,
-                ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
-            border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder),
-            glow = ClickableSurfaceDefaults.glow(),
-            modifier =
-                rowModifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
+            shape = headerStyle.shape,
+            colors = if (selectedCount > 0) headerStyle.activeColors else headerStyle.defaultColors,
+            scale = headerStyle.scale,
+            border = headerStyle.border,
+            glow = headerStyle.glow,
+            modifier = headerModifier.fillMaxWidth(),
         ) {
             Row(
                 modifier =
@@ -561,10 +675,10 @@ private fun <T> LazyListScope.tvExpandableFacetSection(
             TvOverlaySelectableRow(
                 label = value.toString(),
                 selected = value in selectedValues,
-                colors = colors,
-                focusedBorder = focusedBorder,
+                accentColor = colors.accent,
+                rowStyle = rowStyle,
                 onClick = { onToggleValue(value) },
-                modifier = rowModifier.padding(start = 12.dp),
+                modifier = optionRowModifier,
             )
         }
     }
@@ -657,37 +771,19 @@ private fun TvOverlaySectionLabel(
 private fun TvOverlaySelectableRow(
     label: String,
     selected: Boolean,
-    colors: ButterfinColors,
-    focusedBorder: Border,
+    accentColor: Color,
+    rowStyle: TvOverlayRowStyle,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         selected = selected,
         onClick = onClick,
-        shape = SelectableSurfaceDefaults.shape(shape = OVERLAY_ROW_SHAPE),
-        colors =
-            SelectableSurfaceDefaults.colors(
-                containerColor = Color.Transparent,
-                contentColor = Color.White,
-                focusedContainerColor = colors.cardPlaceholder,
-                focusedContentColor = Color.White,
-                selectedContainerColor = colors.accent.copy(alpha = 0.16f),
-                selectedContentColor = colors.accent,
-                focusedSelectedContainerColor = colors.cardPlaceholder,
-                focusedSelectedContentColor = Color.White,
-            ),
-        scale =
-            SelectableSurfaceDefaults.scale(
-                focusedScale = 1.01f,
-                focusedSelectedScale = 1.01f,
-            ),
-        border =
-            SelectableSurfaceDefaults.border(
-                focusedBorder = focusedBorder,
-                focusedSelectedBorder = focusedBorder,
-            ),
-        glow = SelectableSurfaceDefaults.glow(),
+        shape = rowStyle.shape,
+        colors = rowStyle.colors,
+        scale = rowStyle.scale,
+        border = rowStyle.border,
+        glow = rowStyle.glow,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
@@ -712,7 +808,7 @@ private fun TvOverlaySelectableRow(
                 Icon(
                     imageVector = ButterfinIcons.Check,
                     contentDescription = null,
-                    tint = colors.accent,
+                    tint = accentColor,
                     modifier = Modifier.size(18.dp),
                 )
             }

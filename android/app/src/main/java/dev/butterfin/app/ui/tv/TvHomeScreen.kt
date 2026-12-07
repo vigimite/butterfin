@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -284,6 +285,12 @@ internal fun TvHomeScreen(
     }
 }
 
+@Immutable
+private data class SettledBackdrop(
+    val url: String?,
+    val title: String,
+)
+
 @Composable
 private fun TvHomeBackdrop(
     selection: HomeHeroSelection,
@@ -291,20 +298,22 @@ private fun TvHomeBackdrop(
 ) {
     val card = selection.card
     val targetBackdrop = card?.backdropUrl ?: card?.imageUrl
-    var settledBackdrop by remember { mutableStateOf(targetBackdrop) }
+    val targetTitle = card?.title.orEmpty()
+    var settledBackdrop by remember { mutableStateOf(SettledBackdrop(targetBackdrop, targetTitle)) }
 
-    LaunchedEffect(card?.id, targetBackdrop) {
-        if (settledBackdrop == null) {
-            settledBackdrop = targetBackdrop
-        } else if (settledBackdrop != targetBackdrop) {
+    LaunchedEffect(card?.id, targetBackdrop, targetTitle) {
+        val next = SettledBackdrop(targetBackdrop, targetTitle)
+        if (settledBackdrop.url == null) {
+            settledBackdrop = next
+        } else if (settledBackdrop != next) {
             delay(HOME_BACKDROP_DEBOUNCE_MS)
-            settledBackdrop = targetBackdrop
+            settledBackdrop = next
         }
     }
 
     TvBackdropScrim(
-        backdropUrl = settledBackdrop,
-        contentDescription = card?.title.orEmpty(),
+        backdropUrl = settledBackdrop.url,
+        contentDescription = settledBackdrop.title,
         crossfadeMs = 220,
         fillBackgroundWhenEmpty = false,
         modifier = modifier,

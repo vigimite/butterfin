@@ -43,7 +43,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -122,8 +124,22 @@ import androidx.compose.material3.Surface as M3Surface
 import androidx.tv.material3.Icon as TvIcon
 import androidx.tv.material3.Text as TvText
 
+private const val TIMELINE_MS_PER_SECOND = 1_000L
 private val PLAYBACK_ERROR_CARD_SHAPE = RoundedCornerShape(12.dp)
 private val PLAYBACK_ERROR_BUTTON_SHAPE = RoundedCornerShape(999.dp)
+private val PLAYBACK_ERROR_FOCUSED_BORDER =
+    Border(BorderStroke(2.dp, Color.White), shape = PLAYBACK_ERROR_BUTTON_SHAPE)
+private val RELOAD_ERROR_SHAPE = RoundedCornerShape(8.dp)
+private val TIMELINE_BAR_SHAPE = RoundedCornerShape(10.dp)
+private val PLAYER_ICON_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = CircleShape)
+private val TOP_BAR_SCRIM_BRUSH =
+    Brush.verticalGradient(
+        colors = listOf(Color.Black.copy(alpha = 0.84f), Color.Transparent),
+    )
+private val BOTTOM_HUD_SCRIM_BRUSH =
+    Brush.verticalGradient(
+        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f)),
+    )
 internal const val PLAYER_OPTIONS_BADGE_TEST_TAG = "player-options-badge"
 private val OPTIONS_BADGE_SHAPE = RoundedCornerShape(999.dp)
 
@@ -239,7 +255,7 @@ internal fun PlayerScreenContent(
             upNextState != null &&
             hudState.activePicker == null &&
             hudState.activeSyncAdjuster == null &&
-            hudState.scrubPreviewMs == null &&
+            !hudState.isScrubbing &&
             hudState.playbackError == null &&
             !isReloading
     val activeSegment = hudState.activeSegment
@@ -250,7 +266,7 @@ internal fun PlayerScreenContent(
             activeSegment != null &&
             hudState.activePicker == null &&
             hudState.activeSyncAdjuster == null &&
-            hudState.scrubPreviewMs == null &&
+            !hudState.isScrubbing &&
             hudState.playbackError == null &&
             !isReloading
     val autoSkippedNotice = hudState.autoSkippedNotice
@@ -262,7 +278,7 @@ internal fun PlayerScreenContent(
             autoSkippedNotice != null &&
             hudState.activePicker == null &&
             hudState.activeSyncAdjuster == null &&
-            hudState.scrubPreviewMs == null &&
+            !hudState.isScrubbing &&
             hudState.playbackError == null &&
             !isReloading
     val currentShowUpNext by rememberUpdatedState(showUpNext)
@@ -415,7 +431,7 @@ internal fun PlayerScreenContent(
                 controller.closePicker()
             }
 
-            hudState.scrubPreviewMs != null -> {
+            hudState.isScrubbing -> {
                 controller.cancelScrub()
             }
 
@@ -591,7 +607,7 @@ internal fun PlayerScreenContent(
                 isPlaying = hudState.isPlaying,
                 isSpeedBoostActive = controller.isSpeedBoostActive,
                 gesturesEnabled =
-                    (isGestureHorizontalScrubbing || (!controller.isTouchScrubbing && hudState.scrubPreviewMs == null)) &&
+                    (isGestureHorizontalScrubbing || (!controller.isTouchScrubbing && !hudState.isScrubbing)) &&
                         hudState.activePicker == null &&
                         hudState.activeSyncAdjuster == null &&
                         hudState.playbackError == null,
@@ -696,6 +712,7 @@ internal fun PlayerScreenContent(
             PlayerBottomHud(
                 plan = plan,
                 hudState = hudState,
+                timeline = controller.timeline,
                 trickplayCache = trickplayCache,
                 reloadError = reloadError,
                 isTv = isTv,
@@ -856,6 +873,7 @@ internal fun PlayerScreenContent(
                 plan = plan,
                 selectedAudioIndex = hudState.selectedAudioIndex,
                 telemetry = hudState.telemetry,
+                timeline = controller.timeline,
                 isTv = isTv,
                 modifier =
                     Modifier
@@ -883,11 +901,10 @@ internal fun PlayerScreenContent(
         }
 
         if (activePicker != null) {
-            val activeChapterIndex = resolveActiveChapterIndex(plan.chapters, hudState.positionMs)
             PlayerPickerOverlay(
                 picker = activePicker,
                 plan = plan,
-                activeChapterIndex = activeChapterIndex,
+                timeline = controller.timeline,
                 selectedAudioIndex = hudState.selectedAudioIndex,
                 selectedSubtitle = hudState.selectedSubtitle,
                 selectedAudioNormalizationMode = hudState.audioNormalizationMode,
@@ -1013,6 +1030,13 @@ private fun PlaybackErrorCard(
             overflow = TextOverflow.Ellipsis,
         )
         if (isTv) {
+            val retryBorder =
+                remember(colors.accent) {
+                    Border(
+                        BorderStroke(1.dp, colors.accent.copy(alpha = 0.65f)),
+                        shape = PLAYBACK_ERROR_BUTTON_SHAPE,
+                    )
+                }
             Surface(
                 onClick = onRetry,
                 shape = ClickableSurfaceDefaults.shape(shape = PLAYBACK_ERROR_BUTTON_SHAPE),
@@ -1026,12 +1050,8 @@ private fun PlaybackErrorCard(
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
                 border =
                     ClickableSurfaceDefaults.border(
-                        border =
-                            Border(
-                                BorderStroke(1.dp, colors.accent.copy(alpha = 0.65f)),
-                                shape = PLAYBACK_ERROR_BUTTON_SHAPE,
-                            ),
-                        focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = PLAYBACK_ERROR_BUTTON_SHAPE),
+                        border = retryBorder,
+                        focusedBorder = PLAYBACK_ERROR_FOCUSED_BORDER,
                     ),
                 glow = ClickableSurfaceDefaults.glow(),
                 modifier = retryModifier,
@@ -1075,11 +1095,8 @@ private fun PlayerTopBar(
         modifier =
             modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.84f), Color.Transparent),
-                    ),
-                ).then(
+                .background(TOP_BAR_SCRIM_BRUSH)
+                .then(
                     if (isTv) {
                         Modifier
                     } else {
@@ -1163,6 +1180,7 @@ private fun PlayerTopBar(
 private fun PlayerBottomHud(
     plan: PlaybackPlan,
     hudState: PlayerHudState,
+    timeline: PlayerTimelineHolder,
     trickplayCache: TrickplayTileCache?,
     reloadError: String?,
     isTv: Boolean,
@@ -1218,11 +1236,8 @@ private fun PlayerBottomHud(
         modifier =
             modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f)),
-                    ),
-                ).then(
+                .background(BOTTOM_HUD_SCRIM_BRUSH)
+                .then(
                     if (isTv) {
                         Modifier
                     } else {
@@ -1240,15 +1255,14 @@ private fun PlayerBottomHud(
         verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 8.dp),
     ) {
         if (reloadError != null && hudState.playbackError == null) {
-            val errorShape = RoundedCornerShape(8.dp)
             Box(
                 modifier =
                     Modifier
                         .align(Alignment.CenterHorizontally)
                         .widthIn(max = 560.dp)
-                        .clip(errorShape)
+                        .clip(RELOAD_ERROR_SHAPE)
                         .background(colors.railSurface.copy(alpha = 0.92f))
-                        .border(1.dp, MaterialTheme.colorScheme.error, errorShape)
+                        .border(1.dp, MaterialTheme.colorScheme.error, RELOAD_ERROR_SHAPE)
                         .padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
                 Text(
@@ -1262,7 +1276,8 @@ private fun PlayerBottomHud(
         }
 
         PlayerTimeline(
-            hudState = hudState,
+            timeline = timeline,
+            isScrubbing = hudState.isScrubbing,
             chapters = plan.chapters,
             trickplay = plan.trickplay,
             trickplayCache = trickplayCache,
@@ -1491,9 +1506,17 @@ private fun PlayerBottomHud(
     }
 }
 
+@Immutable
+private data class TimelineDisplaySnapshot(
+    val displayedSeconds: Long,
+    val durationSeconds: Long,
+    val chapterIndex: Int,
+)
+
 @Composable
 private fun PlayerTimeline(
-    hudState: PlayerHudState,
+    timeline: PlayerTimelineHolder,
+    isScrubbing: Boolean,
     chapters: List<PlaybackChapter>,
     trickplay: TrickplayTrack?,
     trickplayCache: TrickplayTileCache?,
@@ -1509,44 +1532,19 @@ private fun PlayerTimeline(
     onTimelineActivate: () -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    val durationMs = hudState.durationMs
-    val displayedMs = hudState.scrubPreviewMs ?: hudState.positionMs
-    val displayedChapterIndex = resolveActiveChapterIndex(chapters, displayedMs)
-    val displayedChapterTitle =
-        if (displayedChapterIndex >= 0) {
-            chapterDisplayTitle(chapters[displayedChapterIndex], displayedChapterIndex + 1)
-        } else {
-            null
-        }
-    val playedFraction =
-        if (durationMs > 0L) {
-            (displayedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-    val bufferedFraction =
-        if (durationMs > 0L) {
-            (hudState.bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
     val timelineLabel = stringResource(R.string.player_timeline)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        val previewMs = hudState.scrubPreviewMs
-        if (previewMs != null) {
+        if (isScrubbing) {
             TrickplayScrubPreview(
-                previewMs = previewMs,
-                deltaMs = hudState.scrubDeltaMs,
-                playedFraction = playedFraction,
+                timeline = timeline,
+                chapters = chapters,
                 track = trickplay,
                 tileCache = trickplayCache,
-                scrubDirection = hudState.scrubDirection,
                 isTv = isTv,
-                chapterTitle = displayedChapterTitle,
             )
         } else {
             Spacer(Modifier.height(4.dp))
@@ -1554,10 +1552,13 @@ private fun PlayerTimeline(
 
         if (isTv) {
             var isFocused by remember { mutableStateOf(false) }
-            val barShape = RoundedCornerShape(10.dp)
+            val focusedBarBorder =
+                remember(colors.accent) {
+                    Border(BorderStroke(2.dp, colors.accent), shape = TIMELINE_BAR_SHAPE)
+                }
             Surface(
                 onClick = onTimelineActivate,
-                shape = ClickableSurfaceDefaults.shape(shape = barShape),
+                shape = ClickableSurfaceDefaults.shape(shape = TIMELINE_BAR_SHAPE),
                 colors =
                     ClickableSurfaceDefaults.colors(
                         containerColor = Color.Transparent,
@@ -1566,10 +1567,7 @@ private fun PlayerTimeline(
                         focusedContentColor = Color.White,
                     ),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-                border =
-                    ClickableSurfaceDefaults.border(
-                        focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = barShape),
-                    ),
+                border = ClickableSurfaceDefaults.border(focusedBorder = focusedBarBorder),
                 glow = ClickableSurfaceDefaults.glow(),
                 modifier =
                     Modifier
@@ -1615,32 +1613,35 @@ private fun PlayerTimeline(
                     contentAlignment = Alignment.Center,
                 ) {
                     TimelineTrackCanvas(
-                        playedFraction = playedFraction,
-                        bufferedFraction = bufferedFraction,
+                        timeline = timeline,
                         chapters = chapters,
-                        durationMs = durationMs,
                         accentColor = colors.accent,
-                        emphasized = isFocused || previewMs != null,
+                        emphasized = isFocused || isScrubbing,
                     )
                 }
             }
         } else {
+            val currentOnBeginTouchScrub = rememberUpdatedState(onBeginTouchScrub)
+            val currentOnUpdateTouchScrub = rememberUpdatedState(onUpdateTouchScrub)
+            val currentOnCommitScrub = rememberUpdatedState(onCommitScrub)
+            val currentOnCancelScrub = rememberUpdatedState(onCancelScrub)
             Box(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .height(32.dp)
                         .semantics { contentDescription = timelineLabel }
-                        .pointerInput(durationMs) {
+                        .pointerInput(timeline) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
+                                val durationMs = timeline.durationMs
                                 if (durationMs <= 0L || size.width <= 0) return@awaitEachGesture
                                 down.consume()
                                 val toMs: (Float) -> Long = { x ->
                                     val frac = (x / size.width.toFloat()).coerceIn(0f, 1f)
                                     (frac * durationMs.toDouble()).toLong()
                                 }
-                                onBeginTouchScrub(toMs(down.position.x))
+                                currentOnBeginTouchScrub.value(toMs(down.position.x))
                                 var committed = false
                                 try {
                                     val pointerId = down.id
@@ -1650,17 +1651,17 @@ private fun PlayerTimeline(
                                         if (!change.pressed) {
                                             change.consume()
                                             committed = true
-                                            onCommitScrub()
+                                            currentOnCommitScrub.value()
                                             break
                                         }
                                         if (change.positionChanged()) {
                                             change.consume()
-                                            onUpdateTouchScrub(toMs(change.position.x))
+                                            currentOnUpdateTouchScrub.value(toMs(change.position.x))
                                         }
                                     }
                                 } finally {
                                     if (!committed) {
-                                        onCancelScrub()
+                                        currentOnCancelScrub.value()
                                     }
                                 }
                             }
@@ -1668,58 +1669,86 @@ private fun PlayerTimeline(
                 contentAlignment = Alignment.Center,
             ) {
                 TimelineTrackCanvas(
-                    playedFraction = playedFraction,
-                    bufferedFraction = bufferedFraction,
+                    timeline = timeline,
                     chapters = chapters,
-                    durationMs = durationMs,
                     accentColor = colors.accent,
-                    emphasized = previewMs != null,
+                    emphasized = isScrubbing,
                 )
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = formatTimestampMs(displayedMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (previewMs != null) colors.accent else Color.White,
-                maxLines = 1,
-                softWrap = false,
-            )
-            if (previewMs == null && displayedChapterTitle != null) {
-                Text(
-                    text = displayedChapterTitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.78f),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            Text(
-                text = formatTimestampMs(durationMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.78f),
-                maxLines = 1,
-                softWrap = false,
+        TimelineTimestampsRow(
+            timeline = timeline,
+            chapters = chapters,
+            isScrubbing = isScrubbing,
+        )
+    }
+}
+
+@Composable
+private fun TimelineTimestampsRow(
+    timeline: PlayerTimelineHolder,
+    chapters: List<PlaybackChapter>,
+    isScrubbing: Boolean,
+) {
+    val colors = ButterfinTheme.colors
+    val snapshot by remember(timeline, chapters) {
+        derivedStateOf {
+            val displayedMs = timeline.scrubPreviewMs ?: timeline.positionMs
+            val durationMs = timeline.durationMs
+            TimelineDisplaySnapshot(
+                displayedSeconds = (displayedMs / TIMELINE_MS_PER_SECOND).coerceAtLeast(0L),
+                durationSeconds = (durationMs / TIMELINE_MS_PER_SECOND).coerceAtLeast(0L),
+                chapterIndex = resolveActiveChapterIndex(chapters, displayedMs),
             )
         }
+    }
+    val displayedChapterTitle =
+        if (!isScrubbing && snapshot.chapterIndex in chapters.indices) {
+            chapterDisplayTitle(chapters[snapshot.chapterIndex], snapshot.chapterIndex + 1)
+        } else {
+            null
+        }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = formatTimestampMs(snapshot.displayedSeconds * TIMELINE_MS_PER_SECOND),
+            style = MaterialTheme.typography.labelMedium,
+            color = if (isScrubbing) colors.accent else Color.White,
+            maxLines = 1,
+            softWrap = false,
+        )
+        if (displayedChapterTitle != null) {
+            Text(
+                text = displayedChapterTitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.78f),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+        Text(
+            text = formatTimestampMs(snapshot.durationSeconds * TIMELINE_MS_PER_SECOND),
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.78f),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
 @Composable
 private fun TimelineTrackCanvas(
-    playedFraction: Float,
-    bufferedFraction: Float,
+    timeline: PlayerTimelineHolder,
     chapters: List<PlaybackChapter>,
-    durationMs: Long,
     accentColor: Color,
     emphasized: Boolean,
 ) {
@@ -1729,6 +1758,20 @@ private fun TimelineTrackCanvas(
                 .fillMaxWidth()
                 .height(18.dp),
     ) {
+        val durationMs = timeline.durationMs
+        val displayedMs = timeline.scrubPreviewMs ?: timeline.positionMs
+        val playedFraction =
+            if (durationMs > 0L) {
+                (displayedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+        val bufferedFraction =
+            if (durationMs > 0L) {
+                (timeline.bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
         val trackHeight = (if (emphasized) 6.dp else 4.dp).toPx()
         val trackTop = (size.height - trackHeight) / 2f
         val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
@@ -1886,6 +1929,14 @@ private fun PlayerIconButton(
                 else -> Color.White.copy(alpha = 0.12f)
             }
         val contentColor = if ((active || highlighted) && !primary) colors.accent else Color.White
+        val highlightedBorder =
+            remember(colors.accent) {
+                Border(BorderStroke(2.dp, colors.accent), shape = CircleShape)
+            }
+        val activeBorder =
+            remember(colors.accent) {
+                Border(BorderStroke(1.dp, colors.accent.copy(alpha = 0.7f)), shape = CircleShape)
+            }
         Surface(
             onClick = onClick,
             shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
@@ -1901,11 +1952,11 @@ private fun PlayerIconButton(
                 ClickableSurfaceDefaults.border(
                     border =
                         when {
-                            highlighted && !primary -> Border(BorderStroke(2.dp, colors.accent), shape = CircleShape)
-                            active && !primary -> Border(BorderStroke(1.dp, colors.accent.copy(alpha = 0.7f)), shape = CircleShape)
+                            highlighted && !primary -> highlightedBorder
+                            active && !primary -> activeBorder
                             else -> Border.None
                         },
-                    focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
+                    focusedBorder = PLAYER_ICON_FOCUSED_BORDER,
                 ),
             glow = ClickableSurfaceDefaults.glow(),
             modifier = modifier.size(size),

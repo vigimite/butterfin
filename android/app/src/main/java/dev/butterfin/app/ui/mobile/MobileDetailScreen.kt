@@ -264,7 +264,7 @@ private fun MobileDetailHeader(
                     url = detail.backdropUrl,
                     contentDescription = detail.title,
                     showPlaceholder = false,
-                    crossfadeMs = 200,
+                    crossfadeMs = 0,
                     modifier = Modifier.fillMaxSize(),
                 )
                 Spacer(
@@ -312,7 +312,7 @@ private fun MobileDetailHeader(
                         isPlayed = detail.isPlayed,
                         isFavorite = detail.isFavorite,
                         progressFraction = detail.progressFraction,
-                        crossfadeMs = 200,
+                        crossfadeMs = 0,
                         modifier =
                             Modifier
                                 .width(96.dp)

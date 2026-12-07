@@ -70,7 +70,6 @@ internal fun MobileMediaCard(
     Column(
         modifier =
             cardModifier
-                .clip(CARD_SHAPE)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         MediaThumbnailBox(

@@ -134,25 +134,23 @@ data class FavoritesState(
     val isEmpty: Boolean
         get() = totalCount == 0
 
-    val availableSections: List<FavoritesSection>
-        get() =
-            buildList {
-                add(FavoritesSection.All)
-                if (feed.movies.isNotEmpty()) add(FavoritesSection.Movies)
-                if (feed.series.isNotEmpty()) add(FavoritesSection.Series)
-                if (feed.episodes.isNotEmpty()) add(FavoritesSection.Episodes)
-            }
+    val availableSections: List<FavoritesSection> =
+        buildList {
+            add(FavoritesSection.All)
+            if (feed.movies.isNotEmpty()) add(FavoritesSection.Movies)
+            if (feed.series.isNotEmpty()) add(FavoritesSection.Series)
+            if (feed.episodes.isNotEmpty()) add(FavoritesSection.Episodes)
+        }
 
-    val nonEmptySections: List<Pair<FavoritesSection, List<MediaCard>>>
-        get() =
-            buildList {
-                if (feed.movies.isNotEmpty()) add(FavoritesSection.Movies to feed.movies)
-                if (feed.series.isNotEmpty()) add(FavoritesSection.Series to feed.series)
-                if (feed.episodes.isNotEmpty()) add(FavoritesSection.Episodes to feed.episodes)
-            }
+    val nonEmptySections: List<Pair<FavoritesSection, List<MediaCard>>> =
+        buildList {
+            if (feed.movies.isNotEmpty()) add(FavoritesSection.Movies to feed.movies)
+            if (feed.series.isNotEmpty()) add(FavoritesSection.Series to feed.series)
+            if (feed.episodes.isNotEmpty()) add(FavoritesSection.Episodes to feed.episodes)
+        }
 
-    val effectiveTab: FavoritesSection
-        get() = if (selectedTab in availableSections) selectedTab else FavoritesSection.All
+    val effectiveTab: FavoritesSection =
+        if (selectedTab in availableSections) selectedTab else FavoritesSection.All
 
     fun itemsFor(section: FavoritesSection): List<MediaCard> =
         when (section) {

@@ -1,7 +1,9 @@
 package dev.butterfin.app.ui
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.os.Looper
 import android.util.Rational
 import androidx.annotation.OptIn
@@ -45,6 +47,8 @@ import dev.butterfin.app.ui.player.UP_NEXT_MAX_COUNTDOWN_SECONDS
 import dev.butterfin.app.ui.player.UpNextState
 import dev.butterfin.app.ui.player.VerticalDragZone
 import dev.butterfin.app.ui.player.VideoAspectMode
+import dev.butterfin.app.ui.player.applyMediaVolume
+import dev.butterfin.app.ui.player.applyWindowBrightness
 import dev.butterfin.app.ui.player.classifyTapSeekZone
 import dev.butterfin.app.ui.player.classifyVerticalDragZone
 import dev.butterfin.app.ui.player.computeAdjustedFraction
@@ -52,6 +56,7 @@ import dev.butterfin.app.ui.player.computeHorizontalSeekTargetMs
 import dev.butterfin.app.ui.player.findActiveSegment
 import dev.butterfin.app.ui.player.isEndOfEpisodeOutro
 import dev.butterfin.app.ui.player.isWithinHorizontalSeekBounds
+import dev.butterfin.app.ui.player.quantizeWindowBrightness
 import dev.butterfin.app.ui.player.resolveActiveChapterIndex
 import dev.butterfin.app.ui.player.resolveMaxTrickplayCachedTiles
 import dev.butterfin.app.ui.player.resolveTrickplayFrame
@@ -72,9 +77,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -182,9 +189,10 @@ class PlayerScrubTest {
 
             assertFalse(controller.player.playWhenReady)
             assertFalse(controller.hudState.isPlaying)
-            assertEquals(70_000L, controller.hudState.scrubPreviewMs)
-            assertEquals(10_000L, controller.hudState.scrubDeltaMs)
-            assertEquals(1, controller.hudState.scrubDirection)
+            assertTrue(controller.hudState.isScrubbing)
+            assertEquals(70_000L, controller.timeline.scrubPreviewMs)
+            assertEquals(10_000L, controller.timeline.scrubDeltaMs)
+            assertEquals(1, controller.timeline.scrubDirection)
             assertTrue(
                 events
                     .filterIsInstance<AppEvent.ReportPlayback>()
@@ -195,8 +203,9 @@ class PlayerScrubTest {
             waitUntilPlaying(controller)
 
             assertTrue(controller.player.playWhenReady)
-            assertNull(controller.hudState.scrubPreviewMs)
-            assertEquals(0, controller.hudState.scrubDirection)
+            assertFalse(controller.hudState.isScrubbing)
+            assertNull(controller.timeline.scrubPreviewMs)
+            assertEquals(0, controller.timeline.scrubDirection)
             assertTrue(controller.player.currentPosition in 70_000L..75_000L)
             val reports = events.filterIsInstance<AppEvent.ReportPlayback>()
             assertEquals(listOf(PlaybackEvent.PROGRESS), reports.map { it.event })
@@ -220,15 +229,15 @@ class PlayerScrubTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             assertFalse(controller.player.playWhenReady)
-            assertEquals(140_000L, controller.hudState.scrubPreviewMs)
+            assertEquals(140_000L, controller.timeline.scrubPreviewMs)
 
             controller.cancelScrub()
             waitUntilPlaying(controller)
 
             assertTrue(controller.player.playWhenReady)
-            assertNull(controller.hudState.scrubPreviewMs)
-            assertEquals(0L, controller.hudState.scrubDeltaMs)
-            assertEquals(0, controller.hudState.scrubDirection)
+            assertNull(controller.timeline.scrubPreviewMs)
+            assertEquals(0L, controller.timeline.scrubDeltaMs)
+            assertEquals(0, controller.timeline.scrubDirection)
             assertTrue(controller.player.currentPosition < 130_000L)
             assertTrue(events.filterIsInstance<AppEvent.ReportPlayback>().isEmpty())
         } finally {
@@ -248,18 +257,18 @@ class PlayerScrubTest {
             controller.beginTouchScrub(150_000L)
             assertFalse(controller.player.playWhenReady)
             assertTrue(controller.isTouchScrubbing)
-            assertEquals(150_000L, controller.hudState.scrubPreviewMs)
-            assertEquals(1, controller.hudState.scrubDirection)
+            assertEquals(150_000L, controller.timeline.scrubPreviewMs)
+            assertEquals(1, controller.timeline.scrubDirection)
 
             controller.updateTouchScrub(240_000L)
             assertFalse(controller.player.playWhenReady)
-            assertEquals(240_000L, controller.hudState.scrubPreviewMs)
-            assertEquals(1, controller.hudState.scrubDirection)
+            assertEquals(240_000L, controller.timeline.scrubPreviewMs)
+            assertEquals(1, controller.timeline.scrubDirection)
 
             controller.updateTouchScrub(200_000L)
-            assertEquals(-1, controller.hudState.scrubDirection)
+            assertEquals(-1, controller.timeline.scrubDirection)
             controller.updateTouchScrub(240_000L)
-            assertEquals(1, controller.hudState.scrubDirection)
+            assertEquals(1, controller.timeline.scrubDirection)
             assertTrue(
                 events
                     .filterIsInstance<AppEvent.ReportPlayback>()
@@ -271,7 +280,7 @@ class PlayerScrubTest {
 
             assertTrue(controller.player.playWhenReady)
             assertFalse(controller.isTouchScrubbing)
-            assertNull(controller.hudState.scrubPreviewMs)
+            assertNull(controller.timeline.scrubPreviewMs)
             assertTrue(controller.player.currentPosition in 240_000L..245_000L)
             val reports = events.filterIsInstance<AppEvent.ReportPlayback>()
             assertEquals(listOf(PlaybackEvent.PROGRESS), reports.map { it.event })
@@ -287,13 +296,13 @@ class PlayerScrubTest {
 
             assertTrue(controller.player.playWhenReady)
             assertFalse(controller.isTouchScrubbing)
-            assertNull(controller.hudState.scrubPreviewMs)
+            assertNull(controller.timeline.scrubPreviewMs)
             assertTrue(controller.player.currentPosition < posBeforeCancel + 10_000L)
             assertTrue(events.filterIsInstance<AppEvent.ReportPlayback>().isEmpty())
 
             controller.updateTouchScrub(500_000L)
             assertFalse(controller.isTouchScrubbing)
-            assertNull(controller.hudState.scrubPreviewMs)
+            assertNull(controller.timeline.scrubPreviewMs)
         } finally {
             detach()
         }
@@ -340,7 +349,7 @@ class PlayerScrubTest {
                     ShadowSystemClock.advanceBy(Duration.ofMillis(120L))
                 }
                 controller.stepScrub(1)
-                val preview = controller.hudState.scrubPreviewMs!!
+                val preview = controller.timeline.scrubPreviewMs!!
                 if (preview - lastPreview > 10_000L) {
                     sawAcceleratedStep = true
                 }
@@ -350,7 +359,7 @@ class PlayerScrubTest {
 
             ShadowSystemClock.advanceBy(Duration.ofMillis(120L))
             controller.stepScrub(-1)
-            val afterReversal = controller.hudState.scrubPreviewMs!!
+            val afterReversal = controller.timeline.scrubPreviewMs!!
             assertEquals(lastPreview - 10_000L, afterReversal)
 
             var prevReverse = afterReversal
@@ -358,7 +367,7 @@ class PlayerScrubTest {
             repeat(20) {
                 ShadowSystemClock.advanceBy(Duration.ofMillis(120L))
                 controller.stepScrub(-1)
-                val preview = controller.hudState.scrubPreviewMs!!
+                val preview = controller.timeline.scrubPreviewMs!!
                 if (prevReverse - preview > 10_000L) {
                     sawReverseAccel = true
                 }
@@ -368,7 +377,7 @@ class PlayerScrubTest {
 
             ShadowSystemClock.advanceBy(Duration.ofMillis(700L))
             controller.stepScrub(-1)
-            assertEquals(prevReverse - 10_000L, controller.hudState.scrubPreviewMs)
+            assertEquals(prevReverse - 10_000L, controller.timeline.scrubPreviewMs)
         } finally {
             detach()
         }
@@ -387,7 +396,7 @@ class PlayerScrubTest {
             controller.stepScrub(1)
             controller.seekBy(30_000L)
             waitUntilPlaying(controller)
-            assertNull(controller.hudState.scrubPreviewMs)
+            assertNull(controller.timeline.scrubPreviewMs)
             assertEquals(
                 listOf(PlaybackEvent.PROGRESS),
                 events.filterIsInstance<AppEvent.ReportPlayback>().map { it.event },
@@ -397,7 +406,7 @@ class PlayerScrubTest {
             controller.stepScrub(1)
             controller.pauseIfPlaying()
             assertFalse(controller.player.playWhenReady)
-            assertNull(controller.hudState.scrubPreviewMs)
+            assertNull(controller.timeline.scrubPreviewMs)
             assertEquals(
                 listOf(PlaybackEvent.PAUSED),
                 events.filterIsInstance<AppEvent.ReportPlayback>().map { it.event },
@@ -406,12 +415,12 @@ class PlayerScrubTest {
             controller.stepScrub(1)
             controller.togglePlayPause()
             waitUntilPlaying(controller)
-            assertNull(controller.hudState.scrubPreviewMs)
+            assertNull(controller.timeline.scrubPreviewMs)
 
             controller.stepScrub(1)
             controller.togglePlayPause()
             assertFalse(controller.player.playWhenReady)
-            assertNull(controller.hudState.scrubPreviewMs)
+            assertNull(controller.timeline.scrubPreviewMs)
         } finally {
             detach()
         }
@@ -534,7 +543,7 @@ class PlayerScrubTest {
                 ),
             )
             assertTrue(controller.hudState.showHud)
-            assertNull(controller.hudState.scrubPreviewMs)
+            assertNull(controller.timeline.scrubPreviewMs)
             assertFalse(
                 controller.handleKeyEvent(
                     KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_VOLUME_UP)),
@@ -1122,7 +1131,7 @@ class PlayerScrubTest {
             waitUntilPlaying(controller)
 
             assertNull(controller.hudState.activePicker)
-            assertNull(controller.hudState.scrubPreviewMs)
+            assertNull(controller.timeline.scrubPreviewMs)
             assertTrue(controller.hudState.showHud)
             assertTrue(controller.player.playWhenReady)
             assertTrue(controller.player.currentPosition in 180_000L..185_000L)
@@ -1133,13 +1142,13 @@ class PlayerScrubTest {
             events.clear()
             controller.stepScrub(1)
             assertFalse(controller.player.playWhenReady)
-            assertNotNull(controller.hudState.scrubPreviewMs)
+            assertNotNull(controller.timeline.scrubPreviewMs)
             controller.seekToChapter(chapters[0])
             waitUntilPlaying(controller)
 
-            assertNull(controller.hudState.scrubPreviewMs)
-            assertEquals(0L, controller.hudState.scrubDeltaMs)
-            assertEquals(0, controller.hudState.scrubDirection)
+            assertNull(controller.timeline.scrubPreviewMs)
+            assertEquals(0L, controller.timeline.scrubDeltaMs)
+            assertEquals(0, controller.timeline.scrubDirection)
             assertTrue(controller.player.playWhenReady)
             assertTrue(controller.player.currentPosition < 5_000L)
             val scrubInterruptReports = events.filterIsInstance<AppEvent.ReportPlayback>()
@@ -1154,8 +1163,8 @@ class PlayerScrubTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             assertFalse(controller.player.playWhenReady)
-            assertNull(controller.hudState.scrubPreviewMs)
-            assertEquals(360_000L, controller.hudState.positionMs)
+            assertNull(controller.timeline.scrubPreviewMs)
+            assertEquals(360_000L, controller.timeline.positionMs)
             assertEquals(360_000L, controller.player.currentPosition)
             val pausedReports = events.filterIsInstance<AppEvent.ReportPlayback>()
             assertEquals(listOf(PlaybackEvent.PAUSED), pausedReports.map { it.event })
@@ -1163,7 +1172,7 @@ class PlayerScrubTest {
 
             events.clear()
             controller.seekToChapter(chapters[3])
-            assertEquals(600_000L, controller.hudState.positionMs)
+            assertEquals(600_000L, controller.timeline.positionMs)
             val clampedReports = events.filterIsInstance<AppEvent.ReportPlayback>()
             assertEquals(listOf(PlaybackEvent.PAUSED), clampedReports.map { it.event })
             assertEquals(600_000L, clampedReports.single().positionMs)
@@ -2494,16 +2503,186 @@ class PlayerScrubTest {
         assertEquals(0, disposeHost.preferredModeId)
     }
 
+    @Test
+    fun scrubUpdatesTimelineHolderWithoutMutatingHudStateOrHudGeneration() {
+        val controller = createController(resumePositionMs = 60_000L, durationMs = 600_000L)
+        val detach = controller.attach()
+        try {
+            prepareReadyPlayingMedia(controller, durationMs = 600_000L, positionMs = 60_000L)
+
+            controller.beginTouchScrub(100_000L)
+            assertTrue(controller.hudState.isScrubbing)
+            assertEquals(100_000L, controller.timeline.scrubPreviewMs)
+
+            val touchHudSnapshot = controller.hudState
+            val touchHudGeneration = controller.hudGeneration
+
+            controller.updateTouchScrub(150_000L)
+            controller.updateTouchScrub(220_000L)
+            controller.updateTouchScrub(180_000L)
+
+            assertEquals(180_000L, controller.timeline.scrubPreviewMs)
+            assertSame(touchHudSnapshot, controller.hudState)
+            assertEquals(touchHudGeneration, controller.hudGeneration)
+
+            controller.cancelScrub()
+            assertFalse(controller.hudState.isScrubbing)
+
+            controller.stepScrub(1)
+            assertTrue(controller.hudState.isScrubbing)
+            val firstStepPreview = requireNotNull(controller.timeline.scrubPreviewMs)
+            val stepHudSnapshot = controller.hudState
+            val stepHudGeneration = controller.hudGeneration
+            val stepScrubGeneration = controller.scrubGeneration
+
+            controller.stepScrub(1)
+            assertTrue(requireNotNull(controller.timeline.scrubPreviewMs) > firstStepPreview)
+            assertSame(stepHudSnapshot, controller.hudState)
+            assertEquals(stepHudGeneration, controller.hudGeneration)
+            assertEquals(stepScrubGeneration + 1, controller.scrubGeneration)
+        } finally {
+            detach()
+        }
+    }
+
+    @Test
+    fun brightnessAndVolumeHelpersQuantizeAndSkipRedundantWrites() {
+        assertEquals(0.01f, quantizeWindowBrightness(0f), 0.0001f)
+        assertEquals(0.01f, quantizeWindowBrightness(-0.5f), 0.0001f)
+        assertEquals(0.43f, quantizeWindowBrightness(0.426f), 0.0001f)
+        assertEquals(1.0f, quantizeWindowBrightness(1.4f), 0.0001f)
+
+        val window =
+            Robolectric
+                .buildActivity(Activity::class.java)
+                .create()
+                .get()
+                .window
+        val applied = applyWindowBrightness(window, 0.504f, Float.NaN)
+        assertEquals(0.50f, applied!!, 0.0001f)
+        assertEquals(0.50f, window.attributes.screenBrightness, 0.0001f)
+
+        window.attributes =
+            window.attributes.apply {
+                screenBrightness = 0.99f
+            }
+        val skipped = applyWindowBrightness(window, 0.502f, applied)
+        assertEquals(0.50f, skipped!!, 0.0001f)
+        assertEquals(0.99f, window.attributes.screenBrightness, 0.0001f)
+
+        val updated = applyWindowBrightness(window, 0.52f, skipped)
+        assertEquals(0.52f, updated!!, 0.0001f)
+        assertEquals(0.52f, window.attributes.screenBrightness, 0.0001f)
+
+        val minBoundary = applyWindowBrightness(window, 0.0f, 0.013f)
+        assertEquals(0.01f, minBoundary!!, 0.0001f)
+        assertEquals(0.01f, window.attributes.screenBrightness, 0.0001f)
+
+        val maxBoundary = applyWindowBrightness(window, 1.0f, 0.997f)
+        assertEquals(1.0f, maxBoundary!!, 0.0001f)
+        assertEquals(1.0f, window.attributes.screenBrightness, 0.0001f)
+
+        window.attributes =
+            window.attributes.apply {
+                screenBrightness = 0.40f
+            }
+        val clampedMaxSkipped = applyWindowBrightness(window, 1.0f, maxBoundary)
+        assertEquals(1.0f, clampedMaxSkipped!!, 0.0001f)
+        assertEquals(0.40f, window.attributes.screenBrightness, 0.0001f)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val audioManager = context.getSystemService(AudioManager::class.java)
+        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        assertTrue(maxVolume >= 2)
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+
+        assertEquals(
+            0,
+            applyMediaVolume(
+                audioManager = audioManager,
+                fraction = 0.8f,
+                maxVolume = maxVolume,
+                isVolumeFixed = true,
+                lastAppliedIndex = 0,
+            ),
+        )
+        assertEquals(0, audioManager.getStreamVolume(AudioManager.STREAM_MUSIC))
+
+        val expectedTarget = (maxVolume / 2).coerceAtLeast(1)
+        val targetFraction = expectedTarget.toFloat() / maxVolume.toFloat()
+        val appliedIndex =
+            applyMediaVolume(
+                audioManager = audioManager,
+                fraction = targetFraction,
+                maxVolume = maxVolume,
+                isVolumeFixed = false,
+                lastAppliedIndex = 0,
+            )
+        assertEquals(expectedTarget, appliedIndex)
+        assertEquals(expectedTarget, audioManager.getStreamVolume(AudioManager.STREAM_MUSIC))
+
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+        assertEquals(
+            expectedTarget,
+            applyMediaVolume(
+                audioManager = audioManager,
+                fraction = targetFraction,
+                maxVolume = maxVolume,
+                isVolumeFixed = false,
+                lastAppliedIndex = expectedTarget,
+            ),
+        )
+        assertEquals(0, audioManager.getStreamVolume(AudioManager.STREAM_MUSIC))
+    }
+
+    @Test
+    fun displayRefreshRateControllerShortCircuitsRepeatedSameFrameRateQueries() {
+        val mode60 = DisplayModeCandidate(modeId = 1, physicalWidth = 3840, physicalHeight = 2160, refreshRateHz = 60.0f)
+        val mode23976 = DisplayModeCandidate(modeId = 2, physicalWidth = 3840, physicalHeight = 2160, refreshRateHz = 23.976f)
+        val host = FakePlayerDisplayModeHost(current = mode60, supported = listOf(mode60, mode23976))
+        val controller = DisplayRefreshRateController(host)
+
+        controller.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 23.976f)
+        assertEquals(1, host.currentModeReads)
+        assertEquals(1, host.supportedModesReads)
+        assertEquals(listOf(mode23976.modeId), host.writes)
+
+        repeat(4) {
+            controller.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 23.976f)
+        }
+        assertEquals(1, host.currentModeReads)
+        assertEquals(1, host.supportedModesReads)
+        assertEquals(listOf(mode23976.modeId), host.writes)
+
+        controller.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 23.976f, forceApply = true)
+        assertEquals(2, host.currentModeReads)
+        assertEquals(2, host.supportedModesReads)
+
+        controller.restore()
+        controller.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 23.976f)
+        assertEquals(3, host.currentModeReads)
+        assertEquals(3, host.supportedModesReads)
+        assertEquals(listOf(mode23976.modeId, 0, mode23976.modeId), host.writes)
+    }
+
     private class FakePlayerDisplayModeHost(
         var current: DisplayModeCandidate,
         private val supported: List<DisplayModeCandidate>,
     ) : DisplayModeHost {
         var preferredModeId: Int = 0
+        var currentModeReads: Int = 0
+        var supportedModesReads: Int = 0
         val writes = mutableListOf<Int>()
 
-        override fun currentMode(): DisplayModeCandidate = current
+        override fun currentMode(): DisplayModeCandidate {
+            currentModeReads += 1
+            return current
+        }
 
-        override fun supportedModes(): List<DisplayModeCandidate> = supported
+        override fun supportedModes(): List<DisplayModeCandidate> {
+            supportedModesReads += 1
+            return supported
+        }
 
         override fun preferredDisplayModeId(): Int = preferredModeId
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -40,6 +41,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +53,7 @@ import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.size.Scale
 import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinMark
 import dev.butterfin.app.ui.shared.ButterfinTheme
@@ -73,6 +77,8 @@ private const val KEN_BURNS_END_SCALE = 1.06f
 private const val KEN_BURNS_PAN_MARGIN_RATIO = 0.5f
 private const val MIN_CLOCK_DELAY_MS = 250L
 private val IDLE_FALLBACK_BACKGROUND = Color(0xFF121216)
+private val IDLE_LOGO_MAX_WIDTH = 320.dp
+private val IDLE_LOGO_MAX_HEIGHT = 64.dp
 
 @Stable
 internal class IdleTracker(
@@ -260,11 +266,17 @@ internal fun TvIdleScreen(
     slideDurationMs: Long = SLIDE_DURATION_MS,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val currentHomeRails by rememberUpdatedState(homeRails)
     val currentLoadIdleBackdrops by rememberUpdatedState(loadIdleBackdrops)
     var slides by remember { mutableStateOf<List<IdleBackdropItem>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var slideStep by remember(slides) { mutableIntStateOf(0) }
+    val displayMetrics = LocalResources.current.displayMetrics
+    val backdropWidthPx = displayMetrics.widthPixels.coerceAtLeast(1)
+    val backdropHeightPx = displayMetrics.heightPixels.coerceAtLeast(1)
+    val logoMaxWidthPx = with(density) { IDLE_LOGO_MAX_WIDTH.roundToPx().coerceAtLeast(1) }
+    val logoMaxHeightPx = with(density) { IDLE_LOGO_MAX_HEIGHT.roundToPx().coerceAtLeast(1) }
 
     LaunchedEffect(Unit) {
         val fetched = currentLoadIdleBackdrops()
@@ -272,7 +284,7 @@ internal fun TvIdleScreen(
         loaded = true
     }
 
-    LaunchedEffect(slides, slideStep, slideDurationMs) {
+    LaunchedEffect(slides, slideStep, slideDurationMs, backdropWidthPx, backdropHeightPx, logoMaxWidthPx, logoMaxHeightPx) {
         if (slides.size <= 1) return@LaunchedEffect
         val nextSlide = slides[(slideStep + 1) % slides.size]
         val imageLoader = SingletonImageLoader.get(context)
@@ -281,6 +293,8 @@ internal fun TvIdleScreen(
                 ImageRequest
                     .Builder(context)
                     .data(nextSlide.backdropUrl)
+                    .size(backdropWidthPx, backdropHeightPx)
+                    .scale(Scale.FILL)
                     .build(),
             )
         val logoPrefetch =
@@ -289,6 +303,7 @@ internal fun TvIdleScreen(
                     ImageRequest
                         .Builder(context)
                         .data(logoUrl)
+                        .size(logoMaxWidthPx, logoMaxHeightPx)
                         .build(),
                 )
             }
@@ -301,24 +316,25 @@ internal fun TvIdleScreen(
         }
     }
 
+    val currentFrame =
+        if (slides.isNotEmpty()) {
+            IdleSlideFrame(
+                step = slideStep,
+                item = slides[slideStep % slides.size],
+            )
+        } else {
+            null
+        }
+    val rootBackground = if (currentFrame == null && loaded) IDLE_FALLBACK_BACKGROUND else Color.Black
+
     Box(
         modifier =
             modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(rootBackground)
                 .clipToBounds()
                 .testTag(IDLE_SCREEN_TEST_TAG),
     ) {
-        val currentFrame =
-            if (slides.isNotEmpty()) {
-                IdleSlideFrame(
-                    step = slideStep,
-                    item = slides[slideStep % slides.size],
-                )
-            } else {
-                null
-            }
-
         if (currentFrame != null) {
             Crossfade(
                 targetState = currentFrame,
@@ -336,15 +352,16 @@ internal fun TvIdleScreen(
             Spacer(
                 modifier =
                     Modifier
-                        .fillMaxSize()
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.5f)
                         .drawWithCache {
                             val scrim =
                                 Brush.verticalGradient(
                                     colorStops =
                                         arrayOf(
                                             0.0f to Color.Transparent,
-                                            0.50f to Color.Transparent,
-                                            0.78f to Color.Black.copy(alpha = 0.54f),
+                                            0.56f to Color.Black.copy(alpha = 0.54f),
                                             1.0f to Color.Black.copy(alpha = 0.88f),
                                         ),
                                 )
@@ -355,10 +372,7 @@ internal fun TvIdleScreen(
             )
         } else if (loaded) {
             Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .background(IDLE_FALLBACK_BACKGROUND),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
@@ -484,8 +498,8 @@ private fun TvIdleTitleBadge(
                 onError = { logoFailed = true },
                 modifier =
                     Modifier
-                        .heightIn(max = 64.dp)
-                        .widthIn(max = 320.dp),
+                        .heightIn(max = IDLE_LOGO_MAX_HEIGHT)
+                        .widthIn(max = IDLE_LOGO_MAX_WIDTH),
             )
         } else {
             Column(

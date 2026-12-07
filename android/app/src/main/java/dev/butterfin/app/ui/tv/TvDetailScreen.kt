@@ -2,7 +2,6 @@ package dev.butterfin.app.ui.tv
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -144,12 +143,7 @@ internal fun TvDetailScreen(
         }
     }
 
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .then(if (detail == null) Modifier.background(colors.background) else Modifier),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         if (detail != null) {
             val columnState = listState ?: rememberTvDetailListState(state.itemId)
             val horizontalBringIntoView = LocalBringIntoViewSpec.current
@@ -190,6 +184,7 @@ internal fun TvDetailScreen(
             TvBackdropScrim(
                 backdropUrl = detail.backdropUrl ?: detail.posterUrl,
                 contentDescription = detail.title,
+                fillBackgroundWhenEmpty = false,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -405,7 +400,7 @@ private fun TvDetailHeroBlock(
                 isPlayed = detail.isPlayed,
                 isFavorite = detail.isFavorite,
                 progressFraction = detail.progressFraction,
-                crossfadeMs = 200,
+                crossfadeMs = 0,
                 modifier =
                     Modifier
                         .width(200.dp)

@@ -61,6 +61,7 @@ import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.librarySortTriggerLabel
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.searchScopeLabel
+import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.SearchScope
@@ -73,6 +74,13 @@ private val ALPHABET_FOCUSED_BORDER = Border(BorderStroke(1.5.dp, Color.White), 
 private enum class TvLibraryOverlay {
     Sort,
     Filter,
+}
+
+private class InitialItemIndexCache {
+    var rememberedId: String? = null
+    var resolvedIndex: Int = 0
+    var lastQueryKey: Triple<LibrarySortBy, SortOrder, LibraryFilters>? = null
+    var queryEpoch: Int = 0
 }
 
 @Composable
@@ -107,21 +115,43 @@ internal fun TvLibraryScreen(
         activeOverlay = null
     }
 
+    val items = library.items
+    val currentQuery = Triple(library.sortBy, library.sortOrder, library.filters)
+    val isQuerySwap = scrollMemory.lastQueryKey != null && scrollMemory.lastQueryKey != currentQuery
+    val indexCache = remember(library.libraryId, scrollMemory) { InitialItemIndexCache() }
+    if (indexCache.lastQueryKey != null && indexCache.lastQueryKey != currentQuery) {
+        indexCache.queryEpoch += 1
+    }
+    indexCache.lastQueryKey = currentQuery
+    val queryEpoch = indexCache.queryEpoch
     val initialItemIndex =
-        remember(library.items, scrollMemory) {
+        if (isQuerySwap) {
+            indexCache.rememberedId = null
+            indexCache.resolvedIndex = 0
+            0
+        } else {
             val rememberedId = scrollMemory.focusedItemId
-            if (rememberedId != null) {
-                library.items.indexOfFirst { it.id == rememberedId }.takeIf { it >= 0 } ?: 0
-            } else {
+            if (rememberedId == null || items.isEmpty()) {
+                indexCache.rememberedId = rememberedId
+                indexCache.resolvedIndex = 0
                 0
+            } else if (
+                indexCache.rememberedId == rememberedId &&
+                items.getOrNull(indexCache.resolvedIndex)?.id == rememberedId
+            ) {
+                indexCache.resolvedIndex
+            } else {
+                val resolved = items.indexOfFirst { it.id == rememberedId }.takeIf { it >= 0 } ?: 0
+                indexCache.rememberedId = rememberedId
+                indexCache.resolvedIndex = resolved
+                resolved
             }
         }
 
     LaunchedEffect(library.libraryId, library.sortBy, library.sortOrder, library.filters) {
-        val nextQuery = Triple(library.sortBy, library.sortOrder, library.filters)
         val previousQuery = scrollMemory.lastQueryKey
-        scrollMemory.lastQueryKey = nextQuery
-        if (previousQuery != null && previousQuery != nextQuery) {
+        scrollMemory.lastQueryKey = currentQuery
+        if (previousQuery != null && previousQuery != currentQuery) {
             scrollMemory.focusedItemId = null
             gridState.scrollToItem(0)
         }
@@ -164,7 +194,7 @@ internal fun TvLibraryScreen(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .butterfinAmbientBackground(colors),
+                    .butterfinAmbientBackground(colors, fillBase = false),
         ) {
             ProvideTvPivotScroll(parentFraction = 0.22f) {
                 LazyVerticalGrid(
@@ -436,7 +466,7 @@ internal fun TvLibraryScreen(
                         else -> {
                             itemsIndexed(
                                 items = library.items,
-                                key = { _, card -> card.id },
+                                key = { _, card -> "$queryEpoch:${card.id}" },
                                 contentType = { _, card -> card.aspect },
                             ) { index, card ->
                                 TvMediaCard(
@@ -676,7 +706,7 @@ private fun TvBrowseGridScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                .butterfinAmbientBackground(colors)
+                .butterfinAmbientBackground(colors, fillBase = false)
                 .padding(top = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {

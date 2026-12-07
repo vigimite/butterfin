@@ -137,7 +137,11 @@ internal fun MobileSearchScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(items = SearchScope.entries, key = { it.name }) { scope ->
+                items(
+                    items = SearchScope.entries,
+                    key = { it.name },
+                    contentType = { "search-scope" },
+                ) { scope ->
                     FilterChip(
                         selected = search.scope == scope,
                         onClick = { dispatch(AppEvent.SearchScopeChange(scope)) },
@@ -206,6 +210,7 @@ internal fun MobileSearchScreen(
                             items(
                                 items = search.results,
                                 key = { it.id },
+                                contentType = { it.aspect },
                             ) { card ->
                                 MobileMediaCard(
                                     card = card,

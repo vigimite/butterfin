@@ -62,6 +62,8 @@ import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
 
 private val PILL_SHAPE = RoundedCornerShape(999.dp)
+private val PILL_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = PILL_SHAPE)
+private val CIRCLE_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = CircleShape)
 private val TV_CARD_SHAPE = RoundedCornerShape(12.dp)
 private val TV_POSTER_CARD_WIDTH = 140.dp
 private val TV_LANDSCAPE_CARD_WIDTH = 264.dp
@@ -250,15 +252,19 @@ internal fun TvActionButton(
                 focusedContentColor = colors.onAccent,
             )
         }
+    val defaultBorder =
+        remember(colors.subtleBorder) {
+            Border(BorderStroke(1.dp, colors.subtleBorder), shape = PILL_SHAPE)
+        }
     val buttonBorder =
         if (primary) {
             ButtonDefaults.border(
-                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
+                focusedBorder = PILL_FOCUSED_BORDER,
             )
         } else {
             ButtonDefaults.border(
-                border = Border(BorderStroke(1.dp, colors.subtleBorder), shape = shape),
-                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
+                border = defaultBorder,
+                focusedBorder = PILL_FOCUSED_BORDER,
             )
         }
 
@@ -315,16 +321,24 @@ internal fun TvIconActionButton(
                 focusedContentColor = colors.onAccent,
             )
         }
+    val activeBorder =
+        remember(activeColor) {
+            Border(BorderStroke(1.5.dp, activeColor), shape = CircleShape)
+        }
+    val defaultBorder =
+        remember(colors.subtleBorder) {
+            Border(BorderStroke(1.dp, colors.subtleBorder), shape = CircleShape)
+        }
     val surfaceBorder =
         if (active) {
             ClickableSurfaceDefaults.border(
-                border = Border(BorderStroke(1.5.dp, activeColor), shape = CircleShape),
-                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
+                border = activeBorder,
+                focusedBorder = CIRCLE_FOCUSED_BORDER,
             )
         } else {
             ClickableSurfaceDefaults.border(
-                border = Border(BorderStroke(1.dp, colors.subtleBorder), shape = CircleShape),
-                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape),
+                border = defaultBorder,
+                focusedBorder = CIRCLE_FOCUSED_BORDER,
             )
         }
 
@@ -363,6 +377,18 @@ internal fun TvFilterChip(
 ) {
     val colors = ButterfinTheme.colors
     val shape = PILL_SHAPE
+    val defaultBorder =
+        remember(colors.subtleBorder) {
+            Border(BorderStroke(1.dp, colors.subtleBorder), shape = PILL_SHAPE)
+        }
+    val selectedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(1.dp, colors.accent), shape = PILL_SHAPE)
+        }
+    val focusedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = PILL_SHAPE)
+        }
     Surface(
         selected = selected,
         onClick = onClick,
@@ -385,10 +411,10 @@ internal fun TvFilterChip(
             ),
         border =
             SelectableSurfaceDefaults.border(
-                border = Border(BorderStroke(1.dp, colors.subtleBorder), shape = shape),
-                selectedBorder = Border(BorderStroke(1.dp, colors.accent), shape = shape),
-                focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
-                focusedSelectedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
+                border = defaultBorder,
+                selectedBorder = selectedBorder,
+                focusedBorder = focusedBorder,
+                focusedSelectedBorder = PILL_FOCUSED_BORDER,
             ),
         glow = SelectableSurfaceDefaults.glow(),
         modifier = modifier,
@@ -431,6 +457,14 @@ internal fun TvSearchTrigger(
 ) {
     val colors = ButterfinTheme.colors
     val shape = PILL_SHAPE
+    val defaultBorder =
+        remember(colors.subtleBorder) {
+            Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.85f)), shape = PILL_SHAPE)
+        }
+    val focusedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = PILL_SHAPE)
+        }
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape = shape),
@@ -444,8 +478,8 @@ internal fun TvSearchTrigger(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
         border =
             ClickableSurfaceDefaults.border(
-                border = Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.85f)), shape = shape),
-                focusedBorder = Border(BorderStroke(2.dp, colors.accent), shape = shape),
+                border = defaultBorder,
+                focusedBorder = focusedBorder,
             ),
         glow = ClickableSurfaceDefaults.glow(),
         modifier = modifier.height(40.dp),
