@@ -91,6 +91,14 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.source.SilenceMediaSource
+import coil3.ImageLoader
+import coil3.Uri
+import coil3.asImage
+import coil3.decode.DataSource
+import coil3.fetch.FetchResult
+import coil3.fetch.Fetcher
+import coil3.fetch.ImageFetchResult
+import coil3.request.Options
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AccountPinFlow
 import dev.butterfin.app.state.AccountPinState
@@ -6228,6 +6236,32 @@ class TvFocusInvariantsTest {
                 ),
             )
 
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        val immediateImageLoader =
+            ImageLoader
+                .Builder(composeRule.activity)
+                .coroutineContext(kotlinx.coroutines.Dispatchers.Main.immediate)
+                .components {
+                    add(
+                        object : Fetcher.Factory<Uri> {
+                            override fun create(
+                                data: Uri,
+                                options: Options,
+                                imageLoader: ImageLoader,
+                            ): Fetcher =
+                                object : Fetcher {
+                                    override suspend fun fetch(): FetchResult =
+                                        ImageFetchResult(
+                                            image = bitmap.asImage(),
+                                            isSampled = false,
+                                            dataSource = DataSource.MEMORY,
+                                        )
+                                }
+                        },
+                        Uri::class,
+                    )
+                }.build()
+
         composeRule.mainClock.autoAdvance = false
         try {
             composeRule.setContent {
@@ -6236,6 +6270,7 @@ class TvFocusInvariantsTest {
                         homeRails = emptyList(),
                         loadIdleBackdrops = { slides },
                         slideDurationMs = 1_500L,
+                        imageLoader = immediateImageLoader,
                     )
                 }
             }
@@ -6254,6 +6289,7 @@ class TvFocusInvariantsTest {
             composeRule.onNodeWithText("2022").assertIsDisplayed()
         } finally {
             composeRule.mainClock.autoAdvance = true
+            immediateImageLoader.shutdown()
         }
     }
 

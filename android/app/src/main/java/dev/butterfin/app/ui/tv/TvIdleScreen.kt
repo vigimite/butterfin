@@ -1,5 +1,6 @@
 package dev.butterfin.app.ui.tv
 
+import android.content.Context
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -7,6 +8,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +26,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -48,10 +50,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.request.crossfade
+import coil3.size.Precision
 import coil3.size.Scale
 import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinMark
@@ -59,11 +64,14 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.currentDisplayLocale
 import dev.butterfin.app.ui.shared.formatCalendarDate
 import dev.butterfin.app.ui.shared.formatClockTime
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.launch
 import uniffi.butterfin_core.DateFormatPreference
 import uniffi.butterfin_core.IdleBackdropItem
 import uniffi.butterfin_core.MediaRail
@@ -74,6 +82,8 @@ import java.util.concurrent.atomic.AtomicLong
 internal const val IDLE_SCREEN_TEST_TAG = "tv-idle-screen"
 internal const val IDLE_CLOCK_TEST_TAG = "tv-idle-clock"
 internal const val IDLE_DATE_TEST_TAG = "tv-idle-date"
+internal const val IDLE_SLIDE_IMAGE_TEST_TAG = "tv-idle-slide-image"
+internal const val IDLE_SLIDE_FALLBACK_TEST_TAG = "tv-idle-slide-fallback"
 internal const val IDLE_MS_PER_MINUTE = 60_000L
 private const val SLIDE_DURATION_MS = 15_000L
 private const val SLIDE_CROSSFADE_MS = 1_000
@@ -256,10 +266,44 @@ internal fun fallbackIdleBackdrops(rails: List<MediaRail>): List<IdleBackdropIte
     return items
 }
 
+internal fun buildSizedLogoRequest(
+    context: Context,
+    url: String,
+    maxWidthPx: Int,
+    maxHeightPx: Int,
+): ImageRequest =
+    ImageRequest
+        .Builder(context)
+        .data(url)
+        .size(maxWidthPx.coerceAtLeast(1), maxHeightPx.coerceAtLeast(1))
+        .scale(Scale.FIT)
+        .precision(Precision.INEXACT)
+        .allowHardware(true)
+        .crossfade(0)
+        .build()
+
+private data class IdleSlideshowKey(
+    val slides: List<IdleBackdropItem>,
+    val slideDurationMs: Long,
+    val backdropWidthPx: Int,
+    val backdropHeightPx: Int,
+    val logoMaxWidthPx: Int,
+    val logoMaxHeightPx: Int,
+    val imageLoader: ImageLoader,
+)
+
+private enum class IdleSlideLoadState {
+    Loading,
+    Loaded,
+    Failed,
+}
+
 @Immutable
 private data class IdleSlideFrame(
     val step: Int,
     val item: IdleBackdropItem,
+    val painter: Painter?,
+    val loadState: IdleSlideLoadState,
 )
 
 @Composable
@@ -271,14 +315,16 @@ internal fun TvIdleScreen(
     dateFormat: DateFormatPreference = DateFormatPreference.SYSTEM,
     slideDurationMs: Long = SLIDE_DURATION_MS,
     nowMsProvider: () -> Long = System::currentTimeMillis,
+    imageLoader: ImageLoader? = null,
 ) {
     val context = LocalContext.current
+    val resolvedImageLoader = imageLoader ?: SingletonImageLoader.get(context)
     val density = LocalDensity.current
     val currentHomeRails by rememberUpdatedState(homeRails)
     val currentLoadIdleBackdrops by rememberUpdatedState(loadIdleBackdrops)
     var slides by remember { mutableStateOf<List<IdleBackdropItem>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
-    var slideStep by remember(slides) { mutableIntStateOf(0) }
+    var currentFrame by remember { mutableStateOf<IdleSlideFrame?>(null) }
     val displayMetrics = LocalResources.current.displayMetrics
     val backdropWidthPx = displayMetrics.widthPixels.coerceAtLeast(1)
     val backdropHeightPx = displayMetrics.heightPixels.coerceAtLeast(1)
@@ -291,48 +337,112 @@ internal fun TvIdleScreen(
         loaded = true
     }
 
-    LaunchedEffect(slides, slideStep, slideDurationMs, backdropWidthPx, backdropHeightPx, logoMaxWidthPx, logoMaxHeightPx) {
-        if (slides.size <= 1) return@LaunchedEffect
-        val nextSlide = slides[(slideStep + 1) % slides.size]
-        val imageLoader = SingletonImageLoader.get(context)
-        val backdropPrefetch =
-            imageLoader.enqueue(
-                ImageRequest
-                    .Builder(context)
-                    .data(nextSlide.backdropUrl)
-                    .size(backdropWidthPx, backdropHeightPx)
-                    .scale(Scale.FILL)
-                    .build(),
+    val slideshowKey =
+        IdleSlideshowKey(
+            slides = slides,
+            slideDurationMs = slideDurationMs,
+            backdropWidthPx = backdropWidthPx,
+            backdropHeightPx = backdropHeightPx,
+            logoMaxWidthPx = logoMaxWidthPx,
+            logoMaxHeightPx = logoMaxHeightPx,
+            imageLoader = resolvedImageLoader,
+        )
+
+    LaunchedEffect(slideshowKey) {
+        val activeSlides = slideshowKey.slides
+        if (activeSlides.isEmpty()) {
+            currentFrame = null
+            return@LaunchedEffect
+        }
+        val firstItem = activeSlides[0]
+        currentFrame =
+            IdleSlideFrame(
+                step = 0,
+                item = firstItem,
+                painter = null,
+                loadState = IdleSlideLoadState.Loading,
             )
-        val logoPrefetch =
-            nextSlide.logoUrl?.let { logoUrl ->
-                imageLoader.enqueue(
-                    ImageRequest
-                        .Builder(context)
-                        .data(logoUrl)
-                        .size(logoMaxWidthPx, logoMaxHeightPx)
-                        .build(),
-                )
+        val firstSlideJob =
+            launch {
+                val firstPainter =
+                    loadBackdropPainter(
+                        context = context,
+                        url = firstItem.backdropUrl,
+                        widthPx = slideshowKey.backdropWidthPx,
+                        heightPx = slideshowKey.backdropHeightPx,
+                        imageLoader = slideshowKey.imageLoader,
+                    )
+                ensureActive()
+                if (currentFrame?.step == 0) {
+                    currentFrame =
+                        IdleSlideFrame(
+                            step = 0,
+                            item = firstItem,
+                            painter = firstPainter,
+                            loadState =
+                                if (firstPainter != null) {
+                                    IdleSlideLoadState.Loaded
+                                } else {
+                                    IdleSlideLoadState.Failed
+                                },
+                        )
+                }
             }
-        try {
-            delay(slideDurationMs)
-            slideStep += 1
-        } finally {
-            backdropPrefetch.dispose()
-            logoPrefetch?.dispose()
+        if (activeSlides.size <= 1) {
+            firstSlideJob.join()
+            return@LaunchedEffect
+        }
+        var step = 0
+        while (true) {
+            val nextStep = step + 1
+            val nextItem = activeSlides[nextStep % activeSlides.size]
+            val nextBackdropDeferred =
+                async {
+                    loadBackdropPainter(
+                        context = context,
+                        url = nextItem.backdropUrl,
+                        widthPx = slideshowKey.backdropWidthPx,
+                        heightPx = slideshowKey.backdropHeightPx,
+                        imageLoader = slideshowKey.imageLoader,
+                    )
+                }
+            val nextLogoPrefetch =
+                nextItem.logoUrl?.let { logoUrl ->
+                    slideshowKey.imageLoader.enqueue(
+                        buildSizedLogoRequest(
+                            context = context,
+                            url = logoUrl,
+                            maxWidthPx = slideshowKey.logoMaxWidthPx,
+                            maxHeightPx = slideshowKey.logoMaxHeightPx,
+                        ),
+                    )
+                }
+            val nextPainter =
+                try {
+                    delay(slideshowKey.slideDurationMs)
+                    nextBackdropDeferred.await()
+                } finally {
+                    nextLogoPrefetch?.dispose()
+                }
+            firstSlideJob.cancel()
+            step = nextStep
+            currentFrame =
+                IdleSlideFrame(
+                    step = nextStep,
+                    item = nextItem,
+                    painter = nextPainter,
+                    loadState =
+                        if (nextPainter != null) {
+                            IdleSlideLoadState.Loaded
+                        } else {
+                            IdleSlideLoadState.Failed
+                        },
+                )
         }
     }
 
-    val currentFrame =
-        if (slides.isNotEmpty()) {
-            IdleSlideFrame(
-                step = slideStep,
-                item = slides[slideStep % slides.size],
-            )
-        } else {
-            null
-        }
-    val rootBackground = if (currentFrame == null && loaded) IDLE_FALLBACK_BACKGROUND else Color.Black
+    val activeFrame = currentFrame
+    val rootBackground = if (slides.isEmpty() && loaded) IDLE_FALLBACK_BACKGROUND else Color.Black
 
     Box(
         modifier =
@@ -342,9 +452,9 @@ internal fun TvIdleScreen(
                 .clipToBounds()
                 .testTag(IDLE_SCREEN_TEST_TAG),
     ) {
-        if (currentFrame != null) {
+        if (activeFrame != null) {
             Crossfade(
-                targetState = currentFrame,
+                targetState = activeFrame,
                 animationSpec = tween(durationMillis = SLIDE_CROSSFADE_MS),
                 label = "tvIdleSlide",
                 modifier = Modifier.fillMaxSize(),
@@ -377,7 +487,7 @@ internal fun TvIdleScreen(
                             }
                         },
             )
-        } else if (loaded) {
+        } else if (loaded && slides.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
@@ -413,13 +523,18 @@ internal fun TvIdleScreen(
                         .padding(end = 32.dp),
                 contentAlignment = Alignment.BottomStart,
             ) {
-                if (currentFrame != null) {
+                if (activeFrame != null) {
                     Crossfade(
-                        targetState = currentFrame.item,
+                        targetState = activeFrame.item,
                         animationSpec = tween(durationMillis = SLIDE_CROSSFADE_MS),
                         label = "tvIdleTitle",
                     ) { item ->
-                        TvIdleTitleBadge(item = item)
+                        TvIdleTitleBadge(
+                            item = item,
+                            logoMaxWidthPx = logoMaxWidthPx,
+                            logoMaxHeightPx = logoMaxHeightPx,
+                            imageLoader = resolvedImageLoader,
+                        )
                     }
                 }
             }
@@ -438,18 +553,12 @@ private fun TvIdleBackdropSlide(
     slideDurationMs: Long,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val request =
-        remember(context, frame.item.backdropUrl) {
-            ImageRequest
-                .Builder(context)
-                .data(frame.item.backdropUrl)
-                .crossfade(0)
-                .build()
-        }
+    val colors = ButterfinTheme.colors
+    val painter = frame.painter
     val motionProgress = remember(frame.step) { Animatable(0f) }
 
-    LaunchedEffect(frame.step, slideDurationMs) {
+    LaunchedEffect(frame.step, slideDurationMs, painter != null) {
+        if (painter == null) return@LaunchedEffect
         motionProgress.animateTo(
             targetValue = 1f,
             animationSpec =
@@ -463,27 +572,62 @@ private fun TvIdleBackdropSlide(
     val panXSign = if (frame.step % 2 == 0) 1f else -1f
     val panYSign = if ((frame.step / 2) % 2 == 0) 1f else -1f
 
-    AsyncImage(
-        model = request,
-        contentDescription = frame.item.title,
-        contentScale = ContentScale.Crop,
-        modifier =
-            modifier.graphicsLayer {
-                val progress = motionProgress.value
-                val scale = 1.0f + (KEN_BURNS_END_SCALE - 1.0f) * progress
-                scaleX = scale
-                scaleY = scale
-                val maxHalfOverflowX = size.width * (scale - 1.0f) * 0.5f
-                val maxHalfOverflowY = size.height * (scale - 1.0f) * 0.5f
-                translationX = maxHalfOverflowX * KEN_BURNS_PAN_MARGIN_RATIO * panXSign
-                translationY = maxHalfOverflowY * KEN_BURNS_PAN_MARGIN_RATIO * panYSign
-            },
-    )
+    when (frame.loadState) {
+        IdleSlideLoadState.Loading -> Unit
+
+        IdleSlideLoadState.Failed -> {
+            Spacer(
+                modifier =
+                    modifier
+                        .testTag(IDLE_SLIDE_FALLBACK_TEST_TAG)
+                        .drawWithCache {
+                            val gradient =
+                                Brush.radialGradient(
+                                    colorStops =
+                                        arrayOf(
+                                            0.0f to colors.cardPlaceholder,
+                                            0.65f to IDLE_FALLBACK_BACKGROUND,
+                                            1.0f to Color.Black,
+                                        ),
+                                )
+                            onDrawBehind {
+                                drawRect(brush = gradient)
+                            }
+                        },
+            )
+        }
+
+        IdleSlideLoadState.Loaded -> {
+            if (painter != null) {
+                Image(
+                    painter = painter,
+                    contentDescription = frame.item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier =
+                        modifier
+                            .testTag(IDLE_SLIDE_IMAGE_TEST_TAG)
+                            .graphicsLayer {
+                                val progress = motionProgress.value
+                                val scale = 1.0f + (KEN_BURNS_END_SCALE - 1.0f) * progress
+                                scaleX = scale
+                                scaleY = scale
+                                val maxHalfOverflowX = size.width * (scale - 1.0f) * 0.5f
+                                val maxHalfOverflowY = size.height * (scale - 1.0f) * 0.5f
+                                translationX = maxHalfOverflowX * KEN_BURNS_PAN_MARGIN_RATIO * panXSign
+                                translationY = maxHalfOverflowY * KEN_BURNS_PAN_MARGIN_RATIO * panYSign
+                            },
+                )
+            }
+        }
+    }
 }
 
 @Composable
 private fun TvIdleTitleBadge(
     item: IdleBackdropItem,
+    logoMaxWidthPx: Int,
+    logoMaxHeightPx: Int,
+    imageLoader: ImageLoader,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -494,16 +638,18 @@ private fun TvIdleTitleBadge(
     Box(modifier = modifier) {
         if (logoUrl != null && !logoFailed) {
             val logoRequest =
-                remember(context, logoUrl) {
-                    ImageRequest
-                        .Builder(context)
-                        .data(logoUrl)
-                        .crossfade(0)
-                        .build()
+                remember(context, logoUrl, logoMaxWidthPx, logoMaxHeightPx) {
+                    buildSizedLogoRequest(
+                        context = context,
+                        url = logoUrl,
+                        maxWidthPx = logoMaxWidthPx,
+                        maxHeightPx = logoMaxHeightPx,
+                    )
                 }
             AsyncImage(
                 model = logoRequest,
                 contentDescription = item.title,
+                imageLoader = imageLoader,
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.BottomStart,
                 onError = { logoFailed = true },

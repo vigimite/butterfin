@@ -1,7 +1,14 @@
 package dev.butterfin.app.ui.tv
 
+import android.content.Context
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -23,7 +30,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -33,12 +46,18 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
@@ -51,15 +70,27 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.compose.asPainter
+import coil3.request.ErrorResult
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.request.crossfade
+import coil3.size.Precision
+import coil3.size.Scale
 import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.ui.shared.AnchorBoundsRef
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
-import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.captureAnchorBounds
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.remainingBadgeText
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
 
@@ -546,58 +577,260 @@ internal fun TvSearchTrigger(
     }
 }
 
+internal const val TV_BACKDROP_IMAGE_TEST_TAG = "tv-backdrop-image"
+internal const val TV_BACKDROP_SCRIM_TEST_TAG = "tv-backdrop-scrim"
+
+internal typealias BackdropPainterLoader = suspend (url: String, widthPx: Int, heightPx: Int) -> Painter?
+
+@Immutable
+internal class LoadedBackdrop(
+    val url: String,
+    val painter: Painter,
+    val contentDescription: String,
+    val sizePx: IntSize = IntSize.Zero,
+) {
+    override fun equals(other: Any?): Boolean = this === other || (other is LoadedBackdrop && url == other.url && sizePx == other.sizePx)
+
+    override fun hashCode(): Int = 31 * url.hashCode() + sizePx.hashCode()
+}
+
+internal fun buildSizedBackdropRequest(
+    context: Context,
+    url: String,
+    widthPx: Int,
+    heightPx: Int,
+): ImageRequest =
+    ImageRequest
+        .Builder(context)
+        .data(url)
+        .size(widthPx.coerceAtLeast(1), heightPx.coerceAtLeast(1))
+        .scale(Scale.FILL)
+        .precision(Precision.INEXACT)
+        .allowHardware(true)
+        .crossfade(0)
+        .build()
+
+internal fun resolveBackdropCandidates(
+    backdropUrl: String?,
+    fallbackUrl: String?,
+): List<String> {
+    val primary = backdropUrl?.takeIf { it.isNotBlank() }
+    val fallback = fallbackUrl?.takeIf { it.isNotBlank() && it != primary }
+    return buildList(2) {
+        if (primary != null) add(primary)
+        if (fallback != null) add(fallback)
+    }
+}
+
+internal suspend fun loadBackdropPainter(
+    context: Context,
+    url: String,
+    widthPx: Int,
+    heightPx: Int,
+    imageLoader: ImageLoader = SingletonImageLoader.get(context),
+): Painter? {
+    val request =
+        buildSizedBackdropRequest(
+            context = context,
+            url = url,
+            widthPx = widthPx,
+            heightPx = heightPx,
+        )
+    return when (val result = imageLoader.execute(request)) {
+        is SuccessResult -> result.image.asPainter(context)
+        is ErrorResult -> null
+    }
+}
+
+internal suspend fun resolveBackdrop(
+    backdropUrl: String?,
+    fallbackUrl: String?,
+    contentDescription: String,
+    widthPx: Int,
+    heightPx: Int,
+    currentDisplayed: LoadedBackdrop? = null,
+    loadPainter: BackdropPainterLoader,
+): LoadedBackdrop? {
+    if (widthPx <= 0 || heightPx <= 0) return currentDisplayed
+    val targetSize = IntSize(widthPx, heightPx)
+    val candidates = resolveBackdropCandidates(backdropUrl, fallbackUrl)
+    if (candidates.isEmpty()) return null
+    for (candidateUrl in candidates) {
+        currentCoroutineContext().ensureActive()
+        if (
+            currentDisplayed != null &&
+            currentDisplayed.url == candidateUrl &&
+            currentDisplayed.sizePx == targetSize
+        ) {
+            return currentDisplayed
+        }
+        val painter =
+            try {
+                loadPainter(candidateUrl, widthPx, heightPx)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            }
+        currentCoroutineContext().ensureActive()
+        if (painter != null) {
+            return LoadedBackdrop(
+                url = candidateUrl,
+                painter = painter,
+                contentDescription = contentDescription,
+                sizePx = targetSize,
+            )
+        }
+    }
+    return null
+}
+
+private data class BackdropLoadKey(
+    val backdropUrl: String?,
+    val fallbackUrl: String?,
+    val targetSizePx: IntSize,
+    val imageLoader: ImageLoader?,
+)
+
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 internal fun TvBackdropScrim(
     backdropUrl: String?,
     contentDescription: String,
     modifier: Modifier = Modifier,
+    fallbackUrl: String? = null,
     crossfadeMs: Int = 200,
     fillBackgroundWhenEmpty: Boolean = true,
+    imageLoader: ImageLoader? = null,
+    loadBackdrop: BackdropPainterLoader? = null,
 ) {
     val background = ButterfinTheme.colors.background
+    val context = LocalContext.current
+    var targetSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var displayedBackdrop by remember { mutableStateOf<LoadedBackdrop?>(null) }
+    val latestContentDescription by rememberUpdatedState(contentDescription)
+    val latestLoadBackdrop by rememberUpdatedState(loadBackdrop)
+
+    val loadKey =
+        BackdropLoadKey(
+            backdropUrl = backdropUrl,
+            fallbackUrl = fallbackUrl,
+            targetSizePx = targetSizePx,
+            imageLoader = imageLoader,
+        )
+
+    LaunchedEffect(loadKey) {
+        val candidates = resolveBackdropCandidates(loadKey.backdropUrl, loadKey.fallbackUrl)
+        if (candidates.isEmpty()) {
+            displayedBackdrop = null
+            return@LaunchedEffect
+        }
+        val widthPx = loadKey.targetSizePx.width
+        val heightPx = loadKey.targetSizePx.height
+        if (widthPx <= 0 || heightPx <= 0) {
+            return@LaunchedEffect
+        }
+        val resolvedImageLoader = loadKey.imageLoader ?: SingletonImageLoader.get(context)
+        val loader: BackdropPainterLoader =
+            latestLoadBackdrop ?: { url, w, h ->
+                loadBackdropPainter(
+                    context = context,
+                    url = url,
+                    widthPx = w,
+                    heightPx = h,
+                    imageLoader = resolvedImageLoader,
+                )
+            }
+        val resolved =
+            resolveBackdrop(
+                backdropUrl = loadKey.backdropUrl,
+                fallbackUrl = loadKey.fallbackUrl,
+                contentDescription = latestContentDescription,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                currentDisplayed = displayedBackdrop,
+                loadPainter = loader,
+            )
+        ensureActive()
+        if (displayedBackdrop != resolved) {
+            displayedBackdrop = resolved
+        }
+    }
+
+    val transition = updateTransition(targetState = displayedBackdrop, label = "tvBackdropScrim")
+    val hasScrimContent = transition.currentState != null || transition.targetState != null
+    val showEmptyBackground =
+        fillBackgroundWhenEmpty &&
+            (transition.currentState == null || transition.targetState == null)
+
     Box(
         modifier =
-            modifier.then(
-                if (backdropUrl == null && fillBackgroundWhenEmpty) {
-                    Modifier.background(background)
-                } else {
-                    Modifier
+            modifier
+                .then(
+                    if (showEmptyBackground) {
+                        Modifier.background(background)
+                    } else {
+                        Modifier
+                    },
+                ).onSizeChanged { size ->
+                    if (size.width > 0 && size.height > 0 && size != targetSizePx) {
+                        targetSizePx = size
+                    }
                 },
-            ),
     ) {
-        if (backdropUrl != null) {
-            MediaArtwork(
-                url = backdropUrl,
-                contentDescription = contentDescription,
-                showPlaceholder = false,
+        transition.Crossfade(
+            animationSpec = if (crossfadeMs <= 0) snap() else tween(durationMillis = crossfadeMs),
+            modifier = Modifier.fillMaxSize(),
+        ) { loaded ->
+            if (loaded != null) {
+                Image(
+                    painter = loaded.painter,
+                    contentDescription = loaded.contentDescription,
+                    contentScale = ContentScale.Crop,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .testTag(TV_BACKDROP_IMAGE_TEST_TAG),
+                )
+            }
+        }
+        if (hasScrimContent) {
+            TvBackdropGradientScrim(
+                background = background,
                 modifier = Modifier.fillMaxSize(),
-                crossfadeMs = crossfadeMs,
-            )
-            Spacer(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .drawWithCache {
-                            val horizontal =
-                                Brush.horizontalGradient(
-                                    0.0f to background.copy(alpha = 0.96f),
-                                    0.32f to background.copy(alpha = 0.88f),
-                                    0.62f to background.copy(alpha = 0.36f),
-                                    1.0f to background.copy(alpha = 0.10f),
-                                )
-                            val vertical =
-                                Brush.verticalGradient(
-                                    0.0f to background.copy(alpha = 0.20f),
-                                    0.42f to background.copy(alpha = 0.28f),
-                                    0.74f to background.copy(alpha = 0.80f),
-                                    1.0f to background,
-                                )
-                            onDrawBehind {
-                                drawRect(brush = horizontal)
-                                drawRect(brush = vertical)
-                            }
-                        },
             )
         }
     }
+}
+
+@Composable
+private fun TvBackdropGradientScrim(
+    background: Color,
+    modifier: Modifier = Modifier,
+) {
+    Spacer(
+        modifier =
+            modifier
+                .testTag(TV_BACKDROP_SCRIM_TEST_TAG)
+                .drawWithCache {
+                    val horizontal =
+                        Brush.horizontalGradient(
+                            0.0f to background.copy(alpha = 0.96f),
+                            0.32f to background.copy(alpha = 0.88f),
+                            0.62f to background.copy(alpha = 0.36f),
+                            1.0f to background.copy(alpha = 0.10f),
+                        )
+                    val vertical =
+                        Brush.verticalGradient(
+                            0.0f to background.copy(alpha = 0.20f),
+                            0.42f to background.copy(alpha = 0.28f),
+                            0.74f to background.copy(alpha = 0.80f),
+                            1.0f to background,
+                        )
+                    onDrawBehind {
+                        drawRect(brush = horizontal)
+                        drawRect(brush = vertical)
+                    }
+                },
+    )
 }

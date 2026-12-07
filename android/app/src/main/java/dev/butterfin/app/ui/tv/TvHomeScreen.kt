@@ -58,7 +58,7 @@ import uniffi.butterfin_core.RailKind
 
 private val HOME_CONTENT_START_PADDING = TV_COLLAPSED_RAIL_WIDTH + 28.dp
 private const val HOME_BACKDROP_HEIGHT_FRACTION = 0.68f
-private const val HOME_BACKDROP_DEBOUNCE_MS = 150L
+internal const val HOME_BACKDROP_DEBOUNCE_MS = 150L
 private val STATUS_PILL_SHAPE = RoundedCornerShape(8.dp)
 
 private enum class TvHomeCardContentType {
@@ -89,6 +89,7 @@ internal fun TvHomeScreen(
     autoFocusContent: Boolean = true,
     onContentFocused: () -> Unit = {},
     selectedItemId: String? = null,
+    loadBackdrop: BackdropPainterLoader? = null,
 ) {
     val colors = ButterfinTheme.colors
     val firstNonEmptyRailIndex = home.rails.indexOfFirst { it.items.isNotEmpty() }
@@ -224,6 +225,7 @@ internal fun TvHomeScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         TvHomeBackdrop(
             selection = heroSelection,
+            loadBackdrop = loadBackdrop,
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -331,35 +333,45 @@ internal fun TvHomeScreen(
 
 @Immutable
 private data class SettledBackdrop(
-    val url: String?,
+    val backdropUrl: String?,
+    val fallbackUrl: String?,
     val title: String,
-)
+) {
+    val hasArtworkUrl: Boolean
+        get() = !backdropUrl.isNullOrBlank() || !fallbackUrl.isNullOrBlank()
+}
 
 @Composable
 private fun TvHomeBackdrop(
     selection: HomeHeroSelection,
     modifier: Modifier = Modifier,
+    loadBackdrop: BackdropPainterLoader? = null,
 ) {
     val card = selection.card
-    val targetBackdrop = card?.backdropUrl ?: card?.imageUrl
-    val targetTitle = card?.title.orEmpty()
-    var settledBackdrop by remember { mutableStateOf(SettledBackdrop(targetBackdrop, targetTitle)) }
+    val target =
+        SettledBackdrop(
+            backdropUrl = card?.backdropUrl,
+            fallbackUrl = card?.imageUrl,
+            title = card?.title.orEmpty(),
+        )
+    var settledBackdrop by remember { mutableStateOf(target) }
 
-    LaunchedEffect(card?.id, targetBackdrop, targetTitle) {
-        val next = SettledBackdrop(targetBackdrop, targetTitle)
-        if (settledBackdrop.url == null) {
-            settledBackdrop = next
-        } else if (settledBackdrop != next) {
+    LaunchedEffect(card?.id, target) {
+        if (!settledBackdrop.hasArtworkUrl) {
+            settledBackdrop = target
+        } else if (settledBackdrop != target) {
             delay(HOME_BACKDROP_DEBOUNCE_MS)
-            settledBackdrop = next
+            settledBackdrop = target
         }
     }
 
     TvBackdropScrim(
-        backdropUrl = settledBackdrop.url,
+        backdropUrl = settledBackdrop.backdropUrl,
+        fallbackUrl = settledBackdrop.fallbackUrl,
         contentDescription = settledBackdrop.title,
         crossfadeMs = 220,
         fillBackgroundWhenEmpty = false,
+        loadBackdrop = loadBackdrop,
         modifier = modifier,
     )
 }

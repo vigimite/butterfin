@@ -220,7 +220,8 @@ internal fun TvDetailScreen(
             val firstRailUpFocus = if (hasMultipleVersions) versionsFocus else primaryFocus
 
             TvBackdropScrim(
-                backdropUrl = detail.backdropUrl ?: detail.posterUrl,
+                backdropUrl = detail.backdropUrl,
+                fallbackUrl = detail.posterUrl,
                 contentDescription = detail.title,
                 fillBackgroundWhenEmpty = false,
                 modifier = Modifier.fillMaxSize(),
