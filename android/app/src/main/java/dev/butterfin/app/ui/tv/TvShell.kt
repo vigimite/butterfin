@@ -88,11 +88,13 @@ import dev.butterfin.app.ui.shared.ButterfinMark
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import uniffi.butterfin_core.DateFormatPreference
 import uniffi.butterfin_core.IdleBackdropItem
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SessionSummary
+import uniffi.butterfin_core.TimeFormatPreference
 
 internal val TV_COLLAPSED_RAIL_WIDTH = 56.dp
 private val TV_EXPANDED_RAIL_WIDTH = 212.dp
@@ -258,6 +260,8 @@ internal fun TvRoot(
                 idleVisibilityState = idleVisibilityState,
                 enabled = ready != null,
                 timeoutMinutes = state.settings.idleTimeoutMinutes,
+                timeFormat = state.settings.timeFormat,
+                dateFormat = state.settings.dateFormat,
                 homeRails = ready?.home?.rails.orEmpty(),
                 loadIdleBackdrops = loadIdleBackdrops,
                 rootContentFocus = rootContentFocus,
@@ -273,6 +277,8 @@ private fun TvIdleOverlayHost(
     idleVisibilityState: MutableTransitionState<Boolean>,
     enabled: Boolean,
     timeoutMinutes: UInt?,
+    timeFormat: TimeFormatPreference,
+    dateFormat: DateFormatPreference,
     homeRails: List<MediaRail>,
     loadIdleBackdrops: suspend () -> List<IdleBackdropItem>,
     rootContentFocus: FocusRequester,
@@ -320,6 +326,8 @@ private fun TvIdleOverlayHost(
         TvIdleScreen(
             homeRails = homeRails,
             loadIdleBackdrops = loadIdleBackdrops,
+            timeFormat = timeFormat,
+            dateFormat = dateFormat,
         )
     }
 }
@@ -379,6 +387,7 @@ private fun TvReadyContent(
                 matchFrameRateMode = ready.settings.matchFrameRateMode,
                 defaultAudioOffsetMs = ready.settings.audioOffsetMs,
                 audioNormalizationMode = ready.settings.audioNormalizationMode,
+                timeFormat = ready.settings.timeFormat,
                 onPlaybackActiveChanged = onPlaybackActiveChanged,
             )
         } else {

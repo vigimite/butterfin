@@ -14,10 +14,11 @@ use crate::domain::presentation::{
     is_valid_audio_offset_ms, is_valid_idle_timeout_minutes, is_valid_seek_interval,
 };
 use crate::domain::{
-    AccentPalette, ActiveSession, AppSettings, AudioNormalizationMode, ButterfinError, HomeFeed,
-    LibraryViewPreferences, LocalStore, MatchFrameRateMode, SavedAccount, SavedServer,
-    SegmentSkipMode, SegmentSkipPreferences, ServerUrl, StartupBehavior, StoredAccountPin,
-    SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
+    AccentPalette, ActiveSession, AppSettings, AudioNormalizationMode, ButterfinError,
+    DateFormatPreference, HomeFeed, LibraryViewPreferences, LocalStore, MatchFrameRateMode,
+    SavedAccount, SavedServer, SegmentSkipMode, SegmentSkipPreferences, ServerUrl, StartupBehavior,
+    StoredAccountPin, SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition,
+    SubtitleSize, SubtitleStyle, TimeFormatPreference,
 };
 
 const DEVICE_ID_KEY: &str = "device_id";
@@ -43,6 +44,8 @@ const STARTUP_BEHAVIOR_KEY: &str = "startup_behavior";
 const MATCH_FRAME_RATE_MODE_KEY: &str = "match_frame_rate_mode";
 const AUDIO_OFFSET_MS_KEY: &str = "audio_offset_ms";
 const AUDIO_NORMALIZATION_MODE_KEY: &str = "audio_normalization_mode";
+const TIME_FORMAT_KEY: &str = "time_format";
+const DATE_FORMAT_KEY: &str = "date_format";
 const MAX_HOME_CACHE_ENTRIES: i64 = 16;
 
 struct StoreState {
@@ -608,6 +611,8 @@ impl LocalStore for SqliteStore {
                     AUDIO_NORMALIZATION_MODE_KEY,
                     settings.audio_normalization_mode.as_key(),
                 ),
+                (TIME_FORMAT_KEY, settings.time_format.as_key()),
+                (DATE_FORMAT_KEY, settings.date_format.as_key()),
             ];
             for (key, value) in entries {
                 upsert_stmt
@@ -953,6 +958,12 @@ fn load_settings(conn: &Connection) -> Result<AppSettings, ButterfinError> {
     let audio_normalization_mode = meta_str(AUDIO_NORMALIZATION_MODE_KEY)
         .and_then(AudioNormalizationMode::from_key)
         .unwrap_or_default();
+    let time_format = meta_str(TIME_FORMAT_KEY)
+        .and_then(TimeFormatPreference::from_key)
+        .unwrap_or_default();
+    let date_format = meta_str(DATE_FORMAT_KEY)
+        .and_then(DateFormatPreference::from_key)
+        .unwrap_or_default();
 
     Ok(AppSettings {
         accent,
@@ -967,6 +978,8 @@ fn load_settings(conn: &Connection) -> Result<AppSettings, ButterfinError> {
         match_frame_rate_mode,
         audio_offset_ms,
         audio_normalization_mode,
+        time_format,
+        date_format,
     })
 }
 
@@ -1376,6 +1389,8 @@ mod tests {
                 match_frame_rate_mode: MatchFrameRateMode::Off,
                 audio_offset_ms: 0,
                 audio_normalization_mode: AudioNormalizationMode::Off,
+                time_format: TimeFormatPreference::System,
+                date_format: DateFormatPreference::System,
             }
         );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
@@ -1761,6 +1776,8 @@ mod tests {
             match_frame_rate_mode: MatchFrameRateMode::SeamlessOnly,
             audio_offset_ms: -125,
             audio_normalization_mode: AudioNormalizationMode::DialogueBoost,
+            time_format: TimeFormatPreference::Hour24,
+            date_format: DateFormatPreference::Iso8601,
         };
         let feed = sample_home_feed();
         store.save_session(&session).unwrap();
@@ -1897,6 +1914,8 @@ mod tests {
             match_frame_rate_mode: MatchFrameRateMode::Always,
             audio_offset_ms: -250,
             audio_normalization_mode: AudioNormalizationMode::NightMode,
+            time_format: TimeFormatPreference::Hour24,
+            date_format: DateFormatPreference::DayMonthYear,
         };
         store1.save_settings(&custom).unwrap();
         store1.remove_account(&session.account_id).unwrap();
@@ -1941,6 +1960,24 @@ mod tests {
             .optional()
             .unwrap();
         assert_eq!(norm_row.as_deref(), Some("night_mode"));
+        let time_format_row: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![TIME_FORMAT_KEY],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(time_format_row.as_deref(), Some("hour_24"));
+        let date_format_row: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![DATE_FORMAT_KEY],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(date_format_row.as_deref(), Some("day_month_year"));
         drop(conn);
 
         let cleared_bitrate = AppSettings {
@@ -1968,6 +2005,8 @@ mod tests {
             match_frame_rate_mode: MatchFrameRateMode::SeamlessOnly,
             audio_offset_ms: 0,
             audio_normalization_mode: AudioNormalizationMode::DialogueBoost,
+            time_format: TimeFormatPreference::Hour12,
+            date_format: DateFormatPreference::MonthDayYear,
         };
         store2.save_settings(&cleared_bitrate).unwrap();
         drop(store2);
@@ -2025,6 +2064,8 @@ mod tests {
         upsert_meta(&conn, MATCH_FRAME_RATE_MODE_KEY, "auto").unwrap();
         upsert_meta(&conn, AUDIO_OFFSET_MS_KEY, "bad").unwrap();
         upsert_meta(&conn, AUDIO_NORMALIZATION_MODE_KEY, "cinema_loud").unwrap();
+        upsert_meta(&conn, TIME_FORMAT_KEY, "military").unwrap();
+        upsert_meta(&conn, DATE_FORMAT_KEY, "rfc2822").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -2066,6 +2107,8 @@ mod tests {
         upsert_meta(&conn, MATCH_FRAME_RATE_MODE_KEY, "  SEAMLESS_ONLY \n").unwrap();
         upsert_meta(&conn, AUDIO_OFFSET_MS_KEY, "  +175 \n").unwrap();
         upsert_meta(&conn, AUDIO_NORMALIZATION_MODE_KEY, "  DIALOGUE_BOOST \n").unwrap();
+        upsert_meta(&conn, TIME_FORMAT_KEY, "  HOUR_12 \n").unwrap();
+        upsert_meta(&conn, DATE_FORMAT_KEY, "  ISO_8601 \n").unwrap();
         drop(conn);
 
         let reopened = SqliteStore::open(data_dir).unwrap();
@@ -2083,6 +2126,14 @@ mod tests {
         assert_eq!(
             reopened.settings().unwrap().audio_normalization_mode,
             AudioNormalizationMode::DialogueBoost
+        );
+        assert_eq!(
+            reopened.settings().unwrap().time_format,
+            TimeFormatPreference::Hour12
+        );
+        assert_eq!(
+            reopened.settings().unwrap().date_format,
+            DateFormatPreference::Iso8601
         );
     }
 
@@ -2731,6 +2782,8 @@ mod tests {
             accent: AccentPalette::Coral,
             max_bitrate_bps: Some(12_000_000),
             audio_offset_ms: 150,
+            time_format: TimeFormatPreference::Hour24,
+            date_format: DateFormatPreference::Iso8601,
             ..AppSettings::default()
         };
         store.save_settings(&updated_settings).unwrap();
@@ -2740,6 +2793,8 @@ mod tests {
             Some(updated_settings)
         );
         store.save_settings(&updated_settings).unwrap();
+        let reopened_settings = SqliteStore::open(data_dir).unwrap().settings().unwrap();
+        assert_eq!(reopened_settings, updated_settings);
 
         let alice = make_session(
             "srv-1",

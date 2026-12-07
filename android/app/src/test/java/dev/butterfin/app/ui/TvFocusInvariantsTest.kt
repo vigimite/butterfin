@@ -101,7 +101,6 @@ import dev.butterfin.app.state.CollectionState
 import dev.butterfin.app.state.DEFAULT_APP_SETTINGS
 import dev.butterfin.app.state.DEFAULT_LIBRARY_FILTERS
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
-import dev.butterfin.app.state.DEFAULT_SUBTITLE_STYLE
 import dev.butterfin.app.state.DetailState
 import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.FavoritesState
@@ -215,9 +214,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowSystemClock
-import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AdjacentEpisode
-import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.AudioChannelLayout
 import uniffi.butterfin_core.AudioCodec
 import uniffi.butterfin_core.AudioNormalizationMode
@@ -896,22 +893,7 @@ class TvFocusInvariantsTest {
     @Test
     fun tvSettingsScreenSeekIntervalChipsSelectDispatchAndReturnToRail() {
         val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(
-            AppSettings(
-                accent = AccentPalette.LAVENDER,
-                maxBitrateBps = null,
-                seekBackSeconds = 10u,
-                seekForwardSeconds = 30u,
-                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                autoPlayNextEpisode = true,
-                idleTimeoutMinutes = 5u,
-                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                matchFrameRateMode = MatchFrameRateMode.OFF,
-                audioOffsetMs = 0,
-                audioNormalizationMode = AudioNormalizationMode.OFF,
-            ),
-        )
+        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
         val seekBackLabel = composeRule.activity.getString(R.string.settings_seek_back_section)
         val seekForwardLabel = composeRule.activity.getString(R.string.settings_seek_forward_section)
@@ -1229,22 +1211,7 @@ class TvFocusInvariantsTest {
     @Test
     fun tvSettingsScreenAutoPlayNextEpisodeChipsSelectDispatchAndReturnToRail() {
         val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(
-            AppSettings(
-                accent = AccentPalette.LAVENDER,
-                maxBitrateBps = null,
-                seekBackSeconds = 10u,
-                seekForwardSeconds = 30u,
-                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                autoPlayNextEpisode = true,
-                idleTimeoutMinutes = 5u,
-                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                matchFrameRateMode = MatchFrameRateMode.OFF,
-                audioOffsetMs = 0,
-                audioNormalizationMode = AudioNormalizationMode.OFF,
-            ),
-        )
+        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
         val autoPlayLabel = composeRule.activity.getString(R.string.settings_auto_play_next_section)
         val session =
@@ -1627,22 +1594,7 @@ class TvFocusInvariantsTest {
     @Test
     fun tvSettingsScreenSkipSegmentChipsSelectDispatchAndReturnToRail() {
         val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(
-            AppSettings(
-                accent = AccentPalette.LAVENDER,
-                maxBitrateBps = null,
-                seekBackSeconds = 10u,
-                seekForwardSeconds = 30u,
-                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                autoPlayNextEpisode = true,
-                idleTimeoutMinutes = 5u,
-                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                matchFrameRateMode = MatchFrameRateMode.OFF,
-                audioOffsetMs = 0,
-                audioNormalizationMode = AudioNormalizationMode.OFF,
-            ),
-        )
+        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
         val introLabel = composeRule.activity.getString(R.string.settings_segment_intro)
         val outroLabel = composeRule.activity.getString(R.string.settings_segment_outro)
@@ -1773,22 +1725,7 @@ class TvFocusInvariantsTest {
     @Test
     fun tvSettingsScreenSubtitleAppearanceSelectsDispatchesPreviewAndReturnsToRail() {
         val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(
-            AppSettings(
-                accent = AccentPalette.LAVENDER,
-                maxBitrateBps = null,
-                seekBackSeconds = 10u,
-                seekForwardSeconds = 30u,
-                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                autoPlayNextEpisode = true,
-                idleTimeoutMinutes = 5u,
-                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                matchFrameRateMode = MatchFrameRateMode.OFF,
-                audioOffsetMs = 0,
-                audioNormalizationMode = AudioNormalizationMode.OFF,
-            ),
-        )
+        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
         val previewSample = composeRule.activity.getString(R.string.settings_subtitle_preview_sample)
         val sizeLabel = composeRule.activity.getString(R.string.settings_subtitle_size_label)
@@ -4759,21 +4696,7 @@ class TvFocusInvariantsTest {
                     )
                     TvSettingsScreen(
                         session = session,
-                        settings =
-                            AppSettings(
-                                accent = AccentPalette.LAVENDER,
-                                maxBitrateBps = null,
-                                seekBackSeconds = 10u,
-                                seekForwardSeconds = 30u,
-                                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                                autoPlayNextEpisode = true,
-                                idleTimeoutMinutes = 5u,
-                                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                                matchFrameRateMode = MatchFrameRateMode.OFF,
-                                audioOffsetMs = 0,
-                                audioNormalizationMode = AudioNormalizationMode.OFF,
-                            ),
+                        settings = DEFAULT_APP_SETTINGS,
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
                         dispatch = { event ->
@@ -4950,21 +4873,7 @@ class TvFocusInvariantsTest {
                     )
                     TvSettingsScreen(
                         session = session,
-                        settings =
-                            AppSettings(
-                                accent = AccentPalette.LAVENDER,
-                                maxBitrateBps = null,
-                                seekBackSeconds = 10u,
-                                seekForwardSeconds = 30u,
-                                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                                autoPlayNextEpisode = true,
-                                idleTimeoutMinutes = 5u,
-                                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                                matchFrameRateMode = MatchFrameRateMode.OFF,
-                                audioOffsetMs = 0,
-                                audioNormalizationMode = AudioNormalizationMode.OFF,
-                            ),
+                        settings = DEFAULT_APP_SETTINGS,
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
                         dispatch = { event ->
@@ -5157,21 +5066,7 @@ class TvFocusInvariantsTest {
                 val initialFocus = remember { FocusRequester() }
                 TvSettingsScreen(
                     session = session,
-                    settings =
-                        AppSettings(
-                            accent = AccentPalette.LAVENDER,
-                            maxBitrateBps = null,
-                            seekBackSeconds = 10u,
-                            seekForwardSeconds = 30u,
-                            subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                            segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                            autoPlayNextEpisode = true,
-                            idleTimeoutMinutes = 5u,
-                            startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                            matchFrameRateMode = MatchFrameRateMode.OFF,
-                            audioOffsetMs = 0,
-                            audioNormalizationMode = AudioNormalizationMode.OFF,
-                        ),
+                    settings = DEFAULT_APP_SETTINGS,
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
                     dispatch = { events.add(it) },
@@ -5349,21 +5244,7 @@ class TvFocusInvariantsTest {
                     )
                     TvSettingsScreen(
                         session = session,
-                        settings =
-                            AppSettings(
-                                accent = AccentPalette.LAVENDER,
-                                maxBitrateBps = null,
-                                seekBackSeconds = 10u,
-                                seekForwardSeconds = 30u,
-                                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                                autoPlayNextEpisode = true,
-                                idleTimeoutMinutes = 5u,
-                                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                                matchFrameRateMode = MatchFrameRateMode.OFF,
-                                audioOffsetMs = 0,
-                                audioNormalizationMode = AudioNormalizationMode.OFF,
-                            ),
+                        settings = DEFAULT_APP_SETTINGS,
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
                         dispatch = { events.add(it) },
@@ -6465,22 +6346,7 @@ class TvFocusInvariantsTest {
     @Test
     fun tvSettingsScreenIdleScreenChipsSelectDispatchAndReturnToRail() {
         val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(
-            AppSettings(
-                accent = AccentPalette.LAVENDER,
-                maxBitrateBps = null,
-                seekBackSeconds = 10u,
-                seekForwardSeconds = 30u,
-                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                autoPlayNextEpisode = true,
-                idleTimeoutMinutes = 5u,
-                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                matchFrameRateMode = MatchFrameRateMode.OFF,
-                audioOffsetMs = 0,
-                audioNormalizationMode = AudioNormalizationMode.OFF,
-            ),
-        )
+        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
         val appearanceCategory = composeRule.activity.getString(R.string.settings_category_appearance)
         val idleScreenLabel = composeRule.activity.getString(R.string.settings_idle_screen_section)
         val idleOffLabel = composeRule.activity.getString(R.string.settings_idle_screen_off)
@@ -8464,21 +8330,7 @@ class TvFocusInvariantsTest {
                     )
                     TvSettingsScreen(
                         session = session,
-                        settings =
-                            AppSettings(
-                                accent = AccentPalette.LAVENDER,
-                                maxBitrateBps = null,
-                                seekBackSeconds = 10u,
-                                seekForwardSeconds = 30u,
-                                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                                autoPlayNextEpisode = true,
-                                idleTimeoutMinutes = 5u,
-                                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                                matchFrameRateMode = MatchFrameRateMode.OFF,
-                                audioOffsetMs = 0,
-                                audioNormalizationMode = AudioNormalizationMode.OFF,
-                            ),
+                        settings = DEFAULT_APP_SETTINGS,
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
                         dispatch = {},
@@ -8659,21 +8511,7 @@ class TvFocusInvariantsTest {
             ButterfinTheme {
                 MobileSettingsScreen(
                     session = session,
-                    settings =
-                        AppSettings(
-                            accent = AccentPalette.LAVENDER,
-                            maxBitrateBps = null,
-                            seekBackSeconds = 10u,
-                            seekForwardSeconds = 30u,
-                            subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                            segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                            autoPlayNextEpisode = true,
-                            idleTimeoutMinutes = 5u,
-                            startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                            matchFrameRateMode = MatchFrameRateMode.OFF,
-                            audioOffsetMs = 0,
-                            audioNormalizationMode = AudioNormalizationMode.OFF,
-                        ),
+                    settings = DEFAULT_APP_SETTINGS,
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
                     dispatch = {},
@@ -8740,22 +8578,7 @@ class TvFocusInvariantsTest {
     @Test
     fun tvSettingsCategorySwitchingUpdatesDetailImmediatelyAndOptionPickerRestoresFocus() {
         val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(
-            AppSettings(
-                accent = AccentPalette.LAVENDER,
-                maxBitrateBps = null,
-                seekBackSeconds = 10u,
-                seekForwardSeconds = 30u,
-                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                autoPlayNextEpisode = true,
-                idleTimeoutMinutes = 5u,
-                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                matchFrameRateMode = MatchFrameRateMode.OFF,
-                audioOffsetMs = 0,
-                audioNormalizationMode = AudioNormalizationMode.OFF,
-            ),
-        )
+        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
         val appearanceCategory = composeRule.activity.getString(R.string.settings_category_appearance)
@@ -8967,22 +8790,7 @@ class TvFocusInvariantsTest {
                 avatarUrl = null,
                 hasPin = false,
             )
-        var settings by mutableStateOf(
-            AppSettings(
-                accent = AccentPalette.LAVENDER,
-                maxBitrateBps = null,
-                seekBackSeconds = 10u,
-                seekForwardSeconds = 30u,
-                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                autoPlayNextEpisode = true,
-                idleTimeoutMinutes = 5u,
-                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                matchFrameRateMode = MatchFrameRateMode.OFF,
-                audioOffsetMs = 0,
-                audioNormalizationMode = AudioNormalizationMode.OFF,
-            ),
-        )
+        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
         var languageSettings by mutableStateOf(
             LanguageSettingsState(
                 preferences = null,
@@ -9149,22 +8957,7 @@ class TvFocusInvariantsTest {
     @Test
     fun tvSettingsAudioAndSubtitlesAudioLevelingSelectsRestoresFocusAndDispatches() {
         val tvEvents = mutableListOf<AppEvent>()
-        var tvSettings by mutableStateOf(
-            AppSettings(
-                accent = AccentPalette.LAVENDER,
-                maxBitrateBps = null,
-                seekBackSeconds = 10u,
-                seekForwardSeconds = 30u,
-                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                autoPlayNextEpisode = true,
-                idleTimeoutMinutes = 5u,
-                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                matchFrameRateMode = MatchFrameRateMode.OFF,
-                audioOffsetMs = 0,
-                audioNormalizationMode = AudioNormalizationMode.OFF,
-            ),
-        )
+        var tvSettings by mutableStateOf(DEFAULT_APP_SETTINGS)
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
         val audioLevelingLabel = composeRule.activity.getString(R.string.settings_audio_leveling_label)
         val offLabel = composeRule.activity.getString(R.string.settings_audio_leveling_off)
@@ -10605,22 +10398,7 @@ class TvFocusInvariantsTest {
     @Test
     fun tvSettingsScreenMatchFrameRateOpensPickerDispatchesAndRestoresFocusOnBack() {
         val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(
-            AppSettings(
-                accent = AccentPalette.LAVENDER,
-                maxBitrateBps = null,
-                seekBackSeconds = 10u,
-                seekForwardSeconds = 30u,
-                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                autoPlayNextEpisode = true,
-                idleTimeoutMinutes = 5u,
-                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                matchFrameRateMode = MatchFrameRateMode.OFF,
-                audioOffsetMs = 0,
-                audioNormalizationMode = AudioNormalizationMode.OFF,
-            ),
-        )
+        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
         val matchFrameRateLabel = composeRule.activity.getString(R.string.settings_match_frame_rate_section)
         val matchFrameRateSubtitle = composeRule.activity.getString(R.string.settings_match_frame_rate_subtitle)
@@ -10925,22 +10703,7 @@ class TvFocusInvariantsTest {
     @Test
     fun tvSettingsDefaultAudioOffsetStepsWithRepeatResetsAndReturnsToCategoryRail() {
         val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(
-            AppSettings(
-                accent = AccentPalette.LAVENDER,
-                maxBitrateBps = null,
-                seekBackSeconds = 10u,
-                seekForwardSeconds = 30u,
-                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                autoPlayNextEpisode = true,
-                idleTimeoutMinutes = 5u,
-                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                matchFrameRateMode = MatchFrameRateMode.OFF,
-                audioOffsetMs = 0,
-                audioNormalizationMode = AudioNormalizationMode.OFF,
-            ),
-        )
+        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
         val audioGroup = composeRule.activity.getString(R.string.settings_group_audio)
         val offsetLabel = composeRule.activity.getString(R.string.settings_default_audio_offset_label)
@@ -11296,22 +11059,7 @@ class TvFocusInvariantsTest {
     @Test
     fun mobileSettingsDefaultAudioOffsetStepsResetsAndDispatchesUnderAudioAndSubtitles() {
         val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(
-            AppSettings(
-                accent = AccentPalette.LAVENDER,
-                maxBitrateBps = null,
-                seekBackSeconds = 10u,
-                seekForwardSeconds = 30u,
-                subtitleStyle = DEFAULT_SUBTITLE_STYLE,
-                segmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
-                autoPlayNextEpisode = true,
-                idleTimeoutMinutes = 5u,
-                startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER,
-                matchFrameRateMode = MatchFrameRateMode.OFF,
-                audioOffsetMs = 0,
-                audioNormalizationMode = AudioNormalizationMode.OFF,
-            ),
-        )
+        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
         val offsetLabel = composeRule.activity.getString(R.string.settings_default_audio_offset_label)
         val decreaseLabel = composeRule.activity.getString(R.string.sync_step_decrease, 25)

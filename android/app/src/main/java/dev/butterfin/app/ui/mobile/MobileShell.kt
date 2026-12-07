@@ -142,6 +142,7 @@ private fun MobileReadyShell(
                     autoPlayNextEpisode = ready.settings.autoPlayNextEpisode,
                     defaultAudioOffsetMs = ready.settings.audioOffsetMs,
                     audioNormalizationMode = ready.settings.audioNormalizationMode,
+                    timeFormat = ready.settings.timeFormat,
                     isInPictureInPictureMode = isInPictureInPictureMode,
                     shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
                     onPipStateChanged = onPipStateChanged,

@@ -51,6 +51,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +72,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -82,6 +85,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -107,9 +111,14 @@ import dev.butterfin.app.ui.shared.AnchorBoundsRef
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.captureAnchorBounds
+import dev.butterfin.app.ui.shared.computePlaybackEndsAtEpochMs
+import dev.butterfin.app.ui.shared.currentDisplayLocale
+import dev.butterfin.app.ui.shared.formatClockTime
 import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.PlaybackChapter
@@ -117,6 +126,7 @@ import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleStyle
+import uniffi.butterfin_core.TimeFormatPreference
 import uniffi.butterfin_core.TrickplayTrack
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.material3.Icon as M3Icon
@@ -125,6 +135,9 @@ import androidx.tv.material3.Icon as TvIcon
 import androidx.tv.material3.Text as TvText
 
 private const val TIMELINE_MS_PER_SECOND = 1_000L
+private const val ENDS_AT_MS_PER_MINUTE = 60_000L
+private const val ENDS_AT_MIN_CLOCK_DELAY_MS = 250L
+private const val ENDS_AT_JITTER_DEADBAND_MS = 2_000L
 private val PLAYBACK_ERROR_CARD_SHAPE = RoundedCornerShape(12.dp)
 private val PLAYBACK_ERROR_BUTTON_SHAPE = RoundedCornerShape(999.dp)
 private val PLAYBACK_ERROR_FOCUSED_BORDER =
@@ -141,6 +154,7 @@ private val BOTTOM_HUD_SCRIM_BRUSH =
         colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f)),
     )
 internal const val PLAYER_OPTIONS_BADGE_TEST_TAG = "player-options-badge"
+internal const val PLAYER_ENDS_AT_TEST_TAG = "player-ends-at"
 private val OPTIONS_BADGE_SHAPE = RoundedCornerShape(999.dp)
 
 @OptIn(UnstableApi::class)
@@ -159,6 +173,7 @@ fun PlayerScreen(
     matchFrameRateMode: MatchFrameRateMode = MatchFrameRateMode.OFF,
     defaultAudioOffsetMs: Int = 0,
     audioNormalizationMode: AudioNormalizationMode = AudioNormalizationMode.OFF,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     onPlaybackActiveChanged: (Boolean) -> Unit = {},
     isInPictureInPictureMode: Boolean = false,
     shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
@@ -190,6 +205,7 @@ fun PlayerScreen(
         seekBackSeconds = seekBackSeconds,
         seekForwardSeconds = seekForwardSeconds,
         subtitleStyle = subtitleStyle,
+        timeFormat = timeFormat,
         isInPictureInPictureMode = isInPictureInPictureMode,
         onPipStateChanged = onPipStateChanged,
         onRegisterPipHandlers = onRegisterPipHandlers,
@@ -207,9 +223,11 @@ internal fun PlayerScreenContent(
     seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     isInPictureInPictureMode: Boolean = false,
     onPipStateChanged: (PlayerPipState) -> Unit = {},
     onRegisterPipHandlers: (((PipAction) -> Unit)?, (() -> Unit)?) -> Unit = { _, _ -> },
+    nowMsProvider: () -> Long = System::currentTimeMillis,
 ) {
     val hudState = controller.hudState
     val colors = ButterfinTheme.colors
@@ -685,6 +703,12 @@ internal fun PlayerScreenContent(
         if (showHud) {
             PlayerTopBar(
                 plan = plan,
+                timeline = controller.timeline,
+                playbackSpeed = controller.effectivePlaybackSpeed().multiplier,
+                isPlaying = hudState.isPlaying,
+                isActive = controller.isLifecycleStarted,
+                timeFormat = timeFormat,
+                nowMsProvider = nowMsProvider,
                 showStatsForNerds = hudState.showStatsForNerds,
                 isTv = isTv,
                 infoFocus = infoFocus,
@@ -1081,6 +1105,12 @@ private fun PlaybackErrorCard(
 @Composable
 private fun PlayerTopBar(
     plan: PlaybackPlan,
+    timeline: PlayerTimelineHolder,
+    playbackSpeed: Float,
+    isPlaying: Boolean,
+    isActive: Boolean,
+    timeFormat: TimeFormatPreference,
+    nowMsProvider: () -> Long,
     showStatsForNerds: Boolean,
     isTv: Boolean,
     infoFocus: FocusRequester,
@@ -1091,6 +1121,7 @@ private fun PlayerTopBar(
     onToggleStats: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val secondaryColor = Color.White.copy(alpha = 0.78f)
     Row(
         modifier =
             modifier
@@ -1135,15 +1166,60 @@ private fun PlayerTopBar(
                 overflow = TextOverflow.Ellipsis,
             )
             val subtitle = itemSubtitleText(plan.subtitle)
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = if (isTv) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (isTv) {
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = secondaryColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else if (!subtitle.isNullOrBlank()) {
+                val metadataSeparator = stringResource(R.string.metadata_separator)
+                MobilePlayerSubtitleRow(
+                    subtitle = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = secondaryColor,
+                ) {
+                    PlayerEndsAtLabel(
+                        timeline = timeline,
+                        playbackSpeed = playbackSpeed,
+                        isPlaying = isPlaying,
+                        timeFormat = timeFormat,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondaryColor,
+                        isActive = isActive,
+                        leadingSeparator = metadataSeparator,
+                        nowMsProvider = nowMsProvider,
+                    )
+                }
+            } else {
+                PlayerEndsAtLabel(
+                    timeline = timeline,
+                    playbackSpeed = playbackSpeed,
+                    isPlaying = isPlaying,
+                    timeFormat = timeFormat,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = secondaryColor,
+                    isActive = isActive,
+                    nowMsProvider = nowMsProvider,
                 )
             }
+        }
+
+        if (isTv) {
+            PlayerEndsAtLabel(
+                timeline = timeline,
+                playbackSpeed = playbackSpeed,
+                isPlaying = isPlaying,
+                timeFormat = timeFormat,
+                style = MaterialTheme.typography.bodyMedium,
+                color = secondaryColor,
+                isActive = isActive,
+                nowMsProvider = nowMsProvider,
+            )
         }
 
         if (!isTv) {
@@ -1172,6 +1248,219 @@ private fun PlayerTopBar(
                 } else {
                     Modifier
                 },
+        )
+    }
+}
+
+@Composable
+private fun MobilePlayerSubtitleRow(
+    subtitle: String,
+    style: TextStyle,
+    color: Color,
+    endsAtContent: @Composable () -> Unit,
+) {
+    Layout(
+        content = {
+            Text(
+                text = subtitle,
+                style = style,
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            endsAtContent()
+        },
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        if (measurables.size == 1) {
+            val subtitlePlaceable = measurables[0].measure(loose)
+            layout(subtitlePlaceable.width, subtitlePlaceable.height) {
+                subtitlePlaceable.placeRelative(0, 0)
+            }
+        } else {
+            val subtitleMeasurable = measurables[0]
+            val endsAtMeasurable = measurables[1]
+            val maxWidth = loose.maxWidth
+            val endsAtMaxWidth =
+                if (maxWidth == Constraints.Infinity) {
+                    Constraints.Infinity
+                } else {
+                    val subtitleDesired = subtitleMeasurable.maxIntrinsicWidth(loose.maxHeight)
+                    val reservedSubtitle = minOf(subtitleDesired, maxWidth / 3)
+                    (maxWidth - reservedSubtitle).coerceAtLeast(0)
+                }
+            val endsAtPlaceable = endsAtMeasurable.measure(loose.copy(maxWidth = endsAtMaxWidth))
+            val subtitleMaxWidth =
+                if (maxWidth == Constraints.Infinity) {
+                    Constraints.Infinity
+                } else {
+                    (maxWidth - endsAtPlaceable.width).coerceAtLeast(0)
+                }
+            val subtitlePlaceable = subtitleMeasurable.measure(loose.copy(maxWidth = subtitleMaxWidth))
+            val width = (subtitlePlaceable.width + endsAtPlaceable.width).coerceIn(constraints.minWidth, constraints.maxWidth)
+            val height = maxOf(subtitlePlaceable.height, endsAtPlaceable.height).coerceIn(constraints.minHeight, constraints.maxHeight)
+            layout(width, height) {
+                subtitlePlaceable.placeRelative(0, (height - subtitlePlaceable.height) / 2)
+                endsAtPlaceable.placeRelative(subtitlePlaceable.width, (height - endsAtPlaceable.height) / 2)
+            }
+        }
+    }
+}
+
+internal fun resolveStabilizedEndsAtMinuteEpochMs(
+    rawEndsAtMs: Long?,
+    previousMinuteEpochMs: Long?,
+    applyHysteresis: Boolean,
+): Long? {
+    if (rawEndsAtMs == null) return null
+    val candidateMinuteEpochMs = Math.floorDiv(rawEndsAtMs, ENDS_AT_MS_PER_MINUTE) * ENDS_AT_MS_PER_MINUTE
+    if (!applyHysteresis || previousMinuteEpochMs == null || candidateMinuteEpochMs == previousMinuteEpochMs) {
+        return candidateMinuteEpochMs
+    }
+    val lowerBoundMs = previousMinuteEpochMs - ENDS_AT_JITTER_DEADBAND_MS
+    val upperBoundMs = previousMinuteEpochMs + ENDS_AT_MS_PER_MINUTE + ENDS_AT_JITTER_DEADBAND_MS
+    return if (rawEndsAtMs in lowerBoundMs until upperBoundMs) {
+        previousMinuteEpochMs
+    } else {
+        candidateMinuteEpochMs
+    }
+}
+
+@Composable
+internal fun PlayerEndsAtLabel(
+    timeline: PlayerTimelineHolder,
+    playbackSpeed: Float,
+    isPlaying: Boolean,
+    timeFormat: TimeFormatPreference,
+    style: TextStyle,
+    color: Color,
+    isActive: Boolean = true,
+    leadingSeparator: String? = null,
+    nowMsProvider: () -> Long = System::currentTimeMillis,
+) {
+    val context = LocalContext.current
+    val locale = currentDisplayLocale()
+    val currentNowMsProvider by rememberUpdatedState(nowMsProvider)
+
+    var displayedMinuteEpochMs by remember(timeline) {
+        mutableStateOf(
+            Snapshot.withoutReadObservation {
+                resolveStabilizedEndsAtMinuteEpochMs(
+                    rawEndsAtMs =
+                        computePlaybackEndsAtEpochMs(
+                            nowEpochMs = nowMsProvider(),
+                            displayedMs = timeline.scrubPreviewMs ?: timeline.positionMs,
+                            durationMs = timeline.durationMs,
+                            playbackSpeed = playbackSpeed,
+                        ),
+                    previousMinuteEpochMs = null,
+                    applyHysteresis = false,
+                )
+            },
+        )
+    }
+
+    LaunchedEffect(timeline, playbackSpeed, isPlaying, isActive) {
+        if (!isActive) return@LaunchedEffect
+
+        var lastMinuteEpochMs =
+            resolveStabilizedEndsAtMinuteEpochMs(
+                rawEndsAtMs =
+                    computePlaybackEndsAtEpochMs(
+                        nowEpochMs = currentNowMsProvider(),
+                        displayedMs = timeline.scrubPreviewMs ?: timeline.positionMs,
+                        durationMs = timeline.durationMs,
+                        playbackSpeed = playbackSpeed,
+                    ),
+                previousMinuteEpochMs = null,
+                applyHysteresis = false,
+            )
+        displayedMinuteEpochMs = lastMinuteEpochMs
+
+        if (isPlaying) {
+            var wasScrubbing = false
+            snapshotFlow {
+                val scrubMs = timeline.scrubPreviewMs
+                Triple(scrubMs ?: timeline.positionMs, timeline.durationMs, scrubMs != null)
+            }.collect { (displayedMs, durationMs, isScrubbing) ->
+                val rawEndsAtMs =
+                    computePlaybackEndsAtEpochMs(
+                        nowEpochMs = currentNowMsProvider(),
+                        displayedMs = displayedMs,
+                        durationMs = durationMs,
+                        playbackSpeed = playbackSpeed,
+                    )
+                val nextMinute =
+                    resolveStabilizedEndsAtMinuteEpochMs(
+                        rawEndsAtMs = rawEndsAtMs,
+                        previousMinuteEpochMs = lastMinuteEpochMs,
+                        applyHysteresis = !isScrubbing && !wasScrubbing,
+                    )
+                wasScrubbing = isScrubbing
+                if (nextMinute != lastMinuteEpochMs) {
+                    lastMinuteEpochMs = nextMinute
+                    displayedMinuteEpochMs = nextMinute
+                }
+            }
+        } else {
+            snapshotFlow {
+                (timeline.scrubPreviewMs ?: timeline.positionMs) to timeline.durationMs
+            }.collectLatest { (displayedMs, durationMs) ->
+                while (true) {
+                    val rawEndsAtMs =
+                        computePlaybackEndsAtEpochMs(
+                            nowEpochMs = currentNowMsProvider(),
+                            displayedMs = displayedMs,
+                            durationMs = durationMs,
+                            playbackSpeed = playbackSpeed,
+                        )
+                    val nextMinute =
+                        resolveStabilizedEndsAtMinuteEpochMs(
+                            rawEndsAtMs = rawEndsAtMs,
+                            previousMinuteEpochMs = null,
+                            applyHysteresis = false,
+                        )
+                    if (nextMinute != lastMinuteEpochMs) {
+                        lastMinuteEpochMs = nextMinute
+                        displayedMinuteEpochMs = nextMinute
+                    }
+                    if (rawEndsAtMs == null) break
+                    val delayMs =
+                        (ENDS_AT_MS_PER_MINUTE - Math.floorMod(rawEndsAtMs, ENDS_AT_MS_PER_MINUTE))
+                            .coerceAtLeast(ENDS_AT_MIN_CLOCK_DELAY_MS)
+                    delay(delayMs)
+                }
+            }
+        }
+    }
+
+    val targetEpochMs = displayedMinuteEpochMs ?: return
+    val formattedTime =
+        formatClockTime(
+            context = context,
+            epochMs = targetEpochMs,
+            preference = timeFormat,
+            locale = locale,
+        )
+    val label = stringResource(R.string.player_ends_at, formattedTime)
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (leadingSeparator != null) {
+            Text(
+                text = leadingSeparator,
+                style = style,
+                color = color,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        Text(
+            text = label,
+            style = style,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag(PLAYER_ENDS_AT_TEST_TAG),
         )
     }
 }

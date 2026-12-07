@@ -6,6 +6,7 @@ import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.DateFormatPreference
 import uniffi.butterfin_core.DiscoveredServer
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
@@ -45,6 +46,7 @@ import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleSize
 import uniffi.butterfin_core.SubtitleStyle
+import uniffi.butterfin_core.TimeFormatPreference
 import uniffi.butterfin_core.WatchStatusFilter
 import java.util.Locale
 
@@ -81,6 +83,8 @@ internal val DEFAULT_APP_SETTINGS =
         matchFrameRateMode = MatchFrameRateMode.OFF,
         audioOffsetMs = 0,
         audioNormalizationMode = AudioNormalizationMode.OFF,
+        timeFormat = TimeFormatPreference.SYSTEM,
+        dateFormat = DateFormatPreference.SYSTEM,
     )
 internal val DEFAULT_LIBRARY_FILTERS =
     LibraryFilters(
@@ -998,6 +1002,14 @@ sealed interface AppEvent {
 
     data class SetAudioNormalizationMode(
         val mode: AudioNormalizationMode,
+    ) : AppEvent
+
+    data class SetTimeFormat(
+        val format: TimeFormatPreference,
+    ) : AppEvent
+
+    data class SetDateFormat(
+        val format: DateFormatPreference,
     ) : AppEvent
 
     data class SelectNav(

@@ -9,19 +9,19 @@ use crate::sqlite::SqliteStore;
 pub use crate::domain::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioChannelLayout, AudioCodec,
     AudioCodecPreference, AudioNormalizationMode, AudioTrack, BitrateOption, ButterfinError,
-    CardAspect, CardBadge, CardClickAction, DiscoveredServer, DisplayProfile, EpisodeItem,
-    FavoritesFeed, HdrCapabilities, HomeFeed, IdleBackdropItem, IdleTimeoutOption, ItemDetail,
-    ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions,
-    LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibraryScanStatus, LibrarySortBy,
-    LibrarySummary, LibraryViewPreferences, MatchFrameRateMode, MediaBadges, MediaCard, MediaKind,
-    MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit,
-    PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, PublicUser,
-    QuickConnectSession, QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchScope,
-    SeasonSummary, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerConnectionInfo,
-    ServerInfo, SessionSummary, SortOrder, StartupBehavior, SubtitleBackground, SubtitleCodec,
-    SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode, SubtitlePosition,
-    SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack, TrickplayTrack,
-    VideoResolutionTier, WatchStatusFilter,
+    CardAspect, CardBadge, CardClickAction, DateFormatPreference, DiscoveredServer, DisplayProfile,
+    EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, IdleBackdropItem, IdleTimeoutOption,
+    ItemDetail, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
+    LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
+    LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences, MatchFrameRateMode,
+    MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo,
+    MediaVersionOption, PersonCredit, PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions,
+    PlaybackPlan, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind, SavedAccount,
+    SavedServer, SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences,
+    SeriesOverview, ServerConnectionInfo, ServerInfo, SessionSummary, SortOrder, StartupBehavior,
+    SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode,
+    SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
+    TimeFormatPreference, TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -288,6 +288,20 @@ impl ButterfinClient {
         mode: AudioNormalizationMode,
     ) -> Result<AppSettings, ButterfinError> {
         self.settings.set_audio_normalization_mode(mode)
+    }
+
+    pub fn set_time_format(
+        &self,
+        format: TimeFormatPreference,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_time_format(format)
+    }
+
+    pub fn set_date_format(
+        &self,
+        format: DateFormatPreference,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_date_format(format)
     }
 
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
@@ -655,6 +669,20 @@ mod tests {
                 .audio_normalization_mode,
             AudioNormalizationMode::NightMode
         );
+        assert_eq!(
+            client
+                .set_time_format(TimeFormatPreference::Hour24)
+                .unwrap()
+                .time_format,
+            TimeFormatPreference::Hour24
+        );
+        assert_eq!(
+            client
+                .set_date_format(DateFormatPreference::Iso8601)
+                .unwrap()
+                .date_format,
+            DateFormatPreference::Iso8601
+        );
         assert_eq!(bitrate_presets().first().unwrap().max_bitrate_bps, None);
         assert_eq!(seek_interval_presets(), vec![5, 10, 15, 20, 30, 45, 60]);
         assert_eq!(
@@ -683,6 +711,8 @@ mod tests {
                 match_frame_rate_mode: MatchFrameRateMode::Always,
                 audio_offset_ms: -150,
                 audio_normalization_mode: AudioNormalizationMode::NightMode,
+                time_format: TimeFormatPreference::Hour24,
+                date_format: DateFormatPreference::Iso8601,
             }
         );
     }

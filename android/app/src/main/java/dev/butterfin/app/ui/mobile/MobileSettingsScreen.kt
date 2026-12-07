@@ -82,12 +82,14 @@ import dev.butterfin.app.ui.shared.BUTTERFIN_LICENSE
 import dev.butterfin.app.ui.shared.BUTTERFIN_PROJECT_LINKS
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.DATE_FORMAT_PREFERENCES
 import dev.butterfin.app.ui.shared.DebugDiagnosticsLabels
 import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
 import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.SettingsCategory
+import dev.butterfin.app.ui.shared.TIME_FORMAT_PREFERENCES
 import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.accountPinSubtitle
@@ -97,10 +99,16 @@ import dev.butterfin.app.ui.shared.audioNormalizationModeLabel
 import dev.butterfin.app.ui.shared.audioSyncHintLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinColors
+import dev.butterfin.app.ui.shared.currentDisplayLocale
+import dev.butterfin.app.ui.shared.dateFormatOptionLabel
+import dev.butterfin.app.ui.shared.dateFormatShortLabel
 import dev.butterfin.app.ui.shared.formatAndroidVersion
 import dev.butterfin.app.ui.shared.formatAppVersion
+import dev.butterfin.app.ui.shared.formatCrashLogForDisplay
 import dev.butterfin.app.ui.shared.formatDebugDiagnostics
 import dev.butterfin.app.ui.shared.formatHdrSummary
+import dev.butterfin.app.ui.shared.formatSampleCalendarDate
+import dev.butterfin.app.ui.shared.formatSampleClockTime
 import dev.butterfin.app.ui.shared.formatServerVersion
 import dev.butterfin.app.ui.shared.formatSyncOffsetMs
 import dev.butterfin.app.ui.shared.libraryScanStatusText
@@ -115,12 +123,15 @@ import dev.butterfin.app.ui.shared.startupBehaviorDescription
 import dev.butterfin.app.ui.shared.startupBehaviorLabel
 import dev.butterfin.app.ui.shared.subtitleModeDescription
 import dev.butterfin.app.ui.shared.subtitleModeLabel
+import dev.butterfin.app.ui.shared.timeFormatOptionLabel
+import dev.butterfin.app.ui.shared.timeFormatShortLabel
 import dev.butterfin.app.ui.shared.withMode
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.DateFormatPreference
 import uniffi.butterfin_core.LanguageOption
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaSegmentKind
@@ -131,6 +142,7 @@ import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSize
+import uniffi.butterfin_core.TimeFormatPreference
 import java.util.Locale
 
 private val MOBILE_CATEGORY_CARD_SHAPE = RoundedCornerShape(14.dp)
@@ -158,6 +170,10 @@ private sealed interface MobileSettingsSheet {
     data object SubtitleLanguage : MobileSettingsSheet
 
     data object SubtitleMode : MobileSettingsSheet
+
+    data object TimeFormat : MobileSettingsSheet
+
+    data object DateFormat : MobileSettingsSheet
 
     data object StartupBehavior : MobileSettingsSheet
 
@@ -324,7 +340,22 @@ private fun MobileSettingsCategoryHub(
                 audioNormalizationModeLabel(settings.audioNormalizationMode),
             )
         }
-    val appearanceSummary = accentLabel(settings.accent)
+    val accentSummary = accentLabel(settings.accent)
+    val metadataSeparator = stringResource(R.string.metadata_separator)
+    val timeSummary =
+        if (settings.timeFormat == TimeFormatPreference.SYSTEM) {
+            null
+        } else {
+            timeFormatShortLabel(settings.timeFormat)
+        }
+    val dateSummary =
+        if (settings.dateFormat == DateFormatPreference.SYSTEM) {
+            null
+        } else {
+            dateFormatShortLabel(settings.dateFormat)
+        }
+    val appearanceSummary =
+        listOfNotNull(accentSummary, timeSummary, dateSummary).joinToString(metadataSeparator)
     val accountSummary =
         stringResource(
             R.string.settings_summary_account,
@@ -488,6 +519,7 @@ private fun MobileSettingsCategorySubScreen(
                 SettingsCategory.Appearance -> {
                     mobileAppearanceCategoryItems(
                         settings = settings,
+                        onOpenSheet = onOpenSheet,
                         dispatch = dispatch,
                     )
                 }
@@ -507,6 +539,8 @@ private fun MobileSettingsCategorySubScreen(
                     mobileAboutCategoryItems(
                         aboutInfo = aboutInfo,
                         lastCrashLog = lastCrashLog,
+                        timeFormat = settings.timeFormat,
+                        dateFormat = settings.dateFormat,
                         onOpenLicenses = onOpenLicenses,
                         dispatch = dispatch,
                     )
@@ -790,6 +824,7 @@ private fun LazyListScope.mobileAudioAndSubtitlesCategoryItems(
 
 private fun LazyListScope.mobileAppearanceCategoryItems(
     settings: AppSettings,
+    onOpenSheet: (MobileSettingsSheet) -> Unit,
     dispatch: (AppEvent) -> Unit,
 ) {
     item(key = "appearance-theme", contentType = "settings-group") {
@@ -831,6 +866,26 @@ private fun LazyListScope.mobileAppearanceCategoryItems(
                     }
                 }
             }
+        }
+    }
+
+    item(key = "appearance-date-time", contentType = "settings-group") {
+        val context = LocalContext.current
+        val locale = currentDisplayLocale()
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_date_time)) {
+            MobileSettingsSelectRow(
+                title = stringResource(R.string.settings_time_format_label),
+                subtitle = formatSampleClockTime(context = context, preference = settings.timeFormat, locale = locale),
+                value = timeFormatShortLabel(settings.timeFormat),
+                onClick = { onOpenSheet(MobileSettingsSheet.TimeFormat) },
+            )
+            MobileSettingsRowDivider()
+            MobileSettingsSelectRow(
+                title = stringResource(R.string.settings_date_format_label),
+                subtitle = formatSampleCalendarDate(preference = settings.dateFormat, locale = locale),
+                value = dateFormatShortLabel(settings.dateFormat),
+                onClick = { onOpenSheet(MobileSettingsSheet.DateFormat) },
+            )
         }
     }
 }
@@ -964,6 +1019,8 @@ private fun LazyListScope.mobileAccountAndServerCategoryItems(
 private fun LazyListScope.mobileAboutCategoryItems(
     aboutInfo: AppAboutInfo?,
     lastCrashLog: String?,
+    timeFormat: TimeFormatPreference,
+    dateFormat: DateFormatPreference,
     onOpenLicenses: () -> Unit,
     dispatch: (AppEvent) -> Unit,
 ) {
@@ -1006,6 +1063,18 @@ private fun LazyListScope.mobileAboutCategoryItems(
     if (lastCrashLog != null) {
         item(key = "about-crash-log", contentType = "settings-group") {
             val colors = ButterfinTheme.colors
+            val context = LocalContext.current
+            val locale = currentDisplayLocale()
+            val displayedCrashLog =
+                remember(lastCrashLog, context, timeFormat, dateFormat, locale) {
+                    formatCrashLogForDisplay(
+                        rawCrashLog = lastCrashLog,
+                        context = context,
+                        timeFormat = timeFormat,
+                        dateFormat = dateFormat,
+                        locale = locale,
+                    )
+                }
             MobileSettingsGroupCard(title = stringResource(R.string.settings_diagnostics_section)) {
                 Column(
                     modifier =
@@ -1021,7 +1090,7 @@ private fun LazyListScope.mobileAboutCategoryItems(
                     )
                     SelectionContainer {
                         Text(
-                            text = lastCrashLog,
+                            text = displayedCrashLog,
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = Color.White.copy(alpha = 0.9f),
                             maxLines = 18,
@@ -1293,6 +1362,36 @@ private fun MobileSettingsSheetHost(
                     onDismiss = onDismiss,
                 )
             }
+        }
+
+        MobileSettingsSheet.TimeFormat -> {
+            MobileOptionPickerSheet(
+                title = stringResource(R.string.settings_time_format_label),
+                options = TIME_FORMAT_PREFERENCES,
+                selectedOption = settings.timeFormat,
+                key = { it.name },
+                label = { timeFormatOptionLabel(it) },
+                onSelect = { format ->
+                    dispatch(AppEvent.SetTimeFormat(format))
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        MobileSettingsSheet.DateFormat -> {
+            MobileOptionPickerSheet(
+                title = stringResource(R.string.settings_date_format_label),
+                options = DATE_FORMAT_PREFERENCES,
+                selectedOption = settings.dateFormat,
+                key = { it.name },
+                label = { dateFormatOptionLabel(it) },
+                onSelect = { format ->
+                    dispatch(AppEvent.SetDateFormat(format))
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
         }
 
         MobileSettingsSheet.StartupBehavior -> {

@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -84,11 +85,13 @@ import dev.butterfin.app.ui.shared.BUTTERFIN_LICENSE
 import dev.butterfin.app.ui.shared.BUTTERFIN_PROJECT_LINKS
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.DATE_FORMAT_PREFERENCES
 import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
 import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.SettingsCategory
+import dev.butterfin.app.ui.shared.TIME_FORMAT_PREFERENCES
 import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.accountPinSubtitle
@@ -99,8 +102,11 @@ import dev.butterfin.app.ui.shared.audioSyncHintLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.butterfinColors
+import dev.butterfin.app.ui.shared.currentDisplayLocale
+import dev.butterfin.app.ui.shared.dateFormatOptionLabel
 import dev.butterfin.app.ui.shared.formatAndroidVersion
 import dev.butterfin.app.ui.shared.formatAppVersion
+import dev.butterfin.app.ui.shared.formatCrashLogForDisplay
 import dev.butterfin.app.ui.shared.formatHdrSummary
 import dev.butterfin.app.ui.shared.formatServerVersion
 import dev.butterfin.app.ui.shared.formatSyncOffsetMs
@@ -118,11 +124,13 @@ import dev.butterfin.app.ui.shared.startupBehaviorDescription
 import dev.butterfin.app.ui.shared.startupBehaviorLabel
 import dev.butterfin.app.ui.shared.subtitleModeDescription
 import dev.butterfin.app.ui.shared.subtitleModeLabel
+import dev.butterfin.app.ui.shared.timeFormatOptionLabel
 import dev.butterfin.app.ui.shared.withMode
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.DateFormatPreference
 import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MatchFrameRateMode
@@ -133,6 +141,7 @@ import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSize
+import uniffi.butterfin_core.TimeFormatPreference
 import android.view.KeyEvent as AndroidKeyEvent
 
 private val CATEGORY_ITEM_SHAPE = RoundedCornerShape(10.dp)
@@ -175,6 +184,10 @@ private sealed interface TvSettingsOverlay {
 
     data object IdleTimeout : TvSettingsOverlay
 
+    data object TimeFormat : TvSettingsOverlay
+
+    data object DateFormat : TvSettingsOverlay
+
     data object StartupBehavior : TvSettingsOverlay
 
     data object RescanLibrary : TvSettingsOverlay
@@ -194,6 +207,8 @@ private class TvSettingsFocusTargets {
     val subtitleMode: FocusRequester = FocusRequester()
     val audioOffset: FocusRequester = FocusRequester()
     val idleTimeout: FocusRequester = FocusRequester()
+    val timeFormat: FocusRequester = FocusRequester()
+    val dateFormat: FocusRequester = FocusRequester()
     val startupBehavior: FocusRequester = FocusRequester()
     val setPin: FocusRequester = FocusRequester()
     val changePin: FocusRequester = FocusRequester()
@@ -283,6 +298,10 @@ internal fun TvSettingsScreen(
 
             TvSettingsOverlay.IdleTimeout -> idleTimeoutOptions.isNotEmpty()
 
+            TvSettingsOverlay.TimeFormat,
+            TvSettingsOverlay.DateFormat,
+            -> true
+
             TvSettingsOverlay.StartupBehavior -> true
 
             TvSettingsOverlay.RescanLibrary -> libraryScan.canScan && libraries.size > 1
@@ -320,6 +339,8 @@ internal fun TvSettingsScreen(
                 TvSettingsOverlay.SubtitleLanguage -> focusTargets.subtitleLanguage
                 TvSettingsOverlay.SubtitleMode -> focusTargets.subtitleMode
                 TvSettingsOverlay.IdleTimeout -> focusTargets.idleTimeout
+                TvSettingsOverlay.TimeFormat -> focusTargets.timeFormat
+                TvSettingsOverlay.DateFormat -> focusTargets.dateFormat
                 TvSettingsOverlay.StartupBehavior -> focusTargets.startupBehavior
                 TvSettingsOverlay.RescanLibrary -> focusTargets.rescanLibrary
                 TvSettingsOverlay.Licenses -> focusTargets.openSourceLicenses
@@ -734,6 +755,8 @@ private fun TvSettingsDetailPane(
                             tvAboutCategoryItems(
                                 aboutInfo = aboutInfo,
                                 lastCrashLog = lastCrashLog,
+                                timeFormat = settings.timeFormat,
+                                dateFormat = settings.dateFormat,
                                 leftToCategory = leftToCategory,
                                 focusTargets = focusTargets,
                                 onOpenOverlay = onOpenOverlay,
@@ -1159,6 +1182,24 @@ private fun LazyListScope.tvAppearanceCategoryItems(
             }
         }
     }
+
+    item(key = "appearance-date-time", contentType = "settings-group") {
+        TvSettingsGroupCard(title = stringResource(R.string.settings_group_date_time)) {
+            TvSettingsSelectRow(
+                title = stringResource(R.string.settings_time_format_label),
+                value = timeFormatOptionLabel(settings.timeFormat),
+                onClick = { onOpenOverlay(TvSettingsOverlay.TimeFormat) },
+                modifier = leftToCategory.focusRequester(focusTargets.timeFormat),
+            )
+            TvSettingsRowDivider()
+            TvSettingsSelectRow(
+                title = stringResource(R.string.settings_date_format_label),
+                value = dateFormatOptionLabel(settings.dateFormat),
+                onClick = { onOpenOverlay(TvSettingsOverlay.DateFormat) },
+                modifier = leftToCategory.focusRequester(focusTargets.dateFormat),
+            )
+        }
+    }
 }
 
 private fun LazyListScope.tvAccountAndServerCategoryItems(
@@ -1298,6 +1339,8 @@ private fun LazyListScope.tvAccountAndServerCategoryItems(
 private fun LazyListScope.tvAboutCategoryItems(
     aboutInfo: AppAboutInfo?,
     lastCrashLog: String?,
+    timeFormat: TimeFormatPreference,
+    dateFormat: DateFormatPreference,
     leftToCategory: Modifier,
     focusTargets: TvSettingsFocusTargets,
     onOpenOverlay: (TvSettingsOverlay) -> Unit,
@@ -1423,6 +1466,18 @@ private fun LazyListScope.tvAboutCategoryItems(
     if (lastCrashLog != null) {
         item(key = "about-crash-log", contentType = "settings-group") {
             val colors = ButterfinTheme.colors
+            val context = LocalContext.current
+            val locale = currentDisplayLocale()
+            val displayedCrashLog =
+                remember(lastCrashLog, context, timeFormat, dateFormat, locale) {
+                    formatCrashLogForDisplay(
+                        rawCrashLog = lastCrashLog,
+                        context = context,
+                        timeFormat = timeFormat,
+                        dateFormat = dateFormat,
+                        locale = locale,
+                    )
+                }
             TvSettingsGroupCard(title = stringResource(R.string.settings_diagnostics_section)) {
                 Column(
                     modifier =
@@ -1437,7 +1492,7 @@ private fun LazyListScope.tvAboutCategoryItems(
                         color = colors.mutedText,
                     )
                     Text(
-                        text = lastCrashLog,
+                        text = displayedCrashLog,
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = Color.White.copy(alpha = 0.9f),
                         maxLines = 18,
@@ -1612,6 +1667,36 @@ private fun TvSettingsOverlayHost(
                 label = { idleTimeoutLabel(it.minutes) },
                 onSelect = { option ->
                     dispatch(AppEvent.SetIdleTimeoutMinutes(option.minutes))
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        TvSettingsOverlay.TimeFormat -> {
+            TvOptionPickerOverlay(
+                title = stringResource(R.string.settings_time_format_label),
+                options = TIME_FORMAT_PREFERENCES,
+                selectedOption = settings.timeFormat,
+                key = { it.name },
+                label = { timeFormatOptionLabel(it) },
+                onSelect = { format ->
+                    dispatch(AppEvent.SetTimeFormat(format))
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        TvSettingsOverlay.DateFormat -> {
+            TvOptionPickerOverlay(
+                title = stringResource(R.string.settings_date_format_label),
+                options = DATE_FORMAT_PREFERENCES,
+                selectedOption = settings.dateFormat,
+                key = { it.name },
+                label = { dateFormatOptionLabel(it) },
+                onSelect = { format ->
+                    dispatch(AppEvent.SetDateFormat(format))
                     onDismiss()
                 },
                 onDismiss = onDismiss,

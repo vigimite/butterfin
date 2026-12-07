@@ -1,8 +1,6 @@
 package dev.butterfin.app.ui.tv
 
-import android.content.Context
 import android.os.SystemClock
-import android.text.format.DateFormat
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.compose.animation.Crossfade
@@ -27,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -57,19 +56,24 @@ import coil3.size.Scale
 import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinMark
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.currentDisplayLocale
+import dev.butterfin.app.ui.shared.formatCalendarDate
+import dev.butterfin.app.ui.shared.formatClockTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
+import uniffi.butterfin_core.DateFormatPreference
 import uniffi.butterfin_core.IdleBackdropItem
 import uniffi.butterfin_core.MediaRail
-import java.util.Date
+import uniffi.butterfin_core.TimeFormatPreference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 internal const val IDLE_SCREEN_TEST_TAG = "tv-idle-screen"
 internal const val IDLE_CLOCK_TEST_TAG = "tv-idle-clock"
+internal const val IDLE_DATE_TEST_TAG = "tv-idle-date"
 internal const val IDLE_MS_PER_MINUTE = 60_000L
 private const val SLIDE_DURATION_MS = 15_000L
 private const val SLIDE_CROSSFADE_MS = 1_000
@@ -263,7 +267,10 @@ internal fun TvIdleScreen(
     homeRails: List<MediaRail>,
     loadIdleBackdrops: suspend () -> List<IdleBackdropItem>,
     modifier: Modifier = Modifier,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    dateFormat: DateFormatPreference = DateFormatPreference.SYSTEM,
     slideDurationMs: Long = SLIDE_DURATION_MS,
+    nowMsProvider: () -> Long = System::currentTimeMillis,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -416,7 +423,11 @@ internal fun TvIdleScreen(
                     }
                 }
             }
-            TvIdleClock()
+            TvIdleClock(
+                timeFormat = timeFormat,
+                dateFormat = dateFormat,
+                nowMsProvider = nowMsProvider,
+            )
         }
     }
 }
@@ -528,34 +539,61 @@ private fun TvIdleTitleBadge(
 }
 
 @Composable
-private fun TvIdleClock(modifier: Modifier = Modifier) {
+private fun TvIdleClock(
+    timeFormat: TimeFormatPreference,
+    dateFormat: DateFormatPreference,
+    nowMsProvider: () -> Long,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
-    var formattedTime by remember(context) {
-        mutableStateOf(formatLocalClock(context, System.currentTimeMillis()))
-    }
+    val locale = currentDisplayLocale()
+    var nowEpochMs by remember(nowMsProvider) { mutableLongStateOf(nowMsProvider()) }
 
-    LaunchedEffect(context) {
+    LaunchedEffect(nowMsProvider) {
         while (true) {
-            val nowMs = System.currentTimeMillis()
-            formattedTime = formatLocalClock(context, nowMs)
+            val nowMs = nowMsProvider()
+            nowEpochMs = nowMs
             val delayMs =
-                (IDLE_MS_PER_MINUTE - (nowMs % IDLE_MS_PER_MINUTE))
+                (IDLE_MS_PER_MINUTE - Math.floorMod(nowMs, IDLE_MS_PER_MINUTE))
                     .coerceAtLeast(MIN_CLOCK_DELAY_MS)
             delay(delayMs)
         }
     }
 
-    Text(
-        text = formattedTime,
-        style = MaterialTheme.typography.displaySmall,
-        color = Color.White.copy(alpha = 0.92f),
-        maxLines = 1,
-        softWrap = false,
-        modifier = modifier.testTag(IDLE_CLOCK_TEST_TAG),
-    )
-}
+    val formattedTime =
+        formatClockTime(
+            context = context,
+            epochMs = nowEpochMs,
+            preference = timeFormat,
+            locale = locale,
+        )
+    val formattedDate =
+        formatCalendarDate(
+            epochMs = nowEpochMs,
+            preference = dateFormat,
+            locale = locale,
+        )
 
-private fun formatLocalClock(
-    context: Context,
-    epochMs: Long,
-): String = DateFormat.getTimeFormat(context).format(Date(epochMs))
+    Column(
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = modifier,
+    ) {
+        Text(
+            text = formattedTime,
+            style = MaterialTheme.typography.displaySmall,
+            color = Color.White.copy(alpha = 0.92f),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.testTag(IDLE_CLOCK_TEST_TAG),
+        )
+        Text(
+            text = formattedDate,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.68f),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.testTag(IDLE_DATE_TEST_TAG),
+        )
+    }
+}

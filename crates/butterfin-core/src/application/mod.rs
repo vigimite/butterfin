@@ -16,19 +16,19 @@ mod tests {
     use super::*;
     use crate::domain::{
         AccentPalette, ActiveSession, AppSettings, AudioCodec, AudioCodecPreference,
-        AudioNormalizationMode, ButterfinError, CardAspect, CardClickAction, DeviceIdentity,
-        DiscoveredServer, DisplayProfile, EpisodeItem, FavoritesFeed, GenreQuery, HdrCapabilities,
-        HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, ItemMetadata, ItemSubtitle,
-        LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters, LibraryKind,
-        LibraryPage, LibraryPageRequest, LibraryQuery, LibraryScanStatus, LibrarySortBy,
-        LibrarySummary, LibraryViewPreferences, LocalStore, MatchFrameRateMode, MediaBadges,
-        MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo, PlayMethod, PlaybackEvent,
-        PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser,
+        AudioNormalizationMode, ButterfinError, CardAspect, CardClickAction, DateFormatPreference,
+        DeviceIdentity, DiscoveredServer, DisplayProfile, EpisodeItem, FavoritesFeed, GenreQuery,
+        HdrCapabilities, HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, ItemMetadata,
+        ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters,
+        LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery, LibraryScanStatus,
+        LibrarySortBy, LibrarySummary, LibraryViewPreferences, LocalStore, MatchFrameRateMode,
+        MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo, PlayMethod,
+        PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser,
         QuickConnectSession, QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchQuery,
         SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo,
         ServerUrl, SortOrder, StartupBehavior, StoredAccountPin, SubtitleBackground, SubtitleColor,
         SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize,
-        SubtitleStyle, WatchStatusFilter,
+        SubtitleStyle, TimeFormatPreference, WatchStatusFilter,
     };
 
     #[derive(Default)]
@@ -2089,6 +2089,8 @@ mod tests {
                 match_frame_rate_mode: MatchFrameRateMode::Off,
                 audio_offset_ms: 0,
                 audio_normalization_mode: AudioNormalizationMode::Off,
+                time_format: TimeFormatPreference::System,
+                date_format: DateFormatPreference::System,
             }
         );
 
@@ -2108,6 +2110,8 @@ mod tests {
                 match_frame_rate_mode: MatchFrameRateMode::Off,
                 audio_offset_ms: 0,
                 audio_normalization_mode: AudioNormalizationMode::Off,
+                time_format: TimeFormatPreference::System,
+                date_format: DateFormatPreference::System,
             }
         );
 
@@ -2127,6 +2131,8 @@ mod tests {
                 match_frame_rate_mode: MatchFrameRateMode::Off,
                 audio_offset_ms: 0,
                 audio_normalization_mode: AudioNormalizationMode::Off,
+                time_format: TimeFormatPreference::System,
+                date_format: DateFormatPreference::System,
             }
         );
 
@@ -2152,6 +2158,8 @@ mod tests {
                 match_frame_rate_mode: MatchFrameRateMode::Off,
                 audio_offset_ms: 0,
                 audio_normalization_mode: AudioNormalizationMode::Off,
+                time_format: TimeFormatPreference::System,
+                date_format: DateFormatPreference::System,
             }
         );
 
@@ -2309,6 +2317,30 @@ mod tests {
             AudioNormalizationMode::Off
         );
         assert_eq!(service.get().unwrap(), off_mode);
+
+        let time_24h = service
+            .set_time_format(TimeFormatPreference::Hour24)
+            .unwrap();
+        assert_eq!(time_24h.time_format, TimeFormatPreference::Hour24);
+        assert_eq!(service.get().unwrap(), time_24h);
+
+        let time_12h = service
+            .set_time_format(TimeFormatPreference::Hour12)
+            .unwrap();
+        assert_eq!(time_12h.time_format, TimeFormatPreference::Hour12);
+        assert_eq!(service.get().unwrap(), time_12h);
+
+        let date_dmy = service
+            .set_date_format(DateFormatPreference::DayMonthYear)
+            .unwrap();
+        assert_eq!(date_dmy.date_format, DateFormatPreference::DayMonthYear);
+        assert_eq!(service.get().unwrap(), date_dmy);
+
+        let date_iso = service
+            .set_date_format(DateFormatPreference::Iso8601)
+            .unwrap();
+        assert_eq!(date_iso.date_format, DateFormatPreference::Iso8601);
+        assert_eq!(service.get().unwrap(), date_iso);
     }
 
     #[tokio::test]

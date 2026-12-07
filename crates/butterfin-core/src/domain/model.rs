@@ -478,6 +478,63 @@ impl AudioNormalizationMode {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TimeFormatPreference {
+    #[default]
+    System,
+    Hour24,
+    Hour12,
+}
+
+impl TimeFormatPreference {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Hour24 => "hour_24",
+            Self::Hour12 => "hour_12",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "system" => Some(Self::System),
+            "hour_24" => Some(Self::Hour24),
+            "hour_12" => Some(Self::Hour12),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DateFormatPreference {
+    #[default]
+    System,
+    DayMonthYear,
+    MonthDayYear,
+    Iso8601,
+}
+
+impl DateFormatPreference {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::DayMonthYear => "day_month_year",
+            Self::MonthDayYear => "month_day_year",
+            Self::Iso8601 => "iso_8601",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "system" => Some(Self::System),
+            "day_month_year" => Some(Self::DayMonthYear),
+            "month_day_year" => Some(Self::MonthDayYear),
+            "iso_8601" => Some(Self::Iso8601),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct AppSettings {
     pub accent: AccentPalette,
@@ -492,6 +549,8 @@ pub struct AppSettings {
     pub match_frame_rate_mode: MatchFrameRateMode,
     pub audio_offset_ms: i32,
     pub audio_normalization_mode: AudioNormalizationMode,
+    pub time_format: TimeFormatPreference,
+    pub date_format: DateFormatPreference,
 }
 
 impl Default for AppSettings {
@@ -509,6 +568,8 @@ impl Default for AppSettings {
             match_frame_rate_mode: MatchFrameRateMode::default(),
             audio_offset_ms: 0,
             audio_normalization_mode: AudioNormalizationMode::default(),
+            time_format: TimeFormatPreference::default(),
+            date_format: DateFormatPreference::default(),
         }
     }
 }
@@ -1711,6 +1772,8 @@ mod tests {
                 match_frame_rate_mode: MatchFrameRateMode::Off,
                 audio_offset_ms: 0,
                 audio_normalization_mode: AudioNormalizationMode::Off,
+                time_format: TimeFormatPreference::System,
+                date_format: DateFormatPreference::System,
             }
         );
     }
@@ -1784,6 +1847,60 @@ mod tests {
         assert_eq!(
             AudioNormalizationMode::default(),
             AudioNormalizationMode::Off
+        );
+    }
+
+    #[test]
+    fn time_and_date_format_preference_keys_round_trip_and_reject_unknown() {
+        for time_format in [
+            TimeFormatPreference::System,
+            TimeFormatPreference::Hour24,
+            TimeFormatPreference::Hour12,
+        ] {
+            assert_eq!(
+                TimeFormatPreference::from_key(time_format.as_key()),
+                Some(time_format)
+            );
+        }
+        assert_eq!(
+            TimeFormatPreference::from_key("  HOUR_24 \n"),
+            Some(TimeFormatPreference::Hour24)
+        );
+        assert_eq!(
+            TimeFormatPreference::from_key(" hour_12 "),
+            Some(TimeFormatPreference::Hour12)
+        );
+        assert_eq!(TimeFormatPreference::from_key("24h"), None);
+        assert_eq!(TimeFormatPreference::from_key(""), None);
+        assert_eq!(
+            TimeFormatPreference::default(),
+            TimeFormatPreference::System
+        );
+
+        for date_format in [
+            DateFormatPreference::System,
+            DateFormatPreference::DayMonthYear,
+            DateFormatPreference::MonthDayYear,
+            DateFormatPreference::Iso8601,
+        ] {
+            assert_eq!(
+                DateFormatPreference::from_key(date_format.as_key()),
+                Some(date_format)
+            );
+        }
+        assert_eq!(
+            DateFormatPreference::from_key("  DAY_MONTH_YEAR \n"),
+            Some(DateFormatPreference::DayMonthYear)
+        );
+        assert_eq!(
+            DateFormatPreference::from_key(" ISO_8601 "),
+            Some(DateFormatPreference::Iso8601)
+        );
+        assert_eq!(DateFormatPreference::from_key("dmy"), None);
+        assert_eq!(DateFormatPreference::from_key(""), None);
+        assert_eq!(
+            DateFormatPreference::default(),
+            DateFormatPreference::System
         );
     }
 

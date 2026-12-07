@@ -50,6 +50,7 @@ import uniffi.butterfin_core.ButterfinClient
 import uniffi.butterfin_core.ButterfinException
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.CardClickAction
+import uniffi.butterfin_core.DateFormatPreference
 import uniffi.butterfin_core.DisplayProfile
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.HdrCapabilities
@@ -85,6 +86,7 @@ import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.StartupBehavior
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleStyle
+import uniffi.butterfin_core.TimeFormatPreference
 import uniffi.butterfin_core.WatchStatusFilter
 import uniffi.butterfin_core.bitratePresets
 import uniffi.butterfin_core.coreVersion
@@ -405,6 +407,14 @@ class ButterfinViewModel(
 
             is AppEvent.SetAudioNormalizationMode -> {
                 setAudioNormalizationMode(event.mode)
+            }
+
+            is AppEvent.SetTimeFormat -> {
+                setTimeFormat(event.format)
+            }
+
+            is AppEvent.SetDateFormat -> {
+                setDateFormat(event.format)
             }
 
             is AppEvent.SelectNav -> {
@@ -1748,6 +1758,20 @@ class ButterfinViewModel(
             isUnchanged = { it.audioNormalizationMode == mode },
             optimistic = { it.copy(audioNormalizationMode = mode) },
             persist = { it.setAudioNormalizationMode(mode) },
+        )
+
+    private fun setTimeFormat(format: TimeFormatPreference) =
+        updateSetting(
+            isUnchanged = { it.timeFormat == format },
+            optimistic = { it.copy(timeFormat = format) },
+            persist = { it.setTimeFormat(format) },
+        )
+
+    private fun setDateFormat(format: DateFormatPreference) =
+        updateSetting(
+            isUnchanged = { it.dateFormat == format },
+            optimistic = { it.copy(dateFormat = format) },
+            persist = { it.setDateFormat(format) },
         )
 
     private fun updateSetting(
