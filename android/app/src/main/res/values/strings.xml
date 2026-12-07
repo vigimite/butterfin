@@ -140,6 +140,10 @@
     <string name="library_empty_filtered">No items match these filters.</string>
     <string name="library_empty_in">No items in %1$s.</string>
     <string name="library_empty">No items found.</string>
+    <string name="library_switch_action">Switch library</string>
+    <string name="library_alphabet_rail_desc">Alphabet index</string>
+    <string name="library_alphabet_jump_to_letter">Jump to %1$s</string>
+    <string name="library_alphabet_clear_letter">Clear %1$s filter</string>
 
     <!-- Search -->
     <string name="search_title">Search</string>

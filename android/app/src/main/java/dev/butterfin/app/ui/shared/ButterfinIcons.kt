@@ -653,6 +653,17 @@ object ButterfinIcons {
         }
     }
 
+    val ArrowDropDown: ImageVector by lazy {
+        vector("ArrowDropDown") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(7f, 10f)
+                lineToRelative(5f, 5f)
+                lineToRelative(5f, -5f)
+                close()
+            }
+        }
+    }
+
     val Palette: ImageVector by lazy {
         vector("Palette") {
             path(fill = SolidColor(Color.White)) {

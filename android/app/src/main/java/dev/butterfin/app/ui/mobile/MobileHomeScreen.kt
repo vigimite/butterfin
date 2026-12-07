@@ -1,21 +1,23 @@
 package dev.butterfin.app.ui.mobile
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
@@ -25,6 +27,9 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.railTitle
 import uniffi.butterfin_core.MediaRail
 
+internal const val MOBILE_HOME_PULL_REFRESH_TEST_TAG = "mobile-home-pull-refresh"
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobileHomeScreen(
     home: HomeState,
@@ -32,7 +37,25 @@ internal fun MobileHomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
-    Box(modifier = modifier.fillMaxSize()) {
+    val pullState = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = home.isRefreshing,
+        onRefresh = { dispatch(AppEvent.RefreshHome) },
+        state = pullState,
+        modifier =
+            modifier
+                .fillMaxSize()
+                .testTag(MOBILE_HOME_PULL_REFRESH_TEST_TAG),
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = home.isRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = colors.railSurface,
+                color = colors.accent,
+            )
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp),
@@ -63,17 +86,6 @@ internal fun MobileHomeScreen(
             items(items = home.rails, key = { it.id }) { rail ->
                 MobileHomeRail(rail = rail, dispatch = dispatch)
             }
-        }
-
-        if (home.isRefreshing) {
-            LinearProgressIndicator(
-                modifier =
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth(),
-                color = colors.accent,
-                trackColor = colors.railSurface,
-            )
         }
     }
 }

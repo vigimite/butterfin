@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -26,11 +29,13 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,10 +58,12 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.buildContextMenuActions
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.itemSubtitleText
+import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.SearchScope
 
 private val MOBILE_MENU_SHEET_SHAPE = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
 private val MOBILE_MENU_ROW_SHAPE = RoundedCornerShape(10.dp)
+private val MOBILE_LIBRARY_SWITCHER_SHAPE = RoundedCornerShape(8.dp)
 
 @Composable
 fun MobileRoot(
@@ -376,12 +383,23 @@ private fun MobileTabbedScaffold(
                         }
 
                         is NavDestination.Library -> {
-                            Text(
-                                text = activeNav.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (ready.home.libraries.size > 1) {
+                                MobileLibrarySwitcherTitle(
+                                    activeLibraryId = activeNav.libraryId,
+                                    activeLibraryName = activeNav.name,
+                                    libraries = ready.home.libraries,
+                                    onSelectLibrary = { library ->
+                                        dispatch(AppEvent.SelectNav(NavDestination.Library(library.id, library.name)))
+                                    },
+                                )
+                            } else {
+                                Text(
+                                    text = activeNav.name,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
 
                         NavDestination.Settings -> {
@@ -394,33 +412,14 @@ private fun MobileTabbedScaffold(
                 },
                 actions = {
                     when (activeNav) {
-                        NavDestination.Home -> {
+                        NavDestination.Home,
+                        NavDestination.Favorites,
+                        -> {
                             IconButton(onClick = { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) }) {
                                 Icon(
                                     imageVector = ButterfinIcons.Search,
                                     contentDescription = stringResource(R.string.search_title),
                                 )
-                            }
-                            TextButton(
-                                onClick = { dispatch(AppEvent.RefreshHome) },
-                                enabled = !ready.home.isRefreshing,
-                            ) {
-                                Text(stringResource(R.string.action_refresh))
-                            }
-                        }
-
-                        NavDestination.Favorites -> {
-                            IconButton(onClick = { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) }) {
-                                Icon(
-                                    imageVector = ButterfinIcons.Search,
-                                    contentDescription = stringResource(R.string.search_title),
-                                )
-                            }
-                            TextButton(
-                                onClick = { dispatch(AppEvent.RefreshFavorites) },
-                                enabled = !ready.favorites.isLoading,
-                            ) {
-                                Text(stringResource(R.string.action_refresh))
                             }
                         }
 
@@ -526,7 +525,6 @@ private fun MobileTabbedScaffold(
 
                 is NavDestination.Library -> {
                     MobileLibraryScreen(
-                        libraries = ready.home.libraries,
                         library = ready.libraryState(activeNav.libraryId, activeNav.name),
                         dispatch = dispatch,
                         modifier = Modifier.weight(1f),
@@ -548,6 +546,91 @@ private fun MobileTabbedScaffold(
                         aboutInfo = ready.aboutInfo,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileLibrarySwitcherTitle(
+    activeLibraryId: String,
+    activeLibraryName: String,
+    libraries: List<LibrarySummary>,
+    onSelectLibrary: (LibrarySummary) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val switchLabel = stringResource(R.string.library_switch_action)
+    var expanded by remember(activeLibraryId) { mutableStateOf(false) }
+
+    Box {
+        Row(
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(MOBILE_LIBRARY_SWITCHER_SHAPE)
+                    .clickable(onClick = { expanded = true })
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = activeLibraryName,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(
+                imageVector = ButterfinIcons.ArrowDropDown,
+                contentDescription = switchLabel,
+                tint = colors.mutedText,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = colors.railSurface,
+        ) {
+            for (library in libraries) {
+                val selected = library.id == activeLibraryId
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = library.name,
+                            color = if (selected) colors.accent else Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = ButterfinIcons.forLibrary(library.kind),
+                            contentDescription = null,
+                            tint = if (selected) colors.accent else colors.mutedText,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    trailingIcon =
+                        if (selected) {
+                            {
+                                Icon(
+                                    imageVector = ButterfinIcons.Check,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    onClick = {
+                        expanded = false
+                        if (!selected) {
+                            onSelectLibrary(library)
+                        }
+                    },
+                )
             }
         }
     }

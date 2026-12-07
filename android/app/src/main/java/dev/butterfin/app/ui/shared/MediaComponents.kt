@@ -1142,9 +1142,21 @@ data class ActiveFilterPill(
 fun buildActiveFilterPills(
     filters: LibraryFilters,
     onUpdateFilters: (LibraryFilters) -> Unit,
+    includeUnwatched: Boolean = true,
+    includeFavorites: Boolean = true,
 ): List<ActiveFilterPill> =
     buildList {
-        if (filters.watchStatus != WatchStatusFilter.ALL) {
+        val showWatchStatus =
+            when (filters.watchStatus) {
+                WatchStatusFilter.ALL -> false
+
+                WatchStatusFilter.UNWATCHED -> includeUnwatched
+
+                WatchStatusFilter.WATCHED,
+                WatchStatusFilter.RESUMABLE,
+                -> true
+            }
+        if (showWatchStatus) {
             add(
                 ActiveFilterPill(
                     key = "status-${filters.watchStatus.name}",
@@ -1153,7 +1165,7 @@ fun buildActiveFilterPills(
                 ),
             )
         }
-        if (filters.favoritesOnly) {
+        if (includeFavorites && filters.favoritesOnly) {
             add(
                 ActiveFilterPill(
                     key = "favorites",

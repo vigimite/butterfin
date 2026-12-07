@@ -264,6 +264,7 @@ data class LibraryState(
     val totalCount: UInt = 0u,
     val nextStartIndex: UInt? = null,
     val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
     val isLoadingMore: Boolean = false,
     val error: String? = null,
 ) {
@@ -306,6 +307,17 @@ data class LibraryState(
             filters = nextFilters,
         )
     }
+
+    internal fun normalizedForCache(): LibraryState =
+        if (!isLoading && !isRefreshing && !isLoadingMore) {
+            this
+        } else {
+            copy(
+                isLoading = false,
+                isRefreshing = false,
+                isLoadingMore = false,
+            )
+        }
 }
 
 @Immutable
@@ -552,11 +564,11 @@ data class ReadyState(
         val updatedCache = LinkedHashMap(cachedLibrariesById)
         library?.takeIf { it.libraryId != next.libraryId && it.items.isNotEmpty() }?.let { prev ->
             updatedCache.remove(prev.libraryId)
-            updatedCache[prev.libraryId] = prev
+            updatedCache[prev.libraryId] = prev.normalizedForCache()
         }
         updatedCache.remove(next.libraryId)
         if (next.items.isNotEmpty()) {
-            updatedCache[next.libraryId] = next
+            updatedCache[next.libraryId] = next.normalizedForCache()
         }
         while (updatedCache.size > MAX_CACHED_LIBRARIES) {
             val oldest = updatedCache.keys.firstOrNull() ?: break
@@ -896,6 +908,8 @@ sealed interface AppEvent {
     ) : AppEvent
 
     data object LibraryLoadMore : AppEvent
+
+    data object RefreshLibrary : AppEvent
 
     data class SelectSeason(
         val seriesId: String,

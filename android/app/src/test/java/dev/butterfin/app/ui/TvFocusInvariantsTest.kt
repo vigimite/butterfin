@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +32,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -67,6 +69,8 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.core.view.WindowCompat
@@ -109,9 +113,15 @@ import dev.butterfin.app.state.SeriesState
 import dev.butterfin.app.state.SignInAuthMode
 import dev.butterfin.app.state.withItemFavorite
 import dev.butterfin.app.state.withItemPlayed
+import dev.butterfin.app.ui.mobile.MOBILE_FAVORITES_PULL_REFRESH_TEST_TAG
+import dev.butterfin.app.ui.mobile.MOBILE_HOME_PULL_REFRESH_TEST_TAG
+import dev.butterfin.app.ui.mobile.MOBILE_LIBRARY_FILTER_ROW_TEST_TAG
+import dev.butterfin.app.ui.mobile.MOBILE_LIBRARY_PULL_REFRESH_TEST_TAG
 import dev.butterfin.app.ui.mobile.MobileDetailScreen
+import dev.butterfin.app.ui.mobile.MobileLibraryScreen
 import dev.butterfin.app.ui.mobile.MobileRoot
 import dev.butterfin.app.ui.mobile.MobileSettingsScreen
+import dev.butterfin.app.ui.mobile.alphabetLetterIndexForOffset
 import dev.butterfin.app.ui.mobile.openExternalUrl
 import dev.butterfin.app.ui.player.AudioNormalizationOutputProvider
 import dev.butterfin.app.ui.player.MOBILE_GESTURE_LAYER_TEST_TAG
@@ -138,6 +148,7 @@ import dev.butterfin.app.ui.player.restoreDisplayCutoutModeIfNeeded
 import dev.butterfin.app.ui.shared.AppAboutInfo
 import dev.butterfin.app.ui.shared.BUTTERFIN_WEBSITE_URL
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.LibraryAlphabet
 import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
 import dev.butterfin.app.ui.shared.formatQuickConnectCode
 import dev.butterfin.app.ui.shared.formatTimestampMs
@@ -11084,6 +11095,434 @@ class TvFocusInvariantsTest {
             ),
             events,
         )
+    }
+
+    @Test
+    fun mobileHomeAndFavoritesRemoveTopBarRefreshAndTriggerPullToRefresh() {
+        val events = mutableListOf<AppEvent>()
+        val refreshLabel = composeRule.activity.getString(R.string.action_refresh)
+        val searchDesc = composeRule.activity.getString(R.string.search_title)
+        val sampleCard = sampleSearchCard(id = "mov-1", title = "Arrival")
+        val homeRail =
+            MediaRail(
+                id = "rail-latest",
+                kind = RailKind.Latest("Movies"),
+                items = listOf(sampleCard),
+            )
+        var readyState by mutableStateOf(
+            sampleLibraryReadyState().copy(
+                backStack = listOf(AppDestination.Home),
+                home =
+                    HomeState(
+                        libraries = sampleLibraryReadyState().home.libraries,
+                        rails = listOf(homeRail),
+                    ),
+                favorites =
+                    FavoritesState(
+                        feed =
+                            FavoritesFeed(
+                                movies = listOf(sampleCard),
+                                series = emptyList(),
+                                episodes = emptyList(),
+                            ),
+                        hasLoaded = true,
+                    ),
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileRoot(
+                    state = AppUiState.Ready(readyState),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(refreshLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(searchDesc).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(MOBILE_HOME_PULL_REFRESH_TEST_TAG).performTouchInput {
+            swipeDown(
+                startY = top + 24f,
+                endY = bottom - 24f,
+                durationMillis = 300L,
+            )
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.RefreshHome), events)
+
+        events.clear()
+        composeRule.runOnIdle {
+            readyState = readyState.copy(backStack = listOf(AppDestination.Favorites))
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(refreshLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(searchDesc).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(MOBILE_FAVORITES_PULL_REFRESH_TEST_TAG).performTouchInput {
+            swipeDown(
+                startY = top + 24f,
+                endY = bottom - 24f,
+                durationMillis = 300L,
+            )
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.RefreshFavorites), events)
+
+        events.clear()
+        composeRule.runOnIdle {
+            readyState =
+                readyState.copy(
+                    favorites =
+                        FavoritesState(
+                            error = "Unable to reach server",
+                            hasLoaded = true,
+                        ),
+                )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(refreshLabel).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.RefreshFavorites), events)
+    }
+
+    @Test
+    fun mobileLibraryTopBarSwitcherHandlesMultipleAndSingleLibraries() {
+        val events = mutableListOf<AppEvent>()
+        val switchDesc = composeRule.activity.getString(R.string.library_switch_action)
+        val railDesc = composeRule.activity.getString(R.string.library_alphabet_rail_desc)
+        val jumpToSDesc = composeRule.activity.getString(R.string.library_alphabet_jump_to_letter, "S")
+        val moviesLib = LibrarySummary(id = "lib-movies", name = "Movies", kind = LibraryKind.MOVIES)
+        val showsLib = LibrarySummary(id = "lib-shows", name = "Shows", kind = LibraryKind.TV_SHOWS)
+        var readyState by mutableStateOf(
+            sampleLibraryReadyState().copy(
+                home = HomeState(libraries = listOf(moviesLib, showsLib)),
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileRoot(
+                    state = AppUiState.Ready(readyState),
+                    dispatch = { event ->
+                        events.add(event)
+                        if (event is AppEvent.SelectNav && event.nav is NavDestination.Library) {
+                            val nav = event.nav
+                            readyState =
+                                readyState.openLibrary(nav.libraryId, nav.name).let { opened ->
+                                    opened.copy(
+                                        library =
+                                            opened.library!!.copy(
+                                                items = listOf(sampleSearchCard(id = "show-1", title = "Andor")),
+                                                totalCount = 1u,
+                                                isLoading = false,
+                                            ),
+                                    )
+                                }
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val switcherNode = composeRule.onNodeWithContentDescription(switchDesc)
+        switcherNode.assertIsDisplayed()
+        assertTrue(switcherNode.getUnclippedBoundsInRoot().height >= 48.dp)
+        composeRule.onNodeWithText("Shows").assertDoesNotExist()
+
+        switcherNode.performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Shows").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf<AppEvent>(AppEvent.SelectNav(NavDestination.Library(showsLib.id, showsLib.name))),
+            events,
+        )
+        composeRule.onNodeWithText("Andor").assertIsDisplayed()
+
+        events.clear()
+        val indexA = LibraryAlphabet.indexOf("A")
+        val indexS = LibraryAlphabet.indexOf("S")
+        composeRule.onNodeWithContentDescription(railDesc).performTouchInput {
+            val startY = height * (indexA + 0.5f) / LibraryAlphabet.size.toFloat()
+            val endY = height * (indexS + 0.5f) / LibraryAlphabet.size.toFloat()
+            down(0, Offset(centerX, startY))
+            moveTo(0, Offset(centerX, endY))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(jumpToSDesc).assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription(railDesc).performTouchInput {
+            up(0)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(jumpToSDesc).assertDoesNotExist()
+        assertEquals(listOf<AppEvent>(AppEvent.LibraryJumpLetter("S")), events)
+
+        composeRule.runOnIdle {
+            readyState =
+                readyState.copy(
+                    home = HomeState(libraries = listOf(showsLib)),
+                )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(switchDesc).assertDoesNotExist()
+        composeRule.onNodeWithText("Shows").assertIsDisplayed()
+    }
+
+    @Test
+    fun mobileLibraryCompactFilterRowAvoidsDuplicatePillsAndSupportsPullToRefresh() {
+        val events = mutableListOf<AppEvent>()
+        val unwatchedLabel = composeRule.activity.getString(R.string.library_filter_status_unwatched)
+        val favoritesLabel = composeRule.activity.getString(R.string.library_filter_section_favorites)
+        val watchedLabel = composeRule.activity.getString(R.string.library_filter_status_watched)
+        val clearLabel = composeRule.activity.getString(R.string.action_clear)
+        val unwatchedPillLabel = composeRule.activity.getString(R.string.library_active_filter_pill, unwatchedLabel)
+        val favoritesPillLabel = composeRule.activity.getString(R.string.library_active_filter_pill, favoritesLabel)
+        val watchedPillLabel = composeRule.activity.getString(R.string.library_active_filter_pill, watchedLabel)
+        val sciFiPillLabel = composeRule.activity.getString(R.string.library_active_filter_pill, "Sci-Fi")
+        val letterPillLabel = composeRule.activity.getString(R.string.library_active_filter_pill, "M")
+        val filterCountLabel = composeRule.activity.getString(R.string.library_filter_button_count, 4)
+
+        val baseReady = sampleLibraryReadyState()
+        val initialFilters =
+            DEFAULT_LIBRARY_FILTERS.copy(
+                watchStatus = WatchStatusFilter.UNWATCHED,
+                favoritesOnly = true,
+                genres = listOf("Sci-Fi"),
+                startsWith = "M",
+            )
+        var readyState by mutableStateOf(
+            baseReady.copy(
+                library = baseReady.library!!.copy(filters = initialFilters),
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileRoot(
+                    state = AppUiState.Ready(readyState),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val inFilterRow = hasAnyAncestor(hasTestTag(MOBILE_LIBRARY_FILTER_ROW_TEST_TAG))
+        val filterTriggerNode = composeRule.onNode(inFilterRow and hasText(filterCountLabel))
+        val unwatchedChipNode = composeRule.onNode(inFilterRow and hasText(unwatchedLabel))
+        val favoritesChipNode = composeRule.onNode(inFilterRow and hasText(favoritesLabel))
+        filterTriggerNode.assertIsDisplayed().assertIsSelected()
+        unwatchedChipNode.assertIsDisplayed().assertIsSelected()
+        favoritesChipNode.assertIsDisplayed().assertIsSelected()
+
+        composeRule.onNodeWithText(unwatchedPillLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(favoritesPillLabel).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(MOBILE_LIBRARY_FILTER_ROW_TEST_TAG).performScrollToKey("genre-Sci-Fi")
+        composeRule.waitForIdle()
+        val sciFiPillNode = composeRule.onNode(inFilterRow and hasText(sciFiPillLabel))
+        sciFiPillNode.assertIsDisplayed()
+
+        val filterBounds = filterTriggerNode.getUnclippedBoundsInRoot()
+        val sciFiBounds = sciFiPillNode.getUnclippedBoundsInRoot()
+        assertTrue(abs((filterBounds.top - sciFiBounds.top).value) <= 1f)
+        assertTrue(abs((filterBounds.bottom - sciFiBounds.bottom).value) <= 1f)
+        sciFiPillNode.performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(MOBILE_LIBRARY_FILTER_ROW_TEST_TAG).performScrollToKey("letter-M")
+        composeRule.waitForIdle()
+        composeRule.onNode(inFilterRow and hasText(letterPillLabel)).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(MOBILE_LIBRARY_FILTER_ROW_TEST_TAG).performScrollToKey("clear-all-filters")
+        composeRule.waitForIdle()
+        composeRule.onNode(inFilterRow and hasText(clearLabel)).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.LibraryUpdateQuery(
+                    sortBy = LibrarySortBy.TITLE,
+                    sortOrder = SortOrder.ASCENDING,
+                    filters = initialFilters.copy(genres = emptyList()),
+                ),
+                AppEvent.LibraryResetFilters,
+            ),
+            events,
+        )
+
+        composeRule.runOnIdle {
+            readyState =
+                readyState.copy(
+                    library =
+                        readyState.library!!.copy(
+                            filters = DEFAULT_LIBRARY_FILTERS.copy(watchStatus = WatchStatusFilter.WATCHED),
+                        ),
+                )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(MOBILE_LIBRARY_FILTER_ROW_TEST_TAG).performScrollToKey("status-WATCHED")
+        composeRule.waitForIdle()
+        composeRule.onNode(inFilterRow and hasText(watchedPillLabel)).assertIsDisplayed()
+
+        events.clear()
+        composeRule.onNodeWithTag(MOBILE_LIBRARY_PULL_REFRESH_TEST_TAG).performTouchInput {
+            swipeDown(
+                startY = top + 24f,
+                endY = bottom - 24f,
+                durationMillis = 300L,
+            )
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.RefreshLibrary), events)
+    }
+
+    @Test
+    fun mobileLibraryAlphabetRailSupportsTapToggleScrubPreviewAndTightLandscape() {
+        assertEquals(0, alphabetLetterIndexForOffset(-10f, 270))
+        assertEquals(0, alphabetLetterIndexForOffset(0f, 270))
+        assertEquals(LibraryAlphabet.indexOf("M"), alphabetLetterIndexForOffset(135f, 270))
+        assertEquals(LibraryAlphabet.lastIndex, alphabetLetterIndexForOffset(270f, 270))
+        assertEquals(LibraryAlphabet.lastIndex, alphabetLetterIndexForOffset(400f, 270))
+        assertEquals(0, alphabetLetterIndexForOffset(50f, 0))
+
+        val events = mutableListOf<AppEvent>()
+        val railDesc = composeRule.activity.getString(R.string.library_alphabet_rail_desc)
+        val jumpToSDesc = composeRule.activity.getString(R.string.library_alphabet_jump_to_letter, "S")
+        var tightLandscape by mutableStateOf(false)
+        var fontScaleOverride by mutableFloatStateOf(1f)
+        var readyState by mutableStateOf(sampleLibraryReadyState())
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = fontScaleOverride),
+            ) {
+                ButterfinTheme {
+                    if (tightLandscape) {
+                        Box(modifier = Modifier.size(640.dp, 220.dp)) {
+                            MobileLibraryScreen(
+                                library = readyState.library!!,
+                                dispatch = { events.add(it) },
+                            )
+                        }
+                    } else {
+                        MobileRoot(
+                            state = AppUiState.Ready(readyState),
+                            dispatch = { events.add(it) },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val railBounds = composeRule.onNodeWithContentDescription(railDesc).getUnclippedBoundsInRoot()
+        val thirdCardBounds = composeRule.onNodeWithText("Movie 3").getUnclippedBoundsInRoot()
+        assertTrue(railBounds.left >= thirdCardBounds.right)
+
+        composeRule.onNodeWithText("M").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.LibraryJumpLetter("M")), events)
+
+        events.clear()
+        composeRule.runOnIdle {
+            readyState =
+                readyState.copy(
+                    library =
+                        readyState.library!!.copy(
+                            filters = DEFAULT_LIBRARY_FILTERS.copy(startsWith = "M"),
+                        ),
+                )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("M").assertIsSelected().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.LibraryJumpLetter("M")), events)
+
+        events.clear()
+        val indexA = LibraryAlphabet.indexOf("A")
+        val indexS = LibraryAlphabet.indexOf("S")
+        composeRule.onNodeWithContentDescription(railDesc).performTouchInput {
+            val startY = height * (indexA + 0.5f) / LibraryAlphabet.size.toFloat()
+            val endY = height * (indexS + 0.5f) / LibraryAlphabet.size.toFloat()
+            down(0, Offset(centerX, startY))
+            moveTo(0, Offset(centerX, endY))
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(jumpToSDesc).assertIsDisplayed()
+        assertTrue(events.isEmpty())
+
+        composeRule.onNodeWithContentDescription(railDesc).performTouchInput {
+            up(0)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(jumpToSDesc).assertDoesNotExist()
+        assertEquals(listOf<AppEvent>(AppEvent.LibraryJumpLetter("S")), events)
+
+        events.clear()
+        composeRule.runOnIdle {
+            readyState =
+                readyState.copy(
+                    library =
+                        readyState.library!!.copy(
+                            filters = DEFAULT_LIBRARY_FILTERS.copy(startsWith = "S"),
+                        ),
+                )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(railDesc).performTouchInput {
+            val startY = height * (indexA + 0.5f) / LibraryAlphabet.size.toFloat()
+            val endY = height * (indexS + 0.5f) / LibraryAlphabet.size.toFloat()
+            down(0, Offset(centerX, startY))
+            moveTo(0, Offset(centerX, endY))
+            up(0)
+        }
+        composeRule.waitForIdle()
+        assertTrue(events.isEmpty())
+
+        events.clear()
+        composeRule.runOnIdle {
+            readyState =
+                readyState.copy(
+                    library = readyState.library!!.copy(filters = DEFAULT_LIBRARY_FILTERS),
+                )
+            tightLandscape = true
+        }
+        composeRule.waitForIdle()
+
+        val hashBounds = composeRule.onNodeWithText("#").getUnclippedBoundsInRoot()
+        assertTrue(hashBounds.height >= 18.dp)
+
+        composeRule.onNodeWithText("Z").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.LibraryJumpLetter("Z")), events)
+
+        events.clear()
+        composeRule.runOnIdle {
+            tightLandscape = false
+            fontScaleOverride = 1.6f
+        }
+        composeRule.waitForIdle()
+
+        val scaledHashBounds = composeRule.onNodeWithText("#").getUnclippedBoundsInRoot()
+        assertTrue(scaledHashBounds.height >= 30.dp)
+        composeRule.onNodeWithText("Z").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.LibraryJumpLetter("Z")), events)
     }
 }
 

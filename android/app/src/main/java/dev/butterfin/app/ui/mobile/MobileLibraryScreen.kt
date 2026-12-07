@@ -1,13 +1,23 @@
 package dev.butterfin.app.ui.mobile
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -16,6 +26,11 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -27,26 +42,43 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.CollectionState
 import dev.butterfin.app.state.GenreState
 import dev.butterfin.app.state.LibraryState
-import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.LibraryAlphabet
@@ -55,25 +87,75 @@ import dev.butterfin.app.ui.shared.buildActiveFilterPills
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.librarySortTriggerLabel
 import uniffi.butterfin_core.LibrarySortBy
-import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.WatchStatusFilter
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+internal const val MOBILE_LIBRARY_FILTER_ROW_TEST_TAG = "mobile-library-filter-row"
+internal const val MOBILE_LIBRARY_PULL_REFRESH_TEST_TAG = "mobile-library-pull-refresh"
+private val ALPHABET_RAIL_WIDTH = 28.dp
+private val ALPHABET_RAIL_VERTICAL_PADDING = 4.dp
+private val ALPHABET_MIN_SLOT_HEIGHT = 12.dp
+private val ALPHABET_COMPACT_TEXT_THRESHOLD = 16.dp
+private val ALPHABET_SCROLLABLE_SLOT_HEIGHT = 20.dp
+private val ALPHABET_BUBBLE_SIZE = 48.dp
+private val ALPHABET_BUBBLE_MARGIN = 8.dp
+private val ALPHABET_LETTER_SHAPE = RoundedCornerShape(6.dp)
+private val ALPHABET_BASE_TEXT_STYLE = TextStyle(fontSize = 11.sp, lineHeight = 12.sp)
+private val ALPHABET_COMPACT_TEXT_STYLE = TextStyle(fontSize = 10.sp, lineHeight = 11.sp)
 
 private enum class MobileLibrarySheet {
     Sort,
     Filter,
 }
 
+@Stable
+private class AlphabetScrubState {
+    var letter by mutableStateOf<String?>(null)
+        private set
+    var yPx by mutableFloatStateOf(0f)
+        private set
+    var railHeightPx by mutableFloatStateOf(0f)
+        private set
+
+    fun update(
+        letter: String,
+        yPx: Float,
+        railHeightPx: Float,
+    ) {
+        this.letter = letter
+        this.yPx = yPx
+        this.railHeightPx = railHeightPx
+    }
+
+    fun clear() {
+        letter = null
+    }
+}
+
+internal fun alphabetLetterIndexForOffset(
+    yPx: Float,
+    heightPx: Int,
+    letterCount: Int = LibraryAlphabet.size,
+): Int {
+    if (heightPx <= 0 || letterCount <= 0) return 0
+    val fraction = (yPx / heightPx.toFloat()).coerceIn(0f, 1f)
+    return (fraction * letterCount).toInt().coerceIn(0, letterCount - 1)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobileLibraryScreen(
-    libraries: List<LibrarySummary>,
     library: LibraryState,
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
     val gridState = rememberLazyGridState()
+    val pullState = rememberPullToRefreshState()
+    val scrubState = remember(library.libraryId) { AlphabetScrubState() }
     var activeSheet by remember(library.libraryId) { mutableStateOf<MobileLibrarySheet?>(null) }
 
     LaunchedEffect(library.libraryId, library.sortBy, library.sortOrder, library.filters) {
@@ -84,7 +166,7 @@ internal fun MobileLibraryScreen(
         gridState = gridState,
         itemCount = library.items.size,
         hasMore = library.nextStartIndex != null,
-        isLoading = library.isLoading,
+        isLoading = library.isLoading || library.isRefreshing,
         isLoadingMore = library.isLoadingMore,
         onLoadMore = { dispatch(AppEvent.LibraryLoadMore) },
     )
@@ -95,32 +177,19 @@ internal fun MobileLibraryScreen(
             onUpdateFilters = { nextFilters ->
                 dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
             },
+            includeUnwatched = false,
+            includeFavorites = false,
         )
 
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (libraries.size > 1) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(
-                    items = libraries,
-                    key = { it.id },
-                    contentType = { "library-tab" },
-                ) { lib ->
-                    FilterChip(
-                        selected = lib.id == library.libraryId,
-                        onClick = { dispatch(AppEvent.SelectNav(NavDestination.Library(lib.id, lib.name))) },
-                        label = { Text(lib.name) },
-                    )
-                }
-            }
-        }
-
         LazyRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(MOBILE_LIBRARY_FILTER_ROW_TEST_TAG),
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -186,186 +255,248 @@ internal fun MobileLibraryScreen(
                             ),
                         )
                     },
+                    leadingIcon =
+                        if (isUnwatched) {
+                            {
+                                Icon(
+                                    imageVector = ButterfinIcons.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     label = { Text(stringResource(R.string.library_filter_status_unwatched)) },
                 )
             }
             item(key = "quick-favorites", contentType = "quick-chip") {
+                val isFavorites = library.filters.favoritesOnly
                 FilterChip(
-                    selected = library.filters.favoritesOnly,
+                    selected = isFavorites,
                     onClick = {
                         dispatch(
                             AppEvent.LibraryUpdateQuery(
                                 sortBy = library.sortBy,
                                 sortOrder = library.sortOrder,
-                                filters =
-                                    library.filters.copy(
-                                        favoritesOnly = !library.filters.favoritesOnly,
-                                    ),
+                                filters = library.filters.copy(favoritesOnly = !isFavorites),
                             ),
                         )
                     },
+                    leadingIcon =
+                        if (isFavorites) {
+                            {
+                                Icon(
+                                    imageVector = ButterfinIcons.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     label = { Text(stringResource(R.string.library_filter_section_favorites)) },
                 )
             }
-        }
-
-        if (activePills.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(
-                    items = activePills,
-                    key = { it.key },
-                    contentType = { "active-pill" },
-                ) { pill ->
-                    FilterChip(
-                        selected = true,
-                        onClick = pill.onRemove,
-                        label = {
-                            Text(stringResource(R.string.library_active_filter_pill, pill.label))
-                        },
-                    )
-                }
+            items(
+                items = activePills,
+                key = { it.key },
+                contentType = { "active-pill" },
+            ) { pill ->
+                FilterChip(
+                    selected = true,
+                    onClick = pill.onRemove,
+                    label = {
+                        Text(stringResource(R.string.library_active_filter_pill, pill.label))
+                    },
+                )
+            }
+            if (library.activeFilterCount > 0) {
                 item(key = "clear-all-filters", contentType = "clear-pill") {
                     FilterChip(
                         selected = false,
                         onClick = { dispatch(AppEvent.LibraryResetFilters) },
-                        label = { Text(stringResource(R.string.library_filter_clear_all)) },
+                        label = { Text(stringResource(R.string.action_clear)) },
                     )
                 }
             }
         }
 
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            items(
-                items = LibraryAlphabet,
-                key = { it },
-                contentType = { "alphabet-letter" },
-            ) { letter ->
-                FilterChip(
-                    selected = library.filters.startsWith == letter,
-                    onClick = { dispatch(AppEvent.LibraryJumpLetter(letter)) },
-                    label = { Text(letter) },
-                )
-            }
-        }
-
-        if (library.error != null) {
+        val error = library.error
+        if (error != null && library.items.isNotEmpty()) {
             Text(
-                text = library.error,
+                text = error,
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
         }
 
-        when {
-            library.isLoading && library.items.isEmpty() -> {
-                Box(
+        Box(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+        ) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                PullToRefreshBox(
+                    isRefreshing = library.isRefreshing,
+                    onRefresh = { dispatch(AppEvent.RefreshLibrary) },
+                    state = pullState,
                     modifier =
                         Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(color = colors.accent)
-                }
-            }
-
-            library.items.isEmpty() && library.error == null -> {
-                Column(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                ) {
-                    val startsWith = library.filters.startsWith
-                    val emptyMessage =
-                        when {
-                            library.activeFilterCount == 1 && startsWith != null -> {
-                                stringResource(R.string.library_empty_starts_with, startsWith)
-                            }
-
-                            library.activeFilterCount > 0 -> {
-                                stringResource(R.string.library_empty_filtered)
-                            }
-
-                            else -> {
-                                stringResource(R.string.library_empty)
-                            }
-                        }
-                    Text(
-                        text = emptyMessage,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = colors.mutedText,
-                    )
-                    if (library.activeFilterCount > 0) {
-                        OutlinedButton(onClick = { dispatch(AppEvent.LibraryResetFilters) }) {
-                            Text(stringResource(R.string.library_filter_reset))
-                        }
-                    }
-                }
-            }
-
-            else -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    state = gridState,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                    contentPadding =
-                        PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 8.dp,
-                            bottom = 24.dp,
-                        ),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    items(
-                        items = library.items,
-                        key = { it.id },
-                        contentType = { it.aspect },
-                    ) { card ->
-                        MobileMediaCard(
-                            card = card,
-                            onClick = { dispatch(AppEvent.CardClick(card)) },
-                            onLongClick = { dispatch(AppEvent.CardLongPress(card)) },
-                            forcePoster = true,
+                            .fillMaxHeight()
+                            .testTag(MOBILE_LIBRARY_PULL_REFRESH_TEST_TAG),
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = pullState,
+                            isRefreshing = library.isRefreshing,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                            containerColor = colors.railSurface,
+                            color = colors.accent,
                         )
-                    }
-                    if (library.isLoadingMore) {
-                        item(
-                            key = "library-loading-more",
-                            contentType = "loading-more",
-                            span = { GridItemSpan(maxLineSpan) },
-                        ) {
+                    },
+                ) {
+                    when {
+                        library.isLoading && library.items.isEmpty() -> {
                             Box(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 16.dp),
+                                modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(28.dp),
-                                    color = colors.accent,
-                                    strokeWidth = 3.dp,
+                                CircularProgressIndicator(color = colors.accent)
+                            }
+                        }
+
+                        error != null && library.items.isEmpty() -> {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                            ) {
+                                Text(
+                                    text = error,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    textAlign = TextAlign.Center,
                                 )
+                                OutlinedButton(onClick = { dispatch(AppEvent.RefreshLibrary) }) {
+                                    Text(stringResource(R.string.action_retry))
+                                }
+                            }
+                        }
+
+                        library.items.isEmpty() -> {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                            ) {
+                                val startsWith = library.filters.startsWith
+                                val emptyMessage =
+                                    when {
+                                        library.activeFilterCount == 1 && startsWith != null -> {
+                                            stringResource(R.string.library_empty_starts_with, startsWith)
+                                        }
+
+                                        library.activeFilterCount > 0 -> {
+                                            stringResource(R.string.library_empty_filtered)
+                                        }
+
+                                        else -> {
+                                            stringResource(R.string.library_empty)
+                                        }
+                                    }
+                                Text(
+                                    text = emptyMessage,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = colors.mutedText,
+                                    textAlign = TextAlign.Center,
+                                )
+                                if (library.activeFilterCount > 0) {
+                                    OutlinedButton(onClick = { dispatch(AppEvent.LibraryResetFilters) }) {
+                                        Text(stringResource(R.string.library_filter_reset))
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(3),
+                                state = gridState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding =
+                                    PaddingValues(
+                                        start = 16.dp,
+                                        end = 4.dp,
+                                        top = 8.dp,
+                                        bottom = 24.dp,
+                                    ),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                items(
+                                    items = library.items,
+                                    key = { it.id },
+                                    contentType = { it.aspect },
+                                ) { card ->
+                                    MobileMediaCard(
+                                        card = card,
+                                        onClick = { dispatch(AppEvent.CardClick(card)) },
+                                        onLongClick = { dispatch(AppEvent.CardLongPress(card)) },
+                                        forcePoster = true,
+                                    )
+                                }
+                                if (library.isLoadingMore) {
+                                    item(
+                                        key = "library-loading-more",
+                                        contentType = "loading-more",
+                                        span = { GridItemSpan(maxLineSpan) },
+                                    ) {
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 16.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(28.dp),
+                                                color = colors.accent,
+                                                strokeWidth = 3.dp,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
+
+                MobileAlphabetJumpRail(
+                    activeLetter = library.filters.startsWith,
+                    scrubState = scrubState,
+                    onSelectLetter = { letter -> dispatch(AppEvent.LibraryJumpLetter(letter)) },
+                    modifier =
+                        Modifier
+                            .width(ALPHABET_RAIL_WIDTH)
+                            .fillMaxHeight(),
+                )
             }
+
+            MobileAlphabetPreviewBubble(
+                scrubState = scrubState,
+                modifier = Modifier.align(Alignment.TopEnd),
+            )
         }
     }
 
@@ -400,6 +531,254 @@ internal fun MobileLibraryScreen(
         }
 
         null -> Unit
+    }
+}
+
+@Composable
+private fun MobileAlphabetJumpRail(
+    activeLetter: String?,
+    scrubState: AlphabetScrubState,
+    onSelectLetter: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val currentActiveLetter = rememberUpdatedState(activeLetter)
+    val currentOnSelectLetter = rememberUpdatedState(onSelectLetter)
+    val railDescription = stringResource(R.string.library_alphabet_rail_desc)
+    val density = LocalDensity.current
+    val railPaddingPx = with(density) { ALPHABET_RAIL_VERTICAL_PADDING.toPx() }
+    val fontScale = density.fontScale.coerceAtLeast(1f)
+    val fitAllMinHeight = ALPHABET_MIN_SLOT_HEIGHT * fontScale * LibraryAlphabet.size
+    val scrollableSlotHeight = ALPHABET_SCROLLABLE_SLOT_HEIGHT * fontScale
+    val compactTextThreshold = ALPHABET_COMPACT_TEXT_THRESHOLD * fontScale
+    val activeHighlightColor = remember(colors.accent) { colors.accent.copy(alpha = 0.22f) }
+
+    BoxWithConstraints(
+        modifier = modifier.padding(vertical = ALPHABET_RAIL_VERTICAL_PADDING),
+        contentAlignment = Alignment.Center,
+    ) {
+        val fitsAllLetters = maxHeight >= fitAllMinHeight
+        val slotHeight = maxHeight / LibraryAlphabet.size
+        val baseStyle =
+            if (fitsAllLetters && slotHeight < compactTextThreshold) {
+                ALPHABET_COMPACT_TEXT_STYLE
+            } else {
+                ALPHABET_BASE_TEXT_STYLE
+            }
+        val activeTextStyle =
+            remember(colors.accent, baseStyle) {
+                baseStyle.copy(color = colors.accent, fontWeight = FontWeight.Bold)
+            }
+        val inactiveTextStyle =
+            remember(colors.mutedText, baseStyle) {
+                baseStyle.copy(color = colors.mutedText, fontWeight = FontWeight.Medium)
+            }
+
+        if (fitsAllLetters) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .semantics { contentDescription = railDescription }
+                        .pointerInput(scrubState, railPaddingPx) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (size.height <= 0) return@awaitEachGesture
+                                down.consume()
+                                val totalHeightPx = size.height.toFloat() + railPaddingPx * 2f
+                                val startY = down.position.y
+                                val touchSlop = viewConfiguration.touchSlop
+                                var targetLetter =
+                                    LibraryAlphabet[alphabetLetterIndexForOffset(startY, size.height)]
+                                var hasDragged = false
+                                scrubState.update(
+                                    letter = targetLetter,
+                                    yPx = startY.coerceIn(0f, size.height.toFloat()) + railPaddingPx,
+                                    railHeightPx = totalHeightPx,
+                                )
+                                var pointerId = down.id
+                                var completedNormally = false
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change =
+                                            event.changes.firstOrNull { it.id == pointerId }
+                                                ?: event.changes.firstOrNull()
+                                                ?: break
+                                        pointerId = change.id
+                                        if (!change.pressed) {
+                                            if (!change.isConsumed) {
+                                                change.consume()
+                                                completedNormally = true
+                                            }
+                                            break
+                                        }
+                                        val y = change.position.y
+                                        val nextLetter =
+                                            LibraryAlphabet[alphabetLetterIndexForOffset(y, size.height)]
+                                        if (nextLetter != targetLetter || abs(y - startY) > touchSlop) {
+                                            hasDragged = true
+                                        }
+                                        targetLetter = nextLetter
+                                        scrubState.update(
+                                            letter = targetLetter,
+                                            yPx = y.coerceIn(0f, size.height.toFloat()) + railPaddingPx,
+                                            railHeightPx = totalHeightPx,
+                                        )
+                                        change.consume()
+                                    }
+                                } finally {
+                                    scrubState.clear()
+                                }
+                                if (completedNormally) {
+                                    val active = currentActiveLetter.value
+                                    if (!hasDragged || targetLetter != active) {
+                                        currentOnSelectLetter.value(targetLetter)
+                                    }
+                                }
+                            }
+                        },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                for (letter in LibraryAlphabet) {
+                    MobileAlphabetLetterSlot(
+                        letter = letter,
+                        isSelected = activeLetter == letter,
+                        scrubState = scrubState,
+                        activeTextStyle = activeTextStyle,
+                        inactiveTextStyle = inactiveTextStyle,
+                        activeHighlightColor = activeHighlightColor,
+                        useClickable = false,
+                        onSelectLetter = onSelectLetter,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .semantics { contentDescription = railDescription },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                for (letter in LibraryAlphabet) {
+                    MobileAlphabetLetterSlot(
+                        letter = letter,
+                        isSelected = activeLetter == letter,
+                        scrubState = null,
+                        activeTextStyle = activeTextStyle,
+                        inactiveTextStyle = inactiveTextStyle,
+                        activeHighlightColor = activeHighlightColor,
+                        useClickable = true,
+                        onSelectLetter = onSelectLetter,
+                        modifier = Modifier.height(scrollableSlotHeight),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileAlphabetLetterSlot(
+    letter: String,
+    isSelected: Boolean,
+    scrubState: AlphabetScrubState?,
+    activeTextStyle: TextStyle,
+    inactiveTextStyle: TextStyle,
+    activeHighlightColor: Color,
+    useClickable: Boolean,
+    onSelectLetter: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isHighlighted =
+        if (scrubState != null) {
+            (scrubState.letter ?: if (isSelected) letter else null) == letter
+        } else {
+            isSelected
+        }
+    val actionLabel =
+        stringResource(
+            if (isSelected) {
+                R.string.library_alphabet_clear_letter
+            } else {
+                R.string.library_alphabet_jump_to_letter
+            },
+            letter,
+        )
+    val interactionModifier =
+        if (useClickable) {
+            Modifier
+                .clickable(
+                    onClickLabel = actionLabel,
+                    onClick = { onSelectLetter(letter) },
+                ).semantics {
+                    selected = isSelected
+                }
+        } else {
+            Modifier.semantics(mergeDescendants = true) {
+                selected = isSelected
+                onClick(label = actionLabel) {
+                    onSelectLetter(letter)
+                    true
+                }
+            }
+        }
+
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp)
+                .clip(ALPHABET_LETTER_SHAPE)
+                .background(if (isHighlighted) activeHighlightColor else Color.Transparent)
+                .then(interactionModifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text = letter,
+            style = if (isHighlighted) activeTextStyle else inactiveTextStyle,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun MobileAlphabetPreviewBubble(
+    scrubState: AlphabetScrubState,
+    modifier: Modifier = Modifier,
+) {
+    val letter = scrubState.letter ?: return
+    val colors = ButterfinTheme.colors
+    val bubbleDescription = stringResource(R.string.library_alphabet_jump_to_letter, letter)
+
+    Box(
+        modifier =
+            modifier
+                .padding(end = ALPHABET_RAIL_WIDTH + 10.dp)
+                .offset {
+                    val bubblePx = ALPHABET_BUBBLE_SIZE.roundToPx()
+                    val marginPx = ALPHABET_BUBBLE_MARGIN.roundToPx()
+                    val maxTop = (scrubState.railHeightPx.roundToInt() - bubblePx - marginPx).coerceAtLeast(marginPx)
+                    val top = (scrubState.yPx.roundToInt() - bubblePx / 2).coerceIn(marginPx, maxTop)
+                    IntOffset(x = 0, y = top)
+                }.size(ALPHABET_BUBBLE_SIZE)
+                .clip(CircleShape)
+                .background(colors.accent)
+                .semantics { contentDescription = bubbleDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = letter,
+            color = colors.onAccent,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

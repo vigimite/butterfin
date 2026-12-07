@@ -366,6 +366,10 @@ class ButterfinViewModel(
                 loadMoreLibraryItems()
             }
 
+            AppEvent.RefreshLibrary -> {
+                refreshLibrary()
+            }
+
             is AppEvent.SelectSeason -> {
                 selectSeason(event.seriesId, event.seasonId)
             }
@@ -1202,7 +1206,11 @@ class ButterfinViewModel(
                     ),
                 library =
                     if (activeLibrary != null) {
-                        state.library?.copy(filterOptions = null)
+                        state.library?.copy(
+                            filterOptions = null,
+                            isRefreshing = false,
+                            isLoadingMore = false,
+                        )
                     } else {
                         null
                     },
@@ -2363,6 +2371,10 @@ class ButterfinViewModel(
 
             is NavDestination.Library -> {
                 val ready = currentReady() ?: return
+                if (ready.library?.libraryId != nav.libraryId) {
+                    cancelSlot(LoadSlot.LIBRARY)
+                    cancelSlot(LoadSlot.LIBRARY_MORE)
+                }
                 val target = ready.libraryState(nav.libraryId, nav.name)
                 updateReady { current ->
                     current
@@ -2755,6 +2767,19 @@ class ButterfinViewModel(
         loadLibraryFirstPage(lib.libraryId, lib.name, next.sortBy, next.sortOrder, next.filters)
     }
 
+    private fun refreshLibrary() {
+        val lib = currentReady()?.library ?: return
+        if (lib.isLoading || lib.isRefreshing) return
+        loadLibraryFirstPage(
+            libraryId = lib.libraryId,
+            name = lib.name,
+            sortBy = lib.sortBy,
+            sortOrder = lib.sortOrder,
+            filters = lib.filters,
+            refreshing = lib.items.isNotEmpty(),
+        )
+    }
+
     private fun ensureLibraryFilterOptions(libraryId: String) {
         val active = currentReady()?.library?.takeIf { it.libraryId == libraryId }
         if (active?.filterOptions != null) {
@@ -2816,12 +2841,30 @@ class ButterfinViewModel(
         sortOrder: SortOrder,
         filters: LibraryFilters,
         silent: Boolean = false,
+        refreshing: Boolean = false,
     ) {
         val core = client ?: return
         val expectedGeneration = sessionGeneration
         val libraryKind = currentReady()?.libraryKind(libraryId) ?: LibraryKind.OTHER
         cancelSlot(LoadSlot.LIBRARY_MORE)
-        if (!silent) {
+        if (refreshing) {
+            updateReady { ready ->
+                val active = ready.library
+                if (active == null || !active.matchesQuery(libraryId, sortBy, sortOrder, filters)) {
+                    return@updateReady ready
+                }
+                ready.copy(
+                    library =
+                        active.copy(
+                            isLoading = false,
+                            isRefreshing = true,
+                            isLoadingMore = false,
+                            error = null,
+                        ),
+                    cachedLibrariesById = ready.cachedLibrariesById - libraryId,
+                )
+            }
+        } else if (!silent) {
             updateReady { ready ->
                 val sameLibrary = ready.library?.takeIf { it.libraryId == libraryId }
                 val existingOptions = sameLibrary?.filterOptions
@@ -2870,6 +2913,7 @@ class ButterfinViewModel(
                             totalCount = page.totalCount,
                             nextStartIndex = page.nextStartIndex,
                             isLoading = false,
+                            isRefreshing = false,
                             isLoadingMore = false,
                             error = null,
                         ),
@@ -2881,6 +2925,17 @@ class ButterfinViewModel(
                 if (sessionGeneration != expectedGeneration) return@launchSlot
                 if (silent) {
                     Log.w(TAG, "Silent library refresh failed for $libraryId: ${e.displayMessage()}")
+                    updateReady { ready ->
+                        val active = ready.library
+                        if (
+                            active == null ||
+                            !active.isRefreshing ||
+                            !active.matchesQuery(libraryId, sortBy, sortOrder, filters)
+                        ) {
+                            return@updateReady ready
+                        }
+                        ready.copy(library = active.copy(isRefreshing = false))
+                    }
                 } else {
                     updateReady { ready ->
                         val active = ready.library
@@ -2891,6 +2946,7 @@ class ButterfinViewModel(
                             library =
                                 active.copy(
                                     isLoading = false,
+                                    isRefreshing = false,
                                     isLoadingMore = false,
                                     error = e.displayMessage(),
                                 ),
@@ -2905,7 +2961,7 @@ class ButterfinViewModel(
         val core = client ?: return
         val lib = currentReady()?.library ?: return
         val nextStart = lib.nextStartIndex ?: return
-        if (lib.isLoading || lib.isLoadingMore) return
+        if (lib.isLoading || lib.isRefreshing || lib.isLoadingMore) return
         val expectedGeneration = sessionGeneration
 
         updateReady { ready ->

@@ -186,6 +186,40 @@ class LibraryPreferencesTest {
         assertEquals("D", filteredJump.filters.startsWith)
         assertTrue(filteredJump.filters.favoritesOnly)
     }
+
+    @Test
+    fun switchingAwayFromRefreshingLibraryClearsRefreshingFlagInCache() {
+        val movieCard = sampleCard("mov-1", "Dune")
+        val showCard = sampleCard("show-1", "Andor")
+        var ready = sampleReadyState().openLibrary("lib-movies", "Movies")
+        ready =
+            ready.withLibraryState(
+                ready.library!!.copy(
+                    items = listOf(movieCard),
+                    totalCount = 1u,
+                    isLoading = false,
+                    isRefreshing = true,
+                ),
+            )
+        assertTrue(ready.library!!.isRefreshing)
+        assertFalse(ready.cachedLibrariesById["lib-movies"]!!.isRefreshing)
+
+        ready =
+            ready.withLibraryState(
+                LibraryState(
+                    libraryId = "lib-shows",
+                    name = "Shows",
+                    items = listOf(showCard),
+                    totalCount = 1u,
+                    isLoading = false,
+                ),
+            )
+
+        val cachedMovies = ready.cachedLibrariesById["lib-movies"]
+        assertTrue(cachedMovies != null)
+        assertFalse(cachedMovies!!.isRefreshing)
+        assertFalse(cachedMovies.isLoading)
+    }
 }
 
 private fun sampleReadyState(libraryPrefsById: Map<String, LibraryViewPreferences> = emptyMap()): ReadyState =
