@@ -15,18 +15,24 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +44,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -63,12 +71,20 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 private const val TAG = "MobilePlayerGestures"
 private const val MS_PER_SECOND = 1_000L
 internal const val DOUBLE_TAP_STACK_WINDOW_MS = 750L
+internal const val TOUCH_LOCK_UNLOCK_AUTO_HIDE_MS = 3_000L
+internal const val HORIZONTAL_SEEK_FULL_WIDTH_SPAN_MS = 90_000L
+private const val MIN_DOUBLE_TAP_TIMEOUT_MS = 350L
+private const val TAP_SEEK_BACK_MAX_FRACTION = 0.40f
+private const val TAP_SEEK_FORWARD_MIN_FRACTION = 0.60f
+private const val DOUBLE_TAP_DRIFT_SLOP_MULTIPLIER = 2f
 private const val VERTICAL_FEEDBACK_HIDE_MS = 850L
 private const val VERTICAL_LOCK_RATIO = 1.25f
+private const val HORIZONTAL_LOCK_RATIO = 1.25f
 private const val VERTICAL_SPAN_FRACTION = 0.65f
 private const val MIN_WINDOW_BRIGHTNESS = 0.01f
 private const val SEEK_PILL_PULSE_START = 0.88f
@@ -99,6 +115,7 @@ internal enum class VerticalDragZone {
 private enum class GestureMode {
     Pending,
     VerticalDrag,
+    HorizontalSeek,
     SpeedBoostHeld,
     Ignored,
 }
@@ -128,7 +145,7 @@ internal class DoubleTapSeekAccumulator(
         zone: TapSeekZone,
         nowMs: Long,
     ): Boolean {
-        if (zone == TapSeekZone.Center) return false
+        if (zone == TapSeekZone.Center || lastTapElapsedMs == Long.MIN_VALUE) return false
         return activeZone == zone && nowMs - lastTapElapsedMs <= stackWindowMs
     }
 
@@ -137,6 +154,7 @@ internal class DoubleTapSeekAccumulator(
         seekBackSeconds: Int,
         seekForwardSeconds: Int,
         nowMs: Long,
+        windowReferenceMs: Long = nowMs,
     ): StackedSeekState? {
         val step =
             when (zone) {
@@ -144,7 +162,10 @@ internal class DoubleTapSeekAccumulator(
                 TapSeekZone.Forward -> seekForwardSeconds.coerceAtLeast(1)
                 TapSeekZone.Center -> return null
             }
-        val withinWindow = activeZone == zone && nowMs - lastTapElapsedMs <= stackWindowMs
+        val withinWindow =
+            activeZone == zone &&
+                lastTapElapsedMs != Long.MIN_VALUE &&
+                windowReferenceMs - lastTapElapsedMs <= stackWindowMs
         accumulatedSeconds = if (withinWindow) accumulatedSeconds + step else step
         activeZone = zone
         lastTapElapsedMs = nowMs
@@ -170,10 +191,33 @@ internal fun classifyTapSeekZone(
     if (width <= 0f) return TapSeekZone.Center
     val fraction = (x / width).coerceIn(0f, 1f)
     return when {
-        fraction < 1f / 3f -> TapSeekZone.Back
-        fraction > 2f / 3f -> TapSeekZone.Forward
+        fraction < TAP_SEEK_BACK_MAX_FRACTION -> TapSeekZone.Back
+        fraction > TAP_SEEK_FORWARD_MIN_FRACTION -> TapSeekZone.Forward
         else -> TapSeekZone.Center
     }
+}
+
+internal fun isWithinHorizontalSeekBounds(
+    x: Float,
+    width: Float,
+    horizontalEdgeInsetPx: Float,
+): Boolean {
+    if (width <= 0f || width <= horizontalEdgeInsetPx * 2f) return false
+    return x >= horizontalEdgeInsetPx && x <= width - horizontalEdgeInsetPx
+}
+
+internal fun computeHorizontalSeekTargetMs(
+    startPositionMs: Long,
+    dragDeltaX: Float,
+    viewportWidthPx: Float,
+    durationMs: Long,
+): Long {
+    if (durationMs <= 0L) return startPositionMs.coerceAtLeast(0L)
+    val clampedStart = startPositionMs.coerceIn(0L, durationMs)
+    if (viewportWidthPx <= 0f || !dragDeltaX.isFinite()) return clampedStart
+    val spanMs = minOf(durationMs, HORIZONTAL_SEEK_FULL_WIDTH_SPAN_MS)
+    val deltaMs = ((dragDeltaX.toDouble() / viewportWidthPx.toDouble()) * spanMs.toDouble()).roundToLong()
+    return (clampedStart + deltaMs).coerceIn(0L, durationMs)
 }
 
 internal fun classifyVerticalDragZone(
@@ -215,6 +259,20 @@ private class MobileGestureFeedbackState {
     var verticalFeedback: VerticalAdjustmentFeedback? by mutableStateOf(null)
 }
 
+private class PendingTapState {
+    var zone: TapSeekZone? = null
+    var elapsedMs: Long = Long.MIN_VALUE
+    var generation: Long = 0L
+    var singleTapJob: Job? = null
+
+    fun clear() {
+        singleTapJob?.cancel()
+        singleTapJob = null
+        zone = null
+        elapsedMs = Long.MIN_VALUE
+    }
+}
+
 internal class BrightnessOverrideMemory {
     var initialBrightness: Float? = null
     var overrideBrightness: Float? = null
@@ -230,8 +288,14 @@ internal fun MobilePlayerGestureLayer(
     seekBackSeconds: Int,
     seekForwardSeconds: Int,
     brightnessMemory: BrightnessOverrideMemory,
+    currentPositionMs: () -> Long,
+    durationMs: () -> Long,
     onSingleTap: () -> Unit,
     onDoubleTapSeek: (Long) -> Unit,
+    onBeginHorizontalSeek: (Long) -> Unit,
+    onUpdateHorizontalSeek: (Long) -> Unit,
+    onCommitHorizontalSeek: () -> Unit,
+    onCancelHorizontalSeek: () -> Unit,
     onSpeedHoldChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -239,6 +303,7 @@ internal fun MobilePlayerGestureLayer(
     val density = LocalDensity.current
     val gestureScope = rememberCoroutineScope()
     val feedback = remember { MobileGestureFeedbackState() }
+    val pendingTap = remember { PendingTapState() }
     val accumulator = remember { DoubleTapSeekAccumulator() }
     val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
 
@@ -246,8 +311,14 @@ internal fun MobilePlayerGestureLayer(
     val currentGesturesEnabled = rememberUpdatedState(gesturesEnabled)
     val currentSeekBackSeconds = rememberUpdatedState(seekBackSeconds)
     val currentSeekForwardSeconds = rememberUpdatedState(seekForwardSeconds)
+    val currentPositionProvider = rememberUpdatedState(currentPositionMs)
+    val currentDurationProvider = rememberUpdatedState(durationMs)
     val currentOnSingleTap = rememberUpdatedState(onSingleTap)
     val currentOnDoubleTapSeek = rememberUpdatedState(onDoubleTapSeek)
+    val currentOnBeginHorizontalSeek = rememberUpdatedState(onBeginHorizontalSeek)
+    val currentOnUpdateHorizontalSeek = rememberUpdatedState(onUpdateHorizontalSeek)
+    val currentOnCommitHorizontalSeek = rememberUpdatedState(onCommitHorizontalSeek)
+    val currentOnCancelHorizontalSeek = rememberUpdatedState(onCancelHorizontalSeek)
     val currentOnSpeedHoldChange = rememberUpdatedState(onSpeedHoldChange)
 
     val horizontalInsetPx = with(density) { HORIZONTAL_EDGE_INSET.toPx() }
@@ -256,6 +327,7 @@ internal fun MobilePlayerGestureLayer(
 
     LaunchedEffect(gesturesEnabled) {
         if (!gesturesEnabled) {
+            pendingTap.clear()
             feedback.verticalFeedback = null
             feedback.seekFeedback = null
             accumulator.clear()
@@ -264,6 +336,7 @@ internal fun MobilePlayerGestureLayer(
 
     DisposableEffect(Unit) {
         onDispose {
+            pendingTap.clear()
             currentOnSpeedHoldChange.value(false)
         }
     }
@@ -274,15 +347,25 @@ internal fun MobilePlayerGestureLayer(
                 .fillMaxSize()
                 .testTag(MOBILE_GESTURE_LAYER_TEST_TAG)
                 .pointerInput(horizontalInsetPx, verticalInsetPx, minVerticalSpanPx) {
-                    var pendingTapZone: TapSeekZone? = null
-                    var pendingTapElapsedMs = Long.MIN_VALUE
-                    var singleTapJob: Job? = null
                     var seekHideJob: Job? = null
                     var verticalHideJob: Job? = null
 
+                    fun scheduleSeekFeedbackHide(generation: Long) {
+                        seekHideJob?.cancel()
+                        seekHideJob =
+                            gestureScope.launch {
+                                delay(DOUBLE_TAP_STACK_WINDOW_MS)
+                                if (feedback.seekFeedback?.generation == generation) {
+                                    feedback.seekFeedback = null
+                                    accumulator.clear()
+                                }
+                            }
+                    }
+
                     fun triggerStackedSeek(
                         zone: TapSeekZone,
-                        nowMs: Long,
+                        downElapsedMs: Long,
+                        upElapsedMs: Long,
                     ) {
                         val backSecs = currentSeekBackSeconds.value
                         val forwardSecs = currentSeekForwardSeconds.value
@@ -291,7 +374,8 @@ internal fun MobilePlayerGestureLayer(
                                 zone = zone,
                                 seekBackSeconds = backSecs,
                                 seekForwardSeconds = forwardSecs,
-                                nowMs = nowMs,
+                                nowMs = upElapsedMs,
+                                windowReferenceMs = downElapsedMs,
                             ) ?: return
                         val stepMs =
                             when (zone) {
@@ -301,16 +385,7 @@ internal fun MobilePlayerGestureLayer(
                             }
                         feedback.seekFeedback = stacked
                         currentOnDoubleTapSeek.value(stepMs)
-                        seekHideJob?.cancel()
-                        val generation = stacked.generation
-                        seekHideJob =
-                            gestureScope.launch {
-                                delay(DOUBLE_TAP_STACK_WINDOW_MS)
-                                if (feedback.seekFeedback?.generation == generation) {
-                                    feedback.seekFeedback = null
-                                    accumulator.clear()
-                                }
-                            }
+                        scheduleSeekFeedbackHide(stacked.generation)
                     }
 
                     awaitEachGesture {
@@ -323,7 +398,9 @@ internal fun MobilePlayerGestureLayer(
                         val width = size.width.toFloat()
                         val height = size.height.toFloat()
                         val touchSlop = viewConfiguration.touchSlop
-                        val doubleTapTimeoutMs = viewConfiguration.doubleTapTimeoutMillis
+                        val doubleTapDriftLimit = touchSlop * DOUBLE_TAP_DRIFT_SLOP_MULTIPLIER
+                        val effectiveDoubleTapTimeoutMs =
+                            maxOf(viewConfiguration.doubleTapTimeoutMillis, MIN_DOUBLE_TAP_TIMEOUT_MS)
                         val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
                         val tapZone = classifyTapSeekZone(downPos.x, width)
                         val verticalZone =
@@ -335,28 +412,43 @@ internal fun MobilePlayerGestureLayer(
                                 horizontalEdgeInsetPx = horizontalInsetPx,
                                 verticalEdgeInsetPx = verticalInsetPx,
                             )
-                        val gestureSpanPx = (height * VERTICAL_SPAN_FRACTION).coerceAtLeast(minVerticalSpanPx)
-                        val isDoubleTapCandidate =
-                            tapZone != TapSeekZone.Center && (
-                                accumulator.isStackActive(tapZone, downElapsedMs) ||
-                                    (pendingTapZone == tapZone && downElapsedMs - pendingTapElapsedMs <= doubleTapTimeoutMs)
+                        val canStartHorizontalSeek =
+                            isWithinHorizontalSeekBounds(
+                                x = downPos.x,
+                                width = width,
+                                horizontalEdgeInsetPx = horizontalInsetPx,
                             )
+                        val gestureSpanPx = (height * VERTICAL_SPAN_FRACTION).coerceAtLeast(minVerticalSpanPx)
+                        val isStackActive = accumulator.isStackActive(tapZone, downElapsedMs)
+                        val matchesPendingTap =
+                            pendingTap.zone == tapZone &&
+                                pendingTap.elapsedMs != Long.MIN_VALUE &&
+                                downElapsedMs - pendingTap.elapsedMs <= effectiveDoubleTapTimeoutMs
+                        val isDoubleTapCandidate =
+                            tapZone != TapSeekZone.Center && (isStackActive || matchesPendingTap)
                         if (isDoubleTapCandidate) {
-                            singleTapJob?.cancel()
-                            pendingTapZone = null
+                            pendingTap.clear()
+                            if (isStackActive) {
+                                seekHideJob?.cancel()
+                            }
+                        } else if (pendingTap.zone != null) {
+                            pendingTap.clear()
                         }
 
                         var mode = GestureMode.Pending
                         var startFraction = 0f
                         var lastAppliedVolumeIndex = -1
+                        var horizontalSeekStartMs = 0L
+                        var horizontalSeekDurationMs = 0L
+                        var horizontalSeekCommitted = false
                         val longPressJob =
                             gestureScope.launch {
                                 delay(longPressTimeoutMs)
                                 if (mode == GestureMode.Pending) {
-                                    singleTapJob?.cancel()
-                                    pendingTapZone = null
+                                    pendingTap.clear()
                                     if (currentGesturesEnabled.value && currentIsPlaying.value) {
                                         mode = GestureMode.SpeedBoostHeld
+                                        seekHideJob?.cancel()
                                         accumulator.clear()
                                         feedback.seekFeedback = null
                                         currentOnSpeedHoldChange.value(true)
@@ -408,34 +500,51 @@ internal fun MobilePlayerGestureLayer(
                                             change?.consume()
                                         }
 
+                                        GestureMode.HorizontalSeek -> {
+                                            if (change != null && !change.isConsumed && currentGesturesEnabled.value) {
+                                                change.consume()
+                                                horizontalSeekCommitted = true
+                                                currentOnCommitHorizontalSeek.value()
+                                            }
+                                        }
+
                                         GestureMode.Pending -> {
                                             if (change != null && !change.isConsumed && currentGesturesEnabled.value) {
+                                                val upElapsedMs = SystemClock.elapsedRealtime()
                                                 when {
                                                     isDoubleTapCandidate -> {
-                                                        triggerStackedSeek(tapZone, downElapsedMs)
+                                                        triggerStackedSeek(
+                                                            zone = tapZone,
+                                                            downElapsedMs = downElapsedMs,
+                                                            upElapsedMs = upElapsedMs,
+                                                        )
                                                     }
 
                                                     tapZone == TapSeekZone.Center -> {
-                                                        singleTapJob?.cancel()
-                                                        pendingTapZone = null
+                                                        pendingTap.clear()
+                                                        seekHideJob?.cancel()
                                                         accumulator.clear()
                                                         feedback.seekFeedback = null
                                                         currentOnSingleTap.value()
                                                     }
 
                                                     else -> {
-                                                        singleTapJob?.cancel()
-                                                        pendingTapZone = tapZone
-                                                        pendingTapElapsedMs = downElapsedMs
-                                                        singleTapJob =
+                                                        pendingTap.clear()
+                                                        val generation = pendingTap.generation + 1L
+                                                        pendingTap.generation = generation
+                                                        pendingTap.zone = tapZone
+                                                        pendingTap.elapsedMs = upElapsedMs
+                                                        pendingTap.singleTapJob =
                                                             gestureScope.launch {
-                                                                delay(doubleTapTimeoutMs)
+                                                                delay(effectiveDoubleTapTimeoutMs)
                                                                 if (
-                                                                    pendingTapZone == tapZone &&
-                                                                    pendingTapElapsedMs == downElapsedMs &&
+                                                                    pendingTap.generation == generation &&
+                                                                    pendingTap.zone == tapZone &&
                                                                     currentGesturesEnabled.value
                                                                 ) {
-                                                                    pendingTapZone = null
+                                                                    pendingTap.zone = null
+                                                                    pendingTap.elapsedMs = Long.MIN_VALUE
+                                                                    pendingTap.singleTapJob = null
                                                                     currentOnSingleTap.value()
                                                                 }
                                                             }
@@ -458,44 +567,106 @@ internal fun MobilePlayerGestureLayer(
                                 val dy = change.position.y - downPos.y
                                 when (mode) {
                                     GestureMode.Pending -> {
-                                        if (hypot(dx, dy) > touchSlop) {
+                                        val distance = hypot(dx, dy)
+                                        if (distance > touchSlop) {
                                             longPressJob.cancel()
-                                            singleTapJob?.cancel()
-                                            pendingTapZone = null
-                                            if (
-                                                verticalZone != VerticalDragZone.None &&
-                                                abs(dy) > abs(dx) * VERTICAL_LOCK_RATIO &&
-                                                currentGesturesEnabled.value
-                                            ) {
-                                                mode = GestureMode.VerticalDrag
-                                                verticalHideJob?.cancel()
-                                                startFraction =
-                                                    when (verticalZone) {
-                                                        VerticalDragZone.Brightness -> readWindowBrightness(context)
-                                                        VerticalDragZone.Volume -> readMediaVolumeFraction(audioManager)
-                                                        VerticalDragZone.None -> 0f
-                                                    }
-                                                lastAppliedVolumeIndex =
-                                                    if (verticalZone == VerticalDragZone.Volume) {
-                                                        audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: -1
+                                            if (!isDoubleTapCandidate || distance > doubleTapDriftLimit) {
+                                                val canLockVertical =
+                                                    verticalZone != VerticalDragZone.None &&
+                                                        abs(dy) > abs(dx) * VERTICAL_LOCK_RATIO &&
+                                                        currentGesturesEnabled.value
+                                                val activeDurationMs =
+                                                    if (canStartHorizontalSeek) {
+                                                        currentDurationProvider.value()
                                                     } else {
-                                                        -1
+                                                        0L
                                                     }
-                                                applyVerticalAdjustment(
-                                                    computeAdjustedFraction(startFraction, dy, gestureSpanPx),
-                                                )
-                                                change.consume()
-                                            } else {
-                                                mode = GestureMode.Ignored
+                                                val canLockHorizontal =
+                                                    activeDurationMs > 0L &&
+                                                        abs(dx) > abs(dy) * HORIZONTAL_LOCK_RATIO &&
+                                                        currentGesturesEnabled.value
+                                                when {
+                                                    canLockVertical -> {
+                                                        pendingTap.clear()
+                                                        seekHideJob?.cancel()
+                                                        accumulator.clear()
+                                                        feedback.seekFeedback = null
+                                                        mode = GestureMode.VerticalDrag
+                                                        verticalHideJob?.cancel()
+                                                        startFraction =
+                                                            when (verticalZone) {
+                                                                VerticalDragZone.Brightness -> readWindowBrightness(context)
+                                                                VerticalDragZone.Volume -> readMediaVolumeFraction(audioManager)
+                                                                VerticalDragZone.None -> 0f
+                                                            }
+                                                        lastAppliedVolumeIndex =
+                                                            if (verticalZone == VerticalDragZone.Volume) {
+                                                                audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: -1
+                                                            } else {
+                                                                -1
+                                                            }
+                                                        applyVerticalAdjustment(
+                                                            computeAdjustedFraction(startFraction, dy, gestureSpanPx),
+                                                        )
+                                                        change.consume()
+                                                    }
+
+                                                    canLockHorizontal -> {
+                                                        pendingTap.clear()
+                                                        seekHideJob?.cancel()
+                                                        accumulator.clear()
+                                                        feedback.seekFeedback = null
+                                                        verticalHideJob?.cancel()
+                                                        feedback.verticalFeedback = null
+                                                        mode = GestureMode.HorizontalSeek
+                                                        horizontalSeekStartMs = currentPositionProvider.value()
+                                                        horizontalSeekDurationMs = activeDurationMs
+                                                        val targetMs =
+                                                            computeHorizontalSeekTargetMs(
+                                                                startPositionMs = horizontalSeekStartMs,
+                                                                dragDeltaX = dx,
+                                                                viewportWidthPx = width,
+                                                                durationMs = horizontalSeekDurationMs,
+                                                            )
+                                                        currentOnBeginHorizontalSeek.value(targetMs)
+                                                        change.consume()
+                                                    }
+
+                                                    else -> {
+                                                        pendingTap.clear()
+                                                        mode = GestureMode.Ignored
+                                                    }
+                                                }
                                             }
                                         }
                                     }
 
                                     GestureMode.VerticalDrag -> {
+                                        if (!currentGesturesEnabled.value) {
+                                            break
+                                        }
                                         change.consume()
                                         applyVerticalAdjustment(
                                             computeAdjustedFraction(startFraction, dy, gestureSpanPx),
                                         )
+                                    }
+
+                                    GestureMode.HorizontalSeek -> {
+                                        if (!currentGesturesEnabled.value) {
+                                            break
+                                        }
+                                        val moved = change.positionChanged()
+                                        change.consume()
+                                        if (moved) {
+                                            val targetMs =
+                                                computeHorizontalSeekTargetMs(
+                                                    startPositionMs = horizontalSeekStartMs,
+                                                    dragDeltaX = dx,
+                                                    viewportWidthPx = width,
+                                                    durationMs = horizontalSeekDurationMs,
+                                                )
+                                            currentOnUpdateHorizontalSeek.value(targetMs)
+                                        }
                                     }
 
                                     GestureMode.SpeedBoostHeld -> {
@@ -510,6 +681,9 @@ internal fun MobilePlayerGestureLayer(
                             if (mode == GestureMode.SpeedBoostHeld) {
                                 currentOnSpeedHoldChange.value(false)
                             }
+                            if (mode == GestureMode.HorizontalSeek && !horizontalSeekCommitted) {
+                                currentOnCancelHorizontalSeek.value()
+                            }
                             if (mode == GestureMode.VerticalDrag) {
                                 verticalHideJob?.cancel()
                                 verticalHideJob =
@@ -517,6 +691,10 @@ internal fun MobilePlayerGestureLayer(
                                         delay(VERTICAL_FEEDBACK_HIDE_MS)
                                         feedback.verticalFeedback = null
                                     }
+                            }
+                            val activeSeekFeedback = feedback.seekFeedback
+                            if (activeSeekFeedback != null && seekHideJob?.isActive != true) {
+                                scheduleSeekFeedbackHide(activeSeekFeedback.generation)
                             }
                         }
                     }
@@ -542,7 +720,9 @@ private fun MobileGestureFeedbackOverlay(
                 modifier =
                     Modifier
                         .align(Alignment.TopCenter)
-                        .statusBarsPadding()
+                        .windowInsetsPadding(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                        ).statusBarsPadding()
                         .padding(top = 18.dp),
             )
         }
@@ -560,7 +740,9 @@ private fun MobileGestureFeedbackOverlay(
                 modifier =
                     Modifier
                         .align(alignment)
-                        .padding(horizontal = 32.dp),
+                        .windowInsetsPadding(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
+                        ).padding(horizontal = 32.dp),
             )
         }
 
@@ -571,7 +753,9 @@ private fun MobileGestureFeedbackOverlay(
                 modifier =
                     Modifier
                         .align(Alignment.TopCenter)
-                        .statusBarsPadding()
+                        .windowInsetsPadding(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                        ).statusBarsPadding()
                         .padding(top = 20.dp),
             )
         }
@@ -584,6 +768,18 @@ internal fun MobileTouchLockOverlay(
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
+    var showUnlockControls by remember { mutableStateOf(true) }
+    var unlockRevealGeneration by remember { mutableLongStateOf(0L) }
+    val unlockInteractionSource = remember { MutableInteractionSource() }
+    val isUnlockPressed by unlockInteractionSource.collectIsPressedAsState()
+
+    LaunchedEffect(showUnlockControls, unlockRevealGeneration, isUnlockPressed) {
+        if (showUnlockControls && !isUnlockPressed) {
+            delay(TOUCH_LOCK_UNLOCK_AUTO_HIDE_MS)
+            showUnlockControls = false
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier =
@@ -593,50 +789,76 @@ internal fun MobileTouchLockOverlay(
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            val downPos = down.position
+                            val pointerId = down.id
+                            val touchSlop = viewConfiguration.touchSlop
+                            var dragged = false
+                            var multiTouch = false
                             down.consume()
                             while (true) {
                                 val event = awaitPointerEvent()
                                 var anyPressed = false
+                                var pressedCount = 0
                                 for (change in event.changes) {
                                     change.consume()
                                     if (change.pressed) {
                                         anyPressed = true
+                                        pressedCount += 1
+                                    }
+                                    if (change.id == pointerId) {
+                                        val dx = change.position.x - downPos.x
+                                        val dy = change.position.y - downPos.y
+                                        if (hypot(dx, dy) > touchSlop) {
+                                            dragged = true
+                                        }
                                     }
                                 }
+                                if (pressedCount > 1) {
+                                    multiTouch = true
+                                }
                                 if (!anyPressed) break
+                            }
+                            if (!dragged && !multiTouch) {
+                                showUnlockControls = true
+                                unlockRevealGeneration += 1L
                             }
                         }
                     },
         )
-        Surface(
-            onClick = onUnlock,
-            shape = GESTURE_PILL_SHAPE,
-            color = colors.railSurface.copy(alpha = 0.78f),
-            contentColor = Color.White,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-            modifier =
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 24.dp)
-                    .testTag(MOBILE_UNLOCK_PILL_TEST_TAG),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        if (showUnlockControls) {
+            Surface(
+                onClick = onUnlock,
+                shape = GESTURE_PILL_SHAPE,
+                color = colors.railSurface.copy(alpha = 0.78f),
+                contentColor = Color.White,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                interactionSource = unlockInteractionSource,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.End),
+                        ).statusBarsPadding()
+                        .padding(top = 12.dp, end = 16.dp)
+                        .testTag(MOBILE_UNLOCK_PILL_TEST_TAG),
             ) {
-                Icon(
-                    imageVector = ButterfinIcons.LockOpen,
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.player_unlock_controls),
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = ButterfinIcons.LockOpen,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.player_unlock_controls),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -850,7 +1072,7 @@ private fun applyMediaVolume(
     return targetIndex
 }
 
-private tailrec fun Context.findActivityWindow(): Window? =
+internal tailrec fun Context.findActivityWindow(): Window? =
     when (this) {
         is Activity -> window
         is ContextWrapper -> baseContext.findActivityWindow()

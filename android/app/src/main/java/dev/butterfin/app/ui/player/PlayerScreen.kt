@@ -1,5 +1,8 @@
 package dev.butterfin.app.ui.player
 
+import android.os.Build
+import android.view.Window
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
@@ -14,18 +17,22 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +70,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -74,6 +82,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.ContentFrame
 import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
@@ -211,6 +225,7 @@ internal fun PlayerScreenContent(
             null
         }
     var isTouchLocked by remember { mutableStateOf(false) }
+    var isGestureHorizontalScrubbing by remember { mutableStateOf(false) }
     val brightnessMemory = remember { BrightnessOverrideMemory() }
     val inPip = !isTv && isInPictureInPictureMode
     val touchLocked = !isTv && !inPip && isTouchLocked
@@ -256,6 +271,8 @@ internal fun PlayerScreenContent(
     LaunchedEffect(inPip) {
         if (inPip) {
             isTouchLocked = false
+            isGestureHorizontalScrubbing = false
+            controller.cancelScrub()
             controller.setSpeedHoldBoost(false)
             controller.closeSyncAdjuster()
             controller.closePicker()
@@ -265,8 +282,60 @@ internal fun PlayerScreenContent(
 
     if (!isTv) {
         val context = LocalContext.current
+        val view = LocalView.current
+        val lifecycleOwner = LocalLifecycleOwner.current
         val currentOnPipStateChanged = rememberUpdatedState(onPipStateChanged)
         val currentOnRegisterPipHandlers = rememberUpdatedState(onRegisterPipHandlers)
+
+        LaunchedEffect(controller.isTouchScrubbing, inPip, touchLocked) {
+            if (!controller.isTouchScrubbing || inPip || touchLocked) {
+                isGestureHorizontalScrubbing = false
+            }
+        }
+
+        DisposableEffect(context, view, lifecycleOwner, inPip) {
+            val window = context.findActivityWindow()
+            if (window == null) {
+                onDispose {}
+            } else {
+                val insetsController = WindowCompat.getInsetsController(window, view)
+                if (!inPip) {
+                    val previousBehavior = insetsController.systemBarsBehavior
+                    val previousCutoutMode = applyFullscreenCutoutModeIfNeeded(window)
+
+                    fun applyImmersiveFullscreen() {
+                        insetsController.systemBarsBehavior =
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        insetsController.hide(WindowInsetsCompat.Type.systemBars())
+                    }
+
+                    applyImmersiveFullscreen()
+                    val observer =
+                        LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                applyImmersiveFullscreen()
+                            }
+                        }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                        insetsController.show(WindowInsetsCompat.Type.systemBars())
+                        insetsController.systemBarsBehavior =
+                            if (previousBehavior >= 0) {
+                                previousBehavior
+                            } else {
+                                WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                            }
+                        if (previousCutoutMode != null) {
+                            restoreDisplayCutoutModeIfNeeded(window, previousCutoutMode)
+                        }
+                    }
+                } else {
+                    insetsController.show(WindowInsetsCompat.Type.systemBars())
+                    onDispose {}
+                }
+            }
+        }
 
         DisposableEffect(context) {
             brightnessMemory.initialBrightness = readWindowBrightnessOverride(context)
@@ -522,16 +591,30 @@ internal fun PlayerScreenContent(
                 isPlaying = hudState.isPlaying,
                 isSpeedBoostActive = controller.isSpeedBoostActive,
                 gesturesEnabled =
-                    !controller.isTouchScrubbing &&
-                        hudState.scrubPreviewMs == null &&
+                    (isGestureHorizontalScrubbing || (!controller.isTouchScrubbing && hudState.scrubPreviewMs == null)) &&
                         hudState.activePicker == null &&
                         hudState.activeSyncAdjuster == null &&
                         hudState.playbackError == null,
                 seekBackSeconds = seekBackSeconds,
                 seekForwardSeconds = seekForwardSeconds,
                 brightnessMemory = brightnessMemory,
+                currentPositionMs = controller::currentPositionMs,
+                durationMs = controller::effectiveDurationMs,
                 onSingleTap = controller::toggleHudVisibility,
                 onDoubleTapSeek = { deltaMs -> controller.seekBy(deltaMs, showHud = false) },
+                onBeginHorizontalSeek = { targetMs ->
+                    isGestureHorizontalScrubbing = true
+                    controller.beginTouchScrub(targetMs)
+                },
+                onUpdateHorizontalSeek = controller::updateTouchScrub,
+                onCommitHorizontalSeek = {
+                    isGestureHorizontalScrubbing = false
+                    controller.commitPendingScrub()
+                },
+                onCancelHorizontalSeek = {
+                    isGestureHorizontalScrubbing = false
+                    controller.cancelScrub()
+                },
                 onSpeedHoldChange = controller::setSpeedHoldBoost,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -651,15 +734,23 @@ internal fun PlayerScreenContent(
             val bottomEndOverlayModifier =
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .then(if (isTv) Modifier else Modifier.navigationBarsPadding())
-                    .padding(
+                    .then(
+                        if (isTv) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .windowInsetsPadding(
+                                    WindowInsets.displayCutout.only(WindowInsetsSides.Bottom + WindowInsetsSides.End),
+                                ).navigationBarsPadding()
+                        },
+                    ).padding(
                         start = if (isTv) 48.dp else 16.dp,
                         end = if (isTv) 48.dp else 16.dp,
                         bottom =
                             when {
                                 isTv && showHud -> 168.dp
                                 isTv -> 44.dp
-                                showHud -> 140.dp
+                                showHud -> 184.dp
                                 else -> 24.dp
                             },
                     )
@@ -769,8 +860,16 @@ internal fun PlayerScreenContent(
                 modifier =
                     Modifier
                         .align(Alignment.TopEnd)
-                        .then(if (isTv) Modifier else Modifier.statusBarsPadding())
-                        .padding(
+                        .then(
+                            if (isTv) {
+                                Modifier
+                            } else {
+                                Modifier
+                                    .windowInsetsPadding(
+                                        WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.End),
+                                    ).statusBarsPadding()
+                            },
+                        ).padding(
                             top =
                                 when {
                                     isTv && showHud -> 86.dp
@@ -980,8 +1079,16 @@ private fun PlayerTopBar(
                     Brush.verticalGradient(
                         colors = listOf(Color.Black.copy(alpha = 0.84f), Color.Transparent),
                     ),
-                ).then(if (isTv) Modifier else Modifier.statusBarsPadding())
-                .padding(
+                ).then(
+                    if (isTv) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .windowInsetsPadding(
+                                WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                            ).statusBarsPadding()
+                    },
+                ).padding(
                     start = if (isTv) 48.dp else 16.dp,
                     end = if (isTv) 48.dp else 16.dp,
                     top = if (isTv) 28.dp else 12.dp,
@@ -1115,8 +1222,16 @@ private fun PlayerBottomHud(
                     Brush.verticalGradient(
                         colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f)),
                     ),
-                ).then(if (isTv) Modifier else Modifier.navigationBarsPadding())
-                .padding(
+                ).then(
+                    if (isTv) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .windowInsetsPadding(
+                                WindowInsets.displayCutout.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                            ).navigationBarsPadding()
+                    },
+                ).padding(
                     start = horizontalPad,
                     end = horizontalPad,
                     top = if (isTv) 44.dp else 32.dp,
@@ -1166,7 +1281,7 @@ private fun PlayerBottomHud(
         val transportControls: @Composable (Modifier) -> Unit = { rowModifier ->
             Row(
                 modifier = rowModifier,
-                horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (plan.previousEpisode != null) {
@@ -1245,7 +1360,7 @@ private fun PlayerBottomHud(
         val switcherControls: @Composable (Modifier) -> Unit = { rowModifier ->
             Row(
                 modifier = rowModifier,
-                horizontalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (hasChapters) {
@@ -1364,11 +1479,10 @@ private fun PlayerBottomHud(
                 switcherControls(Modifier.align(Alignment.CenterEnd))
             }
         } else {
-            FlowRow(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 transportControls(Modifier)
                 switcherControls(Modifier)
@@ -1869,6 +1983,51 @@ private fun PlayerIconButton(
                     )
                 }
             }
+        }
+    }
+}
+
+@Suppress("DEPRECATION")
+internal fun applyFullscreenCutoutModeIfNeeded(
+    window: Window,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): Int? {
+    if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+        sdkInt >= Build.VERSION_CODES.P &&
+        sdkInt < Build.VERSION_CODES.VANILLA_ICE_CREAM
+    ) {
+        val targetMode =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && sdkInt >= Build.VERSION_CODES.R) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        val params = window.attributes
+        val previous = params.layoutInDisplayCutoutMode
+        if (previous != targetMode) {
+            params.layoutInDisplayCutoutMode = targetMode
+            window.attributes = params
+        }
+        return previous
+    }
+    return null
+}
+
+internal fun restoreDisplayCutoutModeIfNeeded(
+    window: Window,
+    mode: Int,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+) {
+    if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+        sdkInt >= Build.VERSION_CODES.P &&
+        sdkInt < Build.VERSION_CODES.VANILLA_ICE_CREAM
+    ) {
+        val params = window.attributes
+        if (params.layoutInDisplayCutoutMode != mode) {
+            params.layoutInDisplayCutoutMode = mode
+            window.attributes = params
         }
     }
 }

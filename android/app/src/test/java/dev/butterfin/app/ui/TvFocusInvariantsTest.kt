@@ -5,9 +5,13 @@ import android.content.ClipboardManager
 import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.compose.foundation.focusable
@@ -65,6 +69,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -109,26 +115,32 @@ import dev.butterfin.app.ui.mobile.MobileSettingsScreen
 import dev.butterfin.app.ui.mobile.openExternalUrl
 import dev.butterfin.app.ui.player.AudioNormalizationOutputProvider
 import dev.butterfin.app.ui.player.MOBILE_GESTURE_LAYER_TEST_TAG
+import dev.butterfin.app.ui.player.MOBILE_SPEED_BOOST_PILL_TEST_TAG
 import dev.butterfin.app.ui.player.MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG
 import dev.butterfin.app.ui.player.MOBILE_UNLOCK_PILL_TEST_TAG
 import dev.butterfin.app.ui.player.PLAYER_OPTIONS_BADGE_TEST_TAG
 import dev.butterfin.app.ui.player.PlaybackSpeed
 import dev.butterfin.app.ui.player.PlayerController
+import dev.butterfin.app.ui.player.PlayerPicker
 import dev.butterfin.app.ui.player.PlayerScreenContent
 import dev.butterfin.app.ui.player.SUBTITLE_PREVIEW_TEST_TAG
 import dev.butterfin.app.ui.player.SYNC_ADJUSTER_DISMISS_SCRIM_TEST_TAG
 import dev.butterfin.app.ui.player.SYNC_ADJUSTER_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.player.SYNC_ADJUSTER_STEPPER_TEST_TAG
 import dev.butterfin.app.ui.player.SyncAdjusterKind
+import dev.butterfin.app.ui.player.TOUCH_LOCK_UNLOCK_AUTO_HIDE_MS
 import dev.butterfin.app.ui.player.TrickplayScrubPreview
 import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.VideoAspectMode
+import dev.butterfin.app.ui.player.applyFullscreenCutoutModeIfNeeded
 import dev.butterfin.app.ui.player.rememberPlayerController
+import dev.butterfin.app.ui.player.restoreDisplayCutoutModeIfNeeded
 import dev.butterfin.app.ui.shared.AppAboutInfo
 import dev.butterfin.app.ui.shared.BUTTERFIN_WEBSITE_URL
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
 import dev.butterfin.app.ui.shared.formatQuickConnectCode
+import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.userMonogram
 import dev.butterfin.app.ui.tv.IDLE_CLOCK_TEST_TAG
@@ -232,6 +244,7 @@ import uniffi.butterfin_core.TrickplayTrack
 import uniffi.butterfin_core.VideoResolutionTier
 import uniffi.butterfin_core.WatchStatusFilter
 import java.time.Duration
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
@@ -7512,6 +7525,807 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
         composeRule.runOnIdle {
             assertEquals(135_000L, controllerRef.player.currentPosition)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    @Suppress("DEPRECATION")
+    @Test
+    fun mobilePlayerImmersiveFullscreenHidesSystemBarsRestoresOnPipAndDisposeAndLeavesTvUntouched() {
+        val window = composeRule.activity.window
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        val initialBehavior = insetsController.systemBarsBehavior
+        var isTv by mutableStateOf(true)
+        var inPip by mutableStateOf(false)
+        var showPlayer by mutableStateOf(true)
+        lateinit var controllerRef: PlayerController
+        val lifecycleOwner =
+            object : LifecycleOwner {
+                val registry =
+                    LifecycleRegistry(this).apply {
+                        currentState = Lifecycle.State.RESUMED
+                    }
+                override val lifecycle: Lifecycle
+                    get() = registry
+            }
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                ButterfinTheme {
+                    if (showPlayer) {
+                        val plan = samplePlaybackPlan()
+                        val controller =
+                            rememberPlayerController(
+                                plan = plan,
+                                isReloading = false,
+                                dispatch = {},
+                                isTv = isTv,
+                            )
+                        controllerRef = controller
+                        PlayerScreenContent(
+                            plan = plan,
+                            controller = controller,
+                            isReloading = false,
+                            reloadError = null,
+                            isTv = isTv,
+                            isInPictureInPictureMode = inPip,
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(initialBehavior, insetsController.systemBarsBehavior)
+
+        composeRule.runOnIdle { isTv = false }
+        composeRule.waitForIdle()
+        assertEquals(
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE,
+            insetsController.systemBarsBehavior,
+        )
+
+        composeRule.runOnIdle {
+            lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+        composeRule.waitForIdle()
+        assertEquals(
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE,
+            insetsController.systemBarsBehavior,
+        )
+
+        composeRule.runOnIdle {
+            controllerRef.beginTouchScrub(180_000L)
+            assertNotNull(controllerRef.hudState.scrubPreviewMs)
+            inPip = true
+        }
+        composeRule.waitForIdle()
+        assertEquals(initialBehavior, insetsController.systemBarsBehavior)
+        composeRule.runOnIdle {
+            assertNull(controllerRef.hudState.scrubPreviewMs)
+            assertFalse(controllerRef.hudState.showHud)
+        }
+
+        composeRule.runOnIdle { inPip = false }
+        composeRule.waitForIdle()
+        assertEquals(
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE,
+            insetsController.systemBarsBehavior,
+        )
+
+        composeRule.runOnIdle { showPlayer = false }
+        composeRule.waitForIdle()
+        assertEquals(initialBehavior, insetsController.systemBarsBehavior)
+
+        val initialCutoutMode = window.attributes.layoutInDisplayCutoutMode
+        val alwaysMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        val shortEdgesMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        assertNull(applyFullscreenCutoutModeIfNeeded(window, sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM))
+        assertNull(applyFullscreenCutoutModeIfNeeded(window, sdkInt = Build.VERSION_CODES.O_MR1))
+
+        val previousApi34 = applyFullscreenCutoutModeIfNeeded(window, sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+        assertNotNull(previousApi34)
+        assertEquals(initialCutoutMode, previousApi34)
+        assertEquals(alwaysMode, window.attributes.layoutInDisplayCutoutMode)
+        restoreDisplayCutoutModeIfNeeded(window, requireNotNull(previousApi34), sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+        assertEquals(initialCutoutMode, window.attributes.layoutInDisplayCutoutMode)
+
+        val previousApi30 = applyFullscreenCutoutModeIfNeeded(window, sdkInt = Build.VERSION_CODES.R)
+        assertNotNull(previousApi30)
+        assertEquals(alwaysMode, window.attributes.layoutInDisplayCutoutMode)
+        restoreDisplayCutoutModeIfNeeded(window, requireNotNull(previousApi30), sdkInt = Build.VERSION_CODES.R)
+        assertEquals(initialCutoutMode, window.attributes.layoutInDisplayCutoutMode)
+
+        val previousApi29 = applyFullscreenCutoutModeIfNeeded(window, sdkInt = Build.VERSION_CODES.Q)
+        assertNotNull(previousApi29)
+        assertEquals(shortEdgesMode, window.attributes.layoutInDisplayCutoutMode)
+        restoreDisplayCutoutModeIfNeeded(window, requireNotNull(previousApi29), sdkInt = Build.VERSION_CODES.Q)
+        assertEquals(initialCutoutMode, window.attributes.layoutInDisplayCutoutMode)
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun mobilePlayerBottomHudCentersTransportAndSwitcherRowsInPortraitAndLandscape() {
+        val seekBackLabel = composeRule.activity.getString(R.string.player_seek_back, 10)
+        val playLabel = composeRule.activity.getString(R.string.action_play)
+        val seekForwardLabel = composeRule.activity.getString(R.string.player_seek_forward, 30)
+        val chaptersLabel = composeRule.activity.getString(R.string.player_chapters)
+        val qualityLabel = composeRule.activity.getString(R.string.player_quality)
+        val audioLabel = composeRule.activity.getString(R.string.player_audio)
+        val subtitlesLabel = composeRule.activity.getString(R.string.player_subtitles)
+        val optionsLabel = composeRule.activity.getString(R.string.player_options)
+        val plan =
+            samplePlaybackPlan().copy(
+                chapters =
+                    listOf(
+                        PlaybackChapter(
+                            index = 0u,
+                            name = "Intro",
+                            startPositionMs = 0UL,
+                            imageUrl = null,
+                        ),
+                    ),
+            )
+        var containerWidth by mutableStateOf(360.dp)
+        var containerHeight by mutableStateOf(520.dp)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                Box(modifier = Modifier.size(width = containerWidth, height = containerHeight)) {
+                    val controller =
+                        rememberPlayerController(
+                            plan = plan,
+                            isReloading = false,
+                            dispatch = {},
+                            isTv = false,
+                        )
+                    PlayerScreenContent(
+                        plan = plan,
+                        controller = controller,
+                        isReloading = false,
+                        reloadError = null,
+                        isTv = false,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        fun assertCenteredTwoRowHud(expectedWidthDp: Float) {
+            val expectedCenterX = expectedWidthDp / 2f
+            val seekBack = composeRule.onNodeWithContentDescription(seekBackLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val play = composeRule.onNodeWithContentDescription(playLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val seekForward = composeRule.onNodeWithContentDescription(seekForwardLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val chapters = composeRule.onNodeWithContentDescription(chaptersLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val quality = composeRule.onNodeWithContentDescription(qualityLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val audio = composeRule.onNodeWithContentDescription(audioLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val subtitles = composeRule.onNodeWithContentDescription(subtitlesLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val options = composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
+
+            val transportCenterX = (seekBack.left.value + seekForward.right.value) / 2f
+            val playCenterX = (play.left.value + play.right.value) / 2f
+            val switcherCenterX = (chapters.left.value + options.right.value) / 2f
+            val audioCenterX = (audio.left.value + audio.right.value) / 2f
+
+            assertTrue(abs(transportCenterX - expectedCenterX) <= 1.5f)
+            assertTrue(abs(playCenterX - expectedCenterX) <= 1.5f)
+            assertTrue(abs(switcherCenterX - expectedCenterX) <= 1.5f)
+            assertTrue(abs(audioCenterX - expectedCenterX) <= 1.5f)
+
+            assertTrue(seekBack.right.value < play.left.value)
+            assertTrue(play.right.value < seekForward.left.value)
+            assertTrue(chapters.right.value < quality.left.value)
+            assertTrue(quality.right.value < audio.left.value)
+            assertTrue(audio.right.value < subtitles.left.value)
+            assertTrue(subtitles.right.value < options.left.value)
+
+            assertTrue(chapters.top.value >= play.bottom.value + 8f)
+            assertTrue(abs(chapters.top.value - options.top.value) <= 1f)
+        }
+
+        assertCenteredTwoRowHud(360f)
+
+        composeRule.runOnIdle {
+            containerWidth = 800.dp
+            containerHeight = 360.dp
+        }
+        composeRule.waitForIdle()
+
+        assertCenteredTwoRowHud(800f)
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun mobileDoubleTapSeekHonorsUpToDownTimingWideZonesAndSubDoubleSlopDrift() {
+        val optionsLabel = composeRule.activity.getString(R.string.player_options)
+        val brightnessLabel = composeRule.activity.getString(R.string.player_brightness)
+        val back15Label = composeRule.activity.getString(R.string.player_seek_back, 15)
+        val back30Label = composeRule.activity.getString(R.string.player_seek_back, 30)
+        val forward45Label = composeRule.activity.getString(R.string.player_seek_forward, 45)
+        val touchSlop = ViewConfiguration.get(composeRule.activity).scaledTouchSlop.toFloat()
+        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller =
+                    rememberPlayerController(
+                        plan = plan,
+                        isReloading = false,
+                        dispatch = {},
+                        seekBackSeconds = 15,
+                        seekForwardSeconds = 45,
+                        isTv = false,
+                    )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = false,
+                    seekBackSeconds = 15,
+                    seekForwardSeconds = 45,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            controllerRef.player.playWhenReady = false
+            controllerRef.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 120_000L)
+            controllerRef.player.prepare()
+            shadowOf(Looper.getMainLooper()).idle()
+            controllerRef.hideHud()
+        }
+        composeRule.waitForIdle()
+
+        val gestureLayer = composeRule.onNodeWithTag(MOBILE_GESTURE_LAYER_TEST_TAG)
+
+        gestureLayer.performTouchInput {
+            down(Offset(width * 0.35f, height * 0.5f))
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(140L))
+        composeRule.mainClock.advanceTimeBy(140L)
+        gestureLayer.performTouchInput {
+            up()
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(210L))
+        composeRule.mainClock.advanceTimeBy(210L)
+        gestureLayer.performTouchInput {
+            down(Offset(width * 0.35f, height * 0.5f))
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(120L))
+        composeRule.mainClock.advanceTimeBy(120L)
+        val tap2UpClockMs = composeRule.mainClock.currentTime
+        val tap2UpElapsedMs = SystemClock.elapsedRealtime()
+        gestureLayer.performTouchInput {
+            up()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(back15Label).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(105_000L, controllerRef.player.currentPosition)
+        }
+
+        val remainingStackGapMs = (650L - (composeRule.mainClock.currentTime - tap2UpClockMs)).coerceAtLeast(0L)
+        if (remainingStackGapMs > 0L) {
+            composeRule.mainClock.advanceTimeBy(remainingStackGapMs)
+        }
+        val remainingElapsedGapMs = (650L - (SystemClock.elapsedRealtime() - tap2UpElapsedMs)).coerceAtLeast(0L)
+        if (remainingElapsedGapMs > 0L) {
+            ShadowSystemClock.advanceBy(Duration.ofMillis(remainingElapsedGapMs))
+        }
+        gestureLayer.performTouchInput {
+            down(Offset(width * 0.35f, height * 0.5f))
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(140L))
+        composeRule.mainClock.advanceTimeBy(140L)
+        gestureLayer.performTouchInput {
+            up()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(back30Label).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(90_000L, controllerRef.player.currentPosition)
+        }
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(900L))
+        composeRule.mainClock.advanceTimeBy(900L)
+        composeRule.waitForIdle()
+
+        val directionalDrift = touchSlop * 1.2f
+        gestureLayer.performTouchInput {
+            click(Offset(width * 0.65f, height * 0.5f))
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(160L))
+        composeRule.mainClock.advanceTimeBy(160L)
+        gestureLayer.performTouchInput {
+            down(Offset(width * 0.65f, height * 0.5f))
+            moveBy(Offset(directionalDrift, 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(forward45Label).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertFalse(controllerRef.isTouchScrubbing)
+            assertNull(controllerRef.hudState.scrubPreviewMs)
+            assertEquals(135_000L, controllerRef.player.currentPosition)
+        }
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(900L))
+        composeRule.mainClock.advanceTimeBy(900L)
+        composeRule.waitForIdle()
+
+        gestureLayer.performTouchInput {
+            click(Offset(width * 0.25f, height * 0.5f))
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(160L))
+        composeRule.mainClock.advanceTimeBy(160L)
+        gestureLayer.performTouchInput {
+            down(Offset(width * 0.25f, height * 0.5f))
+            moveBy(Offset(0f, -directionalDrift))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(back15Label).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(brightnessLabel).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(120_000L, controllerRef.player.currentPosition)
+        }
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(900L))
+        composeRule.mainClock.advanceTimeBy(900L)
+        composeRule.waitForIdle()
+
+        val diagonalDrift = touchSlop * 0.9f
+        gestureLayer.performTouchInput {
+            click(Offset(width * 0.65f, height * 0.5f))
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(160L))
+        composeRule.mainClock.advanceTimeBy(160L)
+        gestureLayer.performTouchInput {
+            down(Offset(width * 0.65f, height * 0.5f))
+            moveBy(Offset(diagonalDrift, diagonalDrift))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(forward45Label).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(165_000L, controllerRef.player.currentPosition)
+        }
+
+        composeRule.mainClock.advanceTimeBy(900L)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(900L))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
+
+        gestureLayer.performTouchInput {
+            click(Offset(width * 0.25f, height * 0.5f))
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(100L))
+        composeRule.mainClock.advanceTimeBy(100L)
+        composeRule.runOnIdle {
+            controllerRef.openPicker(PlayerPicker.Audio)
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            controllerRef.closePicker()
+        }
+        composeRule.waitForIdle()
+        gestureLayer.performTouchInput {
+            click(Offset(width * 0.25f, height * 0.5f))
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(400L))
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(165_000L, controllerRef.player.currentPosition)
+        }
+
+        gestureLayer.performTouchInput {
+            click(Offset(width * 0.80f, height * 0.5f))
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(160L))
+        composeRule.mainClock.advanceTimeBy(160L)
+        gestureLayer.performTouchInput {
+            click(Offset(width * 0.80f, height * 0.5f))
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(forward45Label).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(210_000L, controllerRef.player.currentPosition)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun mobileHorizontalSwipeSeekPreviewsCommitsCancelsOnMultiTouchAndIgnoresEdgeInsets() {
+        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller =
+                    rememberPlayerController(
+                        plan = plan,
+                        isReloading = false,
+                        dispatch = {},
+                        isTv = false,
+                    )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            controllerRef.player.playWhenReady = false
+            controllerRef.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 120_000L)
+            controllerRef.player.prepare()
+            shadowOf(Looper.getMainLooper()).idle()
+            controllerRef.hideHud()
+        }
+        composeRule.waitForIdle()
+
+        val gestureLayer = composeRule.onNodeWithTag(MOBILE_GESTURE_LAYER_TEST_TAG)
+
+        gestureLayer.performTouchInput {
+            down(Offset(16f, height * 0.5f))
+            moveBy(Offset(240f, 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertFalse(controllerRef.isTouchScrubbing)
+            assertNull(controllerRef.hudState.scrubPreviewMs)
+            assertEquals(120_000L, controllerRef.player.currentPosition)
+        }
+
+        gestureLayer.performTouchInput {
+            down(Offset(width - 16f, height * 0.5f))
+            moveBy(Offset(-240f, 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertFalse(controllerRef.isTouchScrubbing)
+            assertNull(controllerRef.hudState.scrubPreviewMs)
+            assertEquals(120_000L, controllerRef.player.currentPosition)
+        }
+
+        gestureLayer.performTouchInput {
+            down(Offset(width * 0.25f, height * 0.5f))
+            moveBy(Offset(width * 0.50f, 0f))
+        }
+        composeRule.waitForIdle()
+        val expectedPreviewLabel =
+            composeRule.activity.getString(
+                R.string.player_scrub_preview,
+                formatTimestampMs(165_000L),
+                "+",
+                formatTimestampMs(45_000L),
+            )
+        composeRule.onNodeWithText(expectedPreviewLabel).assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.isTouchScrubbing)
+            assertEquals(165_000L, controllerRef.hudState.scrubPreviewMs)
+            assertEquals(45_000L, controllerRef.hudState.scrubDeltaMs)
+            assertEquals(1, controllerRef.hudState.scrubDirection)
+            assertTrue(controllerRef.hudState.showHud)
+        }
+
+        gestureLayer.performTouchInput {
+            moveBy(Offset(-width * 0.25f, 0f))
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.isTouchScrubbing)
+            assertEquals(142_500L, controllerRef.hudState.scrubPreviewMs)
+            assertEquals(22_500L, controllerRef.hudState.scrubDeltaMs)
+            assertEquals(-1, controllerRef.hudState.scrubDirection)
+        }
+
+        gestureLayer.performTouchInput {
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertFalse(controllerRef.isTouchScrubbing)
+            assertNull(controllerRef.hudState.scrubPreviewMs)
+            assertEquals(142_500L, controllerRef.player.currentPosition)
+        }
+
+        composeRule.runOnIdle { controllerRef.hideHud() }
+        composeRule.waitForIdle()
+
+        gestureLayer.performTouchInput {
+            down(0, Offset(width * 0.60f, height * 0.5f))
+            moveBy(0, Offset(-width * 0.30f, 0f))
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.isTouchScrubbing)
+            assertEquals(115_500L, controllerRef.hudState.scrubPreviewMs)
+        }
+
+        gestureLayer.performTouchInput {
+            down(1, Offset(width * 0.20f, height * 0.5f))
+            up(1)
+            up(0)
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertFalse(controllerRef.isTouchScrubbing)
+            assertNull(controllerRef.hudState.scrubPreviewMs)
+            assertEquals(142_500L, controllerRef.player.currentPosition)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun mobileTouchLockPositionsUnlockTopEndAutoHidesRevealsOnTapAndUnlocksOnTapOrBack() {
+        val lockLabel = composeRule.activity.getString(R.string.player_lock_controls)
+        val optionsLabel = composeRule.activity.getString(R.string.player_options)
+        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller =
+                    rememberPlayerController(
+                        plan = plan,
+                        isReloading = false,
+                        dispatch = {},
+                        isTv = false,
+                    )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            controllerRef.player.playWhenReady = false
+            controllerRef.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 120_000L)
+            controllerRef.player.prepare()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(lockLabel).performClick()
+        composeRule.waitForIdle()
+
+        val blockerBounds =
+            composeRule.onNodeWithTag(MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val unlockBounds =
+            composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val rootCenterX = (blockerBounds.left.value + blockerBounds.right.value) / 2f
+        val rootCenterY = (blockerBounds.top.value + blockerBounds.bottom.value) / 2f
+        assertTrue(unlockBounds.left.value > rootCenterX)
+        assertTrue(unlockBounds.bottom.value < rootCenterY)
+
+        composeRule.mainClock.advanceTimeBy(TOUCH_LOCK_UNLOCK_AUTO_HIDE_MS + 100L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithTag(MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG).performTouchInput {
+            down(Offset(width * 0.25f, height * 0.5f))
+            moveBy(Offset(width * 0.40f, 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(120_000L, controllerRef.player.currentPosition)
+        }
+
+        composeRule.onNodeWithTag(MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG).performTouchInput {
+            click(Offset(width * 0.5f, height * 0.5f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(120_000L, controllerRef.player.currentPosition)
+        }
+
+        composeRule.mainClock.advanceTimeBy(2_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG).performTouchInput {
+            click(Offset(width * 0.4f, height * 0.5f))
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(2_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertIsDisplayed()
+
+        composeRule.mainClock.advanceTimeBy(1_200L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription(lockLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(TOUCH_LOCK_UNLOCK_AUTO_HIDE_MS + 100L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG).performTouchInput {
+            click(Offset(width * 0.5f, height * 0.5f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertIsDisplayed().performTouchInput {
+            down(center)
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(TOUCH_LOCK_UNLOCK_AUTO_HIDE_MS + 500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertIsDisplayed().performTouchInput {
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed()
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun mobileActivePlaybackHorizontalSwipeSeekAndLongPressSpeedBoostCoexist() {
+        val optionsLabel = composeRule.activity.getString(R.string.player_options)
+        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val controller =
+                    rememberPlayerController(
+                        plan = plan,
+                        isReloading = false,
+                        dispatch = {},
+                        isTv = false,
+                    )
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = plan,
+                    controller = controller,
+                    isReloading = false,
+                    reloadError = null,
+                    isTv = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        prepareReadyPlayingMedia(controllerRef, durationMs = 7_200_000L, positionMs = 120_000L)
+        composeRule.runOnIdle { controllerRef.hideHud() }
+        composeRule.waitForIdle()
+
+        val gestureLayer = composeRule.onNodeWithTag(MOBILE_GESTURE_LAYER_TEST_TAG)
+
+        gestureLayer.performTouchInput {
+            click(Offset(width * 0.25f, height * 0.5f))
+        }
+        composeRule.mainClock.advanceTimeBy(100L)
+        composeRule.runOnIdle {
+            controllerRef.openPicker(PlayerPicker.Audio)
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            controllerRef.closePicker()
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed()
+
+        composeRule.runOnIdle { controllerRef.hideHud() }
+        composeRule.waitForIdle()
+
+        gestureLayer.performTouchInput {
+            down(Offset(width * 0.5f, height * 0.5f))
+        }
+        composeRule.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout().toLong() + 50L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_SPEED_BOOST_PILL_TEST_TAG).assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.isSpeedBoostActive)
+            assertEquals(2.0f, controllerRef.player.playbackParameters.speed, 0.001f)
+            assertFalse(controllerRef.isTouchScrubbing)
+        }
+
+        gestureLayer.performTouchInput {
+            moveBy(Offset(width * 0.25f, 0f))
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.isSpeedBoostActive)
+            assertFalse(controllerRef.isTouchScrubbing)
+            assertNull(controllerRef.hudState.scrubPreviewMs)
+        }
+
+        gestureLayer.performTouchInput {
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_SPEED_BOOST_PILL_TEST_TAG).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertFalse(controllerRef.isSpeedBoostActive)
+            assertEquals(1.0f, controllerRef.player.playbackParameters.speed, 0.001f)
+        }
+
+        var startPos = 0L
+        composeRule.runOnIdle {
+            controllerRef.hideHud()
+            startPos = controllerRef.currentPositionMs()
+        }
+        composeRule.waitForIdle()
+
+        gestureLayer.performTouchInput {
+            down(Offset(width * 0.25f, height * 0.5f))
+            moveBy(Offset(width * 0.50f, 0f))
+        }
+        composeRule.waitForIdle()
+        var firstPreviewMs = 0L
+        composeRule.runOnIdle {
+            assertTrue(controllerRef.isTouchScrubbing)
+            assertFalse(controllerRef.player.playWhenReady)
+            firstPreviewMs = requireNotNull(controllerRef.hudState.scrubPreviewMs)
+            assertTrue(controllerRef.hudState.scrubDeltaMs in 40_000L..50_000L)
+            assertEquals(1, controllerRef.hudState.scrubDirection)
+        }
+
+        gestureLayer.performTouchInput {
+            moveBy(Offset(-width * 0.25f, 0f))
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            val secondPreviewMs = requireNotNull(controllerRef.hudState.scrubPreviewMs)
+            assertTrue(secondPreviewMs < firstPreviewMs)
+            assertTrue(controllerRef.hudState.scrubDeltaMs in 17_500L..27_500L)
+            assertEquals(-1, controllerRef.hudState.scrubDirection)
+        }
+
+        gestureLayer.performTouchInput {
+            up()
+        }
+        waitUntilPlaying(controllerRef)
+        composeRule.runOnIdle {
+            assertFalse(controllerRef.isTouchScrubbing)
+            assertNull(controllerRef.hudState.scrubPreviewMs)
+            assertTrue(controllerRef.player.playWhenReady)
+            assertTrue(controllerRef.player.currentPosition >= startPos + 17_500L)
         }
     }
 

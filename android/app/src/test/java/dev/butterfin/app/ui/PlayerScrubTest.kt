@@ -28,6 +28,7 @@ import dev.butterfin.app.ui.player.DisplayModeCandidate
 import dev.butterfin.app.ui.player.DisplayModeHost
 import dev.butterfin.app.ui.player.DisplayRefreshRateController
 import dev.butterfin.app.ui.player.DoubleTapSeekAccumulator
+import dev.butterfin.app.ui.player.HORIZONTAL_SEEK_FULL_WIDTH_SPAN_MS
 import dev.butterfin.app.ui.player.PlaybackSpeed
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.PlayerPicker
@@ -42,8 +43,10 @@ import dev.butterfin.app.ui.player.VideoAspectMode
 import dev.butterfin.app.ui.player.classifyTapSeekZone
 import dev.butterfin.app.ui.player.classifyVerticalDragZone
 import dev.butterfin.app.ui.player.computeAdjustedFraction
+import dev.butterfin.app.ui.player.computeHorizontalSeekTargetMs
 import dev.butterfin.app.ui.player.findActiveSegment
 import dev.butterfin.app.ui.player.isEndOfEpisodeOutro
+import dev.butterfin.app.ui.player.isWithinHorizontalSeekBounds
 import dev.butterfin.app.ui.player.resolveActiveChapterIndex
 import dev.butterfin.app.ui.player.resolveTrickplayFrame
 import dev.butterfin.app.ui.player.shouldFallbackToTranscode
@@ -1985,6 +1988,54 @@ class PlayerScrubTest {
         assertEquals(1.0f, computeAdjustedFraction(0.8f, -300f, 400f), 0.001f)
         assertEquals(0.0f, computeAdjustedFraction(0.2f, 300f, 400f), 0.001f)
         assertEquals(0.5f, computeAdjustedFraction(0.5f, -100f, 0f), 0.001f)
+    }
+
+    @Test
+    fun mobileWidenedTapZonesStackCompletionWindowAndHorizontalSeekMathRespectBounds() {
+        assertEquals(TapSeekZone.Back, classifyTapSeekZone(399f, 1_000f))
+        assertEquals(TapSeekZone.Center, classifyTapSeekZone(400f, 1_000f))
+        assertEquals(TapSeekZone.Center, classifyTapSeekZone(600f, 1_000f))
+        assertEquals(TapSeekZone.Forward, classifyTapSeekZone(601f, 1_000f))
+
+        val accumulator = DoubleTapSeekAccumulator(stackWindowMs = 750L)
+        assertEquals(-10, accumulator.recordSeekTap(TapSeekZone.Back, 10, 30, nowMs = 1_120L)?.totalSeconds)
+        assertTrue(accumulator.isStackActive(TapSeekZone.Back, 1_820L))
+        assertEquals(
+            -20,
+            accumulator
+                .recordSeekTap(
+                    zone = TapSeekZone.Back,
+                    seekBackSeconds = 10,
+                    seekForwardSeconds = 30,
+                    nowMs = 1_940L,
+                    windowReferenceMs = 1_820L,
+                )?.totalSeconds,
+        )
+        assertTrue(accumulator.isStackActive(TapSeekZone.Back, 2_640L))
+
+        assertFalse(isWithinHorizontalSeekBounds(31.9f, 1_000f, 32f))
+        assertFalse(isWithinHorizontalSeekBounds(968.1f, 1_000f, 32f))
+        assertTrue(isWithinHorizontalSeekBounds(32f, 1_000f, 32f))
+        assertTrue(isWithinHorizontalSeekBounds(968f, 1_000f, 32f))
+        assertTrue(isWithinHorizontalSeekBounds(500f, 1_000f, 32f))
+        assertFalse(isWithinHorizontalSeekBounds(50f, 0f, 32f))
+        assertFalse(isWithinHorizontalSeekBounds(32f, 64f, 32f))
+
+        assertEquals(
+            120_000L + HORIZONTAL_SEEK_FULL_WIDTH_SPAN_MS / 2L,
+            computeHorizontalSeekTargetMs(120_000L, 500f, 1_000f, 7_200_000L),
+        )
+        assertEquals(
+            120_000L - HORIZONTAL_SEEK_FULL_WIDTH_SPAN_MS / 2L,
+            computeHorizontalSeekTargetMs(120_000L, -500f, 1_000f, 7_200_000L),
+        )
+        assertEquals(0L, computeHorizontalSeekTargetMs(20_000L, -500f, 1_000f, 7_200_000L))
+        assertEquals(7_200_000L, computeHorizontalSeekTargetMs(7_180_000L, 500f, 1_000f, 7_200_000L))
+        assertEquals(25_000L, computeHorizontalSeekTargetMs(10_000L, 500f, 1_000f, 30_000L))
+        assertEquals(0L, computeHorizontalSeekTargetMs(10_000L, -500f, 1_000f, 30_000L))
+        assertEquals(10_000L, computeHorizontalSeekTargetMs(10_000L, 500f, 1_000f, 0L))
+        assertEquals(10_000L, computeHorizontalSeekTargetMs(10_000L, 500f, 0f, 30_000L))
+        assertEquals(10_000L, computeHorizontalSeekTargetMs(10_000L, Float.NaN, 1_000f, 30_000L))
     }
 
     @Test

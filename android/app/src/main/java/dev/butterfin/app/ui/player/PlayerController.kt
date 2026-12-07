@@ -3016,7 +3016,7 @@ internal class PlayerController(
 
     private fun isPlaybackActiveForAutoSkip(): Boolean = player.isPlaying
 
-    private fun effectiveDurationMs(): Long = player.duration.takeIf { it > 0L } ?: hudState.durationMs
+    internal fun effectiveDurationMs(): Long = player.duration.takeIf { it > 0L } ?: hudState.durationMs
 
     private fun clampPosition(
         positionMs: Long,
@@ -3026,7 +3026,7 @@ internal class PlayerController(
         return if (durationMs > 0L) nonNegative.coerceAtMost(durationMs) else nonNegative
     }
 
-    private fun currentPositionMs(): Long = player.currentPosition.coerceAtLeast(0L)
+    internal fun currentPositionMs(): Long = player.currentPosition.coerceAtLeast(0L)
 
     private fun retryPositionMs(): Long {
         val current = currentPositionMs()

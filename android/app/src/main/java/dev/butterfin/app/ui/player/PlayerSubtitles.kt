@@ -14,13 +14,18 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -145,7 +150,7 @@ internal fun PlayerSubtitleOverlay(
 
     val density = LocalDensity.current
     val baseBottomMargin = if (compact) 8.dp else subtitleBottomMargin(style.position, isTv)
-    val hudBottomClearance = if (isTv) 152.dp else 136.dp
+    val hudBottomClearance = if (isTv) 152.dp else 184.dp
     val effectiveBottomClearance =
         when {
             hudVisible -> hudBottomClearance
@@ -199,8 +204,18 @@ internal fun PlayerSubtitleOverlay(
                         Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
-                            .then(if (isTv || compact) Modifier else Modifier.statusBarsPadding())
-                            .padding(
+                            .then(
+                                if (isTv || compact) {
+                                    Modifier
+                                } else {
+                                    Modifier
+                                        .windowInsetsPadding(
+                                            WindowInsets.displayCutout.only(
+                                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                                            ),
+                                        ).statusBarsPadding()
+                                },
+                            ).padding(
                                 start = horizontalMargin,
                                 end = horizontalMargin,
                                 top =
@@ -232,8 +247,18 @@ internal fun PlayerSubtitleOverlay(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .then(if (isTv || compact) Modifier else Modifier.navigationBarsPadding())
-                            .padding(
+                            .then(
+                                if (isTv || compact) {
+                                    Modifier
+                                } else {
+                                    Modifier
+                                        .windowInsetsPadding(
+                                            WindowInsets.displayCutout.only(
+                                                WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+                                            ),
+                                        ).navigationBarsPadding()
+                                },
+                            ).padding(
                                 start = horizontalMargin,
                                 end = horizontalMargin,
                                 bottom = baseBottomMargin,
