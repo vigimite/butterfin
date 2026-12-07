@@ -51,6 +51,7 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.SignInAuthMode
+import dev.butterfin.app.state.canCancelSignInToProfiles
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinMark
 import dev.butterfin.app.ui.shared.ButterfinTheme
@@ -139,7 +140,7 @@ private fun TvServerConnectStep(
     val serverTileGlow = ClickableSurfaceDefaults.glow()
 
     BackHandler(enabled = state.canCancelToProfiles) {
-        if (!state.isConnecting && !state.isSubmitting) {
+        if (canCancelSignInToProfiles(state)) {
             dispatch(AppEvent.CancelAddAccount)
         }
     }

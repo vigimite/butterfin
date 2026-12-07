@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.annotation.OptIn
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -89,6 +90,10 @@ import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import dev.butterfin.app.R
+import dev.butterfin.app.state.AccountPinFlow
+import dev.butterfin.app.state.AccountPinState
+import dev.butterfin.app.state.AccountPinStep
+import dev.butterfin.app.state.AccountPinStepOutcome
 import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
@@ -107,16 +112,23 @@ import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryScanState
 import dev.butterfin.app.state.LibraryState
 import dev.butterfin.app.state.NavDestination
+import dev.butterfin.app.state.ProfilePinPrompt
 import dev.butterfin.app.state.ReadyState
 import dev.butterfin.app.state.SearchState
 import dev.butterfin.app.state.SeriesState
 import dev.butterfin.app.state.SignInAuthMode
+import dev.butterfin.app.state.canCancelSignInToProfiles
+import dev.butterfin.app.state.resolveAccountPinStep
+import dev.butterfin.app.state.resolveColdStartUiState
 import dev.butterfin.app.state.withItemFavorite
 import dev.butterfin.app.state.withItemPlayed
 import dev.butterfin.app.ui.mobile.MOBILE_FAVORITES_PULL_REFRESH_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_HOME_PULL_REFRESH_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_LIBRARY_FILTER_ROW_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_LIBRARY_PULL_REFRESH_TEST_TAG
+import dev.butterfin.app.ui.mobile.MOBILE_PIN_DOTS_TEST_TAG
+import dev.butterfin.app.ui.mobile.MOBILE_PIN_SHEET_TEST_TAG
+import dev.butterfin.app.ui.mobile.MOBILE_PROFILE_LOCK_BADGE_TAG_PREFIX
 import dev.butterfin.app.ui.mobile.MobileDetailScreen
 import dev.butterfin.app.ui.mobile.MobileLibraryScreen
 import dev.butterfin.app.ui.mobile.MobileRoot
@@ -160,7 +172,10 @@ import dev.butterfin.app.ui.tv.IdleTracker
 import dev.butterfin.app.ui.tv.LANGUAGE_PICKER_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.OPTION_PICKER_OVERLAY_TEST_TAG
+import dev.butterfin.app.ui.tv.TV_PIN_DOTS_TEST_TAG
+import dev.butterfin.app.ui.tv.TV_PIN_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.TV_PROFILE_CONTEXT_MENU_TEST_TAG
+import dev.butterfin.app.ui.tv.TV_PROFILE_LOCK_BADGE_TAG_PREFIX
 import dev.butterfin.app.ui.tv.TvCollectionScreen
 import dev.butterfin.app.ui.tv.TvDetailScreen
 import dev.butterfin.app.ui.tv.TvIdleScreen
@@ -186,6 +201,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowSystemClock
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AdjacentEpisode
@@ -896,6 +912,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -1223,6 +1240,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -1621,6 +1639,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -1769,6 +1788,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -2477,6 +2497,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack = listOf(AppDestination.Settings),
                 bitrateOptions = listOf(BitrateOption(null)),
@@ -2565,6 +2586,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack =
                     listOf(
@@ -2625,6 +2647,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack =
                     listOf(
@@ -2695,6 +2718,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack =
                     listOf(
@@ -2903,6 +2927,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack =
                     listOf(
@@ -2947,6 +2972,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack = listOf(AppDestination.Home, AppDestination.Search),
                 search =
@@ -3052,6 +3078,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack =
                     listOf(
@@ -3122,6 +3149,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack = listOf(AppDestination.Home, AppDestination.Search),
                 search =
@@ -3183,6 +3211,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack = listOf(AppDestination.Home, AppDestination.Search),
                 search =
@@ -4352,6 +4381,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack = listOf(AppDestination.Favorites),
                 favorites =
@@ -4679,6 +4709,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -4869,6 +4900,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -5084,6 +5116,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -5266,6 +5299,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -6426,6 +6460,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -6662,6 +6697,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack = listOf(AppDestination.Library(collectionsLib.id, collectionsLib.name)),
                 home = HomeState(libraries = listOf(collectionsLib)),
@@ -6943,6 +6979,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack =
                     listOf(
@@ -7010,6 +7047,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 detailById =
                     mapOf(
@@ -8353,6 +8391,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
         val aboutInfo =
             AppAboutInfo(
@@ -8556,6 +8595,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-secret-999",
                 username = "secret-alice",
                 avatarUrl = null,
+                hasPin = false,
             )
         val aboutInfo =
             AppAboutInfo(
@@ -8702,6 +8742,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
         val aboutInfo =
             AppAboutInfo(
@@ -8880,6 +8921,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
         var settings by mutableStateOf(
             AppSettings(
@@ -9093,6 +9135,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -9525,6 +9568,7 @@ class TvFocusInvariantsTest {
                 username = "Alice",
                 avatarUrl = null,
                 isActive = false,
+                hasPin = false,
             )
         val bob =
             SavedAccount(
@@ -9536,6 +9580,7 @@ class TvFocusInvariantsTest {
                 username = "Bob",
                 avatarUrl = null,
                 isActive = true,
+                hasPin = false,
             )
         val carol =
             SavedAccount(
@@ -9547,6 +9592,7 @@ class TvFocusInvariantsTest {
                 username = "Carol",
                 avatarUrl = null,
                 isActive = false,
+                hasPin = false,
             )
         var pickerState by mutableStateOf(
             AppUiState.ProfilePicker(
@@ -9682,6 +9728,7 @@ class TvFocusInvariantsTest {
                         userId = "usr-1",
                         username = "Alice Smith",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack = listOf(AppDestination.Home),
                 home =
@@ -9831,9 +9878,16 @@ class TvFocusInvariantsTest {
         assertTrue(composeRule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.CancelAddAccount), events)
+
+        events.clear()
+        composeRule.runOnIdle { signInState = signInState.copy(isConnecting = false, isSubmitting = true) }
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
         assertTrue(events.isEmpty())
 
-        composeRule.runOnIdle { signInState = signInState.copy(isConnecting = false) }
+        composeRule.runOnIdle { signInState = signInState.copy(isSubmitting = false) }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Home Jellyfin").assertIsFocused()
 
@@ -9871,6 +9925,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -9998,6 +10053,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -10068,6 +10124,7 @@ class TvFocusInvariantsTest {
                 username = "Alice",
                 avatarUrl = null,
                 isActive = true,
+                hasPin = false,
             )
         val bobSameServer =
             SavedAccount(
@@ -10079,6 +10136,7 @@ class TvFocusInvariantsTest {
                 username = "Bob",
                 avatarUrl = null,
                 isActive = false,
+                hasPin = false,
             )
         val bobOtherServer =
             SavedAccount(
@@ -10090,6 +10148,7 @@ class TvFocusInvariantsTest {
                 username = "Bob",
                 avatarUrl = null,
                 isActive = false,
+                hasPin = false,
             )
         var pickerState by mutableStateOf(
             AppUiState.ProfilePicker(
@@ -10532,6 +10591,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -10852,6 +10912,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -11035,6 +11096,7 @@ class TvFocusInvariantsTest {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             )
 
         composeRule.setContent {
@@ -11524,6 +11586,720 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         assertEquals(listOf<AppEvent>(AppEvent.LibraryJumpLetter("Z")), events)
     }
+
+    @Test
+    fun tvProfilePickerPinLockBadgeKeypadRemoteDigitsErrorResetForgotAndFocusRestore() {
+        val events = mutableListOf<AppEvent>()
+        val lockedAlice =
+            SavedAccount(
+                accountId = "srv-1:usr-1",
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "https://home.jf.local",
+                userId = "usr-1",
+                username = "Alice",
+                avatarUrl = null,
+                isActive = true,
+                hasPin = true,
+            )
+        val unlockedBob =
+            SavedAccount(
+                accountId = "srv-1:usr-2",
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "https://home.jf.local",
+                userId = "usr-2",
+                username = "Bob",
+                avatarUrl = null,
+                isActive = false,
+                hasPin = false,
+            )
+        var pickerState by mutableStateOf(
+            AppUiState.ProfilePicker(
+                accounts = listOf(lockedAlice, unlockedBob),
+                canCancel = false,
+            ),
+        )
+        val lockedAliceBadgeDesc = composeRule.activity.getString(R.string.profile_picker_locked_badge, "Alice")
+        val incorrectError = composeRule.activity.getString(R.string.pin_error_incorrect)
+        val forgotLabel = composeRule.activity.getString(R.string.pin_forgot_action)
+        val clearLabel = composeRule.activity.getString(R.string.pin_key_clear)
+        val zeroDots = composeRule.activity.resources.getQuantityString(R.plurals.pin_dots_progress, 4, 0, 4)
+        val twoDots = composeRule.activity.resources.getQuantityString(R.plurals.pin_dots_progress, 4, 2, 4)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = pickerState,
+                    dispatch = { event ->
+                        events.add(event)
+                        when (event) {
+                            is AppEvent.SelectProfile -> {
+                                val target = pickerState.accounts.firstOrNull { it.accountId == event.accountId }
+                                if (target?.hasPin == true) {
+                                    pickerState = pickerState.copy(pinPrompt = ProfilePinPrompt(account = target))
+                                }
+                            }
+
+                            AppEvent.DismissProfilePin -> {
+                                pickerState = pickerState.copy(pinPrompt = null)
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("$TV_PROFILE_LOCK_BADGE_TAG_PREFIX${lockedAlice.accountId}", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(lockedAliceBadgeDesc, useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("$TV_PROFILE_LOCK_BADGE_TAG_PREFIX${unlockedBob.accountId}", useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeRule.onNodeWithText("Alice").assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        val inOverlay = hasAnyAncestor(hasTestTag(TV_PIN_OVERLAY_TEST_TAG))
+        composeRule.onNodeWithTag(TV_PIN_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText("1") and inOverlay).assertIsFocused()
+
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount = 1)
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(zeroDots).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("1") and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("1") and inOverlay).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("2") and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_3)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DEL)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_PIN_DOTS_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(twoDots).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_4)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_5)
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.SelectProfile(lockedAlice.accountId),
+                AppEvent.SubmitProfilePin(lockedAlice.accountId, "1245"),
+            ),
+            events,
+        )
+
+        composeRule.runOnIdle {
+            pickerState =
+                pickerState.copy(
+                    pinPrompt =
+                        pickerState.pinPrompt?.copy(
+                            error = incorrectError,
+                            errorNonce = 1,
+                        ),
+                )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(incorrectError).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(zeroDots).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_7)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(incorrectError).assertDoesNotExist()
+        sendKey(KeyEvent.KEYCODE_8)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(twoDots).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        repeat(3) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNode(hasText(clearLabel) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(zeroDots).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("0") and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(forgotLabel) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(AppEvent.RecoverForgottenPin(lockedAlice.accountId), events.last())
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_PIN_OVERLAY_TEST_TAG).assertDoesNotExist()
+        assertEquals(AppEvent.DismissProfilePin, events.last())
+        composeRule.onNodeWithText("Alice").assertIsFocused()
+    }
+
+    @Test
+    fun tvSettingsProfilePinSetChangeRemoveAndFocusRestoration() {
+        val events = mutableListOf<AppEvent>()
+        var session by mutableStateOf(
+            SessionSummary(
+                accountId = "srv-1:usr-1",
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+                avatarUrl = null,
+                hasPin = false,
+            ),
+        )
+        var accountPin by mutableStateOf<AccountPinState?>(null)
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val setPinLabel = composeRule.activity.getString(R.string.settings_set_profile_pin)
+        val changePinLabel = composeRule.activity.getString(R.string.settings_change_pin)
+        val removePinLabel = composeRule.activity.getString(R.string.settings_remove_pin)
+        val newPinTitle = composeRule.activity.getString(R.string.pin_change_new_title)
+        val confirmPinTitle = composeRule.activity.getString(R.string.pin_confirm_title)
+        val forgotLabel = composeRule.activity.getString(R.string.pin_forgot_action)
+        val zeroDots = composeRule.activity.resources.getQuantityString(R.plurals.pin_dots_progress, 4, 0, 4)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .focusRequester(railFocus)
+                                .focusable()
+                                .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = DEFAULT_APP_SETTINGS,
+                        bitrateOptions = listOf(BitrateOption(null)),
+                        seekIntervalOptions = listOf(10u),
+                        dispatch = { event ->
+                            events.add(event)
+                            when (event) {
+                                is AppEvent.StartAccountPinFlow -> {
+                                    accountPin =
+                                        AccountPinState(
+                                            flow = event.flow,
+                                            step =
+                                                when (event.flow) {
+                                                    AccountPinFlow.Set -> AccountPinStep.EnterNew
+
+                                                    AccountPinFlow.Change,
+                                                    AccountPinFlow.Remove,
+                                                    -> AccountPinStep.VerifyCurrent
+                                                },
+                                        )
+                                }
+
+                                is AppEvent.SubmitAccountPin -> {
+                                    val current = accountPin
+                                    if (current != null) {
+                                        when (current.step) {
+                                            AccountPinStep.VerifyCurrent -> {
+                                                if (current.flow == AccountPinFlow.Change) {
+                                                    accountPin = current.copy(step = AccountPinStep.EnterNew)
+                                                } else {
+                                                    session = session.copy(hasPin = false)
+                                                    accountPin = null
+                                                }
+                                            }
+
+                                            AccountPinStep.EnterNew -> {
+                                                accountPin = current.copy(step = AccountPinStep.ConfirmNew(event.pin))
+                                            }
+
+                                            is AccountPinStep.ConfirmNew -> {
+                                                session = session.copy(hasPin = true)
+                                                accountPin = null
+                                            }
+                                        }
+                                    }
+                                }
+
+                                AppEvent.DismissAccountPinFlow -> {
+                                    accountPin = null
+                                }
+
+                                else -> Unit
+                            }
+                        },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                        accountPin = accountPin,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        repeat(3) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(accountCategory).assertIsFocused()
+
+        composeRule.onNodeWithText(setPinLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(changePinLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(removePinLabel).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        repeat(4) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(setPinLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        val inOverlay = hasAnyAncestor(hasTestTag(TV_PIN_OVERLAY_TEST_TAG))
+        composeRule.onNodeWithTag(TV_PIN_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithText(forgotLabel).assertDoesNotExist()
+
+        for (code in listOf(KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_4)) {
+            sendKey(code)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithText(confirmPinTitle).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(zeroDots).assertIsDisplayed()
+
+        for (code in listOf(KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_4)) {
+            sendKey(code)
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithTag(TV_PIN_OVERLAY_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithText(setPinLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(changePinLabel).assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText(removePinLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_PIN_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNode(hasText("1") and inOverlay).assertIsFocused()
+        repeat(4) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNode(hasText(forgotLabel) and inOverlay).assertIsFocused()
+
+        for (code in listOf(KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_4)) {
+            sendKey(code)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(newPinTitle).assertIsDisplayed()
+        composeRule.onNodeWithText(forgotLabel).assertDoesNotExist()
+        composeRule.onNode(hasText("1") and inOverlay).assertIsFocused()
+
+        for (code in listOf(KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_7, KeyEvent.KEYCODE_8)) {
+            sendKey(code)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(confirmPinTitle).assertIsDisplayed()
+        assertEquals(AppEvent.SubmitAccountPin("5678"), events.last())
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_PIN_OVERLAY_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithText(changePinLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(removePinLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_PIN_OVERLAY_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithText(forgotLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_PIN_OVERLAY_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithText(removePinLabel).assertIsFocused()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.StartAccountPinFlow(AccountPinFlow.Set),
+                AppEvent.SubmitAccountPin("1234"),
+                AppEvent.SubmitAccountPin("1234"),
+                AppEvent.StartAccountPinFlow(AccountPinFlow.Change),
+                AppEvent.SubmitAccountPin("1234"),
+                AppEvent.SubmitAccountPin("5678"),
+                AppEvent.DismissAccountPinFlow,
+                AppEvent.StartAccountPinFlow(AccountPinFlow.Remove),
+                AppEvent.DismissAccountPinFlow,
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun mobileProfilePickerPinBadgeSheetAndSettingsPinFlows() {
+        val events = mutableListOf<AppEvent>()
+        val lockedAlice =
+            SavedAccount(
+                accountId = "srv-1:usr-1",
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "https://home.jf.local",
+                userId = "usr-1",
+                username = "Alice",
+                avatarUrl = null,
+                isActive = true,
+                hasPin = true,
+            )
+        val unlockedBob =
+            SavedAccount(
+                accountId = "srv-1:usr-2",
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "https://home.jf.local",
+                userId = "usr-2",
+                username = "Bob",
+                avatarUrl = null,
+                isActive = false,
+                hasPin = false,
+            )
+        var pickerState by mutableStateOf(
+            AppUiState.ProfilePicker(
+                accounts = listOf(lockedAlice, unlockedBob),
+            ),
+        )
+        val lockedAliceBadgeDesc = composeRule.activity.getString(R.string.profile_picker_locked_badge, "Alice")
+        val incorrectError = composeRule.activity.getString(R.string.pin_error_incorrect)
+        val forgotLabel = composeRule.activity.getString(R.string.pin_forgot_action)
+        val zeroDots = composeRule.activity.resources.getQuantityString(R.plurals.pin_dots_progress, 4, 0, 4)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileRoot(
+                    state = pickerState,
+                    dispatch = { event ->
+                        events.add(event)
+                        when (event) {
+                            is AppEvent.SelectProfile -> {
+                                if (event.accountId == lockedAlice.accountId) {
+                                    pickerState = pickerState.copy(pinPrompt = ProfilePinPrompt(account = lockedAlice))
+                                }
+                            }
+
+                            AppEvent.DismissProfilePin -> {
+                                pickerState = pickerState.copy(pinPrompt = null)
+                            }
+
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("$MOBILE_PROFILE_LOCK_BADGE_TAG_PREFIX${lockedAlice.accountId}", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(lockedAliceBadgeDesc, useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("$MOBILE_PROFILE_LOCK_BADGE_TAG_PREFIX${unlockedBob.accountId}", useUnmergedTree = true)
+            .assertDoesNotExist()
+
+        composeRule.onNodeWithText("Alice").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_PIN_SHEET_TEST_TAG).assertIsDisplayed()
+
+        val inSheet = hasAnyAncestor(hasTestTag(MOBILE_PIN_SHEET_TEST_TAG))
+        for (digit in listOf("9", "0", "4", "2")) {
+            composeRule.onNode(hasText(digit) and inSheet).performClick()
+            composeRule.waitForIdle()
+        }
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.SelectProfile(lockedAlice.accountId),
+                AppEvent.SubmitProfilePin(lockedAlice.accountId, "9042"),
+            ),
+            events,
+        )
+
+        composeRule.runOnIdle {
+            pickerState =
+                pickerState.copy(
+                    pinPrompt = pickerState.pinPrompt?.copy(isVerifying = true),
+                )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(MOBILE_PIN_SHEET_TEST_TAG).performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+        val sheetDialog = ShadowDialog.getLatestDialog() as? ComponentDialog
+        assertNotNull(sheetDialog)
+        composeRule.runOnUiThread { sheetDialog!!.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_PIN_SHEET_TEST_TAG).assertIsDisplayed()
+        assertTrue(events.none { it == AppEvent.DismissProfilePin })
+
+        composeRule.runOnIdle {
+            pickerState =
+                pickerState.copy(
+                    pinPrompt =
+                        pickerState.pinPrompt?.copy(
+                            isVerifying = false,
+                            error = incorrectError,
+                            errorNonce = 1,
+                        ),
+                )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(incorrectError).assertIsDisplayed()
+        composeRule.onNodeWithTag(MOBILE_PIN_DOTS_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(zeroDots).assertIsDisplayed()
+
+        composeRule.onNode(hasText("1") and inSheet).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(incorrectError).assertDoesNotExist()
+
+        composeRule.onNode(hasText(forgotLabel) and inSheet).performClick()
+        composeRule.waitForIdle()
+        assertEquals(AppEvent.RecoverForgottenPin(lockedAlice.accountId), events.last())
+
+        composeRule.runOnUiThread { sheetDialog!!.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(AppEvent.DismissProfilePin, events.last())
+        composeRule.onNodeWithTag(MOBILE_PIN_SHEET_TEST_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun mobileSettingsAccountAndServerProfilePinActions() {
+        val events = mutableListOf<AppEvent>()
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val setPinLabel = composeRule.activity.getString(R.string.settings_set_profile_pin)
+        val changePinLabel = composeRule.activity.getString(R.string.settings_change_pin)
+        val removePinLabel = composeRule.activity.getString(R.string.settings_remove_pin)
+        var session by mutableStateOf(
+            SessionSummary(
+                accountId = "srv-1:usr-1",
+                serverUrl = "https://jf.local",
+                serverName = "Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+                avatarUrl = null,
+                hasPin = false,
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileSettingsScreen(
+                    session = session,
+                    settings = DEFAULT_APP_SETTINGS,
+                    bitrateOptions = listOf(BitrateOption(null)),
+                    seekIntervalOptions = listOf(10u),
+                    dispatch = { events.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(accountCategory).performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText(setPinLabel)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(changePinLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(removePinLabel).assertDoesNotExist()
+
+        composeRule.runOnIdle {
+            session = session.copy(hasPin = true)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(setPinLabel).assertDoesNotExist()
+        composeRule
+            .onNodeWithText(changePinLabel)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithText(removePinLabel)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.StartAccountPinFlow(AccountPinFlow.Set),
+                AppEvent.StartAccountPinFlow(AccountPinFlow.Change),
+                AppEvent.StartAccountPinFlow(AccountPinFlow.Remove),
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun accountPinColdStartMismatchAndRecoveryCancelInvariants() {
+        val lockedAccount =
+            SavedAccount(
+                accountId = "srv-1:usr-1",
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "https://home.jf.local",
+                userId = "usr-1",
+                username = "Alice",
+                avatarUrl = null,
+                isActive = true,
+                hasPin = true,
+            )
+        val unlockedAccount =
+            SavedAccount(
+                accountId = "srv-1:usr-2",
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "https://home.jf.local",
+                userId = "usr-2",
+                username = "Bob",
+                avatarUrl = null,
+                isActive = false,
+                hasPin = false,
+            )
+        val savedServer =
+            SavedServer(
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "https://home.jf.local",
+            )
+        val lockedSession =
+            SessionSummary(
+                accountId = lockedAccount.accountId,
+                serverUrl = lockedAccount.serverUrl,
+                serverName = lockedAccount.serverName,
+                userId = lockedAccount.userId,
+                username = lockedAccount.username,
+                avatarUrl = null,
+                hasPin = true,
+            )
+        val unlockedSession =
+            lockedSession.copy(
+                accountId = unlockedAccount.accountId,
+                userId = unlockedAccount.userId,
+                username = unlockedAccount.username,
+                hasPin = false,
+            )
+
+        val gatedColdStart =
+            resolveColdStartUiState(
+                accounts = listOf(lockedAccount, unlockedAccount),
+                servers = listOf(savedServer),
+                session = lockedSession,
+                settings = DEFAULT_APP_SETTINGS.copy(startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER),
+            )
+        assertTrue(gatedColdStart is AppUiState.ProfilePicker)
+        val gatedPicker = gatedColdStart as AppUiState.ProfilePicker
+        assertFalse(gatedPicker.canCancel)
+        assertEquals(lockedAccount, gatedPicker.pinPrompt?.account)
+
+        val unlockedColdStart =
+            resolveColdStartUiState(
+                accounts = listOf(lockedAccount, unlockedAccount),
+                servers = listOf(savedServer),
+                session = unlockedSession,
+                settings = DEFAULT_APP_SETTINGS.copy(startupBehavior = StartupBehavior.AUTO_SIGN_IN_LAST_USER),
+            )
+        assertNull(unlockedColdStart)
+
+        val pickerColdStart =
+            resolveColdStartUiState(
+                accounts = listOf(lockedAccount, unlockedAccount),
+                servers = listOf(savedServer),
+                session = lockedSession,
+                settings = DEFAULT_APP_SETTINGS.copy(startupBehavior = StartupBehavior.SHOW_PROFILE_PICKER),
+            )
+        assertTrue(pickerColdStart is AppUiState.ProfilePicker)
+        assertNull((pickerColdStart as AppUiState.ProfilePicker).pinPrompt)
+
+        val entered =
+            resolveAccountPinStep(
+                current = AccountPinState(flow = AccountPinFlow.Set, step = AccountPinStep.EnterNew),
+                enteredPin = "1234",
+                mismatchError = "PINs don't match",
+            )
+        assertEquals(
+            AccountPinStepOutcome.Updated(
+                AccountPinState(
+                    flow = AccountPinFlow.Set,
+                    step = AccountPinStep.ConfirmNew("1234"),
+                    error = null,
+                    errorNonce = 0,
+                ),
+            ),
+            entered,
+        )
+
+        val mismatched =
+            resolveAccountPinStep(
+                current = (entered as AccountPinStepOutcome.Updated).nextState,
+                enteredPin = "4321",
+                mismatchError = "PINs don't match",
+            )
+        assertEquals(
+            AccountPinStepOutcome.Updated(
+                AccountPinState(
+                    flow = AccountPinFlow.Set,
+                    step = AccountPinStep.EnterNew,
+                    error = "PINs don't match",
+                    errorNonce = 1,
+                ),
+            ),
+            mismatched,
+        )
+
+        val matched =
+            resolveAccountPinStep(
+                current = entered.nextState,
+                enteredPin = "1234",
+                mismatchError = "PINs don't match",
+            )
+        assertEquals(AccountPinStepOutcome.PersistPin("1234"), matched)
+
+        val recoveryConnecting =
+            AppUiState.SignIn(
+                serverUrl = lockedAccount.serverUrl,
+                username = lockedAccount.username,
+                isConnecting = true,
+                canCancelToProfiles = true,
+            )
+        assertTrue(canCancelSignInToProfiles(recoveryConnecting))
+        assertFalse(canCancelSignInToProfiles(recoveryConnecting.copy(isSubmitting = true)))
+        assertFalse(canCancelSignInToProfiles(recoveryConnecting.copy(canCancelToProfiles = false)))
+    }
 }
 
 private fun sampleMediaVersions(): List<MediaVersionOption> =
@@ -11646,6 +12422,7 @@ private fun sampleLibraryReadyState(): ReadyState {
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             ),
         backStack =
             listOf(

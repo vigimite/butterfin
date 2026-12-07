@@ -950,6 +950,7 @@ fn build_active_session(
         username: parsed.user.name,
         avatar_url,
         access_token: parsed.access_token,
+        has_pin: false,
     }
 }
 
@@ -4187,6 +4188,7 @@ mod tests {
             username: "Alice".into(),
             avatar_url: None,
             access_token: "tok-logout-123".into(),
+            has_pin: false,
         };
 
         let (url, auth) = build_logout_request(&session, &identity);

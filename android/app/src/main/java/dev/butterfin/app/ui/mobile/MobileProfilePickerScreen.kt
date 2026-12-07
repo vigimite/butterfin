@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +63,7 @@ import uniffi.butterfin_core.SavedAccount
 private val MOBILE_PROFILE_TILE_SHAPE = RoundedCornerShape(16.dp)
 private val MOBILE_PROFILE_BADGE_SHAPE = RoundedCornerShape(999.dp)
 private val MOBILE_PROFILE_ACTION_ROW_SHAPE = RoundedCornerShape(10.dp)
+internal const val MOBILE_PROFILE_LOCK_BADGE_TAG_PREFIX = "mobile-profile-lock-"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,7 +85,7 @@ internal fun MobileProfilePickerScreen(
         }
     }
 
-    BackHandler(enabled = state.canCancel && menuAccount == null) {
+    BackHandler(enabled = state.canCancel && menuAccount == null && state.pinPrompt == null) {
         if (!state.isBusy) {
             dispatch(AppEvent.CancelProfilePicker)
         }
@@ -214,7 +216,7 @@ internal fun MobileProfilePickerScreen(
     }
 
     val activeMenuAccount = menuAccount
-    if (activeMenuAccount != null) {
+    if (activeMenuAccount != null && state.pinPrompt == null) {
         MobileProfileActionsSheet(
             account = activeMenuAccount,
             onSelect = {
@@ -226,6 +228,27 @@ internal fun MobileProfilePickerScreen(
                 dispatch(AppEvent.RemoveProfile(activeMenuAccount.accountId))
             },
             onDismiss = { menuAccount = null },
+        )
+    }
+
+    val activePinPrompt = state.pinPrompt
+    if (activePinPrompt != null) {
+        MobilePinSheet(
+            title = stringResource(R.string.pin_unlock_title, activePinPrompt.account.username),
+            subtitle = stringResource(R.string.pin_unlock_subtitle),
+            username = activePinPrompt.account.username,
+            avatarUrl = activePinPrompt.account.avatarUrl,
+            isVerifying = activePinPrompt.isVerifying,
+            error = activePinPrompt.error,
+            errorNonce = activePinPrompt.errorNonce,
+            stepKey = activePinPrompt.account.accountId,
+            onSubmitPin = { pin ->
+                dispatch(AppEvent.SubmitProfilePin(activePinPrompt.account.accountId, pin))
+            },
+            onDismiss = { dispatch(AppEvent.DismissProfilePin) },
+            onForgotPin = {
+                dispatch(AppEvent.RecoverForgottenPin(activePinPrompt.account.accountId))
+            },
         )
     }
 }
@@ -287,12 +310,34 @@ private fun MobileProfileTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            UserAvatar(
-                avatarUrl = account.avatarUrl,
-                username = account.username,
-                size = 64.dp,
-                highlighted = account.isActive,
-            )
+            Box {
+                UserAvatar(
+                    avatarUrl = account.avatarUrl,
+                    username = account.username,
+                    size = 64.dp,
+                    highlighted = account.isActive,
+                )
+                if (account.hasPin) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(22.dp)
+                                .testTag("$MOBILE_PROFILE_LOCK_BADGE_TAG_PREFIX${account.accountId}")
+                                .clip(CircleShape)
+                                .background(colors.railSurface)
+                                .border(1.dp, colors.subtleBorder, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Lock,
+                            contentDescription = stringResource(R.string.profile_picker_locked_badge, account.username),
+                            tint = colors.accent,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
+            }
             Text(
                 text = account.username,
                 style = MaterialTheme.typography.titleSmall,

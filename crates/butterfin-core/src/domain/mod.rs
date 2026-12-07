@@ -2,6 +2,7 @@ mod error;
 mod local_store;
 mod media_server;
 mod model;
+pub(crate) mod pin;
 pub(crate) mod presentation;
 
 pub use error::ButterfinError;
@@ -28,3 +29,4 @@ pub(crate) use model::{
     ActiveSession, DeviceIdentity, GenreQuery, ImageWidths, ItemId, LibraryQuery, PlaybackReport,
     PlaybackRequest, SearchQuery, SearchTarget, ServerUrl,
 };
+pub(crate) use pin::StoredAccountPin;

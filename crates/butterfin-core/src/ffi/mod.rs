@@ -84,8 +84,40 @@ impl ButterfinClient {
         self.auth.saved_servers()
     }
 
+    pub fn set_account_pin(&self, account_id: String, pin: String) -> Result<(), ButterfinError> {
+        self.auth.set_account_pin(&account_id, &pin)
+    }
+
+    pub fn clear_account_pin(
+        &self,
+        account_id: String,
+        current_pin: String,
+    ) -> Result<(), ButterfinError> {
+        self.auth.clear_account_pin(&account_id, &current_pin)
+    }
+
+    pub fn verify_account_pin(
+        &self,
+        account_id: String,
+        pin: String,
+    ) -> Result<bool, ButterfinError> {
+        self.auth.verify_account_pin(&account_id, &pin)
+    }
+
     pub fn switch_account(&self, account_id: String) -> Result<SessionSummary, ButterfinError> {
         let summary = self.auth.switch_account(&account_id)?;
+        self.clear_caches()?;
+        Ok(summary)
+    }
+
+    pub fn switch_account_with_pin(
+        &self,
+        account_id: String,
+        pin: Option<String>,
+    ) -> Result<SessionSummary, ButterfinError> {
+        let summary = self
+            .auth
+            .switch_account_with_pin(&account_id, pin.as_deref())?;
         self.clear_caches()?;
         Ok(summary)
     }
@@ -478,6 +510,22 @@ mod tests {
         assert!(client.saved_servers().unwrap().is_empty());
         assert!(matches!(
             client.switch_account("srv-1:usr-1".into()),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            client.switch_account_with_pin("srv-1:usr-1".into(), Some("1234".into())),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            client.set_account_pin("srv-1:usr-1".into(), "12".into()),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            client.verify_account_pin("srv-1:usr-1".into(), "1234".into()),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            client.clear_account_pin("srv-1:usr-1".into(), "1234".into()),
             Err(ButterfinError::InvalidInput { .. })
         ));
         assert!(matches!(

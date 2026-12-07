@@ -60,6 +60,9 @@ import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import dev.butterfin.app.R
+import dev.butterfin.app.state.AccountPinFlow
+import dev.butterfin.app.state.AccountPinState
+import dev.butterfin.app.state.AccountPinStep
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryScanState
@@ -85,6 +88,8 @@ import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
+import dev.butterfin.app.ui.shared.accountPinSubtitle
+import dev.butterfin.app.ui.shared.accountPinTitle
 import dev.butterfin.app.ui.shared.audioNormalizationModeDescription
 import dev.butterfin.app.ui.shared.audioNormalizationModeLabel
 import dev.butterfin.app.ui.shared.audioSyncHintLabel
@@ -184,6 +189,9 @@ private class TvSettingsFocusTargets {
     val audioOffset: FocusRequester = FocusRequester()
     val idleTimeout: FocusRequester = FocusRequester()
     val startupBehavior: FocusRequester = FocusRequester()
+    val setPin: FocusRequester = FocusRequester()
+    val changePin: FocusRequester = FocusRequester()
+    val removePin: FocusRequester = FocusRequester()
     val rescanLibrary: FocusRequester = FocusRequester()
     val openSourceLicenses: FocusRequester = FocusRequester()
 }
@@ -201,6 +209,7 @@ internal fun TvSettingsScreen(
     languageSettings: LanguageSettingsState = LanguageSettingsState(),
     libraryScan: LibraryScanState = LibraryScanState(),
     libraries: List<LibrarySummary> = emptyList(),
+    accountPin: AccountPinState? = null,
     lastCrashLog: String? = null,
     aboutInfo: AppAboutInfo? = null,
     autoFocusContent: Boolean = true,
@@ -209,6 +218,7 @@ internal fun TvSettingsScreen(
     var selectedCategory by remember { mutableStateOf(SettingsCategory.Playback) }
     var isDetailPaneFocused by remember { mutableStateOf(false) }
     var activeOverlay by remember { mutableStateOf<TvSettingsOverlay?>(null) }
+    var lastPinFlow by remember { mutableStateOf<AccountPinFlow?>(null) }
 
     val detailPaneFocus = remember(selectedCategory) { FocusRequester() }
     val hasFocusableDetail =
@@ -295,13 +305,35 @@ internal fun TvSettingsScreen(
         activeOverlay = null
     }
 
-    BackHandler(enabled = isDetailPaneFocused && !hasVisibleOverlay) {
+    LaunchedEffect(accountPin != null) {
+        if (accountPin != null) {
+            lastPinFlow = accountPin.flow
+        } else {
+            val closedFlow = lastPinFlow
+            if (closedFlow != null) {
+                lastPinFlow = null
+                val targetFocus =
+                    when (closedFlow) {
+                        AccountPinFlow.Set,
+                        AccountPinFlow.Change,
+                        -> if (session.hasPin) focusTargets.changePin else focusTargets.setPin
+
+                        AccountPinFlow.Remove -> if (session.hasPin) focusTargets.removePin else focusTargets.setPin
+                    }
+                if (!requestFocusWithRetry(targetFocus)) {
+                    activeCategoryFocus.requestFocusSafely()
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = isDetailPaneFocused && !hasVisibleOverlay && accountPin == null) {
         isDetailPaneFocused = false
         activeCategoryFocus.requestFocusSafely()
     }
 
     LaunchedEffect(Unit) {
-        if (autoFocusContent) {
+        if (autoFocusContent && accountPin == null) {
             initialFocus.requestFocusSafely()
         }
     }
@@ -383,6 +415,32 @@ internal fun TvSettingsScreen(
                 libraries = libraries,
                 dispatch = dispatch,
                 onDismiss = dismissOverlay,
+            )
+        }
+
+        if (accountPin != null) {
+            val onForgotPin: (() -> Unit)? =
+                when (accountPin.step) {
+                    AccountPinStep.VerifyCurrent -> {
+                        { dispatch(AppEvent.RecoverForgottenPin(session.accountId)) }
+                    }
+
+                    AccountPinStep.EnterNew,
+                    is AccountPinStep.ConfirmNew,
+                    -> null
+                }
+            TvPinOverlay(
+                title = accountPinTitle(accountPin.flow, accountPin.step),
+                subtitle = accountPinSubtitle(accountPin.flow, accountPin.step),
+                username = session.username,
+                avatarUrl = session.avatarUrl,
+                isVerifying = accountPin.isVerifying,
+                error = accountPin.error,
+                errorNonce = accountPin.errorNonce,
+                stepKey = accountPin.flow to accountPin.step,
+                onSubmitPin = { pin -> dispatch(AppEvent.SubmitAccountPin(pin)) },
+                onDismiss = { dispatch(AppEvent.DismissAccountPinFlow) },
+                onForgotPin = onForgotPin,
             )
         }
     }
@@ -1120,6 +1178,31 @@ private fun LazyListScope.tvAccountAndServerCategoryItems(
                 destructive = true,
                 modifier = leftToCategory,
             )
+        }
+    }
+
+    item(key = "account-profile-pin", contentType = "settings-group") {
+        TvSettingsGroupCard(title = stringResource(R.string.settings_group_profile_pin)) {
+            if (!session.hasPin) {
+                TvSettingsActionRow(
+                    title = stringResource(R.string.settings_set_profile_pin),
+                    onClick = { dispatch(AppEvent.StartAccountPinFlow(AccountPinFlow.Set)) },
+                    modifier = leftToCategory.focusRequester(focusTargets.setPin),
+                )
+            } else {
+                TvSettingsActionRow(
+                    title = stringResource(R.string.settings_change_pin),
+                    onClick = { dispatch(AppEvent.StartAccountPinFlow(AccountPinFlow.Change)) },
+                    modifier = leftToCategory.focusRequester(focusTargets.changePin),
+                )
+                TvSettingsRowDivider()
+                TvSettingsActionRow(
+                    title = stringResource(R.string.settings_remove_pin),
+                    onClick = { dispatch(AppEvent.StartAccountPinFlow(AccountPinFlow.Remove)) },
+                    destructive = true,
+                    modifier = leftToCategory.focusRequester(focusTargets.removePin),
+                )
+            }
         }
     }
 

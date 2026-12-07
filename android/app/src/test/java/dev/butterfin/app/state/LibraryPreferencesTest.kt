@@ -232,6 +232,7 @@ private fun sampleReadyState(libraryPrefsById: Map<String, LibraryViewPreference
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             ),
         home =
             HomeState(

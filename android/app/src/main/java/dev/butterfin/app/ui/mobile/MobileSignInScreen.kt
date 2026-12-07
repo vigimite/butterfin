@@ -45,6 +45,7 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.SignInAuthMode
+import dev.butterfin.app.state.canCancelSignInToProfiles
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinMark
 import dev.butterfin.app.ui.shared.ButterfinTheme
@@ -70,7 +71,7 @@ internal fun MobileSignInScreen(
     val connection = state.connection
 
     BackHandler(enabled = connection != null || state.canCancelToProfiles) {
-        if (!state.isSubmitting && (connection != null || !state.isConnecting)) {
+        if (!state.isSubmitting) {
             if (connection != null) {
                 dispatch(AppEvent.SignInBack)
             } else {
@@ -129,7 +130,7 @@ private fun MobileServerConnectStep(
         if (state.canCancelToProfiles) {
             MobileBackButton(
                 onClick = {
-                    if (!state.isConnecting && !state.isSubmitting) {
+                    if (canCancelSignInToProfiles(state)) {
                         dispatch(AppEvent.CancelAddAccount)
                     }
                 },

@@ -61,6 +61,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import dev.butterfin.app.R
+import dev.butterfin.app.state.AccountPinFlow
+import dev.butterfin.app.state.AccountPinState
+import dev.butterfin.app.state.AccountPinStep
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryScanState
@@ -87,6 +90,8 @@ import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
+import dev.butterfin.app.ui.shared.accountPinSubtitle
+import dev.butterfin.app.ui.shared.accountPinTitle
 import dev.butterfin.app.ui.shared.audioNormalizationModeDescription
 import dev.butterfin.app.ui.shared.audioNormalizationModeLabel
 import dev.butterfin.app.ui.shared.audioSyncHintLabel
@@ -170,6 +175,7 @@ internal fun MobileSettingsScreen(
     languageSettings: LanguageSettingsState = LanguageSettingsState(),
     libraryScan: LibraryScanState = LibraryScanState(),
     libraries: List<LibrarySummary> = emptyList(),
+    accountPin: AccountPinState? = null,
     lastCrashLog: String? = null,
     aboutInfo: AppAboutInfo? = null,
 ) {
@@ -236,6 +242,32 @@ internal fun MobileSettingsScreen(
     if (showLicensesDialog) {
         MobileOpenSourceLicensesDialog(
             onDismiss = { showLicensesDialog = false },
+        )
+    }
+
+    if (accountPin != null) {
+        val onForgotPin: (() -> Unit)? =
+            when (accountPin.step) {
+                AccountPinStep.VerifyCurrent -> {
+                    { dispatch(AppEvent.RecoverForgottenPin(session.accountId)) }
+                }
+
+                AccountPinStep.EnterNew,
+                is AccountPinStep.ConfirmNew,
+                -> null
+            }
+        MobilePinSheet(
+            title = accountPinTitle(accountPin.flow, accountPin.step),
+            subtitle = accountPinSubtitle(accountPin.flow, accountPin.step),
+            username = session.username,
+            avatarUrl = session.avatarUrl,
+            isVerifying = accountPin.isVerifying,
+            error = accountPin.error,
+            errorNonce = accountPin.errorNonce,
+            stepKey = accountPin.flow to accountPin.step,
+            onSubmitPin = { pin -> dispatch(AppEvent.SubmitAccountPin(pin)) },
+            onDismiss = { dispatch(AppEvent.DismissAccountPinFlow) },
+            onForgotPin = onForgotPin,
         )
     }
 }
@@ -869,6 +901,28 @@ private fun LazyListScope.mobileAccountAndServerCategoryItems(
                 destructive = true,
                 onClick = { dispatch(AppEvent.SignOut) },
             )
+        }
+    }
+
+    item(key = "account-profile-pin", contentType = "settings-group") {
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_profile_pin)) {
+            if (!session.hasPin) {
+                MobileSettingsActionRow(
+                    title = stringResource(R.string.settings_set_profile_pin),
+                    onClick = { dispatch(AppEvent.StartAccountPinFlow(AccountPinFlow.Set)) },
+                )
+            } else {
+                MobileSettingsActionRow(
+                    title = stringResource(R.string.settings_change_pin),
+                    onClick = { dispatch(AppEvent.StartAccountPinFlow(AccountPinFlow.Change)) },
+                )
+                MobileSettingsRowDivider()
+                MobileSettingsActionRow(
+                    title = stringResource(R.string.settings_remove_pin),
+                    destructive = true,
+                    onClick = { dispatch(AppEvent.StartAccountPinFlow(AccountPinFlow.Remove)) },
+                )
+            }
         }
     }
 

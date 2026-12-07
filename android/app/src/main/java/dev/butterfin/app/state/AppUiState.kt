@@ -451,11 +451,131 @@ data class LibraryScanState(
 }
 
 @Immutable
+data class AccountPinState(
+    val flow: AccountPinFlow,
+    val step: AccountPinStep,
+    val isVerifying: Boolean = false,
+    val error: String? = null,
+    val errorNonce: Int = 0,
+)
+
+enum class AccountPinFlow {
+    Set,
+    Change,
+    Remove,
+}
+
+@Immutable
+sealed interface AccountPinStep {
+    data object VerifyCurrent : AccountPinStep
+
+    data object EnterNew : AccountPinStep
+
+    @Immutable
+    data class ConfirmNew(
+        val firstPin: String,
+    ) : AccountPinStep
+}
+
+@Immutable
+data class ProfilePinPrompt(
+    val account: SavedAccount,
+    val isVerifying: Boolean = false,
+    val error: String? = null,
+    val errorNonce: Int = 0,
+)
+
+internal sealed interface AccountPinStepOutcome {
+    data class Updated(
+        val nextState: AccountPinState,
+    ) : AccountPinStepOutcome
+
+    data class PersistPin(
+        val pin: String,
+    ) : AccountPinStepOutcome
+
+    data class VerifyCurrentPin(
+        val pin: String,
+    ) : AccountPinStepOutcome
+}
+
+internal fun resolveColdStartUiState(
+    accounts: List<SavedAccount>,
+    servers: List<SavedServer>,
+    session: SessionSummary?,
+    settings: AppSettings,
+): AppUiState? {
+    if (accounts.isEmpty()) {
+        return AppUiState.SignIn(
+            savedServers = servers,
+            settings = settings,
+        )
+    }
+    if (settings.startupBehavior == StartupBehavior.SHOW_PROFILE_PICKER || session == null) {
+        return AppUiState.ProfilePicker(
+            accounts = accounts,
+            servers = servers,
+            canCancel = false,
+            settings = settings,
+        )
+    }
+    if (session.hasPin) {
+        val lockedAccount =
+            accounts.firstOrNull { it.accountId == session.accountId } ?: accounts.first()
+        return AppUiState.ProfilePicker(
+            accounts = accounts,
+            servers = servers,
+            canCancel = false,
+            pinPrompt = ProfilePinPrompt(account = lockedAccount),
+            settings = settings,
+        )
+    }
+    return null
+}
+
+internal fun resolveAccountPinStep(
+    current: AccountPinState,
+    enteredPin: String,
+    mismatchError: String,
+): AccountPinStepOutcome =
+    when (val step = current.step) {
+        AccountPinStep.EnterNew -> {
+            AccountPinStepOutcome.Updated(
+                current.copy(
+                    step = AccountPinStep.ConfirmNew(firstPin = enteredPin),
+                    error = null,
+                ),
+            )
+        }
+
+        is AccountPinStep.ConfirmNew -> {
+            if (enteredPin != step.firstPin) {
+                AccountPinStepOutcome.Updated(
+                    current.copy(
+                        step = AccountPinStep.EnterNew,
+                        error = mismatchError,
+                        errorNonce = current.errorNonce + 1,
+                    ),
+                )
+            } else {
+                AccountPinStepOutcome.PersistPin(enteredPin)
+            }
+        }
+
+        AccountPinStep.VerifyCurrent -> {
+            AccountPinStepOutcome.VerifyCurrentPin(enteredPin)
+        }
+    }
+
+internal fun canCancelSignInToProfiles(state: AppUiState.SignIn): Boolean = state.canCancelToProfiles && !state.isSubmitting
+
+@Immutable
 data class ReadyState(
     val session: SessionSummary,
     val settings: AppSettings = DEFAULT_APP_SETTINGS,
     val languageSettings: LanguageSettingsState = LanguageSettingsState(),
     val libraryScan: LibraryScanState = LibraryScanState(),
+    val accountPin: AccountPinState? = null,
     val bitrateOptions: List<BitrateOption> = emptyList(),
     val seekIntervalOptions: List<UInt> = emptyList(),
     val idleTimeoutOptions: List<IdleTimeoutOption> = emptyList(),
@@ -697,6 +817,7 @@ sealed interface AppUiState {
         val isBusy: Boolean = false,
         val error: String? = null,
         val canCancel: Boolean = false,
+        val pinPrompt: ProfilePinPrompt? = null,
         override val settings: AppSettings = DEFAULT_APP_SETTINGS,
     ) : AppUiState
 
@@ -760,9 +881,30 @@ sealed interface AppEvent {
         val accountId: String,
     ) : AppEvent
 
+    data class SubmitProfilePin(
+        val accountId: String,
+        val pin: String,
+    ) : AppEvent
+
+    data object DismissProfilePin : AppEvent
+
+    data class RecoverForgottenPin(
+        val accountId: String,
+    ) : AppEvent
+
     data class RemoveProfile(
         val accountId: String,
     ) : AppEvent
+
+    data class StartAccountPinFlow(
+        val flow: AccountPinFlow,
+    ) : AppEvent
+
+    data class SubmitAccountPin(
+        val pin: String,
+    ) : AppEvent
+
+    data object DismissAccountPinFlow : AppEvent
 
     data object OpenAddAccount : AppEvent
 

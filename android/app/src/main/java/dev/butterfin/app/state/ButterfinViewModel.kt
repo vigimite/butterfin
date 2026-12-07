@@ -72,6 +72,7 @@ import uniffi.butterfin_core.PlaybackOptions
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.QuickConnectStatus
+import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SessionSummary
@@ -127,6 +128,7 @@ private enum class LoadSlot {
     LIBRARY_SCAN_CHECK,
     LIBRARY_SCAN,
     SERVER_INFO,
+    ACCOUNT_PIN,
 }
 
 private enum class SignInOrigin {
@@ -182,8 +184,32 @@ class ButterfinViewModel(
                 selectProfile(event.accountId)
             }
 
+            is AppEvent.SubmitProfilePin -> {
+                submitProfilePin(event.accountId, event.pin)
+            }
+
+            AppEvent.DismissProfilePin -> {
+                dismissProfilePin()
+            }
+
+            is AppEvent.RecoverForgottenPin -> {
+                recoverForgottenPin(event.accountId)
+            }
+
             is AppEvent.RemoveProfile -> {
                 removeProfile(event.accountId)
+            }
+
+            is AppEvent.StartAccountPinFlow -> {
+                startAccountPinFlow(event.flow)
+            }
+
+            is AppEvent.SubmitAccountPin -> {
+                submitAccountPin(event.pin)
+            }
+
+            AppEvent.DismissAccountPinFlow -> {
+                dismissAccountPinFlow()
             }
 
             AppEvent.OpenAddAccount -> {
@@ -502,33 +528,30 @@ class ButterfinViewModel(
                     return@launch
                 }
 
-            if (accounts.isEmpty()) {
-                signInOrigin = SignInOrigin.ColdStart
-                _state.value =
-                    AppUiState.SignIn(
-                        savedServers = servers,
-                        settings = loadedSettings,
-                    )
-                discoverServers()
-                return@launch
-            }
-
-            if (loadedSettings.startupBehavior == StartupBehavior.SHOW_PROFILE_PICKER || session == null) {
+            val coldStartState =
+                resolveColdStartUiState(
+                    accounts = accounts,
+                    servers = servers,
+                    session = session,
+                    settings = loadedSettings,
+                )
+            if (coldStartState != null) {
                 suspendedReadyState = null
-                _state.value =
-                    AppUiState.ProfilePicker(
-                        accounts = accounts,
-                        servers = servers,
-                        canCancel = false,
-                        settings = loadedSettings,
-                    )
+                if (coldStartState is AppUiState.SignIn) {
+                    signInOrigin = SignInOrigin.ColdStart
+                    _state.value = coldStartState
+                    discoverServers()
+                } else {
+                    _state.value = coldStartState
+                }
                 return@launch
             }
+            val activeSession = session ?: return@launch
 
             val nextGeneration = invalidateSessionState()
             enterReadySession(
                 core = created,
-                session = session,
+                session = activeSession,
                 activeSettings = loadedSettings,
                 currentSlot = null,
                 expectedGeneration = nextGeneration,
@@ -1872,7 +1895,12 @@ class ButterfinViewModel(
                     return@launchSlot
                 }
                 cancelSlot(LoadSlot.PLAYBACK)
-                val latestReady = (currentReady() ?: previousReady)?.copy(isOpeningPlayback = false)
+                cancelSlot(LoadSlot.ACCOUNT_PIN)
+                val latestReady =
+                    (currentReady() ?: previousReady)?.copy(
+                        isOpeningPlayback = false,
+                        accountPin = null,
+                    )
                 suspendedReadyState = latestReady
                 _state.value =
                     AppUiState.ProfilePicker(
@@ -1891,7 +1919,7 @@ class ButterfinViewModel(
 
     private fun cancelProfilePicker() {
         val current = _state.value as? AppUiState.ProfilePicker ?: return
-        if (!current.canCancel || current.isBusy) return
+        if (!current.canCancel || current.isBusy || current.pinPrompt?.isVerifying == true) return
         val restored = suspendedReadyState ?: return
         suspendedReadyState = null
         cancelSlot(LoadSlot.PROFILE_ACTION)
@@ -1899,14 +1927,79 @@ class ButterfinViewModel(
     }
 
     private fun selectProfile(accountId: String) {
+        val current = _state.value as? AppUiState.ProfilePicker ?: return
+        if (current.isBusy || current.pinPrompt?.isVerifying == true) return
+        val account = current.accounts.firstOrNull { it.accountId == accountId }
+        if (account != null && account.hasPin) {
+            _state.value =
+                current.copy(
+                    error = null,
+                    pinPrompt = ProfilePinPrompt(account = account),
+                )
+            return
+        }
+        switchProfileWithPin(accountId = accountId, pin = null)
+    }
+
+    private fun submitProfilePin(
+        accountId: String,
+        pin: String,
+    ) {
+        val current = _state.value as? AppUiState.ProfilePicker ?: return
+        val prompt = current.pinPrompt ?: return
+        if (prompt.account.accountId != accountId || prompt.isVerifying || current.isBusy) return
+        switchProfileWithPin(accountId = accountId, pin = pin)
+    }
+
+    private fun dismissProfilePin() {
+        val current = _state.value as? AppUiState.ProfilePicker ?: return
+        val prompt = current.pinPrompt ?: return
+        if (prompt.isVerifying) return
+        _state.value = current.copy(pinPrompt = null)
+    }
+
+    private fun switchProfileWithPin(
+        accountId: String,
+        pin: String?,
+    ) {
         val core = client ?: return
         val current = _state.value as? AppUiState.ProfilePicker ?: return
-        if (current.isBusy) return
         val expectedGeneration = sessionGeneration
         val preservedSettings = current.settings
-        _state.value = current.copy(isBusy = true, error = null)
+        _state.value =
+            if (pin != null) {
+                current.copy(
+                    error = null,
+                    pinPrompt = current.pinPrompt?.copy(isVerifying = true, error = null),
+                )
+            } else {
+                current.copy(isBusy = true, error = null, pinPrompt = null)
+            }
         launchSlot(LoadSlot.PROFILE_ACTION) {
             try {
+                if (pin != null) {
+                    val verified =
+                        withContext(Dispatchers.IO) {
+                            core.verifyAccountPin(accountId, pin)
+                        }
+                    if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                    if (!verified) {
+                        val incorrect =
+                            getApplication<Application>().getString(R.string.pin_error_incorrect)
+                        updateProfilePicker { picker ->
+                            picker.copy(
+                                isBusy = false,
+                                pinPrompt =
+                                    picker.pinPrompt?.copy(
+                                        isVerifying = false,
+                                        error = incorrect,
+                                        errorNonce = picker.pinPrompt.errorNonce + 1,
+                                    ),
+                            )
+                        }
+                        return@launchSlot
+                    }
+                }
                 val switched =
                     libraryPrefsMutex.withLock {
                         languagePrefsMutex.withLock {
@@ -1917,7 +2010,7 @@ class ButterfinViewModel(
                             }
                             val session =
                                 withContext(Dispatchers.IO) {
-                                    core.switchAccount(accountId)
+                                    core.switchAccountWithPin(accountId, pin)
                                 }
                             session to invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
                         }
@@ -1933,7 +2026,353 @@ class ButterfinViewModel(
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
-                updateProfilePicker { it.copy(isBusy = false, error = e.displayMessage()) }
+                if (pin != null) {
+                    val errorMessage =
+                        if (e is ButterfinException.Auth) {
+                            getApplication<Application>().getString(R.string.pin_error_incorrect)
+                        } else {
+                            e.displayMessage()
+                        }
+                    updateProfilePicker { picker ->
+                        picker.copy(
+                            isBusy = false,
+                            pinPrompt =
+                                picker.pinPrompt?.copy(
+                                    isVerifying = false,
+                                    error = errorMessage,
+                                    errorNonce = picker.pinPrompt.errorNonce + 1,
+                                ),
+                        )
+                    }
+                } else if (e is ButterfinException.Auth) {
+                    updateProfilePicker { picker ->
+                        val targetAccount = picker.accounts.firstOrNull { it.accountId == accountId }
+                        if (targetAccount != null) {
+                            picker.copy(
+                                isBusy = false,
+                                error = null,
+                                pinPrompt = ProfilePinPrompt(account = targetAccount.copy(hasPin = true)),
+                            )
+                        } else {
+                            picker.copy(isBusy = false, error = e.displayMessage())
+                        }
+                    }
+                } else {
+                    updateProfilePicker { it.copy(isBusy = false, error = e.displayMessage()) }
+                }
+            }
+        }
+    }
+
+    private fun recoverForgottenPin(accountId: String) {
+        if (isSigningOut) return
+        val core = client ?: return
+        when (val current = _state.value) {
+            is AppUiState.ProfilePicker -> {
+                if (current.isBusy || current.pinPrompt?.isVerifying == true) return
+                val account =
+                    current.pinPrompt?.account?.takeIf { it.accountId == accountId }
+                        ?: current.accounts.firstOrNull { it.accountId == accountId }
+                        ?: return
+                cancelSlot(LoadSlot.PROFILE_ACTION)
+                signInOrigin = SignInOrigin.ProfilePicker
+                openPinRecoverySignIn(
+                    core = core,
+                    serverUrl = account.serverUrl,
+                    userId = account.userId,
+                    username = account.username,
+                    initialSavedServers = current.servers,
+                    loadSavedServers = false,
+                    preservedSettings = current.settings,
+                )
+            }
+
+            is AppUiState.Ready -> {
+                val ready = current.ready
+                if (ready.accountPin?.isVerifying == true || ready.session.accountId != accountId) return
+                cancelSlot(LoadSlot.ACCOUNT_PIN)
+                cancelSlot(LoadSlot.PLAYBACK)
+                suspendedReadyState = ready.copy(accountPin = null, isOpeningPlayback = false)
+                signInOrigin = SignInOrigin.Ready
+                openPinRecoverySignIn(
+                    core = core,
+                    serverUrl = ready.session.serverUrl,
+                    userId = ready.session.userId,
+                    username = ready.session.username,
+                    initialSavedServers = emptyList(),
+                    loadSavedServers = true,
+                    preservedSettings = ready.settings,
+                )
+            }
+
+            is AppUiState.Booting,
+            is AppUiState.SignIn,
+            -> Unit
+        }
+    }
+
+    private fun openPinRecoverySignIn(
+        core: ButterfinClient,
+        serverUrl: String,
+        userId: String,
+        username: String,
+        initialSavedServers: List<SavedServer>,
+        loadSavedServers: Boolean,
+        preservedSettings: AppSettings,
+    ) {
+        val expectedGeneration = sessionGeneration
+        _state.value =
+            AppUiState.SignIn(
+                serverUrl = serverUrl,
+                username = username,
+                savedServers = initialSavedServers,
+                isConnecting = true,
+                canCancelToProfiles = true,
+                settings = preservedSettings,
+            )
+        launchSlot(LoadSlot.CONNECT_SERVER) {
+            val (servers, connectionResult) =
+                withContext(Dispatchers.IO) {
+                    val loadedServers =
+                        if (loadSavedServers) {
+                            try {
+                                core.savedServers()
+                            } catch (t: Throwable) {
+                                t.asCoreErrorOrRethrow()
+                                emptyList()
+                            }
+                        } else {
+                            initialSavedServers
+                        }
+                    val connected =
+                        try {
+                            Result.success(core.connectServer(serverUrl))
+                        } catch (t: Throwable) {
+                            Result.failure(t.asCoreErrorOrRethrow())
+                        }
+                    loadedServers to connected
+                }
+            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+            val connectionInfo = connectionResult.getOrNull()
+            if (connectionInfo != null) {
+                val matchedPublicUser =
+                    connectionInfo.publicUsers.firstOrNull {
+                        it.id == userId || it.name.equals(username, ignoreCase = true)
+                    }
+                _state.value =
+                    AppUiState.SignIn(
+                        serverUrl = connectionInfo.serverUrl,
+                        username = username,
+                        savedServers = servers,
+                        connection = connectionInfo,
+                        authMode =
+                            SignInAuthMode.Password(
+                                username = username,
+                                selectedUser = matchedPublicUser,
+                            ),
+                        isConnecting = false,
+                        canCancelToProfiles = true,
+                        settings = preservedSettings,
+                    )
+            } else {
+                val errorMessage = connectionResult.exceptionOrNull()?.displayMessage()
+                _state.value =
+                    AppUiState.SignIn(
+                        serverUrl = serverUrl,
+                        username = username,
+                        savedServers = servers,
+                        isConnecting = false,
+                        canCancelToProfiles = true,
+                        error = errorMessage,
+                        settings = preservedSettings,
+                    )
+                discoverServers()
+            }
+        }
+    }
+
+    private fun startAccountPinFlow(flow: AccountPinFlow) {
+        val ready = currentReady() ?: return
+        if (ready.accountPin?.isVerifying == true) return
+        val initialStep =
+            when (flow) {
+                AccountPinFlow.Set -> AccountPinStep.EnterNew
+                AccountPinFlow.Change -> AccountPinStep.VerifyCurrent
+                AccountPinFlow.Remove -> AccountPinStep.VerifyCurrent
+            }
+        updateReady {
+            it.copy(
+                accountPin =
+                    AccountPinState(
+                        flow = flow,
+                        step = initialStep,
+                    ),
+            )
+        }
+    }
+
+    private fun dismissAccountPinFlow() {
+        val pinState = currentReady()?.accountPin ?: return
+        if (pinState.isVerifying) return
+        cancelSlot(LoadSlot.ACCOUNT_PIN)
+        updateReady { it.copy(accountPin = null) }
+    }
+
+    private fun submitAccountPin(pin: String) {
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        val pinState = ready.accountPin ?: return
+        if (pinState.isVerifying) return
+        val accountId = ready.session.accountId
+        val expectedGeneration = sessionGeneration
+        val mismatchError = getApplication<Application>().getString(R.string.pin_error_mismatch)
+
+        when (val outcome = resolveAccountPinStep(pinState, pin, mismatchError)) {
+            is AccountPinStepOutcome.Updated -> {
+                updateReady { it.copy(accountPin = outcome.nextState) }
+            }
+
+            is AccountPinStepOutcome.PersistPin -> {
+                updateReady { it.copy(accountPin = pinState.copy(isVerifying = true, error = null)) }
+                launchSlot(LoadSlot.ACCOUNT_PIN) {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            core.setAccountPin(accountId, outcome.pin)
+                        }
+                        if (!currentCoroutineContext().isActive ||
+                            sessionGeneration != expectedGeneration ||
+                            currentReady()?.session?.accountId != accountId
+                        ) {
+                            return@launchSlot
+                        }
+                        updateReady {
+                            it.copy(
+                                session = it.session.copy(hasPin = true),
+                                accountPin = null,
+                            )
+                        }
+                    } catch (t: Throwable) {
+                        val e = t.asCoreErrorOrRethrow()
+                        if (!currentCoroutineContext().isActive ||
+                            sessionGeneration != expectedGeneration ||
+                            currentReady()?.session?.accountId != accountId
+                        ) {
+                            return@launchSlot
+                        }
+                        updateReady { current ->
+                            current.copy(
+                                accountPin =
+                                    current.accountPin?.copy(
+                                        isVerifying = false,
+                                        error = e.displayMessage(),
+                                        errorNonce = current.accountPin.errorNonce + 1,
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            is AccountPinStepOutcome.VerifyCurrentPin -> {
+                updateReady { it.copy(accountPin = pinState.copy(isVerifying = true, error = null)) }
+                launchSlot(LoadSlot.ACCOUNT_PIN) {
+                    try {
+                        when (pinState.flow) {
+                            AccountPinFlow.Remove -> {
+                                withContext(Dispatchers.IO) {
+                                    core.clearAccountPin(accountId, outcome.pin)
+                                }
+                                if (!currentCoroutineContext().isActive ||
+                                    sessionGeneration != expectedGeneration ||
+                                    currentReady()?.session?.accountId != accountId
+                                ) {
+                                    return@launchSlot
+                                }
+                                updateReady {
+                                    it.copy(
+                                        session = it.session.copy(hasPin = false),
+                                        accountPin = null,
+                                    )
+                                }
+                            }
+
+                            AccountPinFlow.Change -> {
+                                val verified =
+                                    withContext(Dispatchers.IO) {
+                                        core.verifyAccountPin(accountId, outcome.pin)
+                                    }
+                                if (!currentCoroutineContext().isActive ||
+                                    sessionGeneration != expectedGeneration ||
+                                    currentReady()?.session?.accountId != accountId
+                                ) {
+                                    return@launchSlot
+                                }
+                                if (verified) {
+                                    updateReady { current ->
+                                        current.copy(
+                                            accountPin =
+                                                current.accountPin?.copy(
+                                                    step = AccountPinStep.EnterNew,
+                                                    isVerifying = false,
+                                                    error = null,
+                                                ),
+                                        )
+                                    }
+                                } else {
+                                    val incorrect =
+                                        getApplication<Application>().getString(R.string.pin_error_incorrect)
+                                    updateReady { current ->
+                                        current.copy(
+                                            accountPin =
+                                                current.accountPin?.copy(
+                                                    isVerifying = false,
+                                                    error = incorrect,
+                                                    errorNonce = current.accountPin.errorNonce + 1,
+                                                ),
+                                        )
+                                    }
+                                }
+                            }
+
+                            AccountPinFlow.Set -> {
+                                updateReady { current ->
+                                    current.copy(
+                                        accountPin =
+                                            current.accountPin?.copy(
+                                                step = AccountPinStep.EnterNew,
+                                                isVerifying = false,
+                                                error = null,
+                                            ),
+                                    )
+                                }
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        val e = t.asCoreErrorOrRethrow()
+                        if (!currentCoroutineContext().isActive ||
+                            sessionGeneration != expectedGeneration ||
+                            currentReady()?.session?.accountId != accountId
+                        ) {
+                            return@launchSlot
+                        }
+                        val errorMessage =
+                            if (e is ButterfinException.Auth) {
+                                getApplication<Application>().getString(R.string.pin_error_incorrect)
+                            } else {
+                                e.displayMessage()
+                            }
+                        updateReady { current ->
+                            current.copy(
+                                accountPin =
+                                    current.accountPin?.copy(
+                                        isVerifying = false,
+                                        error = errorMessage,
+                                        errorNonce = current.accountPin.errorNonce + 1,
+                                    ),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1941,7 +2380,7 @@ class ButterfinViewModel(
     private fun removeProfile(accountId: String) {
         val core = client ?: return
         val current = _state.value as? AppUiState.ProfilePicker ?: return
-        if (current.isBusy) return
+        if (current.isBusy || current.pinPrompt?.isVerifying == true) return
         val expectedGeneration = sessionGeneration
         val preservedSettings = current.settings
         _state.value = current.copy(isBusy = true, error = null)
@@ -2012,7 +2451,7 @@ class ButterfinViewModel(
         if (isSigningOut) return
         when (val current = _state.value) {
             is AppUiState.ProfilePicker -> {
-                if (current.isBusy) return
+                if (current.isBusy || current.pinPrompt?.isVerifying == true) return
                 cancelSlot(LoadSlot.PROFILE_ACTION)
                 signInOrigin = SignInOrigin.ProfilePicker
                 _state.value =
@@ -2042,7 +2481,12 @@ class ButterfinViewModel(
                         return@launchSlot
                     }
                     cancelSlot(LoadSlot.PLAYBACK)
-                    val latestReady = (currentReady() ?: ready).copy(isOpeningPlayback = false)
+                    cancelSlot(LoadSlot.ACCOUNT_PIN)
+                    val latestReady =
+                        (currentReady() ?: ready).copy(
+                            isOpeningPlayback = false,
+                            accountPin = null,
+                        )
                     suspendedReadyState = latestReady
                     signInOrigin = SignInOrigin.Ready
                     _state.value =
@@ -2064,7 +2508,7 @@ class ButterfinViewModel(
 
     private fun cancelAddAccount() {
         val current = _state.value as? AppUiState.SignIn ?: return
-        if (!current.canCancelToProfiles || current.isSubmitting || current.isConnecting) return
+        if (!canCancelSignInToProfiles(current)) return
         cancelSlot(LoadSlot.DISCOVER_SERVERS)
         cancelSlot(LoadSlot.CONNECT_SERVER)
         cancelSlot(LoadSlot.QUICK_CONNECT)
@@ -2322,12 +2766,14 @@ class ButterfinViewModel(
         cancelSlot(LoadSlot.DETAIL)
         cancelSlot(LoadSlot.SEARCH)
         cancelSlot(LoadSlot.PLAYBACK)
+        cancelSlot(LoadSlot.ACCOUNT_PIN)
         when (nav) {
             NavDestination.Home -> {
                 updateReady { ready ->
                     ready
                         .copy(
                             backStack = listOf(AppDestination.Home),
+                            accountPin = null,
                             contextMenu = null,
                             transientError = null,
                         ).pruneOffStackStates()
@@ -2343,6 +2789,7 @@ class ButterfinViewModel(
                     ready
                         .copy(
                             backStack = listOf(AppDestination.Favorites),
+                            accountPin = null,
                             contextMenu = null,
                             transientError = null,
                         ).pruneOffStackStates()
@@ -2360,6 +2807,7 @@ class ButterfinViewModel(
                     ready
                         .copy(
                             backStack = listOf(AppDestination.Settings),
+                            accountPin = null,
                             contextMenu = null,
                             transientError = null,
                         ).pruneOffStackStates()
@@ -2378,6 +2826,7 @@ class ButterfinViewModel(
                 val target = ready.libraryState(nav.libraryId, nav.name)
                 updateReady { current ->
                     current
+                        .copy(accountPin = null)
                         .openLibrary(
                             libraryId = nav.libraryId,
                             name = nav.name,

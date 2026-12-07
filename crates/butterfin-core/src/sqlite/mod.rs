@@ -16,8 +16,8 @@ use crate::domain::presentation::{
 use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, AudioNormalizationMode, ButterfinError, HomeFeed,
     LibraryViewPreferences, LocalStore, MatchFrameRateMode, SavedAccount, SavedServer,
-    SegmentSkipMode, SegmentSkipPreferences, ServerUrl, StartupBehavior, SubtitleBackground,
-    SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
+    SegmentSkipMode, SegmentSkipPreferences, ServerUrl, StartupBehavior, StoredAccountPin,
+    SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
 };
 
 const DEVICE_ID_KEY: &str = "device_id";
@@ -114,7 +114,9 @@ impl LocalStore for SqliteStore {
                     s.server_url,
                     a.user_id,
                     a.username,
-                    a.avatar_url
+                    a.avatar_url,
+                    a.pin_hash,
+                    a.pin_salt
                  FROM accounts a
                  INNER JOIN servers s ON s.server_id = a.server_id
                  ORDER BY a.last_used_at DESC, a.username ASC, a.account_id ASC",
@@ -123,6 +125,8 @@ impl LocalStore for SqliteStore {
         let rows = stmt
             .query_map([], |row| {
                 let account_id: String = row.get(0)?;
+                let pin_hash: Option<String> = row.get(7)?;
+                let pin_salt: Option<String> = row.get(8)?;
                 Ok(SavedAccount {
                     is_active: active_id.as_deref() == Some(account_id.as_str()),
                     account_id,
@@ -132,6 +136,7 @@ impl LocalStore for SqliteStore {
                     user_id: row.get(4)?,
                     username: row.get(5)?,
                     avatar_url: row.get(6)?,
+                    has_pin: has_stored_pin(&pin_hash, &pin_salt),
                 })
             })
             .map_err(storage_err)?;
@@ -164,6 +169,29 @@ impl LocalStore for SqliteStore {
         load_account_session(&conn, account_id)
     }
 
+    fn account_pin(&self, account_id: &str) -> Result<Option<StoredAccountPin>, ButterfinError> {
+        let conn = self.lock()?;
+        let row: Option<(Option<String>, Option<String>)> = conn
+            .query_row(
+                "SELECT pin_hash, pin_salt FROM accounts WHERE account_id = ?1",
+                params![account_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(storage_err)?;
+        let Some((pin_hash, pin_salt)) = row else {
+            return Err(ButterfinError::InvalidInput {
+                reason: format!("unknown account: {account_id}"),
+            });
+        };
+        Ok(match (pin_hash, pin_salt) {
+            (Some(hash_hex), Some(salt_hex)) if !hash_hex.is_empty() && !salt_hex.is_empty() => {
+                Some(StoredAccountPin { hash_hex, salt_hex })
+            }
+            _ => None,
+        })
+    }
+
     fn save_session(&self, session: &ActiveSession) -> Result<(), ButterfinError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction().map_err(storage_err)?;
@@ -187,14 +215,16 @@ impl LocalStore for SqliteStore {
 
         tx.execute(
             "INSERT INTO accounts
-                (account_id, server_id, user_id, username, avatar_url, access_token, last_used_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                (account_id, server_id, user_id, username, avatar_url, access_token, last_used_at, pin_hash, pin_salt)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL)
              ON CONFLICT(server_id, user_id) DO UPDATE SET
                 account_id = excluded.account_id,
                 username = excluded.username,
                 avatar_url = excluded.avatar_url,
                 access_token = excluded.access_token,
-                last_used_at = excluded.last_used_at",
+                last_used_at = excluded.last_used_at,
+                pin_hash = NULL,
+                pin_salt = NULL",
             params![
                 session.account_id,
                 session.server_id,
@@ -235,6 +265,42 @@ impl LocalStore for SqliteStore {
         tx.commit().map_err(storage_err)?;
 
         Ok(session)
+    }
+
+    fn set_account_pin(
+        &self,
+        account_id: &str,
+        pin: &StoredAccountPin,
+    ) -> Result<(), ButterfinError> {
+        let conn = self.lock()?;
+        let updated = conn
+            .execute(
+                "UPDATE accounts SET pin_hash = ?1, pin_salt = ?2 WHERE account_id = ?3",
+                params![pin.hash_hex, pin.salt_hex, account_id],
+            )
+            .map_err(storage_err)?;
+        if updated == 0 {
+            return Err(ButterfinError::InvalidInput {
+                reason: format!("unknown account: {account_id}"),
+            });
+        }
+        Ok(())
+    }
+
+    fn clear_account_pin(&self, account_id: &str) -> Result<(), ButterfinError> {
+        let conn = self.lock()?;
+        let updated = conn
+            .execute(
+                "UPDATE accounts SET pin_hash = NULL, pin_salt = NULL WHERE account_id = ?1",
+                params![account_id],
+            )
+            .map_err(storage_err)?;
+        if updated == 0 {
+            return Err(ButterfinError::InvalidInput {
+                reason: format!("unknown account: {account_id}"),
+            });
+        }
+        Ok(())
     }
 
     fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError> {
@@ -635,6 +701,13 @@ struct AccountSessionRow {
     username: String,
     avatar_url: Option<String>,
     access_token: String,
+    pin_hash: Option<String>,
+    pin_salt: Option<String>,
+}
+
+fn has_stored_pin(pin_hash: &Option<String>, pin_salt: &Option<String>) -> bool {
+    pin_hash.as_deref().is_some_and(|value| !value.is_empty())
+        && pin_salt.as_deref().is_some_and(|value| !value.is_empty())
 }
 
 fn load_account_session(
@@ -651,7 +724,9 @@ fn load_account_session(
                 a.user_id,
                 a.username,
                 a.avatar_url,
-                a.access_token
+                a.access_token,
+                a.pin_hash,
+                a.pin_salt
              FROM accounts a
              INNER JOIN servers s ON s.server_id = a.server_id
              WHERE a.account_id = ?1",
@@ -666,6 +741,8 @@ fn load_account_session(
                     username: row.get(5)?,
                     avatar_url: row.get(6)?,
                     access_token: row.get(7)?,
+                    pin_hash: row.get(8)?,
+                    pin_salt: row.get(9)?,
                 })
             },
         )
@@ -688,6 +765,7 @@ fn load_account_session(
                 username: row.username,
                 avatar_url: row.avatar_url,
                 access_token: row.access_token,
+                has_pin: has_stored_pin(&row.pin_hash, &row.pin_salt),
             }))
         }
     }
@@ -898,6 +976,7 @@ mod tests {
             username: "alice".into(),
             avatar_url: None,
             access_token: "secret-tok".into(),
+            has_pin: false,
         }
     }
 
@@ -919,6 +998,7 @@ mod tests {
             username: username.into(),
             avatar_url: avatar_url.map(str::to_owned),
             access_token: access_token.into(),
+            has_pin: false,
         }
     }
 
@@ -1286,6 +1366,7 @@ mod tests {
                 username: "alice".into(),
                 avatar_url: None,
                 is_active: true,
+                has_pin: false,
             }]
         );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), Some(feed));
@@ -1736,6 +1817,7 @@ mod tests {
             username: "alice".into(),
             avatar_url: None,
             access_token: "secret-tok".into(),
+            has_pin: false,
         };
         store1.save_session(&session).unwrap();
         store1
@@ -2148,5 +2230,126 @@ mod tests {
             Some(feed)
         );
         assert_eq!(store.session().unwrap(), Some(upper));
+    }
+
+    #[test]
+    fn migrating_v7_db_adds_pin_columns_and_persists_hashed_pins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let db_path = tmp.path().join("butterfin.db");
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO meta (key, value) VALUES
+                     ('device_id', 'v7-dev-id'),
+                     ('active_account_id', 'srv-1:usr-1');
+                 CREATE TABLE servers (
+                     server_id TEXT PRIMARY KEY,
+                     server_url TEXT NOT NULL,
+                     server_name TEXT NOT NULL,
+                     last_used_at INTEGER NOT NULL
+                 );
+                 INSERT INTO servers (server_id, server_url, server_name, last_used_at)
+                 VALUES ('srv-1', 'https://jellyfin.example.com', 'Home', 1700000100);
+                 CREATE TABLE accounts (
+                     account_id TEXT PRIMARY KEY,
+                     server_id TEXT NOT NULL REFERENCES servers(server_id) ON DELETE CASCADE,
+                     user_id TEXT NOT NULL,
+                     username TEXT NOT NULL,
+                     avatar_url TEXT,
+                     access_token TEXT NOT NULL,
+                     last_used_at INTEGER NOT NULL,
+                     UNIQUE(server_id, user_id)
+                 );
+                 INSERT INTO accounts (account_id, server_id, user_id, username, avatar_url, access_token, last_used_at)
+                 VALUES ('srv-1:usr-1', 'srv-1', 'usr-1', 'alice', NULL, 'secret-tok', 1700000100);
+                 CREATE TABLE home_cache (
+                     cache_key TEXT PRIMARY KEY,
+                     payload_json TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE library_view_preferences (
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     library_id TEXT NOT NULL,
+                     payload_json TEXT NOT NULL,
+                     PRIMARY KEY (server_id, user_id, library_id)
+                 );
+                 PRAGMA user_version = 7;",
+            )
+            .unwrap();
+        }
+
+        let store = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(
+            read_user_version(&store.lock().unwrap()),
+            migrations::LATEST_VERSION
+        );
+        assert_eq!(store.session().unwrap(), Some(sample_session()));
+        assert!(!store.saved_accounts().unwrap()[0].has_pin);
+        assert_eq!(store.account_pin("srv-1:usr-1").unwrap(), None);
+        assert!(matches!(
+            store.account_pin("srv-1:missing"),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        let stored_pin = crate::domain::pin::hash_pin("2580").unwrap();
+        store.set_account_pin("srv-1:usr-1", &stored_pin).unwrap();
+        assert_eq!(
+            store.account_pin("srv-1:usr-1").unwrap(),
+            Some(stored_pin.clone())
+        );
+        assert!(store.session().unwrap().unwrap().has_pin);
+        assert!(store.saved_accounts().unwrap()[0].has_pin);
+        drop(store);
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            let (raw_hash, raw_salt): (Option<String>, Option<String>) = conn
+                .query_row(
+                    "SELECT pin_hash, pin_salt FROM accounts WHERE account_id = ?1",
+                    params!["srv-1:usr-1"],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            let raw_hash = raw_hash.unwrap();
+            let raw_salt = raw_salt.unwrap();
+            assert_eq!(raw_hash, stored_pin.hash_hex);
+            assert_eq!(raw_salt, stored_pin.salt_hex);
+            assert_ne!(raw_hash, "2580");
+            assert_ne!(raw_salt, "2580");
+            assert_eq!(raw_hash.len(), 64);
+            assert_eq!(raw_salt.len(), 32);
+        }
+
+        let reopened = SqliteStore::open(data_dir).unwrap();
+        assert!(reopened.session().unwrap().unwrap().has_pin);
+        let reloaded_pin = reopened.account_pin("srv-1:usr-1").unwrap().unwrap();
+        assert_eq!(reloaded_pin, stored_pin);
+        assert!(crate::domain::pin::verify_pin("2580", &reloaded_pin));
+        assert!(!crate::domain::pin::verify_pin("0000", &reloaded_pin));
+
+        reopened.save_session(&sample_session()).unwrap();
+        assert!(!reopened.session().unwrap().unwrap().has_pin);
+        assert!(!reopened.saved_accounts().unwrap()[0].has_pin);
+        assert_eq!(reopened.account_pin("srv-1:usr-1").unwrap(), None);
+
+        reopened
+            .set_account_pin("srv-1:usr-1", &stored_pin)
+            .unwrap();
+        assert!(reopened.session().unwrap().unwrap().has_pin);
+        reopened.clear_account_pin("srv-1:usr-1").unwrap();
+        assert!(!reopened.session().unwrap().unwrap().has_pin);
+        assert_eq!(reopened.account_pin("srv-1:usr-1").unwrap(), None);
+        assert!(matches!(
+            reopened.set_account_pin("srv-1:missing", &stored_pin),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            reopened.clear_account_pin("srv-1:missing"),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
     }
 }

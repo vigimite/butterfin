@@ -74,6 +74,31 @@
     <string name="profile_picker_action_switch">Switch to profile</string>
     <string name="profile_picker_action_remove">Remove profile</string>
     <string name="profile_picker_manage_profile">Manage %1$s</string>
+    <string name="profile_picker_locked_badge">%1$s is PIN-protected</string>
+
+    <!-- Profile PIN -->
+    <string name="pin_unlock_title">Enter PIN for %1$s</string>
+    <string name="pin_unlock_subtitle">Enter your 4-digit profile PIN</string>
+    <string name="pin_set_title">Set profile PIN</string>
+    <string name="pin_set_subtitle">Choose a 4-digit PIN for this profile</string>
+    <string name="pin_change_current_title">Change PIN</string>
+    <string name="pin_change_current_subtitle">Enter your current 4-digit PIN</string>
+    <string name="pin_change_new_title">New PIN</string>
+    <string name="pin_change_new_subtitle">Enter a new 4-digit PIN</string>
+    <string name="pin_confirm_title">Confirm PIN</string>
+    <string name="pin_confirm_subtitle">Re-enter your 4-digit PIN</string>
+    <string name="pin_remove_title">Remove PIN</string>
+    <string name="pin_remove_subtitle">Enter your current PIN to remove it</string>
+    <string name="pin_verifying">Checking PIN…</string>
+    <string name="pin_error_incorrect">Incorrect PIN</string>
+    <string name="pin_error_mismatch">PINs don\'t match</string>
+    <string name="pin_forgot_action">Forgot PIN? Sign in with password</string>
+    <string name="pin_key_clear">Clear</string>
+    <string name="pin_key_backspace">Backspace</string>
+    <plurals name="pin_dots_progress">
+        <item quantity="one">%1$d of %2$d digit entered</item>
+        <item quantity="other">%1$d of %2$d digits entered</item>
+    </plurals>
 
     <!-- Home -->
     <string name="rail_continue_watching">Continue Watching</string>
@@ -314,6 +339,7 @@
     <string name="settings_group_theme">Theme</string>
     <string name="settings_group_screen">Screen</string>
     <string name="settings_group_active_session">Active session</string>
+    <string name="settings_group_profile_pin">Profile PIN</string>
     <string name="settings_group_library_maintenance">Library maintenance</string>
     <string name="settings_group_application">Application</string>
     <string name="settings_group_legal_support">Legal &amp; support</string>
@@ -411,6 +437,9 @@
     <string name="settings_startup_ask_profile">Ask who\'s watching</string>
     <string name="settings_startup_auto_sign_in_desc">Open the last active profile automatically on launch.</string>
     <string name="settings_startup_ask_profile_desc">Show the profile picker whenever the app launches.</string>
+    <string name="settings_set_profile_pin">Set profile PIN</string>
+    <string name="settings_change_pin">Change PIN</string>
+    <string name="settings_remove_pin">Remove PIN</string>
     <string name="settings_rescan_all_libraries">Rescan all libraries</string>
     <string name="settings_rescan_a_library">Rescan a library</string>
     <string name="settings_choose_library">Choose</string>

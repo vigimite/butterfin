@@ -597,6 +597,7 @@ pub(crate) struct ActiveSession {
     pub(crate) username: String,
     pub(crate) avatar_url: Option<String>,
     pub(crate) access_token: String,
+    pub(crate) has_pin: bool,
 }
 
 impl ActiveSession {
@@ -612,6 +613,7 @@ impl ActiveSession {
             user_id: self.user_id.clone(),
             username: self.username.clone(),
             avatar_url: self.avatar_url.clone(),
+            has_pin: self.has_pin,
         }
     }
 }
@@ -624,6 +626,7 @@ pub struct SessionSummary {
     pub user_id: String,
     pub username: String,
     pub avatar_url: Option<String>,
+    pub has_pin: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -643,6 +646,7 @@ pub struct SavedAccount {
     pub username: String,
     pub avatar_url: Option<String>,
     pub is_active: bool,
+    pub has_pin: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

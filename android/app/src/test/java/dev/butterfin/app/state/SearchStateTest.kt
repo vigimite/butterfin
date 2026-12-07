@@ -26,6 +26,7 @@ class SearchStateTest {
                         userId = "usr-1",
                         username = "alice",
                         avatarUrl = null,
+                        hasPin = false,
                     ),
                 backStack =
                     listOf(

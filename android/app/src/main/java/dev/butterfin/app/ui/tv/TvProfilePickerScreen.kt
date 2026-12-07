@@ -70,6 +70,7 @@ private val PROFILE_BADGE_SHAPE = RoundedCornerShape(999.dp)
 private val PROFILE_MENU_SHEET_SHAPE = RoundedCornerShape(14.dp)
 private val PROFILE_MENU_ROW_SHAPE = RoundedCornerShape(10.dp)
 internal const val TV_PROFILE_CONTEXT_MENU_TEST_TAG = "tv-profile-context-menu"
+internal const val TV_PROFILE_LOCK_BADGE_TAG_PREFIX = "tv-profile-lock-"
 
 @Composable
 internal fun TvProfilePickerScreen(
@@ -79,6 +80,7 @@ internal fun TvProfilePickerScreen(
     val colors = ButterfinTheme.colors
     var menuAccount by remember { mutableStateOf<SavedAccount?>(null) }
     var lastMenuAccountId by remember { mutableStateOf<String?>(null) }
+    var lastPinAccountId by remember { mutableStateOf(state.pinPrompt?.account?.accountId) }
     val addAccountFocus = remember { FocusRequester() }
     val tileRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val tileFocusFor =
@@ -153,20 +155,42 @@ internal fun TvProfilePickerScreen(
         if (openMenu != null && openMenu.accountId !in validIds) {
             menuAccount = null
         }
-        if (removedAny && menuAccount == null) {
+        if (removedAny && menuAccount == null && state.pinPrompt == null) {
             val target = initialAccountId?.let(tileFocusFor) ?: addAccountFocus
             requestFocusWithRetry(target)
         }
     }
 
     LaunchedEffect(Unit) {
-        val target = initialAccountId?.let(tileFocusFor) ?: addAccountFocus
-        requestFocusWithRetry(target)
+        if (state.pinPrompt == null) {
+            val target = initialAccountId?.let(tileFocusFor) ?: addAccountFocus
+            requestFocusWithRetry(target)
+        }
+    }
+
+    LaunchedEffect(state.pinPrompt?.account?.accountId) {
+        val promptAccountId = state.pinPrompt?.account?.accountId
+        if (promptAccountId != null) {
+            lastPinAccountId = promptAccountId
+            menuAccount = null
+        } else {
+            val restoreId = lastPinAccountId
+            if (restoreId != null) {
+                lastPinAccountId = null
+                val target =
+                    if (state.accounts.any { it.accountId == restoreId }) {
+                        tileFocusFor(restoreId)
+                    } else {
+                        initialAccountId?.let(tileFocusFor) ?: addAccountFocus
+                    }
+                requestFocusWithRetry(target)
+            }
+        }
     }
 
     LaunchedEffect(menuAccount == null) {
         val restoreId = lastMenuAccountId
-        if (menuAccount == null && restoreId != null) {
+        if (menuAccount == null && restoreId != null && state.pinPrompt == null) {
             lastMenuAccountId = null
             val target =
                 if (state.accounts.any { it.accountId == restoreId }) {
@@ -178,7 +202,7 @@ internal fun TvProfilePickerScreen(
         }
     }
 
-    BackHandler(enabled = state.canCancel && menuAccount == null) {
+    BackHandler(enabled = state.canCancel && menuAccount == null && state.pinPrompt == null) {
         if (!state.isBusy) {
             dispatch(AppEvent.CancelProfilePicker)
         }
@@ -313,7 +337,7 @@ internal fun TvProfilePickerScreen(
         }
 
         val activeMenuAccount = menuAccount
-        if (activeMenuAccount != null) {
+        if (activeMenuAccount != null && state.pinPrompt == null) {
             TvProfileContextMenuOverlay(
                 account = activeMenuAccount,
                 onSelect = {
@@ -326,6 +350,27 @@ internal fun TvProfilePickerScreen(
                     dispatch(AppEvent.RemoveProfile(activeMenuAccount.accountId))
                 },
                 onDismiss = { menuAccount = null },
+            )
+        }
+
+        val activePinPrompt = state.pinPrompt
+        if (activePinPrompt != null) {
+            TvPinOverlay(
+                title = stringResource(R.string.pin_unlock_title, activePinPrompt.account.username),
+                subtitle = stringResource(R.string.pin_unlock_subtitle),
+                username = activePinPrompt.account.username,
+                avatarUrl = activePinPrompt.account.avatarUrl,
+                isVerifying = activePinPrompt.isVerifying,
+                error = activePinPrompt.error,
+                errorNonce = activePinPrompt.errorNonce,
+                stepKey = activePinPrompt.account.accountId,
+                onSubmitPin = { pin ->
+                    dispatch(AppEvent.SubmitProfilePin(activePinPrompt.account.accountId, pin))
+                },
+                onDismiss = { dispatch(AppEvent.DismissProfilePin) },
+                onForgotPin = {
+                    dispatch(AppEvent.RecoverForgottenPin(activePinPrompt.account.accountId))
+                },
             )
         }
     }
@@ -346,12 +391,34 @@ private fun TvProfileTileContent(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
     ) {
-        UserAvatar(
-            avatarUrl = account.avatarUrl,
-            username = account.username,
-            size = 72.dp,
-            highlighted = account.isActive,
-        )
+        Box {
+            UserAvatar(
+                avatarUrl = account.avatarUrl,
+                username = account.username,
+                size = 72.dp,
+                highlighted = account.isActive,
+            )
+            if (account.hasPin) {
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(24.dp)
+                            .testTag("$TV_PROFILE_LOCK_BADGE_TAG_PREFIX${account.accountId}")
+                            .clip(CircleShape)
+                            .background(colors.railSurface)
+                            .border(1.dp, colors.subtleBorder, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = ButterfinIcons.Lock,
+                        contentDescription = stringResource(R.string.profile_picker_locked_badge, account.username),
+                        tint = colors.accent,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
+        }
         Text(
             text = account.username,
             style = MaterialTheme.typography.titleMedium,

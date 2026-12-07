@@ -47,6 +47,11 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0007_multi_account.sql"),
         hook: None,
     },
+    Migration {
+        version: 8,
+        sql: include_str!("migrations/0008_account_pin.sql"),
+        hook: None,
+    },
 ];
 
 #[cfg(test)]

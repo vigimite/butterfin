@@ -26,15 +26,16 @@ mod tests {
         PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser,
         QuickConnectSession, QuickConnectStatus, RailKind, SavedAccount, SavedServer, SearchQuery,
         SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview, ServerInfo,
-        ServerUrl, SortOrder, StartupBehavior, SubtitleBackground, SubtitleColor, SubtitleEdge,
-        SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
-        WatchStatusFilter,
+        ServerUrl, SortOrder, StartupBehavior, StoredAccountPin, SubtitleBackground, SubtitleColor,
+        SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize,
+        SubtitleStyle, WatchStatusFilter,
     };
 
     #[derive(Default)]
     struct FakeStore {
         servers: Mutex<HashMap<String, (SavedServer, u64)>>,
         accounts: Mutex<HashMap<String, (ActiveSession, u64)>>,
+        pins: Mutex<HashMap<String, StoredAccountPin>>,
         active_account_id: Mutex<Option<String>>,
         next_ts: Mutex<u64>,
         cache: Mutex<HashMap<String, HomeFeed>>,
@@ -66,6 +67,7 @@ mod tests {
             let active_id = self.active_account_id.lock().unwrap().clone();
             let servers = self.servers.lock().unwrap();
             let accounts = self.accounts.lock().unwrap();
+            let pins = self.pins.lock().unwrap();
             let mut entries: Vec<(u64, SavedAccount)> = accounts
                 .values()
                 .filter_map(|(session, ts)| {
@@ -81,6 +83,7 @@ mod tests {
                             username: session.username.clone(),
                             avatar_url: session.avatar_url.clone(),
                             is_active: active_id.as_deref() == Some(session.account_id.as_str()),
+                            has_pin: pins.contains_key(&session.account_id),
                         },
                     ))
                 })
@@ -113,6 +116,7 @@ mod tests {
         ) -> Result<Option<ActiveSession>, ButterfinError> {
             let servers = self.servers.lock().unwrap();
             let accounts = self.accounts.lock().unwrap();
+            let pins = self.pins.lock().unwrap();
             let Some((session, _)) = accounts.get(account_id) else {
                 return Ok(None);
             };
@@ -122,7 +126,20 @@ mod tests {
             let mut resolved = session.clone();
             resolved.server_name = server.server_name.clone();
             resolved.server_url = ServerUrl::parse(&server.server_url)?;
+            resolved.has_pin = pins.contains_key(account_id);
             Ok(Some(resolved))
+        }
+
+        fn account_pin(
+            &self,
+            account_id: &str,
+        ) -> Result<Option<StoredAccountPin>, ButterfinError> {
+            if !self.accounts.lock().unwrap().contains_key(account_id) {
+                return Err(ButterfinError::InvalidInput {
+                    reason: format!("unknown account: {account_id}"),
+                });
+            }
+            Ok(self.pins.lock().unwrap().get(account_id).cloned())
         }
 
         fn save_session(&self, session: &ActiveSession) -> Result<(), ButterfinError> {
@@ -138,10 +155,13 @@ mod tests {
                     ts,
                 ),
             );
+            let mut stored = session.clone();
+            stored.has_pin = false;
             self.accounts
                 .lock()
                 .unwrap()
-                .insert(session.account_id.clone(), (session.clone(), ts));
+                .insert(session.account_id.clone(), (stored, ts));
+            self.pins.lock().unwrap().remove(&session.account_id);
             *self.active_account_id.lock().unwrap() = Some(session.account_id.clone());
             Ok(())
         }
@@ -163,8 +183,36 @@ mod tests {
             Ok(session)
         }
 
+        fn set_account_pin(
+            &self,
+            account_id: &str,
+            pin: &StoredAccountPin,
+        ) -> Result<(), ButterfinError> {
+            if !self.accounts.lock().unwrap().contains_key(account_id) {
+                return Err(ButterfinError::InvalidInput {
+                    reason: format!("unknown account: {account_id}"),
+                });
+            }
+            self.pins
+                .lock()
+                .unwrap()
+                .insert(account_id.to_string(), pin.clone());
+            Ok(())
+        }
+
+        fn clear_account_pin(&self, account_id: &str) -> Result<(), ButterfinError> {
+            if !self.accounts.lock().unwrap().contains_key(account_id) {
+                return Err(ButterfinError::InvalidInput {
+                    reason: format!("unknown account: {account_id}"),
+                });
+            }
+            self.pins.lock().unwrap().remove(account_id);
+            Ok(())
+        }
+
         fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError> {
             let removed = self.accounts.lock().unwrap().remove(account_id);
+            self.pins.lock().unwrap().remove(account_id);
             let Some((session, _)) = removed else {
                 return Ok(());
             };
@@ -192,6 +240,12 @@ mod tests {
                     .filter_map(|id| accounts.remove(&id).map(|(session, _)| session))
                     .collect()
             };
+            {
+                let mut pins = self.pins.lock().unwrap();
+                for session in &removed_accounts {
+                    pins.remove(&session.account_id);
+                }
+            }
             {
                 let mut cache = self.cache.lock().unwrap();
                 for session in &removed_accounts {
@@ -396,6 +450,7 @@ mod tests {
                 username: format!("qc-{secret}"),
                 avatar_url: None,
                 access_token: "tok-qc".into(),
+                has_pin: false,
             })
         }
 
@@ -424,6 +479,7 @@ mod tests {
                 username: username.to_string(),
                 avatar_url: None,
                 access_token: "tok-123".into(),
+                has_pin: false,
             })
         }
 
@@ -923,6 +979,7 @@ mod tests {
             username: "Alice".into(),
             avatar_url: Some("https://home.local/Users/usr-1/Images/Primary?tag=a1".into()),
             access_token: "tok-alice".into(),
+            has_pin: false,
         };
         let bob = ActiveSession {
             account_id: ActiveSession::account_id_for("srv-1", "usr-2"),
@@ -933,6 +990,7 @@ mod tests {
             username: "Bob".into(),
             avatar_url: None,
             access_token: "tok-bob".into(),
+            has_pin: false,
         };
         let carol = ActiveSession {
             account_id: ActiveSession::account_id_for("srv-2", "usr-3"),
@@ -943,6 +1001,7 @@ mod tests {
             username: "Carol".into(),
             avatar_url: Some("https://cabin.local/Users/usr-3/Images/Primary?tag=c1".into()),
             access_token: "tok-carol".into(),
+            has_pin: false,
         };
         {
             let mut overrides = server.auth_overrides.lock().unwrap();
@@ -1522,6 +1581,7 @@ mod tests {
                 username: "bob".into(),
                 avatar_url: None,
                 access_token: "tok-456".into(),
+                has_pin: false,
             })
             .unwrap();
         let bob_filters = catalog
@@ -1541,6 +1601,7 @@ mod tests {
                 username: "alice".into(),
                 avatar_url: None,
                 access_token: "tok-789".into(),
+                has_pin: false,
             })
             .unwrap();
         let other_server_filters = catalog
@@ -1699,6 +1760,7 @@ mod tests {
                 username: "bob".into(),
                 avatar_url: None,
                 access_token: "tok-456".into(),
+                has_pin: false,
             })
             .unwrap();
         assert!(catalog.library_view_preferences().unwrap().is_empty());
@@ -1713,6 +1775,7 @@ mod tests {
                 username: "alice".into(),
                 avatar_url: None,
                 access_token: "tok-789".into(),
+                has_pin: false,
             })
             .unwrap();
         assert!(catalog.library_view_preferences().unwrap().is_empty());
@@ -2317,6 +2380,7 @@ mod tests {
                 username: "bob".into(),
                 avatar_url: None,
                 access_token: "tok-456".into(),
+                has_pin: false,
             })
             .unwrap();
         *server.can_scan.lock().unwrap() = false;
@@ -2333,6 +2397,7 @@ mod tests {
                 username: "alice".into(),
                 avatar_url: None,
                 access_token: "tok-789".into(),
+                has_pin: false,
             })
             .unwrap();
         *server.can_scan.lock().unwrap() = true;
@@ -2405,5 +2470,149 @@ mod tests {
                 progress_percent: Some(64.5),
             }
         );
+    }
+
+    #[tokio::test]
+    async fn auth_service_manages_account_pins_switching_backoff_and_reauth_recovery() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::with_pin_backoff_base(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            std::time::Duration::from_millis(50),
+        );
+
+        let alice = ActiveSession {
+            account_id: ActiveSession::account_id_for("srv-1", "usr-1"),
+            server_url: ServerUrl::parse("https://home.local").unwrap(),
+            server_name: "Home".into(),
+            server_id: "srv-1".into(),
+            user_id: "usr-1".into(),
+            username: "Alice".into(),
+            avatar_url: None,
+            access_token: "tok-alice".into(),
+            has_pin: false,
+        };
+        let bob = ActiveSession {
+            account_id: ActiveSession::account_id_for("srv-1", "usr-2"),
+            server_url: ServerUrl::parse("https://home.local").unwrap(),
+            server_name: "Home".into(),
+            server_id: "srv-1".into(),
+            user_id: "usr-2".into(),
+            username: "Bob".into(),
+            avatar_url: None,
+            access_token: "tok-bob".into(),
+            has_pin: false,
+        };
+        {
+            let mut overrides = server.auth_overrides.lock().unwrap();
+            overrides.insert(("https://home.local".into(), "Alice".into()), alice.clone());
+            overrides.insert(("https://home.local".into(), "Bob".into()), bob.clone());
+        }
+
+        let alice_summary = auth
+            .sign_in("https://home.local", "Alice", "pw")
+            .await
+            .unwrap();
+        assert!(!alice_summary.has_pin);
+        let bob_summary = auth
+            .sign_in("https://home.local", "Bob", "pw")
+            .await
+            .unwrap();
+        assert!(!bob_summary.has_pin);
+
+        assert!(matches!(
+            auth.set_account_pin(&alice.account_id, "12a4"),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            auth.set_account_pin("   ", "1234"),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        auth.set_account_pin(&alice.account_id, "4821").unwrap();
+        let saved = auth.saved_accounts().unwrap();
+        let alice_saved = saved
+            .iter()
+            .find(|account| account.account_id == alice.account_id)
+            .unwrap();
+        let bob_saved = saved
+            .iter()
+            .find(|account| account.account_id == bob.account_id)
+            .unwrap();
+        assert!(alice_saved.has_pin);
+        assert!(!bob_saved.has_pin);
+
+        assert!(matches!(
+            auth.switch_account(&alice.account_id),
+            Err(ButterfinError::Auth { .. })
+        ));
+        assert!(matches!(
+            auth.switch_account_with_pin(&alice.account_id, None),
+            Err(ButterfinError::Auth { .. })
+        ));
+        assert_eq!(
+            auth.session().unwrap().map(|s| s.account_id),
+            Some(bob.account_id.clone())
+        );
+
+        assert!(!auth.verify_account_pin(&alice.account_id, "0000").unwrap());
+
+        let second_attempt_start = std::time::Instant::now();
+        assert!(matches!(
+            auth.switch_account_with_pin(&alice.account_id, Some("9999")),
+            Err(ButterfinError::Auth { .. })
+        ));
+        assert!(second_attempt_start.elapsed() >= std::time::Duration::from_millis(40));
+        assert_eq!(
+            auth.session().unwrap().map(|s| s.account_id),
+            Some(bob.account_id.clone())
+        );
+
+        let third_attempt_start = std::time::Instant::now();
+        let switched_alice = auth
+            .switch_account_with_pin(&alice.account_id, Some("4821"))
+            .unwrap();
+        assert!(third_attempt_start.elapsed() >= std::time::Duration::from_millis(80));
+        assert_eq!(switched_alice.account_id, alice.account_id);
+        assert!(switched_alice.has_pin);
+
+        let switched_bob = auth.switch_account_with_pin(&bob.account_id, None).unwrap();
+        assert_eq!(switched_bob.account_id, bob.account_id);
+        assert!(!switched_bob.has_pin);
+
+        assert!(matches!(
+            auth.clear_account_pin(&alice.account_id, "1111"),
+            Err(ButterfinError::Auth { .. })
+        ));
+        auth.clear_account_pin(&alice.account_id, "4821").unwrap();
+        assert!(!auth.verify_account_pin(&alice.account_id, "4821").unwrap());
+        let unlocked_alice = auth.switch_account(&alice.account_id).unwrap();
+        assert!(!unlocked_alice.has_pin);
+
+        auth.set_account_pin(&alice.account_id, "7391").unwrap();
+        assert!(auth.session().unwrap().unwrap().has_pin);
+        let recovered_alice = auth
+            .sign_in("https://home.local", "Alice", "new-pw")
+            .await
+            .unwrap();
+        assert!(!recovered_alice.has_pin);
+        assert!(!auth.session().unwrap().unwrap().has_pin);
+
+        let qc_summary = auth
+            .complete_quick_connect("https://home.local", "sec-1")
+            .await
+            .unwrap();
+        auth.set_account_pin(&qc_summary.account_id, "1357")
+            .unwrap();
+        assert!(auth.session().unwrap().unwrap().has_pin);
+        let recovered_qc = auth
+            .complete_quick_connect("https://home.local", "sec-2")
+            .await
+            .unwrap();
+        assert_eq!(recovered_qc.account_id, qc_summary.account_id);
+        assert!(!recovered_qc.has_pin);
+        assert!(!auth.session().unwrap().unwrap().has_pin);
     }
 }

@@ -210,6 +210,7 @@ private fun sampleFavoritesReadyState(favorites: FavoritesState): ReadyState =
                 userId = "usr-1",
                 username = "alice",
                 avatarUrl = null,
+                hasPin = false,
             ),
         backStack = listOf(AppDestination.Favorites),
         favorites = favorites,

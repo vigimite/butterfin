@@ -1,15 +1,29 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
+use crate::domain::pin::{self, StoredAccountPin};
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DiscoveredServer, LocalStore, MediaServer,
     QuickConnectSession, QuickConnectStatus, SavedAccount, SavedServer, ServerConnectionInfo,
     ServerInfo, ServerUrl, SessionSummary,
 };
 
+const DEFAULT_PIN_BACKOFF_BASE: Duration = Duration::from_secs(1);
+const MAX_PIN_BACKOFF_SHIFT: u32 = 2;
+
+#[derive(Debug, Clone, Copy)]
+struct PinAttemptState {
+    failed_attempts: u32,
+    next_allowed_at: Option<Instant>,
+}
+
 pub(crate) struct AuthService<M, S> {
     media_server: Arc<M>,
     store: Arc<S>,
     identity: DeviceIdentity,
+    pin_attempts: Mutex<HashMap<String, PinAttemptState>>,
+    pin_backoff_base: Duration,
 }
 
 impl<M, S> AuthService<M, S>
@@ -18,10 +32,21 @@ where
     S: LocalStore,
 {
     pub(crate) fn new(media_server: Arc<M>, store: Arc<S>, identity: DeviceIdentity) -> Self {
+        Self::with_pin_backoff_base(media_server, store, identity, DEFAULT_PIN_BACKOFF_BASE)
+    }
+
+    pub(crate) fn with_pin_backoff_base(
+        media_server: Arc<M>,
+        store: Arc<S>,
+        identity: DeviceIdentity,
+        pin_backoff_base: Duration,
+    ) -> Self {
         Self {
             media_server,
             store,
             identity,
+            pin_attempts: Mutex::new(HashMap::new()),
+            pin_backoff_base,
         }
     }
 
@@ -37,15 +62,74 @@ where
         self.store.saved_servers()
     }
 
+    pub(crate) fn set_account_pin(
+        &self,
+        account_id: &str,
+        pin: &str,
+    ) -> Result<(), ButterfinError> {
+        let account_id = require_account_id(account_id)?;
+        let stored_pin = pin::hash_pin(pin)?;
+        self.store.set_account_pin(account_id, &stored_pin)?;
+        self.clear_pin_attempts(account_id)?;
+        Ok(())
+    }
+
+    pub(crate) fn clear_account_pin(
+        &self,
+        account_id: &str,
+        current_pin: &str,
+    ) -> Result<(), ButterfinError> {
+        let account_id = require_account_id(account_id)?;
+        let Some(stored) = self.store.account_pin(account_id)? else {
+            self.clear_pin_attempts(account_id)?;
+            return Ok(());
+        };
+        if !self.verify_stored_pin(account_id, current_pin, &stored)? {
+            return Err(ButterfinError::Auth {
+                reason: "incorrect PIN".into(),
+            });
+        }
+        self.store.clear_account_pin(account_id)?;
+        self.clear_pin_attempts(account_id)?;
+        Ok(())
+    }
+
+    pub(crate) fn verify_account_pin(
+        &self,
+        account_id: &str,
+        pin: &str,
+    ) -> Result<bool, ButterfinError> {
+        let account_id = require_account_id(account_id)?;
+        let Some(stored) = self.store.account_pin(account_id)? else {
+            return Ok(false);
+        };
+        self.verify_stored_pin(account_id, pin, &stored)
+    }
+
     pub(crate) fn switch_account(
         &self,
         account_id: &str,
     ) -> Result<SessionSummary, ButterfinError> {
-        let account_id = account_id.trim();
-        if account_id.is_empty() {
-            return Err(ButterfinError::InvalidInput {
-                reason: "account ID cannot be empty".into(),
-            });
+        self.switch_account_with_pin(account_id, None)
+    }
+
+    pub(crate) fn switch_account_with_pin(
+        &self,
+        account_id: &str,
+        pin: Option<&str>,
+    ) -> Result<SessionSummary, ButterfinError> {
+        let account_id = require_account_id(account_id)?;
+        if let Some(stored) = self.store.account_pin(account_id)? {
+            let Some(candidate) = pin else {
+                return Err(ButterfinError::Auth {
+                    reason: "PIN required".into(),
+                });
+            };
+            if !self.verify_stored_pin(account_id, candidate, &stored)? {
+                return Err(ButterfinError::Auth {
+                    reason: "incorrect PIN".into(),
+                });
+            }
         }
         let session = self.store.set_active_account(account_id)?;
         Ok(session.summary())
@@ -128,6 +212,7 @@ where
             .authenticate_quick_connect(&server_url, &self.identity, secret)
             .await?;
         self.store.save_session(&session)?;
+        self.clear_pin_attempts(&session.account_id)?;
         Ok(session.summary())
     }
 
@@ -150,18 +235,15 @@ where
             .authenticate(&server_url, &self.identity, username, password)
             .await?;
         self.store.save_session(&session)?;
+        self.clear_pin_attempts(&session.account_id)?;
         Ok(session.summary())
     }
 
     pub(crate) async fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError> {
-        let account_id = account_id.trim();
-        if account_id.is_empty() {
-            return Err(ButterfinError::InvalidInput {
-                reason: "account ID cannot be empty".into(),
-            });
-        }
+        let account_id = require_account_id(account_id)?;
         let session = self.store.account_session(account_id)?;
         self.store.remove_account(account_id)?;
+        self.clear_pin_attempts(account_id)?;
         if let Some(session) = session {
             match self.logout_best_effort(&session).await {
                 LogoutOutcome::Done | LogoutOutcome::Unreachable => {}
@@ -186,6 +268,9 @@ where
             .collect::<Result<_, _>>()?;
         self.store.remove_server(server_id)?;
         for session in &sessions {
+            self.clear_pin_attempts(&session.account_id)?;
+        }
+        for session in &sessions {
             match self.logout_best_effort(session).await {
                 LogoutOutcome::Done => {}
                 LogoutOutcome::Unreachable => break,
@@ -199,10 +284,63 @@ where
             return Ok(());
         };
         self.store.remove_account(&session.account_id)?;
+        self.clear_pin_attempts(&session.account_id)?;
         match self.logout_best_effort(&session).await {
             LogoutOutcome::Done | LogoutOutcome::Unreachable => {}
         }
         Ok(())
+    }
+
+    fn verify_stored_pin(
+        &self,
+        account_id: &str,
+        candidate: &str,
+        stored: &StoredAccountPin,
+    ) -> Result<bool, ButterfinError> {
+        let pending_wait = {
+            let attempts = self.lock_pin_attempts()?;
+            attempts
+                .get(account_id)
+                .and_then(|state| state.next_allowed_at)
+                .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or(Duration::ZERO)
+        };
+        if !pending_wait.is_zero() {
+            std::thread::sleep(pending_wait);
+        }
+
+        if pin::verify_pin(candidate, stored) {
+            self.clear_pin_attempts(account_id)?;
+            return Ok(true);
+        }
+
+        let mut attempts = self.lock_pin_attempts()?;
+        let entry = attempts
+            .entry(account_id.to_string())
+            .or_insert(PinAttemptState {
+                failed_attempts: 0,
+                next_allowed_at: None,
+            });
+        entry.failed_attempts = entry.failed_attempts.saturating_add(1);
+        let delay = pin_backoff_delay(self.pin_backoff_base, entry.failed_attempts);
+        entry.next_allowed_at = (!delay.is_zero()).then(|| Instant::now() + delay);
+        Ok(false)
+    }
+
+    fn clear_pin_attempts(&self, account_id: &str) -> Result<(), ButterfinError> {
+        let mut attempts = self.lock_pin_attempts()?;
+        attempts.remove(account_id);
+        Ok(())
+    }
+
+    fn lock_pin_attempts(
+        &self,
+    ) -> Result<MutexGuard<'_, HashMap<String, PinAttemptState>>, ButterfinError> {
+        self.pin_attempts
+            .lock()
+            .map_err(|_| ButterfinError::Storage {
+                reason: "PIN attempt state lock poisoned".into(),
+            })
     }
 
     async fn logout_best_effort(&self, session: &ActiveSession) -> LogoutOutcome {
@@ -220,6 +358,24 @@ where
             Err(ButterfinError::Network { .. }) => LogoutOutcome::Unreachable,
         }
     }
+}
+
+fn require_account_id(account_id: &str) -> Result<&str, ButterfinError> {
+    let trimmed = account_id.trim();
+    if trimmed.is_empty() {
+        return Err(ButterfinError::InvalidInput {
+            reason: "account ID cannot be empty".into(),
+        });
+    }
+    Ok(trimmed)
+}
+
+fn pin_backoff_delay(base: Duration, failed_attempts: u32) -> Duration {
+    if base.is_zero() || failed_attempts == 0 {
+        return Duration::ZERO;
+    }
+    let shift = failed_attempts.saturating_sub(1).min(MAX_PIN_BACKOFF_SHIFT);
+    base.saturating_mul(1u32 << shift)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
