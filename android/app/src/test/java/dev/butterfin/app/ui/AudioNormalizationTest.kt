@@ -23,9 +23,13 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
 @OptIn(UnstableApi::class)
 class AudioNormalizationTest {
@@ -338,6 +342,167 @@ class AudioNormalizationTest {
         assertTrue(hasLocalAudioDecoder(MimeTypes.AUDIO_E_AC3_JOC, setOf(MimeTypes.AUDIO_E_AC3)))
         assertTrue(hasLocalAudioDecoder("AUDIO/EAC3-JOC", setOf(MimeTypes.AUDIO_E_AC3)))
         assertFalse(hasLocalAudioDecoder(MimeTypes.AUDIO_DTS, setOf(MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_E_AC3)))
+    }
+
+    @Test
+    fun compressorMonoStereoAndMultichannelPathsPreserveAccuracyAndParity() {
+        val sampleRate = 48_000
+        val frames = 12_000
+        val monoInput =
+            FloatArray(frames) { index ->
+                val amp =
+                    when {
+                        index < 2_400 -> 0.03f
+                        index < 4_800 -> 0.92f
+                        index < 8_400 -> 0.25f
+                        else -> 0.04f
+                    }
+                (sin(2.0 * PI * 440.0 * index / sampleRate) * amp).toFloat()
+            }
+        val monoPcm16 = ShortArray(frames) { (monoInput[it] * 32767f).roundToInt().toShort() }
+
+        for (mode in listOf(AudioNormalizationMode.DIALOGUE_BOOST, AudioNormalizationMode.NIGHT_MODE)) {
+            val referenceFloat = referenceCompressMonoFloat(mode, sampleRate, monoInput)
+            val monoFloatOut = processChannelFloat(mode, sampleRate, channelCount = 1, mono = monoInput)
+            val stereoFloatOut = processChannelFloat(mode, sampleRate, channelCount = 2, mono = monoInput)
+            val quadFloatOut = processChannelFloat(mode, sampleRate, channelCount = 4, mono = monoInput)
+
+            assertEquals(frames, monoFloatOut.size)
+            assertEquals(frames * 2, stereoFloatOut.size)
+            assertEquals(frames * 4, quadFloatOut.size)
+
+            for (i in 0 until frames) {
+                val sample = monoFloatOut[i]
+                assertTrue(sample.isFinite())
+                assertTrue(abs(sample) <= LIMITER_CEILING + 1e-4f)
+                assertEquals(referenceFloat[i], sample, 0.004f)
+                assertEquals(sample.toRawBits(), stereoFloatOut[i * 2].toRawBits())
+                assertEquals(sample.toRawBits(), stereoFloatOut[i * 2 + 1].toRawBits())
+                assertEquals(sample.toRawBits(), quadFloatOut[i * 4].toRawBits())
+                assertEquals(sample.toRawBits(), quadFloatOut[i * 4 + 3].toRawBits())
+            }
+
+            val monoPcm16Out = processChannelPcm16(mode, sampleRate, channelCount = 1, mono = monoPcm16)
+            val stereoPcm16Out = processChannelPcm16(mode, sampleRate, channelCount = 2, mono = monoPcm16)
+            val quadPcm16Out = processChannelPcm16(mode, sampleRate, channelCount = 4, mono = monoPcm16)
+
+            assertEquals(frames, monoPcm16Out.size)
+            assertEquals(frames * 2, stereoPcm16Out.size)
+            assertEquals(frames * 4, quadPcm16Out.size)
+
+            for (i in 0 until frames) {
+                val sample = monoPcm16Out[i]
+                assertEquals(sample, stereoPcm16Out[i * 2])
+                assertEquals(sample, stereoPcm16Out[i * 2 + 1])
+                assertEquals(sample, quadPcm16Out[i * 4])
+                assertEquals(sample, quadPcm16Out[i * 4 + 3])
+            }
+        }
+    }
+
+    private fun processChannelFloat(
+        mode: AudioNormalizationMode,
+        sampleRate: Int,
+        channelCount: Int,
+        mono: FloatArray,
+    ): FloatArray {
+        val interleaved = FloatArray(mono.size * channelCount) { idx -> mono[idx / channelCount] }
+        val processor = DynamicRangeAudioProcessor(mode)
+        processor.configure(AudioFormat(sampleRate, channelCount, C.ENCODING_PCM_FLOAT))
+        processor.flush(StreamMetadata.DEFAULT)
+        return runPcmFloat(processor, interleaved)
+    }
+
+    private fun processChannelPcm16(
+        mode: AudioNormalizationMode,
+        sampleRate: Int,
+        channelCount: Int,
+        mono: ShortArray,
+    ): ShortArray {
+        val interleaved = ShortArray(mono.size * channelCount) { idx -> mono[idx / channelCount] }
+        val processor = DynamicRangeAudioProcessor(mode)
+        processor.configure(AudioFormat(sampleRate, channelCount, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        return runPcm16(processor, interleaved)
+    }
+
+    private fun referenceCompressMonoFloat(
+        mode: AudioNormalizationMode,
+        sampleRate: Int,
+        mono: FloatArray,
+    ): FloatArray {
+        val thresholdDb: Float
+        val ratio: Float
+        val kneeWidthDb: Float
+        val makeupGainDb: Float
+        val attackMs: Float
+        val releaseMs: Float
+        when (mode) {
+            AudioNormalizationMode.OFF -> {
+                return mono.copyOf()
+            }
+
+            AudioNormalizationMode.DIALOGUE_BOOST -> {
+                thresholdDb = -20f
+                ratio = 2.8f
+                kneeWidthDb = 8f
+                makeupGainDb = 5.5f
+                attackMs = 8f
+                releaseMs = 240f
+            }
+
+            AudioNormalizationMode.NIGHT_MODE -> {
+                thresholdDb = -26f
+                ratio = 5.5f
+                kneeWidthDb = 10f
+                makeupGainDb = 9.5f
+                attackMs = 6f
+                releaseMs = 260f
+            }
+        }
+        val slope = 1f - (1f / ratio)
+        val halfKneeDb = kneeWidthDb * 0.5f
+        val kneeStartLinear = maxOf(1e-6f, 10.0.pow((thresholdDb - halfKneeDb).toDouble() / 20.0).toFloat())
+        val makeupGainLinear = 10.0.pow(makeupGainDb.toDouble() / 20.0).toFloat()
+        val attackCoeff = exp(-1.0 / (attackMs.toDouble() * 0.001 * sampleRate.toDouble())).toFloat()
+        val releaseCoeff = exp(-1.0 / (releaseMs.toDouble() * 0.001 * sampleRate.toDouble())).toFloat()
+        val limiterKneeStart = 0.75f
+        val limiterHeadroom = (LIMITER_CEILING - limiterKneeStart).toDouble()
+
+        val out = FloatArray(mono.size)
+        var env = 0f
+        for (i in mono.indices) {
+            val sample = mono[i]
+            val peak = abs(sample)
+            val coeff = if (peak > env) attackCoeff else releaseCoeff
+            env = peak + coeff * (env - peak)
+            val gain =
+                if (env <= kneeStartLinear) {
+                    makeupGainLinear
+                } else {
+                    val levelDb = (20.0 * log10(env.toDouble())).toFloat()
+                    val overDb = levelDb - thresholdDb
+                    val reductionDb =
+                        if (overDb < halfKneeDb) {
+                            val delta = overDb + halfKneeDb
+                            slope * delta * delta / (2f * kneeWidthDb)
+                        } else {
+                            slope * overDb
+                        }
+                    10.0.pow((makeupGainDb - reductionDb).toDouble() / 20.0).toFloat()
+                }
+            val scaled = sample * gain
+            val magnitude = abs(scaled)
+            out[i] =
+                if (magnitude <= limiterKneeStart) {
+                    scaled
+                } else {
+                    val excess = (magnitude - limiterKneeStart).toDouble()
+                    val limited = (limiterKneeStart.toDouble() + limiterHeadroom * tanh(excess / limiterHeadroom)).toFloat()
+                    if (scaled < 0f) -limited else limited
+                }
+        }
+        return out
     }
 
     private fun verifyDownmixForEncoding(

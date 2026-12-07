@@ -3,6 +3,7 @@
 package dev.butterfin.app.ui.player
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Handler
@@ -52,6 +53,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.exoplayer.BaseRenderer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.ForwardingRenderer
@@ -120,8 +122,20 @@ internal const val MSG_SET_SUBTITLE_OFFSET = Renderer.MSG_CUSTOM_BASE + 2
 
 private const val MSG_UPDATE_TEXT_OUTPUT = 1
 private const val TEXT_CUE_RETENTION_WINDOW_US = 35_000_000L
-private const val TEXT_CUE_FORWARD_LOOKAHEAD_US = 5_000_000L
+private const val TEXT_CUE_EVICTION_INTERVAL_US = 2_000_000L
 private const val TEXT_CUE_MAX_BUFFERED_PACKETS = 512
+private const val TEXT_CUE_MAX_ENCODED_BYTES = 4 * 1024 * 1024
+private const val BYTES_PER_MIB = 1024 * 1024
+private const val CONSTRAINED_MEMORY_CLASS_MB = 192
+private const val LOW_RAM_TARGET_BUFFER_BYTES = 24 * BYTES_PER_MIB
+private const val CONSTRAINED_TARGET_BUFFER_BYTES = 32 * BYTES_PER_MIB
+private const val STANDARD_TARGET_BUFFER_BYTES = 48 * BYTES_PER_MIB
+private const val LOW_RAM_MIN_BUFFER_MS = 15_000
+private const val LOW_RAM_MAX_BUFFER_MS = 25_000
+private const val STANDARD_MIN_BUFFER_MS = 15_000
+private const val STANDARD_MAX_BUFFER_MS = 30_000
+private const val BUFFER_FOR_PLAYBACK_MS = 1_000
+private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_000
 private const val SCRUB_STREAK_GAP_MS = 600L
 private const val SCRUB_SETTLE_MS = 500L
 private const val POLL_INTERVAL_MS = 500L
@@ -347,13 +361,27 @@ internal class OffsetForwardingRenderer(
 internal class SyncOffsetTextRenderer(
     private val output: TextOutput,
     outputLooper: Looper?,
+    private val maxBufferedPackets: Int = TEXT_CUE_MAX_BUFFERED_PACKETS,
+    private val maxEncodedBytes: Int = TEXT_CUE_MAX_ENCODED_BYTES,
 ) : BaseRenderer(C.TRACK_TYPE_TEXT),
     Handler.Callback {
+    private class BufferedCuePacket(
+        val startTimeUs: Long,
+        var encodedBytes: ByteArray?,
+        var decoded: CuesWithTiming? = null,
+        var decodedBitmapBytes: Int = 0,
+        var hasDecodedTiming: Boolean = false,
+        var explicitEndTimeUs: Long = C.TIME_UNSET,
+        var nextHigherStartTimeUs: Long = C.TIME_UNSET,
+        var effectiveEndTimeUs: Long = C.TIME_UNSET,
+        var lastActiveEpoch: Long = 0L,
+    )
+
     private val outputHandler: Handler? = outputLooper?.let { Util.createHandler(it, this) }
     private val cueDecoder = CueDecoder()
     private val inputBuffer = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
     private val timelinePeriod = Timeline.Period()
-    private val cueWindow = ArrayList<CuesWithTiming>()
+    private val cueWindow = ArrayDeque<BufferedCuePacket>()
     private var cueReplacementBehavior: Int = Format.CUE_REPLACEMENT_BEHAVIOR_MERGE
     private var audioOffsetMs: Int = 0
     private var subtitleOffsetMs: Int = 0
@@ -361,7 +389,37 @@ internal class SyncOffsetTextRenderer(
     private var lastPositionUs: Long = C.TIME_UNSET
     private var lastReadSampleTimeUs: Long = C.TIME_UNSET
     private var latestCueEndTimeUs: Long = C.TIME_UNSET
+    private var totalEncodedBytes: Int = 0
+    private var totalDecodedBitmapBytes: Int = 0
+    private var resolvedValid: Boolean = false
+    private var validWindowStartUs: Long = C.TIME_UNSET
+    private var nextTransitionTimeUs: Long = C.TIME_UNSET
+    private var nextEvictionPositionUs: Long = C.TIME_UNSET
+    private var resolutionEpoch: Long = 0L
     private var lastEmittedCues: List<Cue> = emptyList()
+
+    internal var cueResolutionCount: Int = 0
+        private set
+
+    internal var cueDecodeCount: Int = 0
+        private set
+
+    internal val bufferedPacketCount: Int
+        get() = cueWindow.size
+
+    internal val retainedDecodedBitmapBytes: Int
+        get() = totalDecodedBitmapBytes
+
+    internal val decodedPacketCount: Int
+        get() {
+            var count = 0
+            for (index in 0 until cueWindow.size) {
+                if (cueWindow[index].decoded != null) {
+                    count += 1
+                }
+            }
+            return count
+        }
 
     override fun getName(): String = "SyncOffsetTextRenderer"
 
@@ -395,6 +453,8 @@ internal class SyncOffsetTextRenderer(
         updateCueReplacementBehavior(formats.firstOrNull())
         inputStreamEnded = false
         lastReadSampleTimeUs = C.TIME_UNSET
+        resolvedValid = false
+        nextEvictionPositionUs = C.TIME_UNSET
     }
 
     override fun onPositionReset(
@@ -402,10 +462,7 @@ internal class SyncOffsetTextRenderer(
         joining: Boolean,
         sampleStreamIsResetToKeyFrame: Boolean,
     ) {
-        cueWindow.clear()
-        inputStreamEnded = false
-        lastReadSampleTimeUs = C.TIME_UNSET
-        latestCueEndTimeUs = C.TIME_UNSET
+        clearBufferedCueState()
         lastPositionUs = positionUs
         clearOutput()
     }
@@ -427,6 +484,7 @@ internal class SyncOffsetTextRenderer(
                 val next = (message as? Int) ?: return
                 if (audioOffsetMs != next) {
                     audioOffsetMs = next
+                    resolvedValid = false
                     refreshOutputForLastPosition()
                 }
             }
@@ -435,6 +493,7 @@ internal class SyncOffsetTextRenderer(
                 val next = (message as? Int) ?: return
                 if (subtitleOffsetMs != next) {
                     subtitleOffsetMs = next
+                    resolvedValid = false
                     refreshOutputForLastPosition()
                 }
             }
@@ -457,9 +516,27 @@ internal class SyncOffsetTextRenderer(
                 subtitleOffsetMs = subtitleOffsetMs,
                 isTextRenderer = true,
             )
-        readAvailableCues(positionUs, shiftedPositionUs)
-        evictExpiredCues(positionUs, shiftedPositionUs)
-        emitCues(resolveActiveCues(shiftedPositionUs), shiftedPositionUs)
+        val readTargetUs = maxOf(positionUs, shiftedPositionUs)
+        if (
+            !inputStreamEnded &&
+            (lastReadSampleTimeUs == C.TIME_UNSET || lastReadSampleTimeUs <= readTargetUs)
+        ) {
+            readAvailableCues(positionUs, shiftedPositionUs)
+        }
+        val referenceUs = minOf(positionUs, shiftedPositionUs)
+        if (
+            cueWindow.isNotEmpty() &&
+            (nextEvictionPositionUs == C.TIME_UNSET || referenceUs >= nextEvictionPositionUs)
+        ) {
+            evictExpiredCues(referenceUs)
+        }
+        if (
+            !resolvedValid ||
+            shiftedPositionUs < validWindowStartUs ||
+            shiftedPositionUs >= nextTransitionTimeUs
+        ) {
+            emitCues(resolveActiveCues(shiftedPositionUs), shiftedPositionUs)
+        }
     }
 
     override fun isReady(): Boolean = true
@@ -472,6 +549,7 @@ internal class SyncOffsetTextRenderer(
         if (streamEndUs != C.TIME_UNSET && lastPositionUs >= streamEndUs) {
             return true
         }
+        resolveTrailingCueEndTimeIfNeeded()
         return latestCueEndTimeUs == C.TIME_UNSET || lastPositionUs >= latestCueEndTimeUs
     }
 
@@ -506,17 +584,10 @@ internal class SyncOffsetTextRenderer(
         shiftedPositionUs: Long,
     ) {
         if (inputStreamEnded || state == Renderer.STATE_DISABLED || stream == null) return
-        val readTargetUs = maxOf(positionUs, shiftedPositionUs) + TEXT_CUE_FORWARD_LOOKAHEAD_US
+        val readTargetUs = maxOf(positionUs, shiftedPositionUs)
         val referenceUs = minOf(positionUs, shiftedPositionUs)
         while (!inputStreamEnded) {
             if (lastReadSampleTimeUs != C.TIME_UNSET && lastReadSampleTimeUs > readTargetUs) {
-                break
-            }
-            if (
-                cueWindow.size >= TEXT_CUE_MAX_BUFFERED_PACKETS &&
-                lastReadSampleTimeUs != C.TIME_UNSET &&
-                lastReadSampleTimeUs > maxOf(positionUs, shiftedPositionUs)
-            ) {
                 break
             }
             inputBuffer.clear()
@@ -537,7 +608,7 @@ internal class SyncOffsetTextRenderer(
                         } else {
                             maxOf(lastReadSampleTimeUs, sampleTimeUs)
                         }
-                    decodeAndInsertCue(inputBuffer, referenceUs)
+                    bufferEncodedCue(inputBuffer, referenceUs)
                 }
 
                 else -> {
@@ -547,119 +618,401 @@ internal class SyncOffsetTextRenderer(
         }
     }
 
-    private fun decodeAndInsertCue(
+    private fun bufferEncodedCue(
         buffer: DecoderInputBuffer,
         referenceUs: Long,
     ) {
         buffer.flip()
         val data = buffer.data ?: return
         val remaining = data.remaining()
-        if (remaining <= 0 || buffer.timeUs == C.TIME_UNSET) return
-        val bytes: ByteArray
-        val offset: Int
-        if (data.hasArray()) {
-            bytes = data.array()
-            offset = data.arrayOffset() + data.position()
-        } else {
-            bytes = ByteArray(remaining)
-            data.get(bytes)
-            offset = 0
-        }
-        insertCue(cueDecoder.decode(buffer.timeUs, bytes, offset, remaining), referenceUs)
+        val startTimeUs = buffer.timeUs
+        if (remaining <= 0 || startTimeUs == C.TIME_UNSET) return
+        val bytes = ByteArray(remaining)
+        data.get(bytes)
+        insertPacket(
+            packet = BufferedCuePacket(startTimeUs = startTimeUs, encodedBytes = bytes),
+            referenceUs = referenceUs,
+        )
     }
 
-    private fun insertCue(
-        cuesWithTiming: CuesWithTiming,
+    private fun insertPacket(
+        packet: BufferedCuePacket,
         referenceUs: Long,
     ) {
-        if (cuesWithTiming.startTimeUs == C.TIME_UNSET) return
-        if (cueWindow.isEmpty() || cueWindow[cueWindow.lastIndex].startTimeUs <= cuesWithTiming.startTimeUs) {
-            cueWindow.add(cuesWithTiming)
+        val packetSize = packet.encodedBytes?.size ?: 0
+        if (cueWindow.isEmpty() || cueWindow.last().startTimeUs <= packet.startTimeUs) {
+            if (cueWindow.isNotEmpty() && cueWindow.last().startTimeUs < packet.startTimeUs) {
+                var index = cueWindow.lastIndex
+                while (index >= 0 && cueWindow[index].nextHigherStartTimeUs == C.TIME_UNSET) {
+                    val existing = cueWindow[index]
+                    existing.nextHigherStartTimeUs = packet.startTimeUs
+                    if (existing.hasDecodedTiming && existing.explicitEndTimeUs == C.TIME_UNSET) {
+                        existing.effectiveEndTimeUs = packet.startTimeUs
+                    }
+                    index -= 1
+                }
+            }
+            cueWindow.addLast(packet)
         } else {
             var insertIndex = cueWindow.size
-            while (insertIndex > 0 && cueWindow[insertIndex - 1].startTimeUs > cuesWithTiming.startTimeUs) {
+            while (insertIndex > 0 && cueWindow[insertIndex - 1].startTimeUs > packet.startTimeUs) {
                 insertIndex -= 1
             }
-            cueWindow.add(insertIndex, cuesWithTiming)
-        }
-        val candidateEndUs =
-            if (cuesWithTiming.endTimeUs != C.TIME_UNSET) {
-                cuesWithTiming.endTimeUs
-            } else {
-                cuesWithTiming.startTimeUs
-            }
-        if (latestCueEndTimeUs == C.TIME_UNSET || candidateEndUs > latestCueEndTimeUs) {
-            latestCueEndTimeUs = candidateEndUs
-        }
-        while (cueWindow.size > TEXT_CUE_MAX_BUFFERED_PACKETS) {
-            if (cueWindow[0].startTimeUs >= referenceUs) break
-            cueWindow.removeAt(0)
-        }
-    }
-
-    private fun evictExpiredCues(
-        positionUs: Long,
-        shiftedPositionUs: Long,
-    ) {
-        val referenceUs = minOf(positionUs, shiftedPositionUs)
-        val evictBeforeUs = referenceUs - TEXT_CUE_RETENTION_WINDOW_US
-        var index = 0
-        while (index < cueWindow.size) {
-            val effectiveEndUs = effectiveEndTimeUs(index)
-            if (effectiveEndUs != C.TIME_UNSET && effectiveEndUs < evictBeforeUs) {
-                cueWindow.removeAt(index)
-            } else {
-                index += 1
-            }
-        }
-        while (cueWindow.size > TEXT_CUE_MAX_BUFFERED_PACKETS) {
-            if (cueWindow[0].startTimeUs >= referenceUs) break
-            cueWindow.removeAt(0)
-        }
-    }
-
-    private fun resolveActiveCues(shiftedPositionUs: Long): List<Cue> {
-        if (cueWindow.isEmpty()) return emptyList()
-        if (cueReplacementBehavior == Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE) {
-            var latestIndex = -1
-            for (index in cueWindow.indices) {
-                if (cueWindow[index].startTimeUs <= shiftedPositionUs) {
-                    latestIndex = index
-                } else {
+            var nextHigherUs = C.TIME_UNSET
+            for (index in insertIndex until cueWindow.size) {
+                if (cueWindow[index].startTimeUs > packet.startTimeUs) {
+                    nextHigherUs = cueWindow[index].startTimeUs
                     break
                 }
             }
-            if (latestIndex < 0) return emptyList()
-            val entry = cueWindow[latestIndex]
-            val isActive = entry.endTimeUs == C.TIME_UNSET || shiftedPositionUs < entry.endTimeUs
-            return if (isActive) entry.cues else emptyList()
-        }
-        var active: MutableList<Cue>? = null
-        for (index in cueWindow.indices) {
-            val entry = cueWindow[index]
-            if (entry.startTimeUs > shiftedPositionUs) break
-            val effectiveEndUs = effectiveEndTimeUs(index)
-            val isActive = effectiveEndUs == C.TIME_UNSET || shiftedPositionUs < effectiveEndUs
-            if (isActive && entry.cues.isNotEmpty()) {
-                if (active == null) {
-                    active = ArrayList(entry.cues.size)
+            packet.nextHigherStartTimeUs = nextHigherUs
+            for (index in insertIndex - 1 downTo 0) {
+                val existing = cueWindow[index]
+                if (existing.startTimeUs < packet.startTimeUs) {
+                    if (
+                        existing.nextHigherStartTimeUs == C.TIME_UNSET ||
+                        existing.nextHigherStartTimeUs > packet.startTimeUs
+                    ) {
+                        existing.nextHigherStartTimeUs = packet.startTimeUs
+                        if (existing.hasDecodedTiming && existing.explicitEndTimeUs == C.TIME_UNSET) {
+                            existing.effectiveEndTimeUs = packet.startTimeUs
+                        }
+                    } else {
+                        break
+                    }
                 }
-                active.addAll(entry.cues)
             }
+            cueWindow.add(insertIndex, packet)
         }
-        return active ?: emptyList()
+        totalEncodedBytes += packetSize
+        if (latestCueEndTimeUs == C.TIME_UNSET || packet.startTimeUs > latestCueEndTimeUs) {
+            latestCueEndTimeUs = packet.startTimeUs
+        }
+        resolvedValid = false
+        nextEvictionPositionUs = C.TIME_UNSET
+        enforceBufferLimits(referenceUs)
     }
 
-    private fun effectiveEndTimeUs(index: Int): Long {
-        val entry = cueWindow[index]
-        if (entry.endTimeUs != C.TIME_UNSET) return entry.endTimeUs
-        for (nextIndex in index + 1 until cueWindow.size) {
-            val nextStartUs = cueWindow[nextIndex].startTimeUs
-            if (nextStartUs > entry.startTimeUs) {
-                return nextStartUs
+    private fun enforceBufferLimits(referenceUs: Long) {
+        while (
+            cueWindow.size > maxBufferedPackets ||
+            totalEncodedBytes > maxEncodedBytes
+        ) {
+            if (cueWindow.size <= 1) break
+            val evictIndex = findEvictablePacketIndex(referenceUs)
+            if (evictIndex < 0) break
+            removePacketAt(evictIndex)
+        }
+    }
+
+    private fun findEvictablePacketIndex(referenceUs: Long): Int {
+        val hasResolved = resolutionEpoch > 0L
+        var fallbackExpiredIndex = -1
+        for (index in 0 until cueWindow.size) {
+            val entry = cueWindow[index]
+            if (entry.startTimeUs >= referenceUs) break
+            val isProtectedActive = hasResolved && entry.lastActiveEpoch == resolutionEpoch
+            if (cueReplacementBehavior == Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE) {
+                val superseded =
+                    entry.nextHigherStartTimeUs != C.TIME_UNSET &&
+                        entry.nextHigherStartTimeUs <= referenceUs
+                val explicitlyEnded =
+                    entry.hasDecodedTiming &&
+                        entry.explicitEndTimeUs != C.TIME_UNSET &&
+                        entry.explicitEndTimeUs <= referenceUs
+                if (superseded || explicitlyEnded) {
+                    if (!isProtectedActive) {
+                        return index
+                    }
+                    if (fallbackExpiredIndex < 0) {
+                        fallbackExpiredIndex = index
+                    }
+                }
+            } else {
+                if (!entry.hasDecodedTiming) {
+                    ensureDecoded(entry)
+                    if (!isProtectedActive) {
+                        releaseDecodedBitmap(entry)
+                    }
+                }
+                val ended =
+                    entry.hasDecodedTiming &&
+                        entry.effectiveEndTimeUs != C.TIME_UNSET &&
+                        entry.effectiveEndTimeUs <= referenceUs
+                if (ended) {
+                    if (!isProtectedActive) {
+                        return index
+                    }
+                    if (fallbackExpiredIndex < 0) {
+                        fallbackExpiredIndex = index
+                    }
+                }
             }
         }
-        return C.TIME_UNSET
+        return fallbackExpiredIndex
+    }
+
+    private fun evictExpiredCues(referenceUs: Long) {
+        val evictBeforeUs = referenceUs - TEXT_CUE_RETENTION_WINDOW_US
+        var removedAny = false
+        while (cueWindow.isNotEmpty()) {
+            val head = cueWindow.first()
+            val effectiveEndUs = resolveEvictionEndTimeUs(head, evictBeforeUs)
+            if (effectiveEndUs != C.TIME_UNSET && effectiveEndUs < evictBeforeUs) {
+                removePacketAt(0)
+                removedAny = true
+            } else {
+                break
+            }
+        }
+        if (cueWindow.size > 1 && cueWindow.first().startTimeUs < evictBeforeUs) {
+            var index = 1
+            while (index < cueWindow.size) {
+                val entry = cueWindow[index]
+                if (entry.startTimeUs >= evictBeforeUs) break
+                val effectiveEndUs = resolveEvictionEndTimeUs(entry, evictBeforeUs)
+                if (effectiveEndUs != C.TIME_UNSET && effectiveEndUs < evictBeforeUs) {
+                    removePacketAt(index)
+                    removedAny = true
+                } else {
+                    index += 1
+                }
+            }
+        }
+        val sizeBeforeCap = cueWindow.size
+        enforceBufferLimits(referenceUs)
+        if (cueWindow.size != sizeBeforeCap) {
+            removedAny = true
+        }
+        if (removedAny) {
+            resolvedValid = false
+        }
+        nextEvictionPositionUs =
+            if (cueWindow.isEmpty()) {
+                C.TIME_UNSET
+            } else {
+                val head = cueWindow.first()
+                val headEndUs =
+                    if (
+                        cueReplacementBehavior == Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE &&
+                        !head.hasDecodedTiming
+                    ) {
+                        head.nextHigherStartTimeUs
+                    } else {
+                        head.effectiveEndTimeUs
+                    }
+                val fallbackNextUs = referenceUs + TEXT_CUE_EVICTION_INTERVAL_US
+                val headExpiryUs =
+                    if (
+                        headEndUs != C.TIME_UNSET &&
+                        headEndUs < Long.MAX_VALUE - TEXT_CUE_RETENTION_WINDOW_US - 1L
+                    ) {
+                        maxOf(headEndUs + TEXT_CUE_RETENTION_WINDOW_US + 1L, referenceUs + 1L)
+                    } else {
+                        Long.MAX_VALUE
+                    }
+                minOf(headExpiryUs, fallbackNextUs)
+            }
+    }
+
+    private fun resolveEvictionEndTimeUs(
+        packet: BufferedCuePacket,
+        evictBeforeUs: Long,
+    ): Long {
+        if (
+            cueReplacementBehavior == Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE &&
+            packet.nextHigherStartTimeUs != C.TIME_UNSET &&
+            packet.nextHigherStartTimeUs < evictBeforeUs
+        ) {
+            return packet.nextHigherStartTimeUs
+        }
+        if (!packet.hasDecodedTiming) {
+            if (packet.startTimeUs >= evictBeforeUs) {
+                return C.TIME_UNSET
+            }
+            ensureDecoded(packet)
+            releaseDecodedBitmap(packet)
+        }
+        return packet.effectiveEndTimeUs
+    }
+
+    private fun resolveActiveCues(shiftedPositionUs: Long): List<Cue> {
+        cueResolutionCount += 1
+        resolutionEpoch += 1L
+        val currentEpoch = resolutionEpoch
+        var activeBitmapBytes = 0
+        var nextBoundaryUs = Long.MAX_VALUE
+        val result: List<Cue>
+
+        if (cueWindow.isEmpty()) {
+            result = emptyList()
+        } else if (cueReplacementBehavior == Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE) {
+            var latestIndex = -1
+            for (index in 0 until cueWindow.size) {
+                val startUs = cueWindow[index].startTimeUs
+                if (startUs <= shiftedPositionUs) {
+                    latestIndex = index
+                } else {
+                    nextBoundaryUs = minOf(nextBoundaryUs, startUs)
+                    break
+                }
+            }
+            if (latestIndex < 0) {
+                result = emptyList()
+            } else {
+                val entry = cueWindow[latestIndex]
+                if (!entry.hasDecodedTiming) {
+                    ensureDecoded(entry)
+                }
+                val endUs = entry.explicitEndTimeUs
+                val isActive = endUs == C.TIME_UNSET || shiftedPositionUs < endUs
+                if (isActive) {
+                    val decoded = ensureDecoded(entry)
+                    if (decoded != null) {
+                        entry.lastActiveEpoch = currentEpoch
+                        activeBitmapBytes += entry.decodedBitmapBytes
+                        if (endUs != C.TIME_UNSET) {
+                            nextBoundaryUs = minOf(nextBoundaryUs, endUs)
+                        }
+                        result = decoded.cues
+                    } else {
+                        result = emptyList()
+                    }
+                } else {
+                    result = emptyList()
+                }
+            }
+        } else {
+            var active: MutableList<Cue>? = null
+            var singleActiveCues: List<Cue>? = null
+            for (index in 0 until cueWindow.size) {
+                val entry = cueWindow[index]
+                if (entry.startTimeUs > shiftedPositionUs) {
+                    nextBoundaryUs = minOf(nextBoundaryUs, entry.startTimeUs)
+                    break
+                }
+                if (!entry.hasDecodedTiming) {
+                    ensureDecoded(entry)
+                }
+                val effectiveEndUs = entry.effectiveEndTimeUs
+                val isActive = effectiveEndUs == C.TIME_UNSET || shiftedPositionUs < effectiveEndUs
+                if (isActive) {
+                    val decoded = ensureDecoded(entry)
+                    if (effectiveEndUs != C.TIME_UNSET) {
+                        nextBoundaryUs = minOf(nextBoundaryUs, effectiveEndUs)
+                    }
+                    if (decoded != null) {
+                        entry.lastActiveEpoch = currentEpoch
+                        activeBitmapBytes += entry.decodedBitmapBytes
+                        if (decoded.cues.isNotEmpty()) {
+                            if (active != null) {
+                                active.addAll(decoded.cues)
+                            } else if (singleActiveCues == null) {
+                                singleActiveCues = decoded.cues
+                            } else {
+                                active = ArrayList<Cue>(singleActiveCues.size + decoded.cues.size)
+                                active.addAll(singleActiveCues)
+                                active.addAll(decoded.cues)
+                            }
+                        }
+                    }
+                }
+            }
+            result = active ?: singleActiveCues ?: emptyList()
+        }
+
+        if (totalDecodedBitmapBytes > activeBitmapBytes) {
+            for (index in 0 until cueWindow.size) {
+                val entry = cueWindow[index]
+                if (entry.decodedBitmapBytes > 0 && entry.lastActiveEpoch != currentEpoch) {
+                    releaseDecodedBitmap(entry)
+                }
+            }
+        }
+
+        validWindowStartUs = shiftedPositionUs
+        nextTransitionTimeUs = nextBoundaryUs
+        resolvedValid = true
+        return result
+    }
+
+    private fun ensureDecoded(packet: BufferedCuePacket): CuesWithTiming? {
+        packet.decoded?.let { return it }
+        val bytes = packet.encodedBytes ?: return null
+        cueDecodeCount += 1
+        val decoded = cueDecoder.decode(packet.startTimeUs, bytes, 0, bytes.size)
+        val bitmapBytes = estimateBitmapBytes(decoded.cues)
+        packet.decoded = decoded
+        packet.decodedBitmapBytes = bitmapBytes
+        totalDecodedBitmapBytes += bitmapBytes
+        if (!packet.hasDecodedTiming) {
+            packet.hasDecodedTiming = true
+            packet.explicitEndTimeUs = decoded.endTimeUs
+            packet.effectiveEndTimeUs =
+                if (decoded.endTimeUs != C.TIME_UNSET) {
+                    decoded.endTimeUs
+                } else {
+                    packet.nextHigherStartTimeUs
+                }
+            val candidateEndUs =
+                if (decoded.endTimeUs != C.TIME_UNSET) {
+                    decoded.endTimeUs
+                } else {
+                    decoded.startTimeUs
+                }
+            if (latestCueEndTimeUs == C.TIME_UNSET || candidateEndUs > latestCueEndTimeUs) {
+                latestCueEndTimeUs = candidateEndUs
+            }
+        }
+        if (bitmapBytes == 0) {
+            totalEncodedBytes -= bytes.size
+            packet.encodedBytes = null
+        }
+        return decoded
+    }
+
+    private fun releaseDecodedBitmap(packet: BufferedCuePacket) {
+        if (packet.decodedBitmapBytes <= 0) return
+        totalDecodedBitmapBytes -= packet.decodedBitmapBytes
+        packet.decodedBitmapBytes = 0
+        packet.decoded = null
+    }
+
+    private fun removePacketAt(index: Int) {
+        val removed = if (index == 0) cueWindow.removeFirst() else cueWindow.removeAt(index)
+        removed.encodedBytes?.let { totalEncodedBytes -= it.size }
+        if (removed.decodedBitmapBytes > 0) {
+            totalDecodedBitmapBytes -= removed.decodedBitmapBytes
+        }
+        removed.encodedBytes = null
+        removed.decoded = null
+        removed.decodedBitmapBytes = 0
+    }
+
+    private fun estimateBitmapBytes(cues: List<Cue>): Int {
+        var total = 0
+        for (index in cues.indices) {
+            val bitmap = cues[index].bitmap
+            if (bitmap != null) {
+                total += bitmap.allocationByteCount.coerceAtLeast(bitmap.byteCount)
+            }
+        }
+        return total
+    }
+
+    private fun resolveTrailingCueEndTimeIfNeeded() {
+        if (cueWindow.isEmpty()) return
+        for (index in cueWindow.lastIndex downTo 0) {
+            val packet = cueWindow[index]
+            if (packet.hasDecodedTiming) continue
+            if (latestCueEndTimeUs != C.TIME_UNSET && lastPositionUs < latestCueEndTimeUs) {
+                return
+            }
+            ensureDecoded(packet)
+            if (packet.lastActiveEpoch != resolutionEpoch) {
+                releaseDecodedBitmap(packet)
+            }
+        }
     }
 
     private fun resolveUnshiftedStreamEndUs(): Long {
@@ -682,18 +1035,32 @@ internal class SyncOffsetTextRenderer(
     private fun updateCueReplacementBehavior(format: Format?) {
         val behavior = format?.cueReplacementBehavior ?: return
         if (
-            behavior == Format.CUE_REPLACEMENT_BEHAVIOR_MERGE ||
-            behavior == Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE
+            (
+                behavior == Format.CUE_REPLACEMENT_BEHAVIOR_MERGE ||
+                    behavior == Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE
+            ) &&
+            cueReplacementBehavior != behavior
         ) {
             cueReplacementBehavior = behavior
+            resolvedValid = false
         }
     }
 
-    private fun resetCueState() {
+    private fun clearBufferedCueState() {
         cueWindow.clear()
+        totalEncodedBytes = 0
+        totalDecodedBitmapBytes = 0
+        resolvedValid = false
+        validWindowStartUs = C.TIME_UNSET
+        nextTransitionTimeUs = C.TIME_UNSET
+        nextEvictionPositionUs = C.TIME_UNSET
         inputStreamEnded = false
         lastReadSampleTimeUs = C.TIME_UNSET
         latestCueEndTimeUs = C.TIME_UNSET
+    }
+
+    private fun resetCueState() {
+        clearBufferedCueState()
         lastPositionUs = C.TIME_UNSET
         clearOutput()
     }
@@ -3414,6 +3781,67 @@ private class ButterfinRenderersFactory(
     }
 }
 
+internal data class PlayerLoadControlConfig(
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val bufferForPlaybackMs: Int,
+    val bufferForPlaybackAfterRebufferMs: Int,
+    val targetBufferBytes: Int,
+    val prioritizeTimeOverSizeThresholds: Boolean,
+)
+
+internal fun resolvePlayerLoadControlConfig(
+    isLowRamDevice: Boolean,
+    memoryClassMb: Int,
+): PlayerLoadControlConfig =
+    when {
+        isLowRamDevice -> {
+            PlayerLoadControlConfig(
+                minBufferMs = LOW_RAM_MIN_BUFFER_MS,
+                maxBufferMs = LOW_RAM_MAX_BUFFER_MS,
+                bufferForPlaybackMs = BUFFER_FOR_PLAYBACK_MS,
+                bufferForPlaybackAfterRebufferMs = BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+                targetBufferBytes = LOW_RAM_TARGET_BUFFER_BYTES,
+                prioritizeTimeOverSizeThresholds = false,
+            )
+        }
+
+        memoryClassMb in 1..CONSTRAINED_MEMORY_CLASS_MB -> {
+            PlayerLoadControlConfig(
+                minBufferMs = STANDARD_MIN_BUFFER_MS,
+                maxBufferMs = STANDARD_MAX_BUFFER_MS,
+                bufferForPlaybackMs = BUFFER_FOR_PLAYBACK_MS,
+                bufferForPlaybackAfterRebufferMs = BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+                targetBufferBytes = CONSTRAINED_TARGET_BUFFER_BYTES,
+                prioritizeTimeOverSizeThresholds = false,
+            )
+        }
+
+        else -> {
+            PlayerLoadControlConfig(
+                minBufferMs = STANDARD_MIN_BUFFER_MS,
+                maxBufferMs = STANDARD_MAX_BUFFER_MS,
+                bufferForPlaybackMs = BUFFER_FOR_PLAYBACK_MS,
+                bufferForPlaybackAfterRebufferMs = BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+                targetBufferBytes = STANDARD_TARGET_BUFFER_BYTES,
+                prioritizeTimeOverSizeThresholds = false,
+            )
+        }
+    }
+
+@OptIn(UnstableApi::class)
+internal fun buildPlayerLoadControl(config: PlayerLoadControlConfig): DefaultLoadControl =
+    DefaultLoadControl
+        .Builder()
+        .setBufferDurationsMs(
+            config.minBufferMs,
+            config.maxBufferMs,
+            config.bufferForPlaybackMs,
+            config.bufferForPlaybackAfterRebufferMs,
+        ).setTargetBufferBytes(config.targetBufferBytes)
+        .setPrioritizeTimeOverSizeThresholds(config.prioritizeTimeOverSizeThresholds)
+        .build()
+
 @OptIn(UnstableApi::class)
 private fun buildExoPlayer(
     context: Context,
@@ -3436,6 +3864,15 @@ private fun buildExoPlayer(
                     .build()
         }
 
+    val activityManager = context.getSystemService(ActivityManager::class.java)
+    val loadControl =
+        buildPlayerLoadControl(
+            resolvePlayerLoadControlConfig(
+                isLowRamDevice = activityManager?.isLowRamDevice == true,
+                memoryClassMb = activityManager?.memoryClass ?: 0,
+            ),
+        )
+
     val audioAttributes =
         AudioAttributes
             .Builder()
@@ -3447,6 +3884,7 @@ private fun buildExoPlayer(
         .Builder(context)
         .setRenderersFactory(renderersFactory)
         .setTrackSelector(trackSelector)
+        .setLoadControl(loadControl)
         .setMediaSourceFactory(mediaSourceFactory)
         .setAudioAttributes(audioAttributes, true)
         .build()

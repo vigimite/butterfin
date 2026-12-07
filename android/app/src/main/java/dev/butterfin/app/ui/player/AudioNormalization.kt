@@ -20,17 +20,18 @@ import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.log10
-import kotlin.math.pow
+import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.tanh
 
+private const val MONO_CHANNEL_COUNT = 1
 private const val STEREO_CHANNEL_COUNT = 2
 private const val SURROUND_5_1_CHANNEL_COUNT = 6
 private const val SURROUND_7_1_CHANNEL_COUNT = 8
 private const val PCM_16_BYTES_PER_SAMPLE = 2
 private const val PCM_FLOAT_BYTES_PER_SAMPLE = 4
 private const val PCM_16_INPUT_SCALE = 32768f
+private const val PCM_16_INV_INPUT_SCALE = 1f / PCM_16_INPUT_SCALE
 private const val PCM_16_OUTPUT_SCALE = 32767f
 private const val PCM_16_MIN_FLOAT = -32768f
 private const val PCM_16_MAX_FLOAT = 32767f
@@ -47,10 +48,15 @@ private const val SCALE_7_1 =
 
 private const val ENVELOPE_FLOOR = 1e-6f
 private const val DB_SCALE = 20.0
+private const val LN_10 = 2.302585092994046
+private const val DB_PER_LN = DB_SCALE / LN_10
+private const val LN_PER_DB = LN_10 / DB_SCALE
+private const val GAIN_RECOMPUTE_REL_TOLERANCE = 0.002f
 private const val MS_TO_SECONDS = 0.001
 internal const val LIMITER_CEILING = 0.89125094f
 private const val LIMITER_KNEE_START = 0.75f
 private const val LIMITER_HEADROOM = LIMITER_CEILING - LIMITER_KNEE_START
+private const val LIMITER_INV_HEADROOM = 1.0 / LIMITER_HEADROOM
 
 private data class CompressorPreset(
     val thresholdDb: Float,
@@ -62,8 +68,9 @@ private data class CompressorPreset(
 ) {
     val slope: Float = 1f - (1f / ratio)
     val halfKneeDb: Float = kneeWidthDb * 0.5f
-    val kneeStartLinear: Float = maxOf(ENVELOPE_FLOOR, 10.0.pow((thresholdDb - halfKneeDb).toDouble() / DB_SCALE).toFloat())
-    val makeupGainLinear: Float = 10.0.pow(makeupGainDb.toDouble() / DB_SCALE).toFloat()
+    val invDoubleKneeWidth: Float = 1f / (2f * kneeWidthDb)
+    val kneeStartLinear: Float = maxOf(ENVELOPE_FLOOR, exp((thresholdDb - halfKneeDb).toDouble() * LN_PER_DB).toFloat())
+    val makeupGainLinear: Float = exp(makeupGainDb.toDouble() * LN_PER_DB).toFloat()
 }
 
 private val DIALOGUE_BOOST_PRESET =
@@ -395,32 +402,105 @@ internal class DynamicRangeAudioProcessor(
         attackCoeff: Float,
         releaseCoeff: Float,
     ) {
-        val startPos = inputBuffer.position()
         var env = envelope
-        for (frame in 0 until frameCount) {
-            val frameOffset = startPos + frame * bytesPerFrame
-            var framePeak = 0f
-            for (ch in 0 until channelCount) {
-                val sample = inputBuffer.getShort(frameOffset + ch * PCM_16_BYTES_PER_SAMPLE).toFloat() / PCM_16_INPUT_SCALE
-                val magnitude = abs(sample)
-                if (magnitude > framePeak) {
-                    framePeak = magnitude
+        var cachedGainEnv = -1f
+        var cachedGain = preset.makeupGainLinear
+        val kneeStartLinear = preset.kneeStartLinear
+        val makeupGainLinear = preset.makeupGainLinear
+
+        when (channelCount) {
+            STEREO_CHANNEL_COUNT -> {
+                for (frame in 0 until frameCount) {
+                    val left = inputBuffer.short.toFloat() * PCM_16_INV_INPUT_SCALE
+                    val right = inputBuffer.short.toFloat() * PCM_16_INV_INPUT_SCALE
+                    val framePeak = maxOf(abs(left), abs(right))
+                    val coeff = if (framePeak > env) attackCoeff else releaseCoeff
+                    env = framePeak + coeff * (env - framePeak)
+                    if (!env.isFinite() || env < 0f) {
+                        env = 0f
+                    }
+                    val gain =
+                        if (env <= kneeStartLinear) {
+                            cachedGainEnv = -1f
+                            makeupGainLinear
+                        } else {
+                            if (cachedGainEnv < 0f || abs(env - cachedGainEnv) > env * GAIN_RECOMPUTE_REL_TOLERANCE) {
+                                cachedGain = computeLinearGainAboveKnee(env, preset)
+                                cachedGainEnv = env
+                            }
+                            cachedGain
+                        }
+                    outputBuffer.putShort(clampToPcm16(softLimit(left * gain) * PCM_16_OUTPUT_SCALE))
+                    outputBuffer.putShort(clampToPcm16(softLimit(right * gain) * PCM_16_OUTPUT_SCALE))
                 }
             }
-            val coeff = if (framePeak > env) attackCoeff else releaseCoeff
-            env = framePeak + coeff * (env - framePeak)
-            if (!env.isFinite() || env < 0f) {
-                env = 0f
+
+            MONO_CHANNEL_COUNT -> {
+                for (frame in 0 until frameCount) {
+                    val sample = inputBuffer.short.toFloat() * PCM_16_INV_INPUT_SCALE
+                    val framePeak = abs(sample)
+                    val coeff = if (framePeak > env) attackCoeff else releaseCoeff
+                    env = framePeak + coeff * (env - framePeak)
+                    if (!env.isFinite() || env < 0f) {
+                        env = 0f
+                    }
+                    val gain =
+                        if (env <= kneeStartLinear) {
+                            cachedGainEnv = -1f
+                            makeupGainLinear
+                        } else {
+                            if (cachedGainEnv < 0f || abs(env - cachedGainEnv) > env * GAIN_RECOMPUTE_REL_TOLERANCE) {
+                                cachedGain = computeLinearGainAboveKnee(env, preset)
+                                cachedGainEnv = env
+                            }
+                            cachedGain
+                        }
+                    outputBuffer.putShort(clampToPcm16(softLimit(sample * gain) * PCM_16_OUTPUT_SCALE))
+                }
             }
-            val gain = computeLinearGain(env, preset)
-            for (ch in 0 until channelCount) {
-                val sample = inputBuffer.getShort(frameOffset + ch * PCM_16_BYTES_PER_SAMPLE).toFloat() / PCM_16_INPUT_SCALE
-                val limited = softLimit(sample * gain)
-                outputBuffer.putShort(clampToPcm16(limited * PCM_16_OUTPUT_SCALE))
+
+            else -> {
+                val startPos = inputBuffer.position()
+                for (frame in 0 until frameCount) {
+                    val frameOffset = startPos + frame * bytesPerFrame
+                    var framePeak = 0f
+                    for (ch in 0 until channelCount) {
+                        val sample =
+                            inputBuffer.getShort(frameOffset + ch * PCM_16_BYTES_PER_SAMPLE).toFloat() *
+                                PCM_16_INV_INPUT_SCALE
+                        val magnitude = abs(sample)
+                        if (magnitude > framePeak) {
+                            framePeak = magnitude
+                        }
+                    }
+                    val coeff = if (framePeak > env) attackCoeff else releaseCoeff
+                    env = framePeak + coeff * (env - framePeak)
+                    if (!env.isFinite() || env < 0f) {
+                        env = 0f
+                    }
+                    val gain =
+                        if (env <= kneeStartLinear) {
+                            cachedGainEnv = -1f
+                            makeupGainLinear
+                        } else {
+                            if (cachedGainEnv < 0f || abs(env - cachedGainEnv) > env * GAIN_RECOMPUTE_REL_TOLERANCE) {
+                                cachedGain = computeLinearGainAboveKnee(env, preset)
+                                cachedGainEnv = env
+                            }
+                            cachedGain
+                        }
+                    for (ch in 0 until channelCount) {
+                        val sample =
+                            inputBuffer.getShort(frameOffset + ch * PCM_16_BYTES_PER_SAMPLE).toFloat() *
+                                PCM_16_INV_INPUT_SCALE
+                        val limited = softLimit(sample * gain)
+                        outputBuffer.putShort(clampToPcm16(limited * PCM_16_OUTPUT_SCALE))
+                    }
+                }
+                inputBuffer.position(startPos + frameCount * bytesPerFrame)
             }
         }
         envelope = env
-        inputBuffer.position(startPos + frameCount * bytesPerFrame)
     }
 
     private fun processPcmFloat(
@@ -433,31 +513,100 @@ internal class DynamicRangeAudioProcessor(
         attackCoeff: Float,
         releaseCoeff: Float,
     ) {
-        val startPos = inputBuffer.position()
         var env = envelope
-        for (frame in 0 until frameCount) {
-            val frameOffset = startPos + frame * bytesPerFrame
-            var framePeak = 0f
-            for (ch in 0 until channelCount) {
-                val sample = sanitizeSample(inputBuffer.getFloat(frameOffset + ch * PCM_FLOAT_BYTES_PER_SAMPLE))
-                val magnitude = abs(sample)
-                if (magnitude > framePeak) {
-                    framePeak = magnitude
+        var cachedGainEnv = -1f
+        var cachedGain = preset.makeupGainLinear
+        val kneeStartLinear = preset.kneeStartLinear
+        val makeupGainLinear = preset.makeupGainLinear
+
+        when (channelCount) {
+            STEREO_CHANNEL_COUNT -> {
+                for (frame in 0 until frameCount) {
+                    val left = sanitizeSample(inputBuffer.float)
+                    val right = sanitizeSample(inputBuffer.float)
+                    val framePeak = maxOf(abs(left), abs(right))
+                    val coeff = if (framePeak > env) attackCoeff else releaseCoeff
+                    env = framePeak + coeff * (env - framePeak)
+                    if (!env.isFinite() || env < 0f) {
+                        env = 0f
+                    }
+                    val gain =
+                        if (env <= kneeStartLinear) {
+                            cachedGainEnv = -1f
+                            makeupGainLinear
+                        } else {
+                            if (cachedGainEnv < 0f || abs(env - cachedGainEnv) > env * GAIN_RECOMPUTE_REL_TOLERANCE) {
+                                cachedGain = computeLinearGainAboveKnee(env, preset)
+                                cachedGainEnv = env
+                            }
+                            cachedGain
+                        }
+                    outputBuffer.putFloat(softLimit(left * gain))
+                    outputBuffer.putFloat(softLimit(right * gain))
                 }
             }
-            val coeff = if (framePeak > env) attackCoeff else releaseCoeff
-            env = framePeak + coeff * (env - framePeak)
-            if (!env.isFinite() || env < 0f) {
-                env = 0f
+
+            MONO_CHANNEL_COUNT -> {
+                for (frame in 0 until frameCount) {
+                    val sample = sanitizeSample(inputBuffer.float)
+                    val framePeak = abs(sample)
+                    val coeff = if (framePeak > env) attackCoeff else releaseCoeff
+                    env = framePeak + coeff * (env - framePeak)
+                    if (!env.isFinite() || env < 0f) {
+                        env = 0f
+                    }
+                    val gain =
+                        if (env <= kneeStartLinear) {
+                            cachedGainEnv = -1f
+                            makeupGainLinear
+                        } else {
+                            if (cachedGainEnv < 0f || abs(env - cachedGainEnv) > env * GAIN_RECOMPUTE_REL_TOLERANCE) {
+                                cachedGain = computeLinearGainAboveKnee(env, preset)
+                                cachedGainEnv = env
+                            }
+                            cachedGain
+                        }
+                    outputBuffer.putFloat(softLimit(sample * gain))
+                }
             }
-            val gain = computeLinearGain(env, preset)
-            for (ch in 0 until channelCount) {
-                val sample = sanitizeSample(inputBuffer.getFloat(frameOffset + ch * PCM_FLOAT_BYTES_PER_SAMPLE))
-                outputBuffer.putFloat(softLimit(sample * gain))
+
+            else -> {
+                val startPos = inputBuffer.position()
+                for (frame in 0 until frameCount) {
+                    val frameOffset = startPos + frame * bytesPerFrame
+                    var framePeak = 0f
+                    for (ch in 0 until channelCount) {
+                        val sample = sanitizeSample(inputBuffer.getFloat(frameOffset + ch * PCM_FLOAT_BYTES_PER_SAMPLE))
+                        val magnitude = abs(sample)
+                        if (magnitude > framePeak) {
+                            framePeak = magnitude
+                        }
+                    }
+                    val coeff = if (framePeak > env) attackCoeff else releaseCoeff
+                    env = framePeak + coeff * (env - framePeak)
+                    if (!env.isFinite() || env < 0f) {
+                        env = 0f
+                    }
+                    val gain =
+                        if (env <= kneeStartLinear) {
+                            cachedGainEnv = -1f
+                            makeupGainLinear
+                        } else {
+                            if (cachedGainEnv < 0f || abs(env - cachedGainEnv) > env * GAIN_RECOMPUTE_REL_TOLERANCE) {
+                                cachedGain = computeLinearGainAboveKnee(env, preset)
+                                cachedGainEnv = env
+                            }
+                            cachedGain
+                        }
+                    for (ch in 0 until channelCount) {
+                        val sample = sanitizeSample(inputBuffer.getFloat(frameOffset + ch * PCM_FLOAT_BYTES_PER_SAMPLE))
+                        outputBuffer.putFloat(softLimit(sample * gain))
+                    }
+                }
+                inputBuffer.position(startPos + frameCount * bytesPerFrame)
             }
         }
         envelope = env
-        inputBuffer.position(startPos + frameCount * bytesPerFrame)
     }
 }
 
@@ -567,24 +716,21 @@ private fun timeConstantCoeff(
     sampleRate: Int,
 ): Float = exp(-1.0 / (timeMs.toDouble() * MS_TO_SECONDS * sampleRate.toDouble())).toFloat()
 
-private fun computeLinearGain(
+private fun computeLinearGainAboveKnee(
     envelope: Float,
     preset: CompressorPreset,
 ): Float {
-    if (envelope <= preset.kneeStartLinear) {
-        return preset.makeupGainLinear
-    }
-    val levelDb = (DB_SCALE * log10(envelope.toDouble())).toFloat()
+    val levelDb = (ln(envelope.toDouble()) * DB_PER_LN).toFloat()
     val overDb = levelDb - preset.thresholdDb
     val gainReductionDb =
         if (overDb < preset.halfKneeDb) {
             val delta = overDb + preset.halfKneeDb
-            preset.slope * delta * delta / (2f * preset.kneeWidthDb)
+            preset.slope * delta * delta * preset.invDoubleKneeWidth
         } else {
             preset.slope * overDb
         }
     val totalGainDb = (preset.makeupGainDb - gainReductionDb).toDouble()
-    return 10.0.pow(totalGainDb / DB_SCALE).toFloat()
+    return exp(totalGainDb * LN_PER_DB).toFloat()
 }
 
 private fun softLimit(sample: Float): Float {
@@ -594,7 +740,7 @@ private fun softLimit(sample: Float): Float {
         return sanitized
     }
     val excess = (magnitude - LIMITER_KNEE_START).toDouble()
-    val limited = (LIMITER_KNEE_START.toDouble() + LIMITER_HEADROOM.toDouble() * tanh(excess / LIMITER_HEADROOM.toDouble())).toFloat()
+    val limited = (LIMITER_KNEE_START.toDouble() + LIMITER_HEADROOM.toDouble() * tanh(excess * LIMITER_INV_HEADROOM)).toFloat()
     return if (sanitized < 0f) -limited else limited
 }
 

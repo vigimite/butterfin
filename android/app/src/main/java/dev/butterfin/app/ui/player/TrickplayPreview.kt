@@ -1,5 +1,6 @@
 package dev.butterfin.app.ui.player
 
+import android.app.ActivityManager
 import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -45,6 +46,8 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.request.allowRgb565
+import coil3.size.Precision
+import coil3.size.Scale
 import coil3.toBitmap
 import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinTheme
@@ -54,15 +57,23 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.butterfin_core.TrickplayTrack
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import coil3.size.Size as CoilSize
 
 private const val TRICKPLAY_AUTH_HEADER = "Authorization"
-private const val MAX_CACHED_TILES = 3
+private const val CONSTRAINED_MEMORY_CLASS_MB = 192
+internal const val DEFAULT_MAX_CACHED_TILES = 3
+internal const val LOW_RAM_MAX_CACHED_TILES = 2
+internal const val TRICKPLAY_FETCH_DEBOUNCE_MS = 120L
+internal const val TRICKPLAY_IDLE_EVICT_DELAY_MS = 8_000L
+internal const val MAX_TRICKPLAY_TEXTURE_DIMENSION_PX = 4096
+private const val UNIFORM_SCALE_TOLERANCE = 0.05f
 private const val MIN_ASPECT_RATIO = 0.5f
 private const val MAX_ASPECT_RATIO = 3.0f
 private val TV_PREVIEW_MAX_WIDTH = 224.dp
@@ -163,27 +174,184 @@ internal fun resolveTrickplayFrame(
     )
 }
 
+internal data class TrickplaySrcRect(
+    val offset: IntOffset,
+    val size: IntSize,
+)
+
+internal fun resolveMaxTrickplayCachedTiles(
+    isLowRamDevice: Boolean,
+    memoryClassMb: Int,
+): Int =
+    if (isLowRamDevice || memoryClassMb in 1..CONSTRAINED_MEMORY_CLASS_MB) {
+        LOW_RAM_MAX_CACHED_TILES
+    } else {
+        DEFAULT_MAX_CACHED_TILES
+    }
+
+internal fun resolveTrickplaySheetDecodeBounds(
+    track: TrickplayTrack,
+    maxDimensionPx: Int = MAX_TRICKPLAY_TEXTURE_DIMENSION_PX,
+): IntSize {
+    val cap = maxDimensionPx.coerceAtLeast(1)
+    val sheetWidth = track.width.toLong() * track.tileWidth.toLong()
+    val sheetHeight = track.height.toLong() * track.tileHeight.toLong()
+    if (sheetWidth <= 0L || sheetHeight <= 0L || (sheetWidth <= cap.toLong() && sheetHeight <= cap.toLong())) {
+        return IntSize(cap, cap)
+    }
+    var sampleSize = 1L
+    while (
+        (sheetWidth + sampleSize - 1L) / sampleSize > cap.toLong() ||
+        (sheetHeight + sampleSize - 1L) / sampleSize > cap.toLong()
+    ) {
+        sampleSize *= 2L
+    }
+    val targetWidth = (sheetWidth / sampleSize).coerceIn(1L, cap.toLong()).toInt()
+    val targetHeight = (sheetHeight / sampleSize).coerceIn(1L, cap.toLong()).toInt()
+    return IntSize(targetWidth, targetHeight)
+}
+
+internal fun resolveTrickplaySourceRect(
+    spec: TrickplayFrameSpec,
+    track: TrickplayTrack,
+    sheetWidthPx: Int,
+    sheetHeightPx: Int,
+    maxDimensionPx: Int = MAX_TRICKPLAY_TEXTURE_DIMENSION_PX,
+): TrickplaySrcRect? {
+    if (sheetWidthPx <= 0 || sheetHeightPx <= 0) return null
+    val cap = maxDimensionPx.coerceAtLeast(1).toLong()
+    val thumbWidth = track.width.toLong()
+    val thumbHeight = track.height.toLong()
+    val tileWidth = track.tileWidth.toLong()
+    val tileHeight = track.tileHeight.toLong()
+    val expectedFullWidth = thumbWidth * tileWidth
+    val expectedFullHeight = thumbHeight * tileHeight
+    val tilesPerSheet = tileWidth * tileHeight
+    val remainingFrames =
+        if (tilesPerSheet > 0L) {
+            track.thumbnailCount.toLong() - spec.tileIndex.toLong() * tilesPerSheet
+        } else {
+            0L
+        }
+    val hasPartialCandidate =
+        spec.tileIndex.toLong() == track.tileCount.toLong() - 1L &&
+            remainingFrames in 1L until tilesPerSheet &&
+            tileWidth > 0L
+    val partialWidth: Long
+    val partialHeight: Long
+    if (hasPartialCandidate) {
+        val actualRows = (remainingFrames + tileWidth - 1L) / tileWidth
+        val actualCols = if (actualRows == 1L) remainingFrames else tileWidth
+        partialWidth = actualCols * thumbWidth
+        partialHeight = actualRows * thumbHeight
+    } else {
+        partialWidth = 0L
+        partialHeight = 0L
+    }
+
+    val isFullSizeWithinCap =
+        expectedFullWidth in 1L..cap &&
+            expectedFullHeight in 1L..cap
+    val matchesCandidateAtFullScale =
+        (sheetWidthPx.toLong() == expectedFullWidth && sheetHeightPx.toLong() == expectedFullHeight) ||
+            (hasPartialCandidate && sheetWidthPx.toLong() == partialWidth && sheetHeightPx.toLong() == partialHeight)
+
+    var resolvedScaleX = 1f
+    var resolvedScaleY = 1f
+    if (!isFullSizeWithinCap && !matchesCandidateAtFullScale) {
+        var matched = false
+        if (hasPartialCandidate && partialWidth > 0L && partialHeight > 0L) {
+            val sx = sheetWidthPx.toFloat() / partialWidth.toFloat()
+            val sy = sheetHeightPx.toFloat() / partialHeight.toFloat()
+            if (sx < 1f && sy < 1f && abs(sx - sy) <= UNIFORM_SCALE_TOLERANCE) {
+                resolvedScaleX = sx
+                resolvedScaleY = sy
+                matched = true
+            }
+        }
+        if (!matched && expectedFullWidth > 0L && expectedFullHeight > 0L) {
+            val sx = sheetWidthPx.toFloat() / expectedFullWidth.toFloat()
+            val sy = sheetHeightPx.toFloat() / expectedFullHeight.toFloat()
+            if (sx < 1f && sy < 1f && abs(sx - sy) <= UNIFORM_SCALE_TOLERANCE) {
+                resolvedScaleX = sx
+                resolvedScaleY = sy
+            }
+        }
+    }
+
+    val srcX = (spec.srcOffset.x * resolvedScaleX).roundToInt()
+    val srcY = (spec.srcOffset.y * resolvedScaleY).roundToInt()
+    if (srcX !in 0 until sheetWidthPx || srcY !in 0 until sheetHeightPx) return null
+    val scaledWidth = (spec.srcSize.width * resolvedScaleX).roundToInt().coerceAtLeast(1)
+    val scaledHeight = (spec.srcSize.height * resolvedScaleY).roundToInt().coerceAtLeast(1)
+    val clampedSize =
+        IntSize(
+            width = minOf(scaledWidth, sheetWidthPx - srcX),
+            height = minOf(scaledHeight, sheetHeightPx - srcY),
+        )
+    if (clampedSize.width <= 0 || clampedSize.height <= 0) return null
+    return TrickplaySrcRect(offset = IntOffset(srcX, srcY), size = clampedSize)
+}
+
 @Stable
 internal class TrickplayTileCache(
     private val scope: CoroutineScope,
     private val loadTile: suspend (String) -> ImageBitmap?,
+    private val maxCachedTiles: Int = DEFAULT_MAX_CACHED_TILES,
+    private val fetchDebounceMs: Long = 0L,
+    private val idleEvictDelayMs: Long = TRICKPLAY_IDLE_EVICT_DELAY_MS,
+    private val delayMs: suspend (Long) -> Unit = ::delay,
 ) {
-    private val lru = LinkedHashMap<String, ImageBitmap>(MAX_CACHED_TILES + 1, 0.75f, true)
+    private val tileLimit = maxCachedTiles.coerceAtLeast(1)
+    private val lru = LinkedHashMap<String, ImageBitmap>(tileLimit + 1, 0.75f, true)
     private val inFlight = HashMap<String, Job>()
     private var cachedTiles by mutableStateOf<Map<String, ImageBitmap>>(emptyMap())
     private var failedTiles by mutableStateOf<Set<String>>(emptySet())
     private var activeTileUrl: String? = null
+    private var isPreviewVisible = false
+    private var idleEvictJob: Job? = null
     private var disposed = false
 
     fun bitmapFor(tileUrl: String): ImageBitmap? = cachedTiles[tileUrl]
 
     fun hasFailed(tileUrl: String): Boolean = tileUrl in failedTiles
 
+    fun onPreviewVisible() {
+        if (disposed) return
+        isPreviewVisible = true
+        cancelIdleEviction()
+    }
+
+    fun onPreviewHidden() {
+        if (disposed) return
+        isPreviewVisible = false
+        activeTileUrl = null
+        cancelAllInFlight()
+        if (lru.isEmpty()) {
+            return
+        }
+        cancelIdleEviction()
+        val delayDuration = idleEvictDelayMs
+        if (delayDuration <= 0L) {
+            evictAllCachedTiles()
+            return
+        }
+        idleEvictJob =
+            scope.launch {
+                delayMs(delayDuration)
+                if (!disposed && !isPreviewVisible) {
+                    evictAllCachedTiles()
+                }
+            }
+    }
+
     fun ensureLoaded(
         tileUrl: String,
         nextTileUrl: String?,
     ) {
         if (disposed) return
+        cancelIdleEviction()
+        val previousActive = activeTileUrl
         activeTileUrl = tileUrl
 
         val staleJobs = mutableListOf<Job>()
@@ -199,27 +367,32 @@ internal class TrickplayTileCache(
             job.cancel()
         }
 
-        touchOrFetch(tileUrl)
+        val activeDebounceMs =
+            if (previousActive == null || previousActive == tileUrl) {
+                0L
+            } else {
+                fetchDebounceMs
+            }
+        touchOrFetch(tileUrl, debounceMs = activeDebounceMs)
         if (nextTileUrl != null && nextTileUrl != tileUrl) {
-            touchOrFetch(nextTileUrl)
+            touchOrFetch(nextTileUrl, debounceMs = fetchDebounceMs)
         }
     }
 
     fun clear() {
         if (disposed) return
         disposed = true
-        activeTileUrl = null
-        val jobs = inFlight.values.toList()
-        inFlight.clear()
-        for (job in jobs) {
-            job.cancel()
-        }
-        lru.clear()
-        cachedTiles = emptyMap()
+        isPreviewVisible = false
+        cancelIdleEviction()
+        cancelAllInFlight()
+        evictAllCachedTiles()
         failedTiles = emptySet()
     }
 
-    private fun touchOrFetch(tileUrl: String) {
+    private fun touchOrFetch(
+        tileUrl: String,
+        debounceMs: Long,
+    ) {
         if (lru[tileUrl] != null || tileUrl in failedTiles || tileUrl in inFlight) {
             return
         }
@@ -227,8 +400,12 @@ internal class TrickplayTileCache(
         val job =
             scope.launch(start = CoroutineStart.LAZY) {
                 try {
+                    if (debounceMs > 0L) {
+                        delayMs(debounceMs)
+                    }
+                    if (disposed || inFlight[tileUrl] !== coroutineContext[Job]) return@launch
                     val bitmap = loadTile(tileUrl)
-                    if (disposed) return@launch
+                    if (disposed || inFlight[tileUrl] !== coroutineContext[Job]) return@launch
                     if (bitmap == null) {
                         failedTiles = failedTiles + tileUrl
                         return@launch
@@ -246,8 +423,28 @@ internal class TrickplayTileCache(
         job.start()
     }
 
+    private fun cancelIdleEviction() {
+        idleEvictJob?.cancel()
+        idleEvictJob = null
+    }
+
+    private fun cancelAllInFlight() {
+        if (inFlight.isEmpty()) return
+        val jobs = inFlight.values.toList()
+        inFlight.clear()
+        for (job in jobs) {
+            job.cancel()
+        }
+    }
+
+    private fun evictAllCachedTiles() {
+        activeTileUrl = null
+        lru.clear()
+        cachedTiles = emptyMap()
+    }
+
     private fun evictIfNeeded() {
-        while (lru.size > MAX_CACHED_TILES) {
+        while (lru.size > tileLimit) {
             val candidate =
                 lru.keys.firstOrNull { it != activeTileUrl }
                     ?: lru.keys.firstOrNull()
@@ -261,26 +458,32 @@ private suspend fun fetchTrickplayTile(
     appContext: Context,
     tileUrl: String,
     headers: NetworkHeaders?,
+    decodeBounds: IntSize,
+    decodeMutex: Mutex,
 ): ImageBitmap? =
     withContext(Dispatchers.IO) {
-        try {
-            var builder =
-                ImageRequest
-                    .Builder(appContext)
-                    .data(tileUrl)
-                    .size(CoilSize.ORIGINAL)
-                    .allowHardware(false)
-                    .allowRgb565(true)
-                    .memoryCachePolicy(CachePolicy.DISABLED)
-            if (headers != null) {
-                builder = builder.httpHeaders(headers)
+        decodeMutex.withLock {
+            try {
+                var builder =
+                    ImageRequest
+                        .Builder(appContext)
+                        .data(tileUrl)
+                        .size(decodeBounds.width, decodeBounds.height)
+                        .scale(Scale.FIT)
+                        .precision(Precision.INEXACT)
+                        .allowHardware(false)
+                        .allowRgb565(true)
+                        .memoryCachePolicy(CachePolicy.DISABLED)
+                if (headers != null) {
+                    builder = builder.httpHeaders(headers)
+                }
+                val result = SingletonImageLoader.get(appContext).execute(builder.build())
+                (result as? SuccessResult)?.image?.toBitmap()?.asImageBitmap()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
             }
-            val result = SingletonImageLoader.get(appContext).execute(builder.build())
-            (result as? SuccessResult)?.image?.toBitmap()?.asImageBitmap()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Throwable) {
-            null
         }
     }
 
@@ -296,6 +499,14 @@ internal fun rememberTrickplayTileCache(
         remember(context, scope, sessionKey, track, authHeader) {
             if (track != null) {
                 val appContext = context.applicationContext
+                val activityManager = appContext.getSystemService(ActivityManager::class.java)
+                val maxCachedTiles =
+                    resolveMaxTrickplayCachedTiles(
+                        isLowRamDevice = activityManager?.isLowRamDevice == true,
+                        memoryClassMb = activityManager?.memoryClass ?: 0,
+                    )
+                val decodeBounds = resolveTrickplaySheetDecodeBounds(track)
+                val decodeMutex = Mutex()
                 val headers =
                     authHeader.takeIf { it.isNotBlank() }?.let {
                         NetworkHeaders
@@ -305,7 +516,18 @@ internal fun rememberTrickplayTileCache(
                     }
                 TrickplayTileCache(
                     scope = scope,
-                    loadTile = { tileUrl -> fetchTrickplayTile(appContext, tileUrl, headers) },
+                    loadTile = { tileUrl ->
+                        fetchTrickplayTile(
+                            appContext = appContext,
+                            tileUrl = tileUrl,
+                            headers = headers,
+                            decodeBounds = decodeBounds,
+                            decodeMutex = decodeMutex,
+                        )
+                    },
+                    maxCachedTiles = maxCachedTiles,
+                    fetchDebounceMs = TRICKPLAY_FETCH_DEBOUNCE_MS,
+                    idleEvictDelayMs = TRICKPLAY_IDLE_EVICT_DELAY_MS,
                 )
             } else {
                 null
@@ -344,6 +566,15 @@ internal fun TrickplayScrubPreview(
     val alignment = BiasAlignment((playedFraction * 2f - 1f).coerceIn(-1f, 1f), 0f)
     val spec = track?.let { resolveTrickplayFrame(it, previewMs, scrubDirection) }
     val normalizedChapter = chapterTitle?.takeIf { it.isNotBlank() }
+
+    if (tileCache != null) {
+        DisposableEffect(tileCache) {
+            tileCache.onPreviewVisible()
+            onDispose {
+                tileCache.onPreviewHidden()
+            }
+        }
+    }
 
     if (track == null || spec == null || tileCache == null || tileCache.hasFailed(spec.tileUrl)) {
         val pillShape = if (normalizedChapter != null) PREVIEW_CARD_SHAPE else SCRUB_PILL_SHAPE
@@ -418,21 +649,18 @@ internal fun TrickplayScrubPreview(
                     val sheetBitmap = tileCache.bitmapFor(spec.tileUrl) ?: return@Canvas
                     val dstWidth = size.width.roundToInt()
                     val dstHeight = size.height.roundToInt()
-                    if (
-                        dstWidth > 0 &&
-                        dstHeight > 0 &&
-                        spec.srcOffset.x in 0 until sheetBitmap.width &&
-                        spec.srcOffset.y in 0 until sheetBitmap.height
-                    ) {
-                        val clampedSrcSize =
-                            IntSize(
-                                width = minOf(spec.srcSize.width, sheetBitmap.width - spec.srcOffset.x),
-                                height = minOf(spec.srcSize.height, sheetBitmap.height - spec.srcOffset.y),
-                            )
+                    val srcRect =
+                        resolveTrickplaySourceRect(
+                            spec = spec,
+                            track = track,
+                            sheetWidthPx = sheetBitmap.width,
+                            sheetHeightPx = sheetBitmap.height,
+                        )
+                    if (dstWidth > 0 && dstHeight > 0 && srcRect != null) {
                         drawImage(
                             image = sheetBitmap,
-                            srcOffset = spec.srcOffset,
-                            srcSize = clampedSrcSize,
+                            srcOffset = srcRect.offset,
+                            srcSize = srcRect.size,
                             dstSize = IntSize(dstWidth, dstHeight),
                         )
                     }

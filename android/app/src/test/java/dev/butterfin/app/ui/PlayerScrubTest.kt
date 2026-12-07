@@ -22,6 +22,7 @@ import dev.butterfin.app.computePipAspectRatio
 import dev.butterfin.app.isPipEligible
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
+import dev.butterfin.app.ui.player.DEFAULT_MAX_CACHED_TILES
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_BACK_SECONDS
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_FORWARD_SECONDS
 import dev.butterfin.app.ui.player.DisplayModeCandidate
@@ -29,10 +30,14 @@ import dev.butterfin.app.ui.player.DisplayModeHost
 import dev.butterfin.app.ui.player.DisplayRefreshRateController
 import dev.butterfin.app.ui.player.DoubleTapSeekAccumulator
 import dev.butterfin.app.ui.player.HORIZONTAL_SEEK_FULL_WIDTH_SPAN_MS
+import dev.butterfin.app.ui.player.LOW_RAM_MAX_CACHED_TILES
+import dev.butterfin.app.ui.player.MAX_TRICKPLAY_TEXTURE_DIMENSION_PX
 import dev.butterfin.app.ui.player.PlaybackSpeed
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.PlayerPicker
 import dev.butterfin.app.ui.player.ScrubAccelerator
+import dev.butterfin.app.ui.player.TRICKPLAY_FETCH_DEBOUNCE_MS
+import dev.butterfin.app.ui.player.TRICKPLAY_IDLE_EVICT_DELAY_MS
 import dev.butterfin.app.ui.player.TapSeekZone
 import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.UP_NEXT_ENDED_COUNTDOWN_SECONDS
@@ -48,7 +53,10 @@ import dev.butterfin.app.ui.player.findActiveSegment
 import dev.butterfin.app.ui.player.isEndOfEpisodeOutro
 import dev.butterfin.app.ui.player.isWithinHorizontalSeekBounds
 import dev.butterfin.app.ui.player.resolveActiveChapterIndex
+import dev.butterfin.app.ui.player.resolveMaxTrickplayCachedTiles
 import dev.butterfin.app.ui.player.resolveTrickplayFrame
+import dev.butterfin.app.ui.player.resolveTrickplaySheetDecodeBounds
+import dev.butterfin.app.ui.player.resolveTrickplaySourceRect
 import dev.butterfin.app.ui.player.shouldFallbackToTranscode
 import dev.butterfin.app.ui.player.shouldShowUpNextDuringPlayback
 import dev.butterfin.app.ui.player.upNextFallbackWindowMs
@@ -792,6 +800,277 @@ class PlayerScrubTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun trickplayTileCacheLowRamLimitDebouncesRapidCrossingsAndEvictsAfterIdleGrace() {
+        assertEquals(LOW_RAM_MAX_CACHED_TILES, resolveMaxTrickplayCachedTiles(isLowRamDevice = true, memoryClassMb = 256))
+        assertEquals(LOW_RAM_MAX_CACHED_TILES, resolveMaxTrickplayCachedTiles(isLowRamDevice = false, memoryClassMb = 192))
+        assertEquals(DEFAULT_MAX_CACHED_TILES, resolveMaxTrickplayCachedTiles(isLowRamDevice = false, memoryClassMb = 256))
+        assertEquals(DEFAULT_MAX_CACHED_TILES, resolveMaxTrickplayCachedTiles(isLowRamDevice = false, memoryClassMb = 0))
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val pending = HashMap<String, CompletableDeferred<ImageBitmap?>>()
+        val loadCounts = HashMap<String, Int>()
+        val cancelled = mutableSetOf<String>()
+        val delayRequests = mutableListOf<Pair<Long, CompletableDeferred<Unit>>>()
+
+        fun dummyBitmap(): ImageBitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).asImageBitmap()
+
+        val cache =
+            TrickplayTileCache(
+                scope = scope,
+                loadTile = { url ->
+                    loadCounts[url] = (loadCounts[url] ?: 0) + 1
+                    val deferred = CompletableDeferred<ImageBitmap?>()
+                    pending[url] = deferred
+                    try {
+                        deferred.await()
+                    } catch (e: CancellationException) {
+                        cancelled.add(url)
+                        throw e
+                    }
+                },
+                maxCachedTiles = LOW_RAM_MAX_CACHED_TILES,
+                fetchDebounceMs = TRICKPLAY_FETCH_DEBOUNCE_MS,
+                idleEvictDelayMs = TRICKPLAY_IDLE_EVICT_DELAY_MS,
+                delayMs = { ms ->
+                    val gate = CompletableDeferred<Unit>()
+                    delayRequests.add(ms to gate)
+                    gate.await()
+                },
+            )
+
+        try {
+            cache.onPreviewVisible()
+            cache.ensureLoaded("t0", "t1")
+            assertEquals(1, loadCounts["t0"])
+            assertNull(loadCounts["t1"])
+            assertEquals(listOf(TRICKPLAY_FETCH_DEBOUNCE_MS), delayRequests.map { it.first })
+
+            val b0 = dummyBitmap()
+            pending.getValue("t0").complete(b0)
+            assertEquals(b0, cache.bitmapFor("t0"))
+
+            delayRequests.removeAt(0).second.complete(Unit)
+            assertEquals(1, loadCounts["t1"])
+            val b1 = dummyBitmap()
+            pending.getValue("t1").complete(b1)
+            assertEquals(b1, cache.bitmapFor("t1"))
+
+            cache.ensureLoaded("t2", "t3")
+            cache.ensureLoaded("t4", null)
+            assertNull(loadCounts["t2"])
+            assertNull(loadCounts["t3"])
+            assertNull(loadCounts["t4"])
+
+            delayRequests.last().second.complete(Unit)
+            delayRequests.clear()
+            assertNull(loadCounts["t2"])
+            assertNull(loadCounts["t3"])
+            assertEquals(1, loadCounts["t4"])
+            val b4 = dummyBitmap()
+            pending.getValue("t4").complete(b4)
+            assertNull(cache.bitmapFor("t0"))
+            assertEquals(b1, cache.bitmapFor("t1"))
+            assertEquals(b4, cache.bitmapFor("t4"))
+
+            cache.ensureLoaded("t5", null)
+            delayRequests.removeAt(0).second.complete(Unit)
+            assertEquals(1, loadCounts["t5"])
+
+            cache.onPreviewHidden()
+            assertTrue("t5" in cancelled)
+            assertFalse(cache.hasFailed("t5"))
+            assertEquals(b1, cache.bitmapFor("t1"))
+            assertEquals(b4, cache.bitmapFor("t4"))
+            assertEquals(listOf(TRICKPLAY_IDLE_EVICT_DELAY_MS), delayRequests.map { it.first })
+
+            val firstIdleGate = delayRequests.removeAt(0).second
+            cache.onPreviewVisible()
+            firstIdleGate.complete(Unit)
+            assertEquals(b1, cache.bitmapFor("t1"))
+            assertEquals(b4, cache.bitmapFor("t4"))
+
+            cache.onPreviewHidden()
+            assertEquals(listOf(TRICKPLAY_IDLE_EVICT_DELAY_MS), delayRequests.map { it.first })
+            delayRequests.removeAt(0).second.complete(Unit)
+            assertNull(cache.bitmapFor("t1"))
+            assertNull(cache.bitmapFor("t4"))
+
+            cache.onPreviewVisible()
+            cache.ensureLoaded("t6", null)
+            assertEquals(1, loadCounts["t6"])
+            val b6 = dummyBitmap()
+            pending.getValue("t6").complete(b6)
+            assertEquals(b6, cache.bitmapFor("t6"))
+        } finally {
+            cache.clear()
+            scope.cancel()
+        }
+
+        val swallowScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val swallowPending = HashMap<String, CompletableDeferred<ImageBitmap?>>()
+        val swallowCache =
+            TrickplayTileCache(
+                scope = swallowScope,
+                loadTile = { url ->
+                    val deferred = CompletableDeferred<ImageBitmap?>()
+                    swallowPending[url] = deferred
+                    try {
+                        deferred.await()
+                    } catch (_: CancellationException) {
+                        if (url == "stale-bitmap") dummyBitmap() else null
+                    }
+                },
+            )
+        try {
+            swallowCache.onPreviewVisible()
+            swallowCache.ensureLoaded("stale-bitmap", "stale-null")
+            swallowCache.onPreviewHidden()
+            assertNull(swallowCache.bitmapFor("stale-bitmap"))
+            assertFalse(swallowCache.hasFailed("stale-null"))
+        } finally {
+            swallowCache.clear()
+            swallowScope.cancel()
+        }
+    }
+
+    @Test
+    fun trickplaySheetDecodeBoundsAndSourceRectCapOversizedSheetsToGpuTextureLimit() {
+        val standardTrack =
+            TrickplayTrack(
+                width = 320u,
+                height = 180u,
+                tileWidth = 10u,
+                tileHeight = 10u,
+                thumbnailCount = 100u,
+                intervalMs = 10_000u,
+                tileCount = 1u,
+                tileUrlPrefix = "https://jf.local/320/",
+                tileUrlSuffix = ".jpg",
+            )
+        val standardBounds = resolveTrickplaySheetDecodeBounds(standardTrack)
+        assertEquals(IntSize(MAX_TRICKPLAY_TEXTURE_DIMENSION_PX, MAX_TRICKPLAY_TEXTURE_DIMENSION_PX), standardBounds)
+
+        val oversizedTrack =
+            standardTrack.copy(
+                width = 640u,
+                height = 360u,
+                tileWidth = 10u,
+                tileHeight = 10u,
+            )
+        val oversizedBounds = resolveTrickplaySheetDecodeBounds(oversizedTrack)
+        assertEquals(IntSize(3200, 1800), oversizedBounds)
+        assertTrue(oversizedBounds.width <= MAX_TRICKPLAY_TEXTURE_DIMENSION_PX)
+        assertTrue(oversizedBounds.height <= MAX_TRICKPLAY_TEXTURE_DIMENSION_PX)
+
+        val oddOversizedTrack =
+            standardTrack.copy(
+                width = 427u,
+                height = 241u,
+                tileWidth = 11u,
+                tileHeight = 11u,
+                thumbnailCount = 121u,
+            )
+        val oddOversizedBounds = resolveTrickplaySheetDecodeBounds(oddOversizedTrack)
+        assertEquals(IntSize(2348, 1325), oddOversizedBounds)
+        assertEquals(2, (427 * 11) / oddOversizedBounds.width)
+        assertEquals(2, (241 * 11) / oddOversizedBounds.height)
+
+        val hugeTrack =
+            standardTrack.copy(
+                width = 640u,
+                height = 360u,
+                tileWidth = 15u,
+                tileHeight = 15u,
+                thumbnailCount = 225u,
+            )
+        val hugeBounds = resolveTrickplaySheetDecodeBounds(hugeTrack)
+        assertEquals(IntSize(2400, 1350), hugeBounds)
+        assertTrue(hugeBounds.width <= MAX_TRICKPLAY_TEXTURE_DIMENSION_PX)
+        assertTrue(hugeBounds.height <= MAX_TRICKPLAY_TEXTURE_DIMENSION_PX)
+
+        val oversizedSpec = resolveTrickplayFrame(oversizedTrack, positionMs = 450_000L)!!
+        assertEquals(IntOffset(3200, 1440), oversizedSpec.srcOffset)
+        assertEquals(IntSize(640, 360), oversizedSpec.srcSize)
+
+        val scaledRect =
+            resolveTrickplaySourceRect(
+                spec = oversizedSpec,
+                track = oversizedTrack,
+                sheetWidthPx = 3200,
+                sheetHeightPx = 1800,
+            )
+        assertNotNull(scaledRect)
+        assertEquals(IntOffset(1600, 720), scaledRect!!.offset)
+        assertEquals(IntSize(320, 180), scaledRect.size)
+
+        val oversizedPartialTrack =
+            oversizedTrack.copy(
+                thumbnailCount = 125u,
+                tileCount = 2u,
+            )
+        val oversizedPartialSpec = resolveTrickplayFrame(oversizedPartialTrack, positionMs = 1_170_000L)!!
+        assertEquals(1, oversizedPartialSpec.tileIndex)
+        assertEquals(IntOffset(4480, 360), oversizedPartialSpec.srcOffset)
+        val oversizedPartialRect =
+            resolveTrickplaySourceRect(
+                spec = oversizedPartialSpec,
+                track = oversizedPartialTrack,
+                sheetWidthPx = 3200,
+                sheetHeightPx = 540,
+            )
+        assertNotNull(oversizedPartialRect)
+        assertEquals(IntOffset(2240, 180), oversizedPartialRect!!.offset)
+        assertEquals(IntSize(320, 180), oversizedPartialRect.size)
+
+        val oversizedSingleFrameLastTrack =
+            oversizedTrack.copy(
+                thumbnailCount = 101u,
+                tileCount = 2u,
+            )
+        val oversizedSingleFrameSpec = resolveTrickplayFrame(oversizedSingleFrameLastTrack, positionMs = 1_000_000L)!!
+        val oversizedSingleFrameRect =
+            resolveTrickplaySourceRect(
+                spec = oversizedSingleFrameSpec,
+                track = oversizedSingleFrameLastTrack,
+                sheetWidthPx = 640,
+                sheetHeightPx = 360,
+            )
+        assertNotNull(oversizedSingleFrameRect)
+        assertEquals(IntOffset(0, 0), oversizedSingleFrameRect!!.offset)
+        assertEquals(IntSize(640, 360), oversizedSingleFrameRect.size)
+
+        val standardSingleFrameLastTrack =
+            standardTrack.copy(
+                thumbnailCount = 101u,
+                tileCount = 2u,
+            )
+        val standardSingleFrameSpec = resolveTrickplayFrame(standardSingleFrameLastTrack, positionMs = 1_000_000L)!!
+        assertEquals(1, standardSingleFrameSpec.tileIndex)
+        val standardSingleFrameRect =
+            resolveTrickplaySourceRect(
+                spec = standardSingleFrameSpec,
+                track = standardSingleFrameLastTrack,
+                sheetWidthPx = 320,
+                sheetHeightPx = 180,
+            )
+        assertNotNull(standardSingleFrameRect)
+        assertEquals(IntOffset(0, 0), standardSingleFrameRect!!.offset)
+        assertEquals(IntSize(320, 180), standardSingleFrameRect.size)
+
+        val standardSpec = resolveTrickplayFrame(standardTrack, positionMs = 150_000L)!!
+        val partialSheetRect =
+            resolveTrickplaySourceRect(
+                spec = standardSpec,
+                track = standardTrack,
+                sheetWidthPx = 3200,
+                sheetHeightPx = 360,
+            )
+        assertNotNull(partialSheetRect)
+        assertEquals(standardSpec.srcOffset, partialSheetRect!!.offset)
+        assertEquals(standardSpec.srcSize, partialSheetRect.size)
     }
 
     @Test
