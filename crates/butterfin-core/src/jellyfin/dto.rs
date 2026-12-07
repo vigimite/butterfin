@@ -1,6 +1,9 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt;
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::{DeserializeOwned, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::domain::ButterfinError;
 
@@ -199,50 +202,248 @@ pub(super) struct RawChapterInfo {
     pub(super) image_tag: Option<String>,
 }
 
+macro_rules! ignore_json_fallbacks {
+    ($val:expr; $($kind:ident),* $(,)?) => {
+        $(ignore_json_fallbacks!(@arm $kind, $val);)*
+    };
+    (@arm unit, $val:expr) => {
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok($val)
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok($val)
+        }
+    };
+    (@arm bool, $val:expr) => {
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok($val)
+        }
+    };
+    (@arm num, $val:expr) => {
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok($val)
+        }
+
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok($val)
+        }
+
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok($val)
+        }
+    };
+    (@arm float, $val:expr) => {
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok($val)
+        }
+    };
+    (@arm str, $val:expr) => {
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+            Ok($val)
+        }
+    };
+    (@arm seq, $val:expr) => {
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok($val)
+        }
+    };
+    (@arm map, $val:expr) => {
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok($val)
+        }
+    };
+}
+
 fn deserialize_chapters<'de, D>(deserializer: D) -> Result<Vec<RawChapterInfo>, D::Error>
 where
-    D: serde::Deserializer<'de>,
+    D: Deserializer<'de>,
 {
-    let Some(serde_json::Value::Array(items)) =
-        Option::<serde_json::Value>::deserialize(deserializer)?
-    else {
-        return Ok(Vec::new());
-    };
+    deserializer.deserialize_any(ChaptersVisitor)
+}
 
-    let mut chapters = Vec::with_capacity(items.len());
-    for (idx, val) in items.into_iter().enumerate() {
-        let Ok(index) = u32::try_from(idx) else {
-            break;
-        };
-        let Some(obj) = val.as_object() else {
-            continue;
-        };
-        let start_position_ticks = match obj.get("StartPositionTicks") {
-            None | Some(serde_json::Value::Null) => 0,
-            Some(v) => match v.as_u64() {
-                Some(ticks) => ticks,
-                None => continue,
-            },
-        };
-        let name = obj
-            .get("Name")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
-        let image_tag = obj
-            .get("ImageTag")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
-        chapters.push(RawChapterInfo {
-            index,
+enum LenientTicks {
+    Valid(u64),
+    Invalid,
+}
+
+impl<'de> Deserialize<'de> for LenientTicks {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TicksVisitor;
+
+        impl<'de> Visitor<'de> for TicksVisitor {
+            type Value = LenientTicks;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("optional non-negative chapter ticks")
+            }
+
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(LenientTicks::Valid(v))
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(match u64::try_from(v) {
+                    Ok(ticks) => LenientTicks::Valid(ticks),
+                    Err(_) => LenientTicks::Invalid,
+                })
+            }
+
+            ignore_json_fallbacks!(LenientTicks::Valid(0); unit);
+            ignore_json_fallbacks!(LenientTicks::Invalid; bool, float, str, seq, map);
+        }
+
+        deserializer.deserialize_any(TicksVisitor)
+    }
+}
+
+#[derive(Deserialize)]
+struct BorrowedKey<'a>(#[serde(borrow)] Cow<'a, str>);
+
+struct LenientString(Option<String>);
+
+impl<'de> Deserialize<'de> for LenientString {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StringVisitor;
+
+        impl<'de> Visitor<'de> for StringVisitor {
+            type Value = LenientString;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("optional string")
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(LenientString(Some(v.to_owned())))
+            }
+
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(LenientString(Some(v)))
+            }
+
+            ignore_json_fallbacks!(LenientString(None); unit, bool, num, seq, map);
+        }
+
+        deserializer.deserialize_any(StringVisitor)
+    }
+}
+
+struct LenientBool(Option<bool>);
+
+impl<'de> Deserialize<'de> for LenientBool {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct BoolVisitor;
+
+        impl<'de> Visitor<'de> for BoolVisitor {
+            type Value = LenientBool;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("optional boolean")
+            }
+
+            fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(LenientBool(Some(v)))
+            }
+
+            ignore_json_fallbacks!(LenientBool(None); unit, num, str, seq, map);
+        }
+
+        deserializer.deserialize_any(BoolVisitor)
+    }
+}
+
+struct ChapterElementSeed(u32);
+
+impl<'de> DeserializeSeed<'de> for ChapterElementSeed {
+    type Value = Option<RawChapterInfo>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ChapterElementSeed {
+    type Value = Option<RawChapterInfo>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("chapter entry")
+    }
+
+    ignore_json_fallbacks!(None; unit, bool, num, str, seq);
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut start_position_ticks = 0_u64;
+        let mut valid_ticks = true;
+        let mut name = None;
+        let mut image_tag = None;
+
+        while let Some(BorrowedKey(key)) = map.next_key::<BorrowedKey<'de>>()? {
+            match key.as_ref() {
+                "StartPositionTicks" => match map.next_value::<LenientTicks>()? {
+                    LenientTicks::Valid(ticks) => {
+                        start_position_ticks = ticks;
+                        valid_ticks = true;
+                    }
+                    LenientTicks::Invalid => {
+                        valid_ticks = false;
+                    }
+                },
+                "Name" => name = map.next_value::<LenientString>()?.0,
+                "ImageTag" => image_tag = map.next_value::<LenientString>()?.0,
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+
+        if !valid_ticks {
+            return Ok(None);
+        }
+
+        Ok(Some(RawChapterInfo {
+            index: self.0,
             start_position_ticks,
             name,
             image_tag,
-        });
+        }))
     }
-    Ok(chapters)
 }
 
-#[derive(Debug, Clone)]
+struct ChaptersVisitor;
+
+impl<'de> Visitor<'de> for ChaptersVisitor {
+    type Value = Vec<RawChapterInfo>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("chapters array")
+    }
+
+    ignore_json_fallbacks!(Vec::new(); unit, bool, num, str, map);
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut chapters = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+        let mut idx = 0_usize;
+        loop {
+            match u32::try_from(idx) {
+                Ok(index) => match seq.next_element_seed(ChapterElementSeed(index))? {
+                    Some(Some(chapter)) => chapters.push(chapter),
+                    Some(None) => {}
+                    None => break,
+                },
+                Err(_) => {
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                    break;
+                }
+            }
+            idx += 1;
+        }
+        Ok(chapters)
+    }
+}
+
+#[derive(Debug, Default, Clone)]
 pub(super) struct RawTrickplayInfo {
     pub(super) width: u32,
     pub(super) height: u32,
@@ -259,84 +460,186 @@ pub(super) enum RawTrickplayMap {
     Flat(HashMap<String, RawTrickplayInfo>),
 }
 
-const TRICKPLAY_INFO_KEYS: [&str; 7] = [
-    "Width",
-    "Height",
-    "TileWidth",
-    "TileHeight",
-    "ThumbnailCount",
-    "Interval",
-    "Bandwidth",
-];
+struct LenientU32(u32);
 
-fn is_trickplay_info_object(obj: &serde_json::Map<String, serde_json::Value>) -> bool {
-    TRICKPLAY_INFO_KEYS.iter().any(|key| obj.contains_key(*key))
-}
+impl<'de> Deserialize<'de> for LenientU32 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct U32Visitor;
 
-fn parse_json_u32(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> u32 {
-    obj.get(key)
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(0)
-}
+        impl<'de> Visitor<'de> for U32Visitor {
+            type Value = LenientU32;
 
-fn parse_trickplay_info(
-    obj: &serde_json::Map<String, serde_json::Value>,
-) -> Option<RawTrickplayInfo> {
-    if !is_trickplay_info_object(obj) {
-        return None;
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("optional non-negative 32-bit integer")
+            }
+
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(LenientU32(u32::try_from(v).unwrap_or(0)))
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(LenientU32(u32::try_from(v).unwrap_or(0)))
+            }
+
+            ignore_json_fallbacks!(LenientU32(0); unit, bool, float, str, seq, map);
+        }
+
+        deserializer.deserialize_any(U32Visitor)
     }
-    Some(RawTrickplayInfo {
-        width: parse_json_u32(obj, "Width"),
-        height: parse_json_u32(obj, "Height"),
-        tile_width: parse_json_u32(obj, "TileWidth"),
-        tile_height: parse_json_u32(obj, "TileHeight"),
-        thumbnail_count: parse_json_u32(obj, "ThumbnailCount"),
-        interval: parse_json_u32(obj, "Interval"),
-        bandwidth: parse_json_u32(obj, "Bandwidth"),
-    })
+}
+
+fn apply_trickplay_info_field<'de, A: MapAccess<'de>>(
+    key: &str,
+    info: &mut RawTrickplayInfo,
+    map: &mut A,
+) -> Result<bool, A::Error> {
+    match key {
+        "Width" => info.width = map.next_value::<LenientU32>()?.0,
+        "Height" => info.height = map.next_value::<LenientU32>()?.0,
+        "TileWidth" => info.tile_width = map.next_value::<LenientU32>()?.0,
+        "TileHeight" => info.tile_height = map.next_value::<LenientU32>()?.0,
+        "ThumbnailCount" => info.thumbnail_count = map.next_value::<LenientU32>()?.0,
+        "Interval" => info.interval = map.next_value::<LenientU32>()?.0,
+        "Bandwidth" => info.bandwidth = map.next_value::<LenientU32>()?.0,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+struct OptionalTrickplayInfo(Option<RawTrickplayInfo>);
+
+impl<'de> Deserialize<'de> for OptionalTrickplayInfo {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct InfoVisitor;
+
+        impl<'de> Visitor<'de> for InfoVisitor {
+            type Value = OptionalTrickplayInfo;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("trickplay info object")
+            }
+
+            ignore_json_fallbacks!(OptionalTrickplayInfo(None); unit, bool, num, str, seq);
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut info = RawTrickplayInfo::default();
+                let mut has_info_key = false;
+                while let Some(BorrowedKey(key)) = map.next_key::<BorrowedKey<'de>>()? {
+                    if apply_trickplay_info_field(key.as_ref(), &mut info, &mut map)? {
+                        has_info_key = true;
+                    } else {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(OptionalTrickplayInfo(has_info_key.then_some(info)))
+            }
+        }
+
+        deserializer.deserialize_any(InfoVisitor)
+    }
+}
+
+enum TrickplayRootEntry {
+    Info(RawTrickplayInfo),
+    WidthMap(HashMap<String, RawTrickplayInfo>),
+    Other,
+}
+
+impl<'de> Deserialize<'de> for TrickplayRootEntry {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct EntryVisitor;
+
+        impl<'de> Visitor<'de> for EntryVisitor {
+            type Value = TrickplayRootEntry;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("trickplay root entry")
+            }
+
+            ignore_json_fallbacks!(TrickplayRootEntry::Other; unit, bool, num, str, seq);
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut info = RawTrickplayInfo::default();
+                let mut has_info_key = false;
+                let mut widths = HashMap::new();
+
+                while let Some(BorrowedKey(key)) = map.next_key::<BorrowedKey<'de>>()? {
+                    if apply_trickplay_info_field(key.as_ref(), &mut info, &mut map)? {
+                        has_info_key = true;
+                    } else if !has_info_key {
+                        if let Some(child_info) = map.next_value::<OptionalTrickplayInfo>()?.0 {
+                            widths.insert(key.into_owned(), child_info);
+                        }
+                    } else {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+
+                if has_info_key {
+                    Ok(TrickplayRootEntry::Info(info))
+                } else {
+                    Ok(TrickplayRootEntry::WidthMap(widths))
+                }
+            }
+        }
+
+        deserializer.deserialize_any(EntryVisitor)
+    }
+}
+
+struct TrickplayRootVisitor;
+
+impl<'de> Visitor<'de> for TrickplayRootVisitor {
+    type Value = Option<RawTrickplayMap>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("trickplay map")
+    }
+
+    ignore_json_fallbacks!(None; unit, bool, num, str, seq);
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut entries = HashMap::with_capacity(map.size_hint().unwrap_or(0));
+
+        while let Some((key, entry)) = map.next_entry::<String, TrickplayRootEntry>()? {
+            entries.insert(key, entry);
+        }
+
+        if entries.is_empty() {
+            return Ok(None);
+        }
+
+        let is_flat = entries
+            .values()
+            .any(|entry| matches!(entry, TrickplayRootEntry::Info(_)));
+
+        if is_flat {
+            let mut flat = HashMap::new();
+            for (key, entry) in entries {
+                if let TrickplayRootEntry::Info(info) = entry {
+                    flat.insert(key, info);
+                }
+            }
+            return Ok((!flat.is_empty()).then_some(RawTrickplayMap::Flat(flat)));
+        }
+
+        let mut nested = HashMap::with_capacity(entries.len());
+        for (source_key, entry) in entries {
+            let widths = match entry {
+                TrickplayRootEntry::WidthMap(widths) => widths,
+                TrickplayRootEntry::Info(_) | TrickplayRootEntry::Other => HashMap::new(),
+            };
+            nested.insert(source_key, widths);
+        }
+        Ok(Some(RawTrickplayMap::Nested(nested)))
+    }
 }
 
 fn deserialize_trickplay<'de, D>(deserializer: D) -> Result<Option<RawTrickplayMap>, D::Error>
 where
-    D: serde::Deserializer<'de>,
+    D: Deserializer<'de>,
 {
-    let Some(serde_json::Value::Object(root)) =
-        Option::<serde_json::Value>::deserialize(deserializer)?
-    else {
-        return Ok(None);
-    };
-    if root.is_empty() {
-        return Ok(None);
-    }
-
-    let is_flat = root
-        .values()
-        .any(|val| val.as_object().is_some_and(is_trickplay_info_object));
-
-    if is_flat {
-        let mut flat = HashMap::new();
-        for (key, val) in root {
-            if let Some(info) = val.as_object().and_then(parse_trickplay_info) {
-                flat.insert(key, info);
-            }
-        }
-        return Ok((!flat.is_empty()).then_some(RawTrickplayMap::Flat(flat)));
-    }
-
-    let mut nested = HashMap::with_capacity(root.len());
-    for (source_key, val) in root {
-        let mut widths = HashMap::new();
-        if let serde_json::Value::Object(width_map) = val {
-            for (width_key, info_val) in width_map {
-                if let Some(info) = info_val.as_object().and_then(parse_trickplay_info) {
-                    widths.insert(width_key, info);
-                }
-            }
-        }
-        nested.insert(source_key, widths);
-    }
-    Ok(Some(RawTrickplayMap::Nested(nested)))
+    deserializer.deserialize_any(TrickplayRootVisitor)
 }
 
 #[derive(Debug, Deserialize)]
@@ -533,15 +836,107 @@ pub(super) struct RawCulture {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(super) struct RawUserProfile {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_user_policy")]
     pub(super) policy: Option<RawUserPolicy>,
+    #[serde(default, deserialize_with = "deserialize_user_configuration")]
+    pub(super) configuration: Option<RawUserConfiguration>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Debug, Default)]
 pub(super) struct RawUserPolicy {
-    #[serde(default)]
     pub(super) is_administrator: Option<bool>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct RawUserConfiguration {
+    pub(super) play_default_audio_track: Option<bool>,
+    pub(super) audio_language_preference: Option<String>,
+    pub(super) subtitle_language_preference: Option<String>,
+    pub(super) subtitle_mode: Option<String>,
+    pub(super) remember_audio_selections: Option<bool>,
+    pub(super) remember_subtitle_selections: Option<bool>,
+}
+
+fn deserialize_user_policy<'de, D>(deserializer: D) -> Result<Option<RawUserPolicy>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct PolicyVisitor;
+
+    impl<'de> Visitor<'de> for PolicyVisitor {
+        type Value = Option<RawUserPolicy>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("user policy object")
+        }
+
+        ignore_json_fallbacks!(None; unit, bool, num, str, seq);
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut policy = RawUserPolicy::default();
+            while let Some(BorrowedKey(key)) = map.next_key::<BorrowedKey<'de>>()? {
+                if key.as_ref() == "IsAdministrator" {
+                    policy.is_administrator = map.next_value::<LenientBool>()?.0;
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(Some(policy))
+        }
+    }
+
+    deserializer.deserialize_any(PolicyVisitor)
+}
+
+fn deserialize_user_configuration<'de, D>(
+    deserializer: D,
+) -> Result<Option<RawUserConfiguration>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct ConfigurationVisitor;
+
+    impl<'de> Visitor<'de> for ConfigurationVisitor {
+        type Value = Option<RawUserConfiguration>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("user configuration object")
+        }
+
+        ignore_json_fallbacks!(None; unit, bool, num, str, seq);
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut cfg = RawUserConfiguration::default();
+            while let Some(BorrowedKey(key)) = map.next_key::<BorrowedKey<'de>>()? {
+                match key.as_ref() {
+                    "PlayDefaultAudioTrack" => {
+                        cfg.play_default_audio_track = map.next_value::<LenientBool>()?.0;
+                    }
+                    "AudioLanguagePreference" => {
+                        cfg.audio_language_preference = map.next_value::<LenientString>()?.0;
+                    }
+                    "SubtitleLanguagePreference" => {
+                        cfg.subtitle_language_preference = map.next_value::<LenientString>()?.0;
+                    }
+                    "SubtitleMode" => {
+                        cfg.subtitle_mode = map.next_value::<LenientString>()?.0;
+                    }
+                    "RememberAudioSelections" => {
+                        cfg.remember_audio_selections = map.next_value::<LenientBool>()?.0;
+                    }
+                    "RememberSubtitleSelections" => {
+                        cfg.remember_subtitle_selections = map.next_value::<LenientBool>()?.0;
+                    }
+                    _ => {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(Some(cfg))
+        }
+    }
+
+    deserializer.deserialize_any(ConfigurationVisitor)
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]

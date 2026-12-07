@@ -40,6 +40,7 @@ mod tests {
         next_ts: Mutex<u64>,
         cache: Mutex<HashMap<String, HomeFeed>>,
         settings: Mutex<AppSettings>,
+        settings_reads: Mutex<u32>,
         library_views: Mutex<HashMap<(String, String, String), LibraryViewPreferences>>,
     }
 
@@ -221,6 +222,10 @@ mod tests {
                 .lock()
                 .unwrap()
                 .retain(|key, _| !key.starts_with(&prefix));
+            self.library_views
+                .lock()
+                .unwrap()
+                .retain(|(srv, usr, _), _| srv != &session.server_id || usr != &session.user_id);
             let mut active = self.active_account_id.lock().unwrap();
             if active.as_deref() == Some(account_id) {
                 *active = None;
@@ -228,18 +233,44 @@ mod tests {
             Ok(())
         }
 
-        fn remove_server(&self, server_id: &str) -> Result<(), ButterfinError> {
-            let removed_accounts: Vec<ActiveSession> = {
+        fn remove_server(&self, server_id: &str) -> Result<Vec<ActiveSession>, ButterfinError> {
+            let server_info = self
+                .servers
+                .lock()
+                .unwrap()
+                .get(server_id)
+                .map(|(server, _)| server.clone());
+            let mut removed_entries: Vec<(u64, ActiveSession)> = {
                 let mut accounts = self.accounts.lock().unwrap();
                 let ids: Vec<String> = accounts
                     .iter()
                     .filter(|(_, (session, _))| session.server_id == server_id)
                     .map(|(id, _)| id.clone())
                     .collect();
+                let pins = self.pins.lock().unwrap();
                 ids.into_iter()
-                    .filter_map(|id| accounts.remove(&id).map(|(session, _)| session))
+                    .filter_map(|id| {
+                        let (mut session, ts) = accounts.remove(&id)?;
+                        if let Some(ref server) = server_info {
+                            session.server_name = server.server_name.clone();
+                            if let Ok(url) = ServerUrl::parse(&server.server_url) {
+                                session.server_url = url;
+                            }
+                        }
+                        session.has_pin = pins.contains_key(&session.account_id);
+                        Some((ts, session))
+                    })
                     .collect()
             };
+            removed_entries.sort_by(|(ts_a, a), (ts_b, b)| {
+                ts_b.cmp(ts_a)
+                    .then_with(|| a.username.cmp(&b.username))
+                    .then_with(|| a.account_id.cmp(&b.account_id))
+            });
+            let removed_accounts: Vec<ActiveSession> = removed_entries
+                .into_iter()
+                .map(|(_, session)| session)
+                .collect();
             {
                 let mut pins = self.pins.lock().unwrap();
                 for session in &removed_accounts {
@@ -253,6 +284,10 @@ mod tests {
                     cache.retain(|key, _| !key.starts_with(&prefix));
                 }
             }
+            self.library_views
+                .lock()
+                .unwrap()
+                .retain(|(srv, _, _), _| srv != server_id);
             {
                 let mut active = self.active_account_id.lock().unwrap();
                 if active.as_deref().is_some_and(|id| {
@@ -264,7 +299,7 @@ mod tests {
                 }
             }
             self.servers.lock().unwrap().remove(server_id);
-            Ok(())
+            Ok(removed_accounts)
         }
 
         fn home_cache(&self, cache_key: &str) -> Result<Option<HomeFeed>, ButterfinError> {
@@ -280,6 +315,7 @@ mod tests {
         }
 
         fn settings(&self) -> Result<AppSettings, ButterfinError> {
+            *self.settings_reads.lock().unwrap() += 1;
             Ok(*self.settings.lock().unwrap())
         }
 
@@ -330,6 +366,7 @@ mod tests {
         auth_overrides: Mutex<HashMap<(String, String), ActiveSession>>,
         logout_calls: Mutex<Vec<(String, String, String)>>,
         logout_error: Mutex<Option<ButterfinError>>,
+        logout_delay: Mutex<Option<std::time::Duration>>,
         logout_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
         logout_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
         quick_connect_enabled: Mutex<Option<Result<bool, ButterfinError>>>,
@@ -499,6 +536,10 @@ mod tests {
             let release = self.logout_release.lock().unwrap().take();
             if let Some(rx) = release {
                 rx.await.unwrap();
+            }
+            let delay = *self.logout_delay.lock().unwrap();
+            if let Some(duration) = delay {
+                tokio::time::sleep(duration).await;
             }
             if let Some(err) = self.logout_error.lock().unwrap().clone() {
                 return Err(err);
@@ -1152,10 +1193,11 @@ mod tests {
             .iter()
             .map(|(_, _, tok)| tok.clone())
             .collect();
-        assert_eq!(
-            logout_tokens,
-            vec!["tok-alice", "tok-carol", "tok-alice", "tok-bob"]
-        );
+        assert_eq!(logout_tokens.len(), 4);
+        assert_eq!(&logout_tokens[..2], &["tok-alice", "tok-carol"]);
+        let mut server_logout_tokens = logout_tokens[2..].to_vec();
+        server_logout_tokens.sort();
+        assert_eq!(server_logout_tokens, vec!["tok-alice", "tok-bob"]);
 
         auth.sign_out().await.unwrap();
         auth.remove_account("srv-1:missing").await.unwrap();
@@ -1185,7 +1227,8 @@ mod tests {
             reason: "unreachable".into(),
         });
         auth.remove_server("srv-1").await.unwrap();
-        assert_eq!(server.logout_calls.lock().unwrap().len(), 1);
+        let unreachable_calls = server.logout_calls.lock().unwrap().len();
+        assert!((1..=2).contains(&unreachable_calls));
         assert!(auth.saved_accounts().unwrap().is_empty());
 
         *server.logout_error.lock().unwrap() = None;
@@ -2614,5 +2657,113 @@ mod tests {
         assert_eq!(recovered_qc.account_id, qc_summary.account_id);
         assert!(!recovered_qc.has_pin);
         assert!(!auth.session().unwrap().unwrap().has_pin);
+    }
+
+    #[tokio::test]
+    async fn playback_service_avoids_reading_settings_when_bitrate_override_provided() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let playback = PlaybackService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+            HdrCapabilities::SDR_ONLY,
+        );
+
+        auth.sign_in("https://jf.local", "alice", "pw")
+            .await
+            .unwrap();
+        store
+            .save_settings(&AppSettings {
+                max_bitrate_bps: Some(10_000_000),
+                ..AppSettings::default()
+            })
+            .unwrap();
+        *store.settings_reads.lock().unwrap() = 0;
+
+        let explicit = playback
+            .resolve(
+                "mov-1".into(),
+                PlaybackOptions {
+                    max_bitrate_bps: Some(4_000_000),
+                    ..PlaybackOptions::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(explicit.max_bitrate_bps, Some(4_000_000));
+        assert_eq!(*store.settings_reads.lock().unwrap(), 0);
+
+        let defaulted = playback
+            .resolve("mov-1".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(defaulted.max_bitrate_bps, Some(10_000_000));
+        assert_eq!(*store.settings_reads.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn auth_service_runs_remove_server_logouts_concurrently_under_shared_timeout() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity())
+            .with_logout_timeout(std::time::Duration::from_millis(120));
+
+        for (user_id, name, token) in [
+            ("usr-1", "Alice", "tok-a"),
+            ("usr-2", "Bob", "tok-b"),
+            ("usr-3", "Carol", "tok-c"),
+        ] {
+            server.auth_overrides.lock().unwrap().insert(
+                ("https://slow.local".into(), name.into()),
+                ActiveSession {
+                    account_id: ActiveSession::account_id_for("srv-slow", user_id),
+                    server_url: ServerUrl::parse("https://slow.local").unwrap(),
+                    server_name: "Slow".into(),
+                    server_id: "srv-slow".into(),
+                    user_id: user_id.into(),
+                    username: name.into(),
+                    avatar_url: None,
+                    access_token: token.into(),
+                    has_pin: false,
+                },
+            );
+            auth.sign_in("https://slow.local", name, "pw")
+                .await
+                .unwrap();
+        }
+
+        *server.logout_delay.lock().unwrap() = Some(std::time::Duration::from_millis(45));
+        *server.logout_error.lock().unwrap() = Some(ButterfinError::Http {
+            status: 500,
+            reason: "Internal Server Error".into(),
+        });
+
+        let started_slow = std::time::Instant::now();
+        auth.remove_server("srv-slow").await.unwrap();
+        assert!(started_slow.elapsed() < std::time::Duration::from_millis(115));
+        assert_eq!(auth.session().unwrap(), None);
+        assert!(auth.saved_accounts().unwrap().is_empty());
+        assert_eq!(server.logout_calls.lock().unwrap().len(), 3);
+
+        let hang_auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity())
+            .with_logout_timeout(std::time::Duration::from_millis(25));
+        for name in ["Alice", "Bob"] {
+            hang_auth
+                .sign_in("https://slow.local", name, "pw")
+                .await
+                .unwrap();
+        }
+        server.logout_calls.lock().unwrap().clear();
+        *server.logout_error.lock().unwrap() = None;
+        *server.logout_delay.lock().unwrap() = Some(std::time::Duration::from_secs(5));
+
+        let started_hang = std::time::Instant::now();
+        hang_auth.remove_server("srv-slow").await.unwrap();
+        assert!(started_hang.elapsed() < std::time::Duration::from_millis(300));
+        assert_eq!(hang_auth.session().unwrap(), None);
+        assert!(hang_auth.saved_accounts().unwrap().is_empty());
     }
 }

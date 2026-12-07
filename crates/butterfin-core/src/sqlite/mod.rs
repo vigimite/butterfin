@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
 use crate::domain::presentation::{
@@ -43,9 +43,16 @@ const STARTUP_BEHAVIOR_KEY: &str = "startup_behavior";
 const MATCH_FRAME_RATE_MODE_KEY: &str = "match_frame_rate_mode";
 const AUDIO_OFFSET_MS_KEY: &str = "audio_offset_ms";
 const AUDIO_NORMALIZATION_MODE_KEY: &str = "audio_normalization_mode";
+const MAX_HOME_CACHE_ENTRIES: i64 = 16;
+
+struct StoreState {
+    conn: Connection,
+    cached_settings: Option<AppSettings>,
+    cached_session: Option<Option<ActiveSession>>,
+}
 
 pub(crate) struct SqliteStore {
-    conn: Mutex<Connection>,
+    state: Mutex<StoreState>,
 }
 
 impl SqliteStore {
@@ -67,12 +74,16 @@ impl SqliteStore {
         migrations::apply(&mut conn)?;
 
         Ok(Self {
-            conn: Mutex::new(conn),
+            state: Mutex::new(StoreState {
+                conn,
+                cached_settings: None,
+                cached_session: None,
+            }),
         })
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, ButterfinError> {
-        self.conn.lock().map_err(|_| ButterfinError::Storage {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, StoreState>, ButterfinError> {
+        self.state.lock().map_err(|_| ButterfinError::Storage {
             reason: "database lock poisoned".into(),
         })
     }
@@ -80,33 +91,38 @@ impl SqliteStore {
 
 impl LocalStore for SqliteStore {
     fn device_id(&self) -> Result<String, ButterfinError> {
-        let conn = self.lock()?;
-        if let Some(id) = meta_value(&conn, DEVICE_ID_KEY)? {
+        let state = self.lock()?;
+        if let Some(id) = meta_value(&state.conn, DEVICE_ID_KEY)? {
             return Ok(id);
         }
 
         let created = Uuid::new_v4().to_string();
-        conn.execute(
-            "INSERT INTO meta (key, value) VALUES (?1, ?2)",
-            params![DEVICE_ID_KEY, created],
-        )
-        .map_err(storage_err)?;
+        state
+            .conn
+            .execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+                params![DEVICE_ID_KEY, created],
+            )
+            .map_err(storage_err)?;
         Ok(created)
     }
 
     fn session(&self) -> Result<Option<ActiveSession>, ButterfinError> {
-        let conn = self.lock()?;
-        let Some(active_id) = meta_value(&conn, ACTIVE_ACCOUNT_ID_KEY)? else {
-            return Ok(None);
-        };
-        load_account_session(&conn, &active_id)
+        let mut state = self.lock()?;
+        if let Some(ref cached) = state.cached_session {
+            return Ok(cached.clone());
+        }
+        let session = load_active_session(&state.conn)?;
+        state.cached_session = Some(session.clone());
+        Ok(session)
     }
 
     fn saved_accounts(&self) -> Result<Vec<SavedAccount>, ButterfinError> {
-        let conn = self.lock()?;
-        let active_id = meta_value(&conn, ACTIVE_ACCOUNT_ID_KEY)?;
-        let mut stmt = conn
-            .prepare(
+        let state = self.lock()?;
+        let active_id = meta_value(&state.conn, ACTIVE_ACCOUNT_ID_KEY)?;
+        let mut stmt = state
+            .conn
+            .prepare_cached(
                 "SELECT
                     a.account_id,
                     a.server_id,
@@ -144,9 +160,10 @@ impl LocalStore for SqliteStore {
     }
 
     fn saved_servers(&self) -> Result<Vec<SavedServer>, ButterfinError> {
-        let conn = self.lock()?;
-        let mut stmt = conn
-            .prepare(
+        let state = self.lock()?;
+        let mut stmt = state
+            .conn
+            .prepare_cached(
                 "SELECT server_id, server_name, server_url
                  FROM servers
                  ORDER BY last_used_at DESC, server_name ASC, server_id ASC",
@@ -165,13 +182,19 @@ impl LocalStore for SqliteStore {
     }
 
     fn account_session(&self, account_id: &str) -> Result<Option<ActiveSession>, ButterfinError> {
-        let conn = self.lock()?;
-        load_account_session(&conn, account_id)
+        let state = self.lock()?;
+        if let Some(Some(ref active)) = state.cached_session
+            && active.account_id == account_id
+        {
+            return Ok(Some(active.clone()));
+        }
+        load_account_session(&state.conn, account_id)
     }
 
     fn account_pin(&self, account_id: &str) -> Result<Option<StoredAccountPin>, ButterfinError> {
-        let conn = self.lock()?;
-        let row: Option<(Option<String>, Option<String>)> = conn
+        let state = self.lock()?;
+        let row: Option<(Option<String>, Option<String>)> = state
+            .conn
             .query_row(
                 "SELECT pin_hash, pin_salt FROM accounts WHERE account_id = ?1",
                 params![account_id],
@@ -193,8 +216,11 @@ impl LocalStore for SqliteStore {
     }
 
     fn save_session(&self, session: &ActiveSession) -> Result<(), ButterfinError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction().map_err(storage_err)?;
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
         let now = next_last_used_at(&tx)?;
 
         tx.execute(
@@ -238,12 +264,20 @@ impl LocalStore for SqliteStore {
         .map_err(storage_err)?;
 
         upsert_meta(&tx, ACTIVE_ACCOUNT_ID_KEY, &session.account_id)?;
-        tx.commit().map_err(storage_err)
+        tx.commit().map_err(storage_err)?;
+
+        let mut stored = session.clone();
+        stored.has_pin = false;
+        state.cached_session = Some(Some(stored));
+        Ok(())
     }
 
     fn set_active_account(&self, account_id: &str) -> Result<ActiveSession, ButterfinError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction().map_err(storage_err)?;
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
         let Some(session) = load_account_session(&tx, account_id)? else {
             return Err(ButterfinError::InvalidInput {
                 reason: format!("unknown account: {account_id}"),
@@ -264,6 +298,7 @@ impl LocalStore for SqliteStore {
         upsert_meta(&tx, ACTIVE_ACCOUNT_ID_KEY, &session.account_id)?;
         tx.commit().map_err(storage_err)?;
 
+        state.cached_session = Some(Some(session.clone()));
         Ok(session)
     }
 
@@ -272,8 +307,9 @@ impl LocalStore for SqliteStore {
         account_id: &str,
         pin: &StoredAccountPin,
     ) -> Result<(), ButterfinError> {
-        let conn = self.lock()?;
-        let updated = conn
+        let mut state = self.lock()?;
+        let updated = state
+            .conn
             .execute(
                 "UPDATE accounts SET pin_hash = ?1, pin_salt = ?2 WHERE account_id = ?3",
                 params![pin.hash_hex, pin.salt_hex, account_id],
@@ -284,12 +320,18 @@ impl LocalStore for SqliteStore {
                 reason: format!("unknown account: {account_id}"),
             });
         }
+        if let Some(Some(ref mut active)) = state.cached_session
+            && active.account_id == account_id
+        {
+            active.has_pin = !pin.hash_hex.is_empty() && !pin.salt_hex.is_empty();
+        }
         Ok(())
     }
 
     fn clear_account_pin(&self, account_id: &str) -> Result<(), ButterfinError> {
-        let conn = self.lock()?;
-        let updated = conn
+        let mut state = self.lock()?;
+        let updated = state
+            .conn
             .execute(
                 "UPDATE accounts SET pin_hash = NULL, pin_salt = NULL WHERE account_id = ?1",
                 params![account_id],
@@ -300,12 +342,20 @@ impl LocalStore for SqliteStore {
                 reason: format!("unknown account: {account_id}"),
             });
         }
+        if let Some(Some(ref mut active)) = state.cached_session
+            && active.account_id == account_id
+        {
+            active.has_pin = false;
+        }
         Ok(())
     }
 
     fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction().map_err(storage_err)?;
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
         let target: Option<(String, String)> = tx
             .query_row(
                 "SELECT server_id, user_id FROM accounts WHERE account_id = ?1",
@@ -325,14 +375,16 @@ impl LocalStore for SqliteStore {
         )
         .map_err(storage_err)?;
 
-        let cache_prefix = home_cache_prefix(&server_id, &user_id);
+        delete_home_cache_for_user(&tx, &server_id, &user_id)?;
+
         tx.execute(
-            "DELETE FROM home_cache WHERE substr(cache_key, 1, length(?1)) = ?1",
-            params![cache_prefix],
+            "DELETE FROM library_view_preferences WHERE server_id = ?1 AND user_id = ?2",
+            params![server_id, user_id],
         )
         .map_err(storage_err)?;
 
-        if meta_value(&tx, ACTIVE_ACCOUNT_ID_KEY)?.as_deref() == Some(account_id) {
+        let cleared_active = meta_value(&tx, ACTIVE_ACCOUNT_ID_KEY)?.as_deref() == Some(account_id);
+        if cleared_active {
             tx.execute(
                 "DELETE FROM meta WHERE key = ?1",
                 params![ACTIVE_ACCOUNT_ID_KEY],
@@ -340,38 +392,40 @@ impl LocalStore for SqliteStore {
             .map_err(storage_err)?;
         }
 
-        tx.commit().map_err(storage_err)
+        tx.commit().map_err(storage_err)?;
+        if cleared_active
+            || matches!(
+                &state.cached_session,
+                Some(Some(active)) if active.account_id == account_id
+            )
+        {
+            state.cached_session = Some(None);
+        }
+        Ok(())
     }
 
-    fn remove_server(&self, server_id: &str) -> Result<(), ButterfinError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction().map_err(storage_err)?;
-
-        let account_rows: Vec<(String, String)> = {
-            let mut stmt = tx
-                .prepare("SELECT account_id, user_id FROM accounts WHERE server_id = ?1")
-                .map_err(storage_err)?;
-            let rows = stmt
-                .query_map(params![server_id], |row| Ok((row.get(0)?, row.get(1)?)))
-                .map_err(storage_err)?;
-            rows.collect::<Result<Vec<_>, _>>().map_err(storage_err)?
-        };
+    fn remove_server(&self, server_id: &str) -> Result<Vec<ActiveSession>, ButterfinError> {
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        let sessions = load_server_sessions(&tx, server_id)?;
 
         let active_id = meta_value(&tx, ACTIVE_ACCOUNT_ID_KEY)?;
-        let clears_active = active_id.as_deref().is_some_and(|active| {
-            account_rows
-                .iter()
-                .any(|(account_id, _)| account_id == active)
-        });
+        let clears_active = active_id
+            .as_deref()
+            .is_some_and(|active| sessions.iter().any(|session| session.account_id == active));
 
-        for (_, user_id) in &account_rows {
-            let cache_prefix = home_cache_prefix(server_id, user_id);
-            tx.execute(
-                "DELETE FROM home_cache WHERE substr(cache_key, 1, length(?1)) = ?1",
-                params![cache_prefix],
-            )
-            .map_err(storage_err)?;
+        for session in &sessions {
+            delete_home_cache_for_user(&tx, server_id, &session.user_id)?;
         }
+
+        tx.execute(
+            "DELETE FROM library_view_preferences WHERE server_id = ?1",
+            params![server_id],
+        )
+        .map_err(storage_err)?;
 
         if clears_active {
             tx.execute(
@@ -387,19 +441,31 @@ impl LocalStore for SqliteStore {
         )
         .map_err(storage_err)?;
 
-        tx.commit().map_err(storage_err)
+        tx.commit().map_err(storage_err)?;
+        if clears_active
+            || matches!(
+                &state.cached_session,
+                Some(Some(active)) if active.server_id == server_id
+            )
+        {
+            state.cached_session = Some(None);
+        }
+        Ok(sessions)
     }
 
     fn home_cache(&self, cache_key: &str) -> Result<Option<HomeFeed>, ButterfinError> {
-        let conn = self.lock()?;
-        let payload: Option<String> = conn
-            .query_row(
-                "SELECT payload_json FROM home_cache WHERE cache_key = ?1",
-                params![cache_key],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(storage_err)?;
+        let payload: Option<String> = {
+            let state = self.lock()?;
+            state
+                .conn
+                .query_row(
+                    "SELECT payload_json FROM home_cache WHERE cache_key = ?1",
+                    params![cache_key],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(storage_err)?
+        };
 
         match payload {
             Some(json) => {
@@ -417,207 +483,168 @@ impl LocalStore for SqliteStore {
         let json = serde_json::to_string(feed).map_err(|e| ButterfinError::Storage {
             reason: format!("serialize home cache: {e}"),
         })?;
-        let now = unix_timestamp_seconds();
 
-        let conn = self.lock()?;
-        conn.execute(
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        let updated_at = next_home_cache_updated_at(&tx)?;
+        tx.execute(
             "INSERT INTO home_cache (cache_key, payload_json, updated_at)
              VALUES (?1, ?2, ?3)
              ON CONFLICT(cache_key) DO UPDATE SET
                 payload_json = excluded.payload_json,
                 updated_at = excluded.updated_at",
-            params![cache_key, json, now],
+            params![cache_key, json, updated_at],
         )
         .map_err(storage_err)?;
-        Ok(())
+        tx.execute(
+            "DELETE FROM home_cache
+             WHERE cache_key NOT IN (
+                SELECT cache_key
+                FROM home_cache
+                ORDER BY updated_at DESC, cache_key DESC
+                LIMIT ?1
+             )",
+            params![MAX_HOME_CACHE_ENTRIES],
+        )
+        .map_err(storage_err)?;
+        tx.commit().map_err(storage_err)
     }
 
     fn settings(&self) -> Result<AppSettings, ButterfinError> {
-        let conn = self.lock()?;
-        let accent = meta_value(&conn, ACCENT_PALETTE_KEY)?
-            .and_then(|raw| AccentPalette::from_key(&raw))
-            .unwrap_or_default();
-        let max_bitrate_bps = meta_value(&conn, MAX_BITRATE_BPS_KEY)?
-            .and_then(|raw| raw.trim().parse::<u32>().ok())
-            .filter(|&bps| bps > 0);
-        let seek_back_seconds =
-            seek_interval_meta(&conn, SEEK_BACK_SECONDS_KEY, DEFAULT_SEEK_BACK_SECONDS)?;
-        let seek_forward_seconds = seek_interval_meta(
-            &conn,
-            SEEK_FORWARD_SECONDS_KEY,
-            DEFAULT_SEEK_FORWARD_SECONDS,
-        )?;
-        let subtitle_style = SubtitleStyle {
-            size: meta_value(&conn, SUBTITLE_SIZE_KEY)?
-                .and_then(|raw| SubtitleSize::from_key(&raw))
-                .unwrap_or_default(),
-            color: meta_value(&conn, SUBTITLE_COLOR_KEY)?
-                .and_then(|raw| SubtitleColor::from_key(&raw))
-                .unwrap_or_default(),
-            background: meta_value(&conn, SUBTITLE_BACKGROUND_KEY)?
-                .and_then(|raw| SubtitleBackground::from_key(&raw))
-                .unwrap_or_default(),
-            edge: meta_value(&conn, SUBTITLE_EDGE_KEY)?
-                .and_then(|raw| SubtitleEdge::from_key(&raw))
-                .unwrap_or_default(),
-            position: meta_value(&conn, SUBTITLE_POSITION_KEY)?
-                .and_then(|raw| SubtitlePosition::from_key(&raw))
-                .unwrap_or_default(),
-        };
-        let segment_skip_preferences = SegmentSkipPreferences {
-            intro: segment_skip_mode_meta(&conn, SEGMENT_SKIP_INTRO_KEY)?,
-            recap: segment_skip_mode_meta(&conn, SEGMENT_SKIP_RECAP_KEY)?,
-            outro: segment_skip_mode_meta(&conn, SEGMENT_SKIP_OUTRO_KEY)?,
-            preview: segment_skip_mode_meta(&conn, SEGMENT_SKIP_PREVIEW_KEY)?,
-            commercial: segment_skip_mode_meta(&conn, SEGMENT_SKIP_COMMERCIAL_KEY)?,
-        };
-        let auto_play_next_episode = bool_meta(&conn, AUTO_PLAY_NEXT_EPISODE_KEY, true)?;
-        let idle_timeout_minutes = idle_timeout_meta(&conn, IDLE_TIMEOUT_MINUTES_KEY)?;
-        let startup_behavior = meta_value(&conn, STARTUP_BEHAVIOR_KEY)?
-            .and_then(|raw| StartupBehavior::from_key(&raw))
-            .unwrap_or_default();
-        let match_frame_rate_mode = meta_value(&conn, MATCH_FRAME_RATE_MODE_KEY)?
-            .and_then(|raw| MatchFrameRateMode::from_key(&raw))
-            .unwrap_or_default();
-        let audio_offset_ms = audio_offset_meta(&conn, AUDIO_OFFSET_MS_KEY)?;
-        let audio_normalization_mode = meta_value(&conn, AUDIO_NORMALIZATION_MODE_KEY)?
-            .and_then(|raw| AudioNormalizationMode::from_key(&raw))
-            .unwrap_or_default();
-        Ok(AppSettings {
-            accent,
-            max_bitrate_bps,
-            seek_back_seconds,
-            seek_forward_seconds,
-            subtitle_style,
-            segment_skip_preferences,
-            auto_play_next_episode,
-            idle_timeout_minutes,
-            startup_behavior,
-            match_frame_rate_mode,
-            audio_offset_ms,
-            audio_normalization_mode,
-        })
+        let mut state = self.lock()?;
+        if let Some(settings) = state.cached_settings {
+            return Ok(settings);
+        }
+        let settings = load_settings(&state.conn)?;
+        state.cached_settings = Some(settings);
+        Ok(settings)
     }
 
     fn save_settings(&self, settings: &AppSettings) -> Result<(), ButterfinError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction().map_err(storage_err)?;
-        upsert_meta(&tx, ACCENT_PALETTE_KEY, settings.accent.as_key())?;
+        let mut state = self.lock()?;
+        if state.cached_settings == Some(*settings) {
+            return Ok(());
+        }
 
-        match settings.max_bitrate_bps {
-            Some(bps) => upsert_meta(&tx, MAX_BITRATE_BPS_KEY, &bps.to_string())?,
-            None => {
-                tx.execute(
-                    "DELETE FROM meta WHERE key = ?1",
-                    params![MAX_BITRATE_BPS_KEY],
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        {
+            let mut upsert_stmt = tx
+                .prepare_cached(
+                    "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 )
                 .map_err(storage_err)?;
+            let mut delete_stmt = tx
+                .prepare_cached("DELETE FROM meta WHERE key = ?1")
+                .map_err(storage_err)?;
+
+            let seek_back = settings.seek_back_seconds.to_string();
+            let seek_forward = settings.seek_forward_seconds.to_string();
+            let idle_timeout_buf;
+            let idle_timeout = match settings.idle_timeout_minutes {
+                Some(minutes) => {
+                    idle_timeout_buf = minutes.to_string();
+                    idle_timeout_buf.as_str()
+                }
+                None => IDLE_TIMEOUT_OFF_VALUE,
+            };
+
+            let entries = [
+                (ACCENT_PALETTE_KEY, settings.accent.as_key()),
+                (SEEK_BACK_SECONDS_KEY, seek_back.as_str()),
+                (SEEK_FORWARD_SECONDS_KEY, seek_forward.as_str()),
+                (SUBTITLE_SIZE_KEY, settings.subtitle_style.size.as_key()),
+                (SUBTITLE_COLOR_KEY, settings.subtitle_style.color.as_key()),
+                (
+                    SUBTITLE_BACKGROUND_KEY,
+                    settings.subtitle_style.background.as_key(),
+                ),
+                (SUBTITLE_EDGE_KEY, settings.subtitle_style.edge.as_key()),
+                (
+                    SUBTITLE_POSITION_KEY,
+                    settings.subtitle_style.position.as_key(),
+                ),
+                (
+                    SEGMENT_SKIP_INTRO_KEY,
+                    settings.segment_skip_preferences.intro.as_key(),
+                ),
+                (
+                    SEGMENT_SKIP_RECAP_KEY,
+                    settings.segment_skip_preferences.recap.as_key(),
+                ),
+                (
+                    SEGMENT_SKIP_OUTRO_KEY,
+                    settings.segment_skip_preferences.outro.as_key(),
+                ),
+                (
+                    SEGMENT_SKIP_PREVIEW_KEY,
+                    settings.segment_skip_preferences.preview.as_key(),
+                ),
+                (
+                    SEGMENT_SKIP_COMMERCIAL_KEY,
+                    settings.segment_skip_preferences.commercial.as_key(),
+                ),
+                (
+                    AUTO_PLAY_NEXT_EPISODE_KEY,
+                    if settings.auto_play_next_episode {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                ),
+                (IDLE_TIMEOUT_MINUTES_KEY, idle_timeout),
+                (STARTUP_BEHAVIOR_KEY, settings.startup_behavior.as_key()),
+                (
+                    MATCH_FRAME_RATE_MODE_KEY,
+                    settings.match_frame_rate_mode.as_key(),
+                ),
+                (
+                    AUDIO_NORMALIZATION_MODE_KEY,
+                    settings.audio_normalization_mode.as_key(),
+                ),
+            ];
+            for (key, value) in entries {
+                upsert_stmt
+                    .execute(params![key, value])
+                    .map_err(storage_err)?;
+            }
+
+            match settings.max_bitrate_bps {
+                Some(bps) => {
+                    upsert_stmt
+                        .execute(params![MAX_BITRATE_BPS_KEY, bps.to_string()])
+                        .map_err(storage_err)?;
+                }
+                None => {
+                    delete_stmt
+                        .execute(params![MAX_BITRATE_BPS_KEY])
+                        .map_err(storage_err)?;
+                }
+            }
+
+            if settings.audio_offset_ms == 0 {
+                delete_stmt
+                    .execute(params![AUDIO_OFFSET_MS_KEY])
+                    .map_err(storage_err)?;
+            } else {
+                upsert_stmt
+                    .execute(params![
+                        AUDIO_OFFSET_MS_KEY,
+                        settings.audio_offset_ms.to_string()
+                    ])
+                    .map_err(storage_err)?;
             }
         }
 
-        upsert_meta(
-            &tx,
-            SEEK_BACK_SECONDS_KEY,
-            &settings.seek_back_seconds.to_string(),
-        )?;
-        upsert_meta(
-            &tx,
-            SEEK_FORWARD_SECONDS_KEY,
-            &settings.seek_forward_seconds.to_string(),
-        )?;
-        upsert_meta(
-            &tx,
-            SUBTITLE_SIZE_KEY,
-            settings.subtitle_style.size.as_key(),
-        )?;
-        upsert_meta(
-            &tx,
-            SUBTITLE_COLOR_KEY,
-            settings.subtitle_style.color.as_key(),
-        )?;
-        upsert_meta(
-            &tx,
-            SUBTITLE_BACKGROUND_KEY,
-            settings.subtitle_style.background.as_key(),
-        )?;
-        upsert_meta(
-            &tx,
-            SUBTITLE_EDGE_KEY,
-            settings.subtitle_style.edge.as_key(),
-        )?;
-        upsert_meta(
-            &tx,
-            SUBTITLE_POSITION_KEY,
-            settings.subtitle_style.position.as_key(),
-        )?;
-        upsert_meta(
-            &tx,
-            SEGMENT_SKIP_INTRO_KEY,
-            settings.segment_skip_preferences.intro.as_key(),
-        )?;
-        upsert_meta(
-            &tx,
-            SEGMENT_SKIP_RECAP_KEY,
-            settings.segment_skip_preferences.recap.as_key(),
-        )?;
-        upsert_meta(
-            &tx,
-            SEGMENT_SKIP_OUTRO_KEY,
-            settings.segment_skip_preferences.outro.as_key(),
-        )?;
-        upsert_meta(
-            &tx,
-            SEGMENT_SKIP_PREVIEW_KEY,
-            settings.segment_skip_preferences.preview.as_key(),
-        )?;
-        upsert_meta(
-            &tx,
-            SEGMENT_SKIP_COMMERCIAL_KEY,
-            settings.segment_skip_preferences.commercial.as_key(),
-        )?;
-        upsert_meta(
-            &tx,
-            AUTO_PLAY_NEXT_EPISODE_KEY,
-            if settings.auto_play_next_episode {
-                "true"
-            } else {
-                "false"
-            },
-        )?;
-        match settings.idle_timeout_minutes {
-            Some(minutes) => upsert_meta(&tx, IDLE_TIMEOUT_MINUTES_KEY, &minutes.to_string())?,
-            None => upsert_meta(&tx, IDLE_TIMEOUT_MINUTES_KEY, IDLE_TIMEOUT_OFF_VALUE)?,
-        }
-        upsert_meta(
-            &tx,
-            STARTUP_BEHAVIOR_KEY,
-            settings.startup_behavior.as_key(),
-        )?;
-        upsert_meta(
-            &tx,
-            MATCH_FRAME_RATE_MODE_KEY,
-            settings.match_frame_rate_mode.as_key(),
-        )?;
-        if settings.audio_offset_ms == 0 {
-            tx.execute(
-                "DELETE FROM meta WHERE key = ?1",
-                params![AUDIO_OFFSET_MS_KEY],
-            )
-            .map_err(storage_err)?;
-        } else {
-            upsert_meta(
-                &tx,
-                AUDIO_OFFSET_MS_KEY,
-                &settings.audio_offset_ms.to_string(),
-            )?;
-        }
-        upsert_meta(
-            &tx,
-            AUDIO_NORMALIZATION_MODE_KEY,
-            settings.audio_normalization_mode.as_key(),
-        )?;
-
-        tx.commit().map_err(storage_err)
+        tx.commit().map_err(storage_err)?;
+        state.cached_settings = Some(*settings);
+        Ok(())
     }
 
     fn library_view_preferences(
@@ -625,24 +652,27 @@ impl LocalStore for SqliteStore {
         server_id: &str,
         user_id: &str,
     ) -> Result<HashMap<String, LibraryViewPreferences>, ButterfinError> {
-        let conn = self.lock()?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT library_id, payload_json
-                 FROM library_view_preferences
-                 WHERE server_id = ?1 AND user_id = ?2",
-            )
-            .map_err(storage_err)?;
-        let rows = stmt
-            .query_map(params![server_id, user_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(storage_err)?;
+        let raw_rows: Vec<(String, String)> = {
+            let state = self.lock()?;
+            let mut stmt = state
+                .conn
+                .prepare_cached(
+                    "SELECT library_id, payload_json
+                     FROM library_view_preferences
+                     WHERE server_id = ?1 AND user_id = ?2",
+                )
+                .map_err(storage_err)?;
+            let rows = stmt
+                .query_map(params![server_id, user_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(storage_err)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(storage_err)?
+        };
 
         let default = LibraryViewPreferences::default();
         let mut prefs_by_id = HashMap::new();
-        for row in rows {
-            let (library_id, payload_json) = row.map_err(storage_err)?;
+        for (library_id, payload_json) in raw_rows {
             if library_id.is_empty() {
                 continue;
             }
@@ -667,27 +697,31 @@ impl LocalStore for SqliteStore {
         prefs: &LibraryViewPreferences,
     ) -> Result<(), ButterfinError> {
         if *prefs == LibraryViewPreferences::default() {
-            let conn = self.lock()?;
-            conn.execute(
-                "DELETE FROM library_view_preferences
-                 WHERE server_id = ?1 AND user_id = ?2 AND library_id = ?3",
-                params![server_id, user_id, library_id],
-            )
-            .map_err(storage_err)?;
+            let state = self.lock()?;
+            state
+                .conn
+                .execute(
+                    "DELETE FROM library_view_preferences
+                     WHERE server_id = ?1 AND user_id = ?2 AND library_id = ?3",
+                    params![server_id, user_id, library_id],
+                )
+                .map_err(storage_err)?;
             return Ok(());
         }
         let json = serde_json::to_string(prefs).map_err(|e| ButterfinError::Storage {
             reason: format!("serialize library view preferences: {e}"),
         })?;
-        let conn = self.lock()?;
-        conn.execute(
-            "INSERT INTO library_view_preferences (server_id, user_id, library_id, payload_json)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(server_id, user_id, library_id) DO UPDATE SET
-                payload_json = excluded.payload_json",
-            params![server_id, user_id, library_id, json],
-        )
-        .map_err(storage_err)?;
+        let state = self.lock()?;
+        state
+            .conn
+            .execute(
+                "INSERT INTO library_view_preferences (server_id, user_id, library_id, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(server_id, user_id, library_id) DO UPDATE SET
+                    payload_json = excluded.payload_json",
+                params![server_id, user_id, library_id, json],
+            )
+            .map_err(storage_err)?;
         Ok(())
     }
 }
@@ -710,12 +744,81 @@ fn has_stored_pin(pin_hash: &Option<String>, pin_salt: &Option<String>) -> bool 
         && pin_salt.as_deref().is_some_and(|value| !value.is_empty())
 }
 
+fn read_account_session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AccountSessionRow> {
+    Ok(AccountSessionRow {
+        account_id: row.get(0)?,
+        server_url: row.get(1)?,
+        server_name: row.get(2)?,
+        server_id: row.get(3)?,
+        user_id: row.get(4)?,
+        username: row.get(5)?,
+        avatar_url: row.get(6)?,
+        access_token: row.get(7)?,
+        pin_hash: row.get(8)?,
+        pin_salt: row.get(9)?,
+    })
+}
+
+fn row_to_active_session(row: AccountSessionRow, server_url: ServerUrl) -> ActiveSession {
+    ActiveSession {
+        account_id: row.account_id,
+        server_url,
+        server_name: row.server_name,
+        server_id: row.server_id,
+        user_id: row.user_id,
+        username: row.username,
+        avatar_url: row.avatar_url,
+        access_token: row.access_token,
+        has_pin: has_stored_pin(&row.pin_hash, &row.pin_salt),
+    }
+}
+
+fn parse_stored_server_url(raw: &str) -> Result<ServerUrl, ButterfinError> {
+    ServerUrl::parse(raw).map_err(|e| ButterfinError::Storage {
+        reason: format!("stored session URL is invalid: {e}"),
+    })
+}
+
+fn load_active_session(conn: &Connection) -> Result<Option<ActiveSession>, ButterfinError> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT
+                a.account_id,
+                s.server_url,
+                s.server_name,
+                a.server_id,
+                a.user_id,
+                a.username,
+                a.avatar_url,
+                a.access_token,
+                a.pin_hash,
+                a.pin_salt
+             FROM meta m
+             INNER JOIN accounts a ON a.account_id = m.value
+             INNER JOIN servers s ON s.server_id = a.server_id
+             WHERE m.key = ?1",
+        )
+        .map_err(storage_err)?;
+    let row = stmt
+        .query_row(params![ACTIVE_ACCOUNT_ID_KEY], read_account_session_row)
+        .optional()
+        .map_err(storage_err)?;
+
+    match row {
+        None => Ok(None),
+        Some(row) => {
+            let server_url = parse_stored_server_url(&row.server_url)?;
+            Ok(Some(row_to_active_session(row, server_url)))
+        }
+    }
+}
+
 fn load_account_session(
     conn: &Connection,
     account_id: &str,
 ) -> Result<Option<ActiveSession>, ButterfinError> {
-    let row = conn
-        .query_row(
+    let mut stmt = conn
+        .prepare_cached(
             "SELECT
                 a.account_id,
                 s.server_url,
@@ -730,45 +833,141 @@ fn load_account_session(
              FROM accounts a
              INNER JOIN servers s ON s.server_id = a.server_id
              WHERE a.account_id = ?1",
-            params![account_id],
-            |row| {
-                Ok(AccountSessionRow {
-                    account_id: row.get(0)?,
-                    server_url: row.get(1)?,
-                    server_name: row.get(2)?,
-                    server_id: row.get(3)?,
-                    user_id: row.get(4)?,
-                    username: row.get(5)?,
-                    avatar_url: row.get(6)?,
-                    access_token: row.get(7)?,
-                    pin_hash: row.get(8)?,
-                    pin_salt: row.get(9)?,
-                })
-            },
         )
+        .map_err(storage_err)?;
+    let row = stmt
+        .query_row(params![account_id], read_account_session_row)
         .optional()
         .map_err(storage_err)?;
 
     match row {
         None => Ok(None),
         Some(row) => {
-            let server_url =
-                ServerUrl::parse(&row.server_url).map_err(|e| ButterfinError::Storage {
-                    reason: format!("stored session URL is invalid: {e}"),
-                })?;
-            Ok(Some(ActiveSession {
-                account_id: row.account_id,
-                server_url,
-                server_name: row.server_name,
-                server_id: row.server_id,
-                user_id: row.user_id,
-                username: row.username,
-                avatar_url: row.avatar_url,
-                access_token: row.access_token,
-                has_pin: has_stored_pin(&row.pin_hash, &row.pin_salt),
-            }))
+            let server_url = parse_stored_server_url(&row.server_url)?;
+            Ok(Some(row_to_active_session(row, server_url)))
         }
     }
+}
+
+fn load_server_sessions(
+    conn: &Connection,
+    server_id: &str,
+) -> Result<Vec<ActiveSession>, ButterfinError> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT
+                a.account_id,
+                s.server_url,
+                s.server_name,
+                a.server_id,
+                a.user_id,
+                a.username,
+                a.avatar_url,
+                a.access_token,
+                a.pin_hash,
+                a.pin_salt
+             FROM accounts a
+             INNER JOIN servers s ON s.server_id = a.server_id
+             WHERE a.server_id = ?1
+             ORDER BY a.last_used_at DESC, a.username ASC, a.account_id ASC",
+        )
+        .map_err(storage_err)?;
+    let rows = stmt
+        .query_map(params![server_id], read_account_session_row)
+        .map_err(storage_err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_err)?;
+
+    let Some(first) = rows.first() else {
+        return Ok(Vec::new());
+    };
+    let server_url = parse_stored_server_url(&first.server_url)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| row_to_active_session(row, server_url.clone()))
+        .collect())
+}
+
+fn load_settings(conn: &Connection) -> Result<AppSettings, ButterfinError> {
+    let mut stmt = conn
+        .prepare_cached("SELECT key, value FROM meta")
+        .map_err(storage_err)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(storage_err)?;
+    let mut meta = HashMap::new();
+    for row in rows {
+        let (key, value) = row.map_err(storage_err)?;
+        meta.insert(key, value);
+    }
+
+    let meta_str = |key: &str| meta.get(key).map(String::as_str);
+
+    let accent = meta_str(ACCENT_PALETTE_KEY)
+        .and_then(AccentPalette::from_key)
+        .unwrap_or_default();
+    let max_bitrate_bps = meta_str(MAX_BITRATE_BPS_KEY)
+        .and_then(|raw| raw.trim().parse::<u32>().ok())
+        .filter(|&bps| bps > 0);
+    let seek_back_seconds =
+        parse_seek_interval(meta_str(SEEK_BACK_SECONDS_KEY), DEFAULT_SEEK_BACK_SECONDS);
+    let seek_forward_seconds = parse_seek_interval(
+        meta_str(SEEK_FORWARD_SECONDS_KEY),
+        DEFAULT_SEEK_FORWARD_SECONDS,
+    );
+    let subtitle_style = SubtitleStyle {
+        size: meta_str(SUBTITLE_SIZE_KEY)
+            .and_then(SubtitleSize::from_key)
+            .unwrap_or_default(),
+        color: meta_str(SUBTITLE_COLOR_KEY)
+            .and_then(SubtitleColor::from_key)
+            .unwrap_or_default(),
+        background: meta_str(SUBTITLE_BACKGROUND_KEY)
+            .and_then(SubtitleBackground::from_key)
+            .unwrap_or_default(),
+        edge: meta_str(SUBTITLE_EDGE_KEY)
+            .and_then(SubtitleEdge::from_key)
+            .unwrap_or_default(),
+        position: meta_str(SUBTITLE_POSITION_KEY)
+            .and_then(SubtitlePosition::from_key)
+            .unwrap_or_default(),
+    };
+    let segment_skip_preferences = SegmentSkipPreferences {
+        intro: parse_segment_skip_mode(meta_str(SEGMENT_SKIP_INTRO_KEY)),
+        recap: parse_segment_skip_mode(meta_str(SEGMENT_SKIP_RECAP_KEY)),
+        outro: parse_segment_skip_mode(meta_str(SEGMENT_SKIP_OUTRO_KEY)),
+        preview: parse_segment_skip_mode(meta_str(SEGMENT_SKIP_PREVIEW_KEY)),
+        commercial: parse_segment_skip_mode(meta_str(SEGMENT_SKIP_COMMERCIAL_KEY)),
+    };
+    let auto_play_next_episode = parse_bool_meta(meta_str(AUTO_PLAY_NEXT_EPISODE_KEY), true);
+    let idle_timeout_minutes = parse_idle_timeout(meta_str(IDLE_TIMEOUT_MINUTES_KEY));
+    let startup_behavior = meta_str(STARTUP_BEHAVIOR_KEY)
+        .and_then(StartupBehavior::from_key)
+        .unwrap_or_default();
+    let match_frame_rate_mode = meta_str(MATCH_FRAME_RATE_MODE_KEY)
+        .and_then(MatchFrameRateMode::from_key)
+        .unwrap_or_default();
+    let audio_offset_ms = parse_audio_offset(meta_str(AUDIO_OFFSET_MS_KEY));
+    let audio_normalization_mode = meta_str(AUDIO_NORMALIZATION_MODE_KEY)
+        .and_then(AudioNormalizationMode::from_key)
+        .unwrap_or_default();
+
+    Ok(AppSettings {
+        accent,
+        max_bitrate_bps,
+        seek_back_seconds,
+        seek_forward_seconds,
+        subtitle_style,
+        segment_skip_preferences,
+        auto_play_next_episode,
+        idle_timeout_minutes,
+        startup_behavior,
+        match_frame_rate_mode,
+        audio_offset_ms,
+        audio_normalization_mode,
+    })
 }
 
 fn unix_timestamp_seconds() -> i64 {
@@ -794,8 +993,37 @@ fn next_last_used_at(conn: &Connection) -> Result<i64, ButterfinError> {
     Ok(now.max(max_existing.saturating_add(1)))
 }
 
-fn home_cache_prefix(server_id: &str, user_id: &str) -> String {
-    format!("{server_id}:{user_id}:")
+fn next_home_cache_updated_at(conn: &Connection) -> Result<i64, ButterfinError> {
+    let now = unix_timestamp_seconds();
+    let max_existing: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(updated_at), 0) FROM home_cache",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(storage_err)?;
+    Ok(now.max(max_existing.saturating_add(1)))
+}
+
+fn home_cache_prefix_range(server_id: &str, user_id: &str) -> (String, String) {
+    (
+        format!("{server_id}:{user_id}:"),
+        format!("{server_id}:{user_id};"),
+    )
+}
+
+fn delete_home_cache_for_user(
+    conn: &Connection,
+    server_id: &str,
+    user_id: &str,
+) -> Result<(), ButterfinError> {
+    let (prefix_start, prefix_end) = home_cache_prefix_range(server_id, user_id);
+    conn.execute(
+        "DELETE FROM home_cache WHERE cache_key >= ?1 AND cache_key < ?2",
+        params![prefix_start, prefix_end],
+    )
+    .map_err(storage_err)?;
+    Ok(())
 }
 
 fn upsert_meta(conn: &Connection, key: &str, value: &str) -> Result<(), ButterfinError> {
@@ -808,51 +1036,46 @@ fn upsert_meta(conn: &Connection, key: &str, value: &str) -> Result<(), Butterfi
     Ok(())
 }
 
-fn seek_interval_meta(conn: &Connection, key: &str, default: u32) -> Result<u32, ButterfinError> {
-    Ok(meta_value(conn, key)?
-        .and_then(|raw| raw.trim().parse::<u32>().ok())
+fn parse_seek_interval(raw: Option<&str>, default: u32) -> u32 {
+    raw.and_then(|value| value.trim().parse::<u32>().ok())
         .filter(|&seconds| is_valid_seek_interval(seconds))
-        .unwrap_or(default))
+        .unwrap_or(default)
 }
 
-fn segment_skip_mode_meta(conn: &Connection, key: &str) -> Result<SegmentSkipMode, ButterfinError> {
-    Ok(meta_value(conn, key)?
-        .and_then(|raw| SegmentSkipMode::from_key(&raw))
-        .unwrap_or_default())
+fn parse_segment_skip_mode(raw: Option<&str>) -> SegmentSkipMode {
+    raw.and_then(SegmentSkipMode::from_key).unwrap_or_default()
 }
 
-fn bool_meta(conn: &Connection, key: &str, default: bool) -> Result<bool, ButterfinError> {
-    Ok(meta_value(conn, key)?
-        .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
-            "true" => Some(true),
-            "false" => Some(false),
-            _ => None,
-        })
-        .unwrap_or(default))
+fn parse_bool_meta(raw: Option<&str>, default: bool) -> bool {
+    raw.and_then(|value| match value.trim().to_ascii_lowercase().as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    })
+    .unwrap_or(default)
 }
 
-fn idle_timeout_meta(conn: &Connection, key: &str) -> Result<Option<u32>, ButterfinError> {
-    let Some(raw) = meta_value(conn, key)? else {
-        return Ok(Some(DEFAULT_IDLE_TIMEOUT_MINUTES));
+fn parse_idle_timeout(raw: Option<&str>) -> Option<u32> {
+    let Some(raw) = raw else {
+        return Some(DEFAULT_IDLE_TIMEOUT_MINUTES);
     };
     let trimmed = raw.trim();
     if trimmed.eq_ignore_ascii_case(IDLE_TIMEOUT_OFF_VALUE) {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(
+    Some(
         trimmed
             .parse::<u32>()
             .ok()
             .filter(|&minutes| is_valid_idle_timeout_minutes(minutes))
             .unwrap_or(DEFAULT_IDLE_TIMEOUT_MINUTES),
-    ))
+    )
 }
 
-fn audio_offset_meta(conn: &Connection, key: &str) -> Result<i32, ButterfinError> {
-    Ok(meta_value(conn, key)?
-        .and_then(|raw| raw.trim().parse::<i32>().ok())
+fn parse_audio_offset(raw: Option<&str>) -> i32 {
+    raw.and_then(|value| value.trim().parse::<i32>().ok())
         .filter(|&offset_ms| is_valid_audio_offset_ms(offset_ms))
-        .unwrap_or(0))
+        .unwrap_or(0)
 }
 
 fn meta_value(conn: &Connection, key: &str) -> Result<Option<String>, ButterfinError> {
@@ -1025,9 +1248,10 @@ mod tests {
         let data_dir = tmp.path().to_str().unwrap();
 
         let store = SqliteStore::open(data_dir).unwrap();
-        let conn = store.lock().unwrap();
+        let state = store.lock().unwrap();
+        let conn = &state.conn;
 
-        assert_eq!(read_user_version(&conn), migrations::LATEST_VERSION);
+        assert_eq!(read_user_version(conn), migrations::LATEST_VERSION);
 
         let journal_mode: String = conn
             .pragma_query_value(None, "journal_mode", |row| row.get(0))
@@ -1132,7 +1356,7 @@ mod tests {
 
         let store = SqliteStore::open(data_dir).unwrap();
         assert_eq!(
-            read_user_version(&store.lock().unwrap()),
+            read_user_version(&store.lock().unwrap().conn),
             migrations::LATEST_VERSION
         );
         assert_eq!(store.device_id().unwrap(), "existing-dev-id");
@@ -1232,7 +1456,7 @@ mod tests {
 
         let store = SqliteStore::open(data_dir).unwrap();
         assert_eq!(
-            read_user_version(&store.lock().unwrap()),
+            read_user_version(&store.lock().unwrap().conn),
             migrations::LATEST_VERSION
         );
         assert_eq!(store.device_id().unwrap(), "v5-dev-id");
@@ -1325,13 +1549,14 @@ mod tests {
 
         let store = SqliteStore::open(data_dir).unwrap();
         {
-            let conn = store.lock().unwrap();
-            assert_eq!(read_user_version(&conn), migrations::LATEST_VERSION);
-            assert!(!table_exists(&conn, "active_session"));
-            assert!(table_exists(&conn, "servers"));
-            assert!(table_exists(&conn, "accounts"));
+            let state = store.lock().unwrap();
+            let conn = &state.conn;
+            assert_eq!(read_user_version(conn), migrations::LATEST_VERSION);
+            assert!(!table_exists(conn, "active_session"));
+            assert!(table_exists(conn, "servers"));
+            assert!(table_exists(conn, "accounts"));
             assert_eq!(
-                meta_value(&conn, ACTIVE_ACCOUNT_ID_KEY).unwrap().as_deref(),
+                meta_value(conn, ACTIVE_ACCOUNT_ID_KEY).unwrap().as_deref(),
                 Some("srv-1:usr-1")
             );
         }
@@ -1409,11 +1634,11 @@ mod tests {
         assert!(empty_store.saved_accounts().unwrap().is_empty());
         assert!(empty_store.saved_servers().unwrap().is_empty());
         assert!(!table_exists(
-            &empty_store.lock().unwrap(),
+            &empty_store.lock().unwrap().conn,
             "active_session"
         ));
         assert_eq!(
-            meta_value(&empty_store.lock().unwrap(), ACTIVE_ACCOUNT_ID_KEY).unwrap(),
+            meta_value(&empty_store.lock().unwrap().conn, ACTIVE_ACCOUNT_ID_KEY).unwrap(),
             None
         );
     }
@@ -1497,7 +1722,7 @@ mod tests {
 
         let store = SqliteStore::open(data_dir).unwrap();
         assert_eq!(
-            read_user_version(&store.lock().unwrap()),
+            read_user_version(&store.lock().unwrap().conn),
             migrations::LATEST_VERSION
         );
         assert_eq!(store.device_id().unwrap(), "v8-dev-id");
@@ -1546,7 +1771,7 @@ mod tests {
         for _ in 0..2 {
             let reopened = SqliteStore::open(data_dir).unwrap();
             assert_eq!(
-                read_user_version(&reopened.lock().unwrap()),
+                read_user_version(&reopened.lock().unwrap().conn),
                 migrations::LATEST_VERSION
             );
             assert_eq!(reopened.device_id().unwrap(), device_id);
@@ -1599,7 +1824,7 @@ mod tests {
                     barrier.wait();
                     let store = SqliteStore::open(&dir).unwrap();
                     assert_eq!(
-                        read_user_version(&store.lock().unwrap()),
+                        read_user_version(&store.lock().unwrap().conn),
                         migrations::LATEST_VERSION
                     );
                     store
@@ -1614,8 +1839,9 @@ mod tests {
         }
 
         let reopened = SqliteStore::open(&data_dir).unwrap();
-        let conn = reopened.lock().unwrap();
-        assert_eq!(read_user_version(&conn), migrations::LATEST_VERSION);
+        let state = reopened.lock().unwrap();
+        let conn = &state.conn;
+        assert_eq!(read_user_version(conn), migrations::LATEST_VERSION);
         let mut integrity_stmt = conn.prepare("PRAGMA integrity_check").unwrap();
         let integrity: Vec<String> = integrity_stmt
             .query_map([], |row| row.get(0))
@@ -1624,7 +1850,7 @@ mod tests {
             .unwrap();
         assert_eq!(integrity, vec!["ok".to_string()]);
         drop(integrity_stmt);
-        drop(conn);
+        drop(state);
 
         let expected = sample_home_feed();
         for idx in 0..worker_count {
@@ -1861,7 +2087,7 @@ mod tests {
     }
 
     #[test]
-    fn persists_library_view_preferences_isolated_by_session_and_survives_sign_out() {
+    fn persists_library_view_preferences_isolated_by_session_and_cleans_up_on_removal() {
         let tmp = tempfile::tempdir().unwrap();
         let data_dir = tmp.path().to_str().unwrap();
         let db_path = tmp.path().join("butterfin.db");
@@ -1923,7 +2149,6 @@ mod tests {
         store1
             .save_library_view_preferences("srv", "1:usr:a", "lib-movies", &colon_collision_prefs)
             .unwrap();
-        store1.remove_account(&session.account_id).unwrap();
         drop(store1);
 
         let store2 = SqliteStore::open(data_dir).unwrap();
@@ -1952,29 +2177,67 @@ mod tests {
         assert_eq!(after_reset.len(), 1);
         assert_eq!(after_reset.get("lib-movies"), None);
         assert_eq!(after_reset.get("lib-shows"), Some(&shows_prefs));
-        drop(store2);
 
-        let conn = Connection::open(&db_path).unwrap();
-        let movies_row: Option<String> = conn
-            .query_row(
-                "SELECT payload_json FROM library_view_preferences
-                 WHERE server_id = ?1 AND user_id = ?2 AND library_id = ?3",
-                params!["srv:1", "usr:a", "lib-movies"],
-                |row| row.get(0),
-            )
-            .optional()
-            .unwrap();
-        let shows_row: Option<String> = conn
-            .query_row(
-                "SELECT payload_json FROM library_view_preferences
-                 WHERE server_id = ?1 AND user_id = ?2 AND library_id = ?3",
-                params!["srv:1", "usr:a", "lib-shows"],
-                |row| row.get(0),
-            )
-            .optional()
-            .unwrap();
-        assert_eq!(movies_row, None);
-        assert!(shows_row.is_some());
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            let movies_row: Option<String> = conn
+                .query_row(
+                    "SELECT payload_json FROM library_view_preferences
+                     WHERE server_id = ?1 AND user_id = ?2 AND library_id = ?3",
+                    params!["srv:1", "usr:a", "lib-movies"],
+                    |row| row.get(0),
+                )
+                .optional()
+                .unwrap();
+            let shows_row: Option<String> = conn
+                .query_row(
+                    "SELECT payload_json FROM library_view_preferences
+                     WHERE server_id = ?1 AND user_id = ?2 AND library_id = ?3",
+                    params!["srv:1", "usr:a", "lib-shows"],
+                    |row| row.get(0),
+                )
+                .optional()
+                .unwrap();
+            assert_eq!(movies_row, None);
+            assert!(shows_row.is_some());
+        }
+
+        store2.remove_account(&session.account_id).unwrap();
+        assert!(
+            store2
+                .library_view_preferences("srv:1", "usr:a")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            store2
+                .library_view_preferences("srv:1", "usr:b")
+                .unwrap()
+                .get("lib-movies"),
+            Some(&other_user_prefs)
+        );
+        assert_eq!(
+            store2
+                .library_view_preferences("srv", "1:usr:a")
+                .unwrap()
+                .get("lib-movies"),
+            Some(&colon_collision_prefs)
+        );
+
+        store2.remove_server("srv:1").unwrap();
+        assert!(
+            store2
+                .library_view_preferences("srv:1", "usr:b")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            store2
+                .library_view_preferences("srv", "1:usr:a")
+                .unwrap()
+                .get("lib-movies"),
+            Some(&colon_collision_prefs)
+        );
     }
 
     #[test]
@@ -2195,7 +2458,8 @@ mod tests {
             .unwrap();
         store.set_active_account(&carol.account_id).unwrap();
 
-        store.remove_server("srv_1").unwrap();
+        let removed_srv_1 = store.remove_server("srv_1").unwrap();
+        assert_eq!(removed_srv_1, vec![alice_refreshed.clone()]);
         assert_eq!(store.session().unwrap(), Some(carol.clone()));
         assert_eq!(
             store.account_session(&alice_refreshed.account_id).unwrap(),
@@ -2211,7 +2475,8 @@ mod tests {
         );
         assert_eq!(store.saved_servers().unwrap().len(), 1);
 
-        store.remove_server("srvX1").unwrap();
+        let removed_srv_x1 = store.remove_server("srvX1").unwrap();
+        assert_eq!(removed_srv_x1, vec![carol]);
         assert_eq!(store.session().unwrap(), None);
         assert!(store.saved_accounts().unwrap().is_empty());
         assert!(store.saved_servers().unwrap().is_empty());
@@ -2241,10 +2506,14 @@ mod tests {
         store.save_session(&tie_zara).unwrap();
         store.save_session(&tie_alex).unwrap();
         {
-            let conn = store.lock().unwrap();
-            conn.execute("UPDATE accounts SET last_used_at = 1700000000", [])
+            let state = store.lock().unwrap();
+            state
+                .conn
+                .execute("UPDATE accounts SET last_used_at = 1700000000", [])
                 .unwrap();
-            conn.execute("UPDATE servers SET last_used_at = 1700000000", [])
+            state
+                .conn
+                .execute("UPDATE servers SET last_used_at = 1700000000", [])
                 .unwrap();
         }
         assert_eq!(
@@ -2266,8 +2535,8 @@ mod tests {
             vec!["Alpha Server", "Zeta Server"]
         );
 
-        let conn = store.lock().unwrap();
-        let mut fk_stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        let state = store.lock().unwrap();
+        let mut fk_stmt = state.conn.prepare("PRAGMA foreign_key_check").unwrap();
         let fk_violations: Vec<String> = fk_stmt
             .query_map([], |row| row.get(0))
             .unwrap()
@@ -2375,7 +2644,7 @@ mod tests {
 
         let store = SqliteStore::open(data_dir).unwrap();
         assert_eq!(
-            read_user_version(&store.lock().unwrap()),
+            read_user_version(&store.lock().unwrap().conn),
             migrations::LATEST_VERSION
         );
         assert_eq!(store.session().unwrap(), Some(sample_session()));
@@ -2442,5 +2711,227 @@ mod tests {
             reopened.clear_account_pin("srv-1:missing"),
             Err(ButterfinError::InvalidInput { .. })
         ));
+    }
+
+    #[test]
+    fn in_memory_caches_stay_coherent_across_settings_session_pin_and_removal_mutations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let store = SqliteStore::open(data_dir).unwrap();
+
+        assert_eq!(store.session().unwrap(), None);
+        assert_eq!(store.settings().unwrap(), AppSettings::default());
+        assert_eq!(
+            store.lock().unwrap().cached_settings,
+            Some(AppSettings::default())
+        );
+        assert_eq!(store.lock().unwrap().cached_session, Some(None));
+
+        let updated_settings = AppSettings {
+            accent: AccentPalette::Coral,
+            max_bitrate_bps: Some(12_000_000),
+            audio_offset_ms: 150,
+            ..AppSettings::default()
+        };
+        store.save_settings(&updated_settings).unwrap();
+        assert_eq!(store.settings().unwrap(), updated_settings);
+        assert_eq!(
+            store.lock().unwrap().cached_settings,
+            Some(updated_settings)
+        );
+        store.save_settings(&updated_settings).unwrap();
+
+        let alice = make_session(
+            "srv-1",
+            "Home",
+            "https://home.example.com",
+            "usr-1",
+            "Alice",
+            None,
+            "tok-alice",
+        );
+        let bob = make_session(
+            "srv-1",
+            "Home",
+            "https://home.example.com",
+            "usr-2",
+            "Bob",
+            None,
+            "tok-bob",
+        );
+        let pin = crate::domain::pin::hash_pin("1234").unwrap();
+
+        let mut alice_with_pin_flag = alice.clone();
+        alice_with_pin_flag.has_pin = true;
+        store.save_session(&alice_with_pin_flag).unwrap();
+        assert_eq!(store.session().unwrap(), Some(alice.clone()));
+        assert!(
+            !store
+                .account_session(&alice.account_id)
+                .unwrap()
+                .unwrap()
+                .has_pin
+        );
+
+        store.set_account_pin(&alice.account_id, &pin).unwrap();
+        assert!(store.session().unwrap().unwrap().has_pin);
+        assert!(
+            store
+                .account_session(&alice.account_id)
+                .unwrap()
+                .unwrap()
+                .has_pin
+        );
+
+        store.save_session(&bob).unwrap();
+        assert_eq!(store.session().unwrap(), Some(bob.clone()));
+
+        store.clear_account_pin(&alice.account_id).unwrap();
+        assert_eq!(store.session().unwrap(), Some(bob.clone()));
+        assert!(
+            !store
+                .account_session(&alice.account_id)
+                .unwrap()
+                .unwrap()
+                .has_pin
+        );
+
+        store.set_account_pin(&alice.account_id, &pin).unwrap();
+        let switched = store.set_active_account(&alice.account_id).unwrap();
+        assert!(switched.has_pin);
+        assert!(store.session().unwrap().unwrap().has_pin);
+
+        store.clear_account_pin(&alice.account_id).unwrap();
+        assert!(!store.session().unwrap().unwrap().has_pin);
+
+        store.remove_account(&alice.account_id).unwrap();
+        assert_eq!(store.session().unwrap(), None);
+        assert_eq!(store.lock().unwrap().cached_session, Some(None));
+
+        store.set_active_account(&bob.account_id).unwrap();
+        assert_eq!(store.session().unwrap(), Some(bob.clone()));
+
+        let removed = store.remove_server("srv-1").unwrap();
+        assert_eq!(removed, vec![bob]);
+        assert_eq!(store.session().unwrap(), None);
+        assert_eq!(store.lock().unwrap().cached_session, Some(None));
+    }
+
+    #[test]
+    fn prefix_range_home_cache_delete_uses_index_preserves_siblings_and_bounds_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let store = SqliteStore::open(data_dir).unwrap();
+
+        let usr_1 = make_session(
+            "srv-1",
+            "Home",
+            "https://home.example.com",
+            "usr-1",
+            "One",
+            None,
+            "tok-1",
+        );
+        let usr_10 = make_session(
+            "srv-1",
+            "Home",
+            "https://home.example.com",
+            "usr-10",
+            "Ten",
+            None,
+            "tok-10",
+        );
+        let usr_1a = make_session(
+            "srv-1",
+            "Home",
+            "https://home.example.com",
+            "usr-1a",
+            "OneA",
+            None,
+            "tok-1a",
+        );
+        store.save_session(&usr_1).unwrap();
+        store.save_session(&usr_10).unwrap();
+        store.save_session(&usr_1a).unwrap();
+
+        let feed = sample_home_feed();
+        store
+            .save_home_cache("srv-1:usr-1:tv:320x560x1280", &feed)
+            .unwrap();
+        store
+            .save_home_cache("srv-1:usr-1:mobile:300x360x960", &feed)
+            .unwrap();
+        store
+            .save_home_cache("srv-1:usr-10:tv:320x560x1280", &feed)
+            .unwrap();
+        store
+            .save_home_cache("srv-1:usr-1a:tv:320x560x1280", &feed)
+            .unwrap();
+        store
+            .save_home_cache("srv-1:usr-1;tv:320x560x1280", &feed)
+            .unwrap();
+
+        {
+            let state = store.lock().unwrap();
+            let (start, end) = home_cache_prefix_range("srv-1", "usr-1");
+            let mut stmt = state
+                .conn
+                .prepare("EXPLAIN QUERY PLAN DELETE FROM home_cache WHERE cache_key >= ?1 AND cache_key < ?2")
+                .unwrap();
+            let plan: Vec<String> = stmt
+                .query_map(params![start, end], |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert!(
+                plan.iter()
+                    .any(|detail| detail.contains("SEARCH home_cache USING")),
+                "expected indexed range scan plan, got: {plan:?}"
+            );
+        }
+
+        store.remove_account(&usr_1.account_id).unwrap();
+        assert_eq!(
+            store.home_cache("srv-1:usr-1:tv:320x560x1280").unwrap(),
+            None
+        );
+        assert_eq!(
+            store.home_cache("srv-1:usr-1:mobile:300x360x960").unwrap(),
+            None
+        );
+        assert_eq!(
+            store.home_cache("srv-1:usr-10:tv:320x560x1280").unwrap(),
+            Some(feed.clone())
+        );
+        assert_eq!(
+            store.home_cache("srv-1:usr-1a:tv:320x560x1280").unwrap(),
+            Some(feed.clone())
+        );
+        assert_eq!(
+            store.home_cache("srv-1:usr-1;tv:320x560x1280").unwrap(),
+            Some(feed.clone())
+        );
+
+        for idx in 0..(MAX_HOME_CACHE_ENTRIES as usize + 3) {
+            store
+                .save_home_cache(&format!("cap-srv:usr-{idx:02}:tv"), &feed)
+                .unwrap();
+        }
+        store.save_home_cache("cap-srv:usr-03:tv", &feed).unwrap();
+        store.save_home_cache("cap-srv:usr-last:tv", &feed).unwrap();
+
+        let count: i64 = store
+            .lock()
+            .unwrap()
+            .conn
+            .query_row("SELECT COUNT(*) FROM home_cache", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, MAX_HOME_CACHE_ENTRIES);
+        assert_eq!(store.home_cache("cap-srv:usr-00:tv").unwrap(), None);
+        assert_eq!(
+            store.home_cache("cap-srv:usr-03:tv").unwrap(),
+            Some(feed.clone())
+        );
+        assert_eq!(store.home_cache("cap-srv:usr-last:tv").unwrap(), Some(feed));
     }
 }

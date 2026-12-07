@@ -42,9 +42,10 @@ where
     ) -> Result<PlaybackPlan, ButterfinError> {
         let session = self.store.require_session()?;
         let item_id = ItemId::parse(item_id)?;
-        let max_bitrate_bps = options
-            .max_bitrate_bps
-            .or(self.store.settings()?.max_bitrate_bps);
+        let max_bitrate_bps = match options.max_bitrate_bps {
+            Some(bps) => Some(bps),
+            None => self.store.settings()?.max_bitrate_bps,
+        };
         if max_bitrate_bps == Some(0) {
             return Err(ButterfinError::InvalidInput {
                 reason: "max bitrate must be greater than zero".into(),

@@ -25,6 +25,7 @@ impl HttpClient {
 
         let http = reqwest::Client::builder()
             .tls_certs_only(roots)
+            .gzip(true)
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(15))
             .user_agent(concat!("Butterfin/", env!("CARGO_PKG_VERSION")))

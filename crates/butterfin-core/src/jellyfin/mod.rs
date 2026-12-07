@@ -6,6 +6,7 @@ mod mapper;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -29,10 +30,10 @@ use dto::{
     RawPublicUser, RawQuickConnectResult, RawScheduledTask, decode,
 };
 
-const HOME_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryImageAspectRatio";
-const LIBRARY_FIELDS: &str = "Overview,CommunityRating,OfficialRating";
-const EPISODE_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryImageAspectRatio";
+const HOME_FIELDS: &str = "Overview,CommunityRating,OfficialRating";
+const EPISODE_FIELDS: &str = "Overview,CommunityRating,OfficialRating";
 const PLAYBACK_FIELDS: &str = "Chapters,Trickplay,MediaSources";
+const USER_PROFILE_CACHE_TTL: Duration = Duration::from_secs(2);
 
 const RAIL_CONTINUE_WATCHING: &str = "continue-watching";
 const RAIL_LATEST: &str = "latest";
@@ -45,15 +46,53 @@ const PERSON_SEARCH_SORT_ORDER: &str = "Descending";
 const MIN_IDLE_BACKDROPS: usize = 12;
 const COLLECTION_ITEMS_LIMIT: &str = "200";
 
+type UserProfileKey = (String, String, String);
+
+struct CachedUserProfile {
+    key: UserProfileKey,
+    fetched_at: Instant,
+    profile: mapper::ParsedUserProfile,
+}
+
+#[derive(Default)]
+struct UserProfileCacheState {
+    generation: u64,
+    entry: Option<CachedUserProfile>,
+    in_flight: Vec<(UserProfileKey, u64, tokio::sync::watch::Sender<bool>)>,
+}
+
 pub(crate) struct JellyfinServer {
     client: HttpClient,
+    user_profile_cache: std::sync::Mutex<UserProfileCacheState>,
 }
 
 impl JellyfinServer {
     pub(crate) fn new() -> Result<Self, ButterfinError> {
         Ok(Self {
             client: HttpClient::new()?,
+            user_profile_cache: std::sync::Mutex::new(UserProfileCacheState::default()),
         })
+    }
+
+    pub(crate) fn clear_caches(&self) -> Result<(), ButterfinError> {
+        invalidate_user_profile_cache(&self.user_profile_cache)
+    }
+
+    async fn fetch_user_profile(
+        &self,
+        base: &str,
+        uid: &str,
+        auth: &str,
+    ) -> Result<mapper::ParsedUserProfile, ButterfinError> {
+        fetch_user_profile_with(
+            &self.user_profile_cache,
+            base,
+            uid,
+            auth,
+            USER_PROFILE_CACHE_TTL,
+            |url| async move { self.client.get_text(&url, Some(auth)).await },
+        )
+        .await
     }
 
     async fn get_item(
@@ -115,28 +154,25 @@ impl JellyfinServer {
         season: &RawBaseItem,
         auth: &str,
     ) -> Result<RawBaseItem, ButterfinError> {
-        let series_id = season
-            .series_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let (url, query) = build_season_playback_episodes_request(base, uid, &season.id, series_id);
-        let body = self
-            .client
-            .get_text_with_query(&url, &query, Some(auth))
-            .await?;
-        let episodes = decode::<RawItemsResponse>(&body)?.items;
-        if let Some(target) = pick_season_playback_episode(episodes) {
-            return Ok(target);
-        }
-        if let Some(series_id) = series_id {
-            return self
-                .resolve_series_episode(base, uid, series_id, auth)
-                .await;
-        }
-        Err(ButterfinError::Decode {
-            reason: "season has no playable episodes".into(),
-        })
+        execute_resolve_season_episode(
+            base,
+            uid,
+            season,
+            |url, query| async move {
+                self.client
+                    .get_text_with_query(&url, &query, Some(auth))
+                    .await
+            },
+            |episode_id| async move {
+                self.get_item(base, uid, &episode_id, Some(PLAYBACK_FIELDS), auth)
+                    .await
+            },
+            |series_id| async move {
+                self.resolve_series_episode(base, uid, &series_id, auth)
+                    .await
+            },
+        )
+        .await
     }
 
     async fn list_season_episodes(
@@ -335,26 +371,8 @@ impl MediaServer for JellyfinServer {
         let base = session.server_url.as_str();
         let uid = session.user_id.as_str();
 
-        let resume_url = format!("{base}/Users/{uid}/Items/Resume");
-        let resume_query = [
-            ("Limit", "20"),
-            ("Recursive", "true"),
-            ("Fields", HOME_FIELDS),
-            ("ImageTypeLimit", "1"),
-            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
-            ("MediaTypes", "Video"),
-        ];
-
-        let next_up_url = format!("{base}/Shows/NextUp");
-        let next_up_query = [
-            ("UserId", uid),
-            ("Limit", "20"),
-            ("Fields", HOME_FIELDS),
-            ("ImageTypeLimit", "1"),
-            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
-            ("EnableResumable", "false"),
-        ];
-
+        let (resume_url, resume_query) = build_home_resume_request(base, uid);
+        let (next_up_url, next_up_query) = build_home_next_up_request(base, uid);
         let views_url = format!("{base}/Users/{uid}/Views");
         let (played_url, played_query) = build_recently_played_episodes_request(base, uid);
 
@@ -381,24 +399,22 @@ impl MediaServer for JellyfinServer {
 
         let (libraries, latest_libraries) = partition_home_libraries(views);
 
-        let mut latest_tasks = Vec::with_capacity(latest_libraries.len());
-        for lib in &latest_libraries {
+        let mut latest_tasks = tokio::task::JoinSet::new();
+        for (idx, lib) in latest_libraries.iter().enumerate() {
             let client = self.client.clone();
             let auth = auth.clone();
-            let latest_url = format!("{base}/Users/{uid}/Items/Latest");
-            let latest_query = [
-                ("ParentId", lib.id.clone()),
-                ("Limit", "20".into()),
-                ("Fields", HOME_FIELDS.into()),
-                ("ImageTypeLimit", "1".into()),
-                ("EnableImageTypes", "Primary,Backdrop,Thumb".into()),
-            ];
-            latest_tasks.push(tokio::spawn(async move {
+            let base_owned = base.to_string();
+            let uid_owned = uid.to_string();
+            let parent_id = lib.id.clone();
+            latest_tasks.spawn(async move {
+                let (latest_url, latest_query) =
+                    build_home_latest_request(&base_owned, &uid_owned, &parent_id);
                 let body = client
                     .get_text_with_query(&latest_url, &latest_query, Some(&auth))
                     .await?;
-                decode::<Vec<RawBaseItem>>(&body)
-            }));
+                let items = decode::<Vec<RawBaseItem>>(&body)?;
+                Ok::<(usize, Vec<RawBaseItem>), ButterfinError>((idx, items))
+            });
         }
 
         let mut rails = Vec::new();
@@ -418,10 +434,21 @@ impl MediaServer for JellyfinServer {
             });
         }
 
-        for (lib, task) in latest_libraries.into_iter().zip(latest_tasks) {
-            let items = task.await.map_err(|e| ButterfinError::Network {
+        let mut latest_by_index: Vec<Option<Vec<RawBaseItem>>> =
+            (0..latest_libraries.len()).map(|_| None).collect();
+        while let Some(joined) = latest_tasks.join_next().await {
+            let (idx, items) = joined.map_err(|e| ButterfinError::Network {
                 reason: format!("latest rail task failed: {e}"),
             })??;
+            if let Some(slot) = latest_by_index.get_mut(idx) {
+                *slot = Some(items);
+            }
+        }
+
+        for (lib, items) in latest_libraries.into_iter().zip(latest_by_index) {
+            let Some(items) = items else {
+                continue;
+            };
             if items.is_empty() {
                 continue;
             }
@@ -597,8 +624,7 @@ impl MediaServer for JellyfinServer {
         let uid = session.user_id.as_str();
         let sid = series_id.as_str();
 
-        let seasons_url = format!("{base}/Shows/{sid}/Seasons");
-        let seasons_query = [("UserId", uid), ("Fields", "ItemCounts")];
+        let (seasons_url, seasons_query) = build_series_seasons_request(base, uid, sid);
         let (resume_url, resume_query) = build_series_resume_episode_request(base, uid, sid);
         let (next_up_url, next_up_query) = build_series_overview_next_up_request(base, uid, sid);
         let (latest_url, latest_query) = build_series_latest_played_episode_request(base, uid, sid);
@@ -859,9 +885,10 @@ impl MediaServer for JellyfinServer {
         identity: &DeviceIdentity,
     ) -> Result<LanguagePreferences, ButterfinError> {
         let auth = build_auth_header(identity, Some(&session.access_token));
-        let url = build_user_url(session.server_url.as_str(), &session.user_id);
-        let body = self.client.get_text(&url, Some(&auth)).await?;
-        mapper::parse_user_language_preferences(&body)
+        let profile = self
+            .fetch_user_profile(session.server_url.as_str(), &session.user_id, &auth)
+            .await?;
+        Ok(profile.language_preferences)
     }
 
     async fn update_user_language_preferences(
@@ -870,6 +897,7 @@ impl MediaServer for JellyfinServer {
         identity: &DeviceIdentity,
         preferences: &LanguagePreferences,
     ) -> Result<LanguagePreferences, ButterfinError> {
+        invalidate_user_profile_cache(&self.user_profile_cache)?;
         let auth = build_auth_header(identity, Some(&session.access_token));
         let base = session.server_url.as_str();
         let user_url = build_user_url(base, &session.user_id);
@@ -879,6 +907,7 @@ impl MediaServer for JellyfinServer {
         self.client
             .post_json_empty(&config_url, &auth, &patched_config)
             .await?;
+        invalidate_user_profile_cache(&self.user_profile_cache)?;
         Ok(normalized)
     }
 
@@ -900,9 +929,10 @@ impl MediaServer for JellyfinServer {
         identity: &DeviceIdentity,
     ) -> Result<bool, ButterfinError> {
         let auth = build_auth_header(identity, Some(&session.access_token));
-        let url = build_user_url(session.server_url.as_str(), &session.user_id);
-        let body = self.client.get_text(&url, Some(&auth)).await?;
-        mapper::parse_user_is_administrator(&body)
+        let profile = self
+            .fetch_user_profile(session.server_url.as_str(), &session.user_id, &auth)
+            .await?;
+        Ok(profile.is_administrator)
     }
 
     async fn trigger_library_scan(
@@ -1505,6 +1535,194 @@ fn sort_order_param(sort_order: SortOrder) -> &'static str {
     }
 }
 
+pub(super) fn cmp_ascii_case_insensitive(a: &str, b: &str) -> Ordering {
+    a.bytes()
+        .map(|byte| byte.to_ascii_lowercase())
+        .cmp(b.bytes().map(|byte| byte.to_ascii_lowercase()))
+}
+
+fn lock_user_profile_cache(
+    cache: &std::sync::Mutex<UserProfileCacheState>,
+) -> Result<std::sync::MutexGuard<'_, UserProfileCacheState>, ButterfinError> {
+    cache.lock().map_err(|_| ButterfinError::Storage {
+        reason: "user profile cache lock poisoned".into(),
+    })
+}
+
+fn invalidate_user_profile_cache(
+    cache: &std::sync::Mutex<UserProfileCacheState>,
+) -> Result<(), ButterfinError> {
+    let mut state = lock_user_profile_cache(cache)?;
+    state.generation = state.generation.wrapping_add(1);
+    state.entry = None;
+    Ok(())
+}
+
+struct InFlightUserProfileGuard<'a> {
+    cache: &'a std::sync::Mutex<UserProfileCacheState>,
+    tx: tokio::sync::watch::Sender<bool>,
+    finished: bool,
+}
+
+impl<'a> InFlightUserProfileGuard<'a> {
+    fn complete(
+        mut self,
+        key: UserProfileKey,
+        fetch_generation: u64,
+        profile: mapper::ParsedUserProfile,
+    ) -> Result<(), ButterfinError> {
+        {
+            let mut state = lock_user_profile_cache(self.cache)?;
+            if state.generation == fetch_generation {
+                state.entry = Some(CachedUserProfile {
+                    key,
+                    fetched_at: Instant::now(),
+                    profile,
+                });
+            }
+            state
+                .in_flight
+                .retain(|(_, _, sender)| !sender.same_channel(&self.tx));
+        }
+        self.finished = true;
+        self.tx.send_replace(true);
+        Ok(())
+    }
+}
+
+impl Drop for InFlightUserProfileGuard<'_> {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        if let Ok(mut state) = self.cache.lock() {
+            state
+                .in_flight
+                .retain(|(_, _, sender)| !sender.same_channel(&self.tx));
+        }
+        self.tx.send_replace(true);
+    }
+}
+
+enum UserProfileFetchRole<'a> {
+    Hit(mapper::ParsedUserProfile),
+    Wait(tokio::sync::watch::Receiver<bool>),
+    Leader(u64, InFlightUserProfileGuard<'a>),
+}
+
+async fn fetch_user_profile_with<F, Fut>(
+    cache: &std::sync::Mutex<UserProfileCacheState>,
+    base: &str,
+    uid: &str,
+    auth: &str,
+    ttl: Duration,
+    fetch: F,
+) -> Result<mapper::ParsedUserProfile, ButterfinError>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<String, ButterfinError>>,
+{
+    let key: UserProfileKey = (base.to_string(), uid.to_string(), auth.to_string());
+    loop {
+        let role = {
+            let mut state = lock_user_profile_cache(cache)?;
+            if let Some(ref entry) = state.entry
+                && entry.key == key
+                && entry.fetched_at.elapsed() < ttl
+            {
+                UserProfileFetchRole::Hit(entry.profile.clone())
+            } else if let Some((_, _, sender)) =
+                state
+                    .in_flight
+                    .iter()
+                    .find(|(in_flight_key, in_flight_generation, _)| {
+                        *in_flight_key == key && *in_flight_generation == state.generation
+                    })
+            {
+                UserProfileFetchRole::Wait(sender.subscribe())
+            } else {
+                let fetch_generation = state.generation;
+                let (tx, _rx) = tokio::sync::watch::channel(false);
+                state
+                    .in_flight
+                    .push((key.clone(), fetch_generation, tx.clone()));
+                UserProfileFetchRole::Leader(
+                    fetch_generation,
+                    InFlightUserProfileGuard {
+                        cache,
+                        tx,
+                        finished: false,
+                    },
+                )
+            }
+        };
+
+        match role {
+            UserProfileFetchRole::Hit(profile) => return Ok(profile),
+            UserProfileFetchRole::Wait(mut rx) => match rx.wait_for(|&done| done).await {
+                Ok(_) | Err(_) => {}
+            },
+            UserProfileFetchRole::Leader(fetch_generation, guard) => {
+                let url = build_user_url(base, uid);
+                let body = fetch(url).await?;
+                let profile = mapper::parse_user_profile(&body)?;
+                guard.complete(key, fetch_generation, profile.clone())?;
+                return Ok(profile);
+            }
+        }
+    }
+}
+
+fn build_home_resume_request(base: &str, uid: &str) -> (String, [(&'static str, &'static str); 7]) {
+    (
+        format!("{base}/Users/{uid}/Items/Resume"),
+        [
+            ("Limit", "20"),
+            ("Recursive", "true"),
+            ("Fields", HOME_FIELDS),
+            ("ImageTypeLimit", "1"),
+            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+            ("MediaTypes", "Video"),
+            ("EnableTotalRecordCount", "false"),
+        ],
+    )
+}
+
+fn build_home_next_up_request<'a>(
+    base: &str,
+    uid: &'a str,
+) -> (String, [(&'static str, &'a str); 7]) {
+    (
+        format!("{base}/Shows/NextUp"),
+        [
+            ("UserId", uid),
+            ("Limit", "20"),
+            ("Fields", HOME_FIELDS),
+            ("ImageTypeLimit", "1"),
+            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+            ("EnableResumable", "false"),
+            ("EnableTotalRecordCount", "false"),
+        ],
+    )
+}
+
+fn build_home_latest_request<'a>(
+    base: &str,
+    uid: &str,
+    parent_id: &'a str,
+) -> (String, [(&'static str, &'a str); 5]) {
+    (
+        format!("{base}/Users/{uid}/Items/Latest"),
+        [
+            ("ParentId", parent_id),
+            ("Limit", "20"),
+            ("Fields", HOME_FIELDS),
+            ("ImageTypeLimit", "1"),
+            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+        ],
+    )
+}
+
 fn build_recently_played_episodes_request(
     base: &str,
     uid: &str,
@@ -1918,10 +2136,10 @@ fn build_favorites_request(
         ("Filters", filters),
         ("SortBy", "SortName"),
         ("SortOrder", "Ascending"),
-        ("Fields", HOME_FIELDS),
         ("ImageTypeLimit", "1"),
         ("EnableImageTypes", "Primary,Backdrop,Thumb"),
         ("Limit", "150"),
+        ("EnableTotalRecordCount", "false"),
     ];
     (url, params)
 }
@@ -2077,10 +2295,10 @@ fn build_text_search_request(
         ("SearchTerm", term.to_string()),
         ("Recursive", "true".into()),
         ("IncludeItemTypes", search_include_item_types(scope).into()),
-        ("Fields", LIBRARY_FIELDS.into()),
         ("ImageTypeLimit", "1".into()),
-        ("EnableImageTypes", "Primary,Backdrop,Thumb".into()),
+        ("EnableImageTypes", "Primary".into()),
         ("Limit", limit.to_string()),
+        ("EnableTotalRecordCount", "false".into()),
     ];
     (url, params)
 }
@@ -2100,6 +2318,7 @@ fn build_person_lookup_request(
         ("Limit", MAX_SEARCH_PERSONS.to_string()),
         ("EnableImages", "false".into()),
         ("EnableUserData", "false".into()),
+        ("EnableTotalRecordCount", "false".into()),
     ];
     Some((url, params))
 }
@@ -2116,12 +2335,12 @@ fn build_person_items_request(
         ("PersonIds", person_ids.to_string()),
         ("Recursive", "true".into()),
         ("IncludeItemTypes", search_include_item_types(scope).into()),
-        ("Fields", LIBRARY_FIELDS.into()),
         ("ImageTypeLimit", "1".into()),
-        ("EnableImageTypes", "Primary,Backdrop,Thumb".into()),
+        ("EnableImageTypes", "Primary".into()),
         ("SortBy", PERSON_SEARCH_SORT_BY.into()),
         ("SortOrder", PERSON_SEARCH_SORT_ORDER.into()),
         ("Limit", limit.to_string()),
+        ("EnableTotalRecordCount", "false".into()),
     ];
     (url, params)
 }
@@ -2209,7 +2428,7 @@ fn build_collection_items_request<'a>(
             ("SortBy", "PremiereDate,SortName"),
             ("SortOrder", "Ascending"),
             ("ImageTypeLimit", "1"),
-            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+            ("EnableImageTypes", "Primary"),
             ("Limit", COLLECTION_ITEMS_LIMIT),
             ("EnableTotalRecordCount", "false"),
         ],
@@ -2230,7 +2449,7 @@ fn build_genre_items_request(
             ("SortBy", "CommunityRating,SortName".into()),
             ("SortOrder", "Descending".into()),
             ("ImageTypeLimit", "1".into()),
-            ("EnableImageTypes", "Primary,Backdrop,Thumb".into()),
+            ("EnableImageTypes", "Primary".into()),
             ("Limit", query.limit.to_string()),
             ("EnableTotalRecordCount", "false".into()),
         ],
@@ -2248,7 +2467,7 @@ fn build_similar_items_request<'a>(
             ("UserId", uid),
             ("Limit", "12"),
             ("ImageTypeLimit", "1"),
-            ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+            ("EnableImageTypes", "Primary"),
             ("EnableTotalRecordCount", "false"),
         ],
     )
@@ -2317,12 +2536,28 @@ fn build_item_url(base: &str, uid: &str, item_id: &str, fields: Option<&str>) ->
     }
 }
 
+fn build_series_seasons_request<'a>(
+    base: &str,
+    uid: &'a str,
+    series_id: &str,
+) -> (String, [(&'static str, &'a str); 4]) {
+    (
+        format!("{base}/Shows/{series_id}/Seasons"),
+        [
+            ("UserId", uid),
+            ("Fields", "ItemCounts"),
+            ("EnableImages", "false"),
+            ("EnableTotalRecordCount", "false"),
+        ],
+    )
+}
+
 fn build_season_episodes_request<'a>(
     base: &str,
     uid: &'a str,
     series_id: &str,
     season_id: &'a str,
-) -> (String, [(&'static str, &'a str); 6]) {
+) -> (String, [(&'static str, &'a str); 7]) {
     (
         format!("{base}/Shows/{series_id}/Episodes"),
         [
@@ -2332,6 +2567,7 @@ fn build_season_episodes_request<'a>(
             ("EnableUserData", "true"),
             ("ImageTypeLimit", "1"),
             ("EnableImageTypes", "Primary,Thumb,Backdrop"),
+            ("EnableTotalRecordCount", "false"),
         ],
     )
 }
@@ -2340,7 +2576,7 @@ fn build_series_resume_episode_request<'a>(
     base: &str,
     uid: &str,
     series_id: &'a str,
-) -> (String, [(&'static str, &'a str); 4]) {
+) -> (String, [(&'static str, &'a str); 7]) {
     (
         format!("{base}/Users/{uid}/Items/Resume"),
         [
@@ -2348,6 +2584,9 @@ fn build_series_resume_episode_request<'a>(
             ("Recursive", "true"),
             ("IncludeItemTypes", "Episode"),
             ("Limit", "1"),
+            ("EnableImages", "false"),
+            ("EnableUserData", "false"),
+            ("EnableTotalRecordCount", "false"),
         ],
     )
 }
@@ -2356,7 +2595,7 @@ fn build_series_overview_next_up_request<'a>(
     base: &str,
     uid: &'a str,
     series_id: &'a str,
-) -> (String, [(&'static str, &'a str); 4]) {
+) -> (String, [(&'static str, &'a str); 7]) {
     (
         format!("{base}/Shows/NextUp"),
         [
@@ -2364,6 +2603,9 @@ fn build_series_overview_next_up_request<'a>(
             ("UserId", uid),
             ("Limit", "1"),
             ("EnableResumable", "true"),
+            ("EnableImages", "false"),
+            ("EnableUserData", "false"),
+            ("EnableTotalRecordCount", "false"),
         ],
     )
 }
@@ -2372,7 +2614,7 @@ fn build_series_latest_played_episode_request<'a>(
     base: &str,
     uid: &str,
     series_id: &'a str,
-) -> (String, [(&'static str, &'a str); 7]) {
+) -> (String, [(&'static str, &'a str); 10]) {
     (
         format!("{base}/Users/{uid}/Items"),
         [
@@ -2383,6 +2625,9 @@ fn build_series_latest_played_episode_request<'a>(
             ("SortBy", "DatePlayed"),
             ("SortOrder", "Descending"),
             ("Limit", "1"),
+            ("EnableImages", "false"),
+            ("EnableUserData", "false"),
+            ("EnableTotalRecordCount", "false"),
         ],
     )
 }
@@ -2401,7 +2646,7 @@ fn build_series_next_up_request<'a>(
     base: &str,
     uid: &'a str,
     series_id: &'a str,
-) -> (String, [(&'static str, &'a str); 4]) {
+) -> (String, [(&'static str, &'a str); 5]) {
     (
         format!("{base}/Shows/NextUp"),
         [
@@ -2409,6 +2654,7 @@ fn build_series_next_up_request<'a>(
             ("UserId", uid),
             ("Limit", "1"),
             ("Fields", PLAYBACK_FIELDS),
+            ("EnableTotalRecordCount", "false"),
         ],
     )
 }
@@ -2417,10 +2663,15 @@ fn build_series_first_episode_request<'a>(
     base: &str,
     uid: &'a str,
     series_id: &str,
-) -> (String, [(&'static str, &'a str); 3]) {
+) -> (String, [(&'static str, &'a str); 4]) {
     (
         format!("{base}/Shows/{series_id}/Episodes"),
-        [("UserId", uid), ("Limit", "1"), ("Fields", PLAYBACK_FIELDS)],
+        [
+            ("UserId", uid),
+            ("Limit", "1"),
+            ("Fields", PLAYBACK_FIELDS),
+            ("EnableTotalRecordCount", "false"),
+        ],
     )
 }
 
@@ -2436,8 +2687,9 @@ fn build_season_playback_episodes_request<'a>(
             vec![
                 ("SeasonId", season_id),
                 ("UserId", uid),
-                ("Fields", PLAYBACK_FIELDS),
                 ("EnableUserData", "true"),
+                ("EnableImages", "false"),
+                ("EnableTotalRecordCount", "false"),
             ],
         ),
         None => (
@@ -2447,14 +2699,15 @@ fn build_season_playback_episodes_request<'a>(
                 ("IncludeItemTypes", "Episode"),
                 ("SortBy", "IndexNumber"),
                 ("SortOrder", "Ascending"),
-                ("Fields", PLAYBACK_FIELDS),
                 ("EnableUserData", "true"),
+                ("EnableImages", "false"),
+                ("EnableTotalRecordCount", "false"),
             ],
         ),
     }
 }
 
-fn pick_season_playback_episode(episodes: Vec<RawBaseItem>) -> Option<RawBaseItem> {
+fn pick_season_playback_episode_id(episodes: &[RawBaseItem]) -> Option<&str> {
     let target_index = episodes
         .iter()
         .position(|ep| {
@@ -2469,14 +2722,50 @@ fn pick_season_playback_episode(episodes: Vec<RawBaseItem>) -> Option<RawBaseIte
                 .position(|ep| !ep.user_data.as_ref().is_some_and(|u| u.played))
         })
         .or_else(|| (!episodes.is_empty()).then_some(0))?;
-    episodes.into_iter().nth(target_index)
+    episodes.get(target_index).map(|ep| ep.id.as_str())
+}
+
+async fn execute_resolve_season_episode<FList, FutList, FGet, FutGet, FFallback, FutFallback>(
+    base: &str,
+    uid: &str,
+    season: &RawBaseItem,
+    fetch_list: FList,
+    fetch_episode: FGet,
+    fallback_series: FFallback,
+) -> Result<RawBaseItem, ButterfinError>
+where
+    FList: FnOnce(String, Vec<(&'static str, String)>) -> FutList,
+    FutList: Future<Output = Result<String, ButterfinError>>,
+    FGet: FnOnce(String) -> FutGet,
+    FutGet: Future<Output = Result<RawBaseItem, ButterfinError>>,
+    FFallback: FnOnce(String) -> FutFallback,
+    FutFallback: Future<Output = Result<RawBaseItem, ButterfinError>>,
+{
+    let series_id = season
+        .series_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let (url, query) = build_season_playback_episodes_request(base, uid, &season.id, series_id);
+    let owned_query = query.into_iter().map(|(k, v)| (k, v.to_string())).collect();
+    let body = fetch_list(url, owned_query).await?;
+    let episodes = decode::<RawItemsResponse>(&body)?.items;
+    if let Some(target_id) = pick_season_playback_episode_id(&episodes) {
+        return fetch_episode(target_id.to_string()).await;
+    }
+    if let Some(series_id) = series_id {
+        return fallback_series(series_id.to_string()).await;
+    }
+    Err(ButterfinError::Decode {
+        reason: "season has no playable episodes".into(),
+    })
 }
 
 fn build_adjacent_episodes_request<'a>(
     base: &str,
     uid: &'a str,
     item: &'a RawBaseItem,
-) -> Option<(String, [(&'static str, &'a str); 5])> {
+) -> Option<(String, [(&'static str, &'a str); 7])> {
     if item.item_type != RawItemType::Episode {
         return None;
     }
@@ -2492,6 +2781,8 @@ fn build_adjacent_episodes_request<'a>(
         ("Limit", "3"),
         ("ImageTypeLimit", "1"),
         ("EnableImageTypes", "Primary,Thumb,Backdrop"),
+        ("EnableUserData", "false"),
+        ("EnableTotalRecordCount", "false"),
     ];
     Some((url, query))
 }
@@ -2847,6 +3138,8 @@ mod tests {
                     ("Limit", "3"),
                     ("ImageTypeLimit", "1"),
                     ("EnableImageTypes", "Primary,Thumb,Backdrop"),
+                    ("EnableUserData", "false"),
+                    ("EnableTotalRecordCount", "false"),
                 ],
             ))
         );
@@ -3076,10 +3369,11 @@ mod tests {
             assert!(params.contains(&("SearchTerm", "harry potter".into())));
             assert!(params.contains(&("Recursive", "true".into())));
             assert!(params.contains(&("IncludeItemTypes", expected_types.into())));
-            assert!(params.contains(&("Fields", LIBRARY_FIELDS.into())));
+            assert!(!params.iter().any(|(k, _)| *k == "Fields"));
             assert!(params.contains(&("ImageTypeLimit", "1".into())));
-            assert!(params.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb".into())));
+            assert!(params.contains(&("EnableImageTypes", "Primary".into())));
             assert!(params.contains(&("Limit", "40".into())));
+            assert!(params.contains(&("EnableTotalRecordCount", "false".into())));
             assert!(!params.iter().any(|(k, _)| *k == "ParentId"));
             let full_url = append_query(&url, &params);
             assert!(!full_url.contains("ParentId="));
@@ -3105,12 +3399,13 @@ mod tests {
             assert!(params.contains(&("PersonIds", "person-1,person-2".into())));
             assert!(params.contains(&("Recursive", "true".into())));
             assert!(params.contains(&("IncludeItemTypes", expected_types.into())));
-            assert!(params.contains(&("Fields", LIBRARY_FIELDS.into())));
+            assert!(!params.iter().any(|(k, _)| *k == "Fields"));
             assert!(params.contains(&("ImageTypeLimit", "1".into())));
-            assert!(params.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb".into())));
+            assert!(params.contains(&("EnableImageTypes", "Primary".into())));
             assert!(params.contains(&("SortBy", "CommunityRating,SortName".into())));
             assert!(params.contains(&("SortOrder", "Descending".into())));
             assert!(params.contains(&("Limit", "25".into())));
+            assert!(params.contains(&("EnableTotalRecordCount", "false".into())));
             assert!(
                 !params
                     .iter()
@@ -3135,6 +3430,7 @@ mod tests {
         assert!(params.contains(&("Limit", "5".into())));
         assert!(params.contains(&("EnableImages", "false".into())));
         assert!(params.contains(&("EnableUserData", "false".into())));
+        assert!(params.contains(&("EnableTotalRecordCount", "false".into())));
 
         assert!(build_person_lookup_request("https://jf.local", "usr-1", "李小龙").is_some());
     }
@@ -3564,11 +3860,13 @@ mod tests {
             build_series_next_up_request("https://jf.local", "usr-1", "ser-1");
         assert_eq!(next_up_url, "https://jf.local/Shows/NextUp");
         assert!(next_up_query.contains(&("Fields", "Chapters,Trickplay,MediaSources")));
+        assert!(next_up_query.contains(&("EnableTotalRecordCount", "false")));
 
         let (episodes_url, episodes_query) =
             build_series_first_episode_request("https://jf.local", "usr-1", "ser-1");
         assert_eq!(episodes_url, "https://jf.local/Shows/ser-1/Episodes");
         assert!(episodes_query.contains(&("Fields", "Chapters,Trickplay,MediaSources")));
+        assert!(episodes_query.contains(&("EnableTotalRecordCount", "false")));
     }
 
     #[test]
@@ -3648,12 +3946,28 @@ mod tests {
     }
     #[test]
     fn series_requests_include_user_data_and_non_fatal_episode_hints() {
+        let (seasons_url, seasons_query) =
+            build_series_seasons_request("https://jf.local", "usr-1", "ser-1");
+        assert_eq!(seasons_url, "https://jf.local/Shows/ser-1/Seasons");
+        assert_eq!(
+            seasons_query,
+            [
+                ("UserId", "usr-1"),
+                ("Fields", "ItemCounts"),
+                ("EnableImages", "false"),
+                ("EnableTotalRecordCount", "false"),
+            ]
+        );
+
         let (episodes_url, episodes_query) =
             build_season_episodes_request("https://jf.local", "usr-1", "ser-1", "sea-3");
         assert_eq!(episodes_url, "https://jf.local/Shows/ser-1/Episodes");
         assert!(episodes_query.contains(&("SeasonId", "sea-3")));
         assert!(episodes_query.contains(&("UserId", "usr-1")));
+        assert!(episodes_query.contains(&("Fields", EPISODE_FIELDS)));
+        assert!(!EPISODE_FIELDS.contains("PrimaryImageAspectRatio"));
         assert!(episodes_query.contains(&("EnableUserData", "true")));
+        assert!(episodes_query.contains(&("EnableTotalRecordCount", "false")));
 
         let (resume_url, resume_query) =
             build_series_resume_episode_request("https://jf.local", "usr-1", "ser-1");
@@ -3665,6 +3979,9 @@ mod tests {
                 ("Recursive", "true"),
                 ("IncludeItemTypes", "Episode"),
                 ("Limit", "1"),
+                ("EnableImages", "false"),
+                ("EnableUserData", "false"),
+                ("EnableTotalRecordCount", "false"),
             ]
         );
 
@@ -3678,6 +3995,9 @@ mod tests {
                 ("UserId", "usr-1"),
                 ("Limit", "1"),
                 ("EnableResumable", "true"),
+                ("EnableImages", "false"),
+                ("EnableUserData", "false"),
+                ("EnableTotalRecordCount", "false"),
             ]
         );
 
@@ -3694,6 +4014,9 @@ mod tests {
                 ("SortBy", "DatePlayed"),
                 ("SortOrder", "Descending"),
                 ("Limit", "1"),
+                ("EnableImages", "false"),
+                ("EnableUserData", "false"),
+                ("EnableTotalRecordCount", "false"),
             ]
         );
 
@@ -3733,10 +4056,11 @@ mod tests {
             assert!(params.contains(&("Filters", expected_filters)));
             assert!(params.contains(&("SortBy", "SortName")));
             assert!(params.contains(&("SortOrder", "Ascending")));
-            assert!(params.contains(&("Fields", HOME_FIELDS)));
+            assert!(!params.iter().any(|(k, _)| *k == "Fields"));
             assert!(params.contains(&("ImageTypeLimit", "1")));
             assert!(params.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb")));
             assert!(params.contains(&("Limit", "150")));
+            assert!(params.contains(&("EnableTotalRecordCount", "false")));
             assert!(!params.iter().any(|(k, _)| *k == "ParentId"));
             let full_url = append_query(&url, &params);
             assert!(!full_url.contains("ParentId="));
@@ -3754,14 +4078,20 @@ mod tests {
         assert_eq!(show_url, "https://jf.local/Shows/ser-1/Episodes");
         assert!(show_params.contains(&("SeasonId", "sea-2")));
         assert!(show_params.contains(&("UserId", "usr-1")));
-        assert!(show_params.contains(&("Fields", PLAYBACK_FIELDS)));
+        assert!(!show_params.iter().any(|(k, _)| *k == "Fields"));
         assert!(show_params.contains(&("EnableUserData", "true")));
+        assert!(show_params.contains(&("EnableImages", "false")));
+        assert!(show_params.contains(&("EnableTotalRecordCount", "false")));
 
         let (parent_url, parent_params) =
             build_season_playback_episodes_request("https://jf.local", "usr-1", "sea-2", None);
         assert_eq!(parent_url, "https://jf.local/Users/usr-1/Items");
         assert!(parent_params.contains(&("ParentId", "sea-2")));
         assert!(parent_params.contains(&("IncludeItemTypes", "Episode")));
+        assert!(!parent_params.iter().any(|(k, _)| *k == "Fields"));
+        assert!(parent_params.contains(&("EnableUserData", "true")));
+        assert!(parent_params.contains(&("EnableImages", "false")));
+        assert!(parent_params.contains(&("EnableTotalRecordCount", "false")));
 
         let episodes: RawItemsResponse = decode(
             &json!({
@@ -3775,8 +4105,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            pick_season_playback_episode(episodes.items).unwrap().id,
-            "ep-3"
+            pick_season_playback_episode_id(&episodes.items),
+            Some("ep-3")
         );
 
         let unplayed_only: RawItemsResponse = decode(
@@ -3790,11 +4120,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            pick_season_playback_episode(unplayed_only.items)
-                .unwrap()
-                .id,
-            "ep-2"
+            pick_season_playback_episode_id(&unplayed_only.items),
+            Some("ep-2")
         );
+
+        let all_played: RawItemsResponse = decode(
+            &json!({
+                "Items": [
+                    { "Id": "ep-1", "Name": "Ep 1", "Type": "Episode", "UserData": { "Played": true } },
+                    { "Id": "ep-2", "Name": "Ep 2", "Type": "Episode", "UserData": { "Played": true } }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            pick_season_playback_episode_id(&all_played.items),
+            Some("ep-1")
+        );
+        assert_eq!(pick_season_playback_episode_id(&[]), None);
     }
 
     #[test]
@@ -4229,7 +4573,7 @@ mod tests {
                 ("SortBy", "PremiereDate,SortName"),
                 ("SortOrder", "Ascending"),
                 ("ImageTypeLimit", "1"),
-                ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+                ("EnableImageTypes", "Primary"),
                 ("Limit", COLLECTION_ITEMS_LIMIT),
                 ("EnableTotalRecordCount", "false"),
             ]
@@ -4245,6 +4589,7 @@ mod tests {
         assert!(genre_params.contains(&("Genres", "Sci-Fi".into())));
         assert!(genre_params.contains(&("SortBy", "CommunityRating,SortName".into())));
         assert!(genre_params.contains(&("SortOrder", "Descending".into())));
+        assert!(genre_params.contains(&("EnableImageTypes", "Primary".into())));
         assert!(genre_params.contains(&("Limit", "80".into())));
         assert!(genre_params.contains(&("EnableTotalRecordCount", "false".into())));
         assert!(!genre_params.iter().any(|(k, _)| *k == "ParentId"));
@@ -4344,7 +4689,7 @@ mod tests {
                 ("UserId", "usr-1"),
                 ("Limit", "12"),
                 ("ImageTypeLimit", "1"),
-                ("EnableImageTypes", "Primary,Backdrop,Thumb"),
+                ("EnableImageTypes", "Primary"),
                 ("EnableTotalRecordCount", "false"),
             ]
         );
@@ -4907,5 +5252,410 @@ mod tests {
         assert_eq!(fallback_cards[0].id, "ep-fallback");
         assert_eq!(fallback_cards[0].badge, Some(CardBadge::NextUp));
         assert!(!fallback_cards[0].can_resume);
+    }
+
+    #[test]
+    fn home_requests_keep_overview_and_backdrops_drop_unused_aspect_ratio_and_skip_counts() {
+        assert!(!HOME_FIELDS.contains("PrimaryImageAspectRatio"));
+        assert!(HOME_FIELDS.contains("Overview"));
+
+        let (resume_url, resume_query) = build_home_resume_request("https://jf.local", "usr-1");
+        assert_eq!(resume_url, "https://jf.local/Users/usr-1/Items/Resume");
+        assert!(resume_query.contains(&("Fields", HOME_FIELDS)));
+        assert!(resume_query.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb")));
+        assert!(resume_query.contains(&("EnableTotalRecordCount", "false")));
+
+        let (next_up_url, next_up_query) = build_home_next_up_request("https://jf.local", "usr-1");
+        assert_eq!(next_up_url, "https://jf.local/Shows/NextUp");
+        assert!(next_up_query.contains(&("Fields", HOME_FIELDS)));
+        assert!(next_up_query.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb")));
+        assert!(next_up_query.contains(&("EnableTotalRecordCount", "false")));
+
+        let (latest_url, latest_query) =
+            build_home_latest_request("https://jf.local", "usr-1", "lib-1");
+        assert_eq!(latest_url, "https://jf.local/Users/usr-1/Items/Latest");
+        assert!(latest_query.contains(&("Fields", HOME_FIELDS)));
+        assert!(latest_query.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb")));
+    }
+
+    #[tokio::test]
+    async fn execute_resolve_season_episode_fetches_lightweight_list_then_single_target_item() {
+        use std::sync::Mutex;
+
+        let season: RawBaseItem = decode(
+            &json!({
+                "Id": "sea-2",
+                "Name": "Season 2",
+                "Type": "Season",
+                "SeriesId": "ser-1"
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let fetched_episode_ids = Mutex::new(Vec::<String>::new());
+        let resolved = execute_resolve_season_episode(
+            "https://jf.local",
+            "usr-1",
+            &season,
+            |url, params| async move {
+                assert_eq!(url, "https://jf.local/Shows/ser-1/Episodes");
+                assert!(!params.iter().any(|(k, _)| *k == "Fields"));
+                assert!(params.contains(&("EnableUserData", "true".into())));
+                assert!(params.contains(&("EnableImages", "false".into())));
+                assert!(params.contains(&("EnableTotalRecordCount", "false".into())));
+                Ok(json!({
+                    "Items": [
+                        { "Id": "ep-1", "Name": "Ep 1", "Type": "Episode", "UserData": { "Played": true } },
+                        { "Id": "ep-2", "Name": "Ep 2", "Type": "Episode", "UserData": { "Played": false } },
+                        { "Id": "ep-3", "Name": "Ep 3", "Type": "Episode", "UserData": { "Played": false, "PlaybackPositionTicks": 1200 } }
+                    ]
+                })
+                .to_string())
+            },
+            |episode_id| {
+                fetched_episode_ids.lock().unwrap().push(episode_id.clone());
+                async move {
+                    decode(
+                        &json!({
+                            "Id": episode_id,
+                            "Name": "Ep 3 Full",
+                            "Type": "Episode",
+                            "Chapters": [{ "StartPositionTicks": 0, "Name": "Intro" }]
+                        })
+                        .to_string(),
+                    )
+                }
+            },
+            |_| async {
+                Err(ButterfinError::Decode {
+                    reason: "unexpected fallback".into(),
+                })
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(resolved.id, "ep-3");
+        assert_eq!(resolved.chapters.len(), 1);
+        assert_eq!(*fetched_episode_ids.lock().unwrap(), vec!["ep-3"]);
+
+        let fallback_series_ids = Mutex::new(Vec::<String>::new());
+        let fallback = execute_resolve_season_episode(
+            "https://jf.local",
+            "usr-1",
+            &season,
+            |_, _| async { Ok(json!({ "Items": [] }).to_string()) },
+            |_| async {
+                Err(ButterfinError::Decode {
+                    reason: "unexpected single item fetch".into(),
+                })
+            },
+            |series_id| {
+                fallback_series_ids.lock().unwrap().push(series_id);
+                async {
+                    decode(
+                        &json!({
+                            "Id": "ep-fallback",
+                            "Name": "Fallback",
+                            "Type": "Episode"
+                        })
+                        .to_string(),
+                    )
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(fallback.id, "ep-fallback");
+        assert_eq!(*fallback_series_ids.lock().unwrap(), vec!["ser-1"]);
+
+        let orphan_season: RawBaseItem = decode(
+            &json!({
+                "Id": "sea-orphan",
+                "Name": "Orphan Season",
+                "Type": "Season"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let err = execute_resolve_season_episode(
+            "https://jf.local",
+            "usr-1",
+            &orphan_season,
+            |_, _| async { Ok(json!({ "Items": [] }).to_string()) },
+            |_| async {
+                Err(ButterfinError::Decode {
+                    reason: "unexpected".into(),
+                })
+            },
+            |_| async {
+                Err(ButterfinError::Decode {
+                    reason: "unexpected".into(),
+                })
+            },
+        )
+        .await;
+        assert!(matches!(err, Err(ButterfinError::Decode { .. })));
+    }
+
+    #[tokio::test]
+    async fn fetch_user_profile_deduplicates_concurrent_calls_isolates_keys_and_expires() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        let cache = Arc::new(std::sync::Mutex::new(UserProfileCacheState::default()));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let payload_jpn = json!({
+            "Id": "usr-1",
+            "Policy": { "IsAdministrator": true },
+            "Configuration": {
+                "PlayDefaultAudioTrack": false,
+                "AudioLanguagePreference": "jpn",
+                "SubtitleLanguagePreference": "eng",
+                "SubtitleMode": "Smart",
+                "RememberAudioSelections": false,
+                "RememberSubtitleSelections": true
+            }
+        })
+        .to_string();
+        let payload_fra = json!({
+            "Id": "usr-1",
+            "Policy": { "IsAdministrator": true },
+            "Configuration": {
+                "PlayDefaultAudioTrack": false,
+                "AudioLanguagePreference": "fra",
+                "SubtitleLanguagePreference": "eng",
+                "SubtitleMode": "Smart",
+                "RememberAudioSelections": false,
+                "RememberSubtitleSelections": true
+            }
+        })
+        .to_string();
+
+        let (first, second) = tokio::join!(
+            fetch_user_profile_with(
+                &cache,
+                "https://jf.local",
+                "usr-1",
+                "auth-a",
+                Duration::from_secs(2),
+                |_| {
+                    let calls = Arc::clone(&calls);
+                    let payload = payload_jpn.clone();
+                    async move {
+                        calls.fetch_add(1, AtomicOrdering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(15)).await;
+                        Ok(payload)
+                    }
+                }
+            ),
+            fetch_user_profile_with(
+                &cache,
+                "https://jf.local",
+                "usr-1",
+                "auth-a",
+                Duration::from_secs(2),
+                |_| {
+                    let calls = Arc::clone(&calls);
+                    let payload = payload_jpn.clone();
+                    async move {
+                        calls.fetch_add(1, AtomicOrdering::SeqCst);
+                        Ok(payload)
+                    }
+                }
+            ),
+        );
+
+        let first = first.unwrap();
+        let second = second.unwrap();
+        assert_eq!(first, second);
+        assert!(first.is_administrator);
+        assert_eq!(
+            first.language_preferences.audio_language.as_deref(),
+            Some("jpn")
+        );
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 1);
+
+        let other_token = fetch_user_profile_with(
+            &cache,
+            "https://jf.local",
+            "usr-1",
+            "auth-b",
+            Duration::from_secs(2),
+            |_| {
+                let calls = Arc::clone(&calls);
+                let payload = payload_jpn.clone();
+                async move {
+                    calls.fetch_add(1, AtomicOrdering::SeqCst);
+                    Ok(payload)
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert!(other_token.is_administrator);
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 2);
+
+        let expired = fetch_user_profile_with(
+            &cache,
+            "https://jf.local",
+            "usr-1",
+            "auth-b",
+            Duration::ZERO,
+            |_| {
+                let calls = Arc::clone(&calls);
+                let payload = payload_jpn.clone();
+                async move {
+                    calls.fetch_add(1, AtomicOrdering::SeqCst);
+                    Ok(payload)
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert!(expired.is_administrator);
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 3);
+
+        invalidate_user_profile_cache(&cache).unwrap();
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let in_flight_cache = Arc::clone(&cache);
+        let in_flight_calls = Arc::clone(&calls);
+        let stale_payload = payload_jpn.clone();
+        let stale_fetch = tokio::spawn(async move {
+            fetch_user_profile_with(
+                &in_flight_cache,
+                "https://jf.local",
+                "usr-1",
+                "auth-a",
+                Duration::from_secs(2),
+                |_| async move {
+                    in_flight_calls.fetch_add(1, AtomicOrdering::SeqCst);
+                    started_tx.send(()).unwrap();
+                    release_rx.await.unwrap();
+                    Ok(stale_payload)
+                },
+            )
+            .await
+        });
+
+        started_rx.await.unwrap();
+
+        let other_account = fetch_user_profile_with(
+            &cache,
+            "https://other.local",
+            "usr-2",
+            "auth-other",
+            Duration::from_secs(2),
+            |_| {
+                let calls = Arc::clone(&calls);
+                let payload = payload_fra.clone();
+                async move {
+                    calls.fetch_add(1, AtomicOrdering::SeqCst);
+                    Ok(payload)
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            other_account.language_preferences.audio_language.as_deref(),
+            Some("fra")
+        );
+
+        invalidate_user_profile_cache(&cache).unwrap();
+        release_tx.send(()).unwrap();
+        let stale_result = stale_fetch.await.unwrap().unwrap();
+        assert_eq!(
+            stale_result.language_preferences.audio_language.as_deref(),
+            Some("jpn")
+        );
+
+        let after_update = fetch_user_profile_with(
+            &cache,
+            "https://jf.local",
+            "usr-1",
+            "auth-a",
+            Duration::from_secs(2),
+            |_| {
+                let calls = Arc::clone(&calls);
+                let payload = payload_fra.clone();
+                async move {
+                    calls.fetch_add(1, AtomicOrdering::SeqCst);
+                    Ok(payload)
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            after_update.language_preferences.audio_language.as_deref(),
+            Some("fra")
+        );
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 6);
+
+        invalidate_user_profile_cache(&cache).unwrap();
+        let (cancel_started_tx, cancel_started_rx) = tokio::sync::oneshot::channel();
+        let (_cancel_hold_tx, cancel_hold_rx) = tokio::sync::oneshot::channel::<()>();
+        let cancel_cache = Arc::clone(&cache);
+        let leader = tokio::spawn(async move {
+            fetch_user_profile_with(
+                &cancel_cache,
+                "https://jf.local",
+                "usr-cancel",
+                "auth-c",
+                Duration::from_secs(2),
+                |_| async move {
+                    cancel_started_tx.send(()).unwrap();
+                    cancel_hold_rx.await.unwrap();
+                    Ok(payload_jpn)
+                },
+            )
+            .await
+        });
+        cancel_started_rx.await.unwrap();
+
+        let waiter_cache = Arc::clone(&cache);
+        let waiter_payload = payload_fra.clone();
+        let waiter = tokio::spawn(async move {
+            fetch_user_profile_with(
+                &waiter_cache,
+                "https://jf.local",
+                "usr-cancel",
+                "auth-c",
+                Duration::from_secs(2),
+                |_| async move { Ok(waiter_payload) },
+            )
+            .await
+        });
+        tokio::task::yield_now().await;
+        leader.abort();
+
+        let waiter_result = tokio::time::timeout(Duration::from_millis(500), waiter)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            waiter_result.language_preferences.audio_language.as_deref(),
+            Some("fra")
+        );
+    }
+
+    #[test]
+    fn cmp_ascii_case_insensitive_matches_lowercase_sort_without_allocations() {
+        let mut inputs = vec![
+            "beta", "Alpha", "alpha", "Éclair", "éclair", "Zeta", "1080p", "Action", "action",
+        ];
+        let mut expected = inputs.clone();
+        expected.sort_by(|a, b| {
+            a.to_ascii_lowercase()
+                .cmp(&b.to_ascii_lowercase())
+                .then_with(|| a.cmp(b))
+        });
+        inputs.sort_by(|a, b| cmp_ascii_case_insensitive(a, b).then_with(|| a.cmp(b)));
+        assert_eq!(inputs, expected);
     }
 }

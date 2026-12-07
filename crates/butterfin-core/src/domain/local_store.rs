@@ -21,7 +21,7 @@ pub(crate) trait LocalStore: Send + Sync {
     ) -> Result<(), ButterfinError>;
     fn clear_account_pin(&self, account_id: &str) -> Result<(), ButterfinError>;
     fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError>;
-    fn remove_server(&self, server_id: &str) -> Result<(), ButterfinError>;
+    fn remove_server(&self, server_id: &str) -> Result<Vec<ActiveSession>, ButterfinError>;
     fn home_cache(&self, cache_key: &str) -> Result<Option<HomeFeed>, ButterfinError>;
     fn save_home_cache(&self, cache_key: &str, feed: &HomeFeed) -> Result<(), ButterfinError>;
     fn settings(&self) -> Result<AppSettings, ButterfinError>;

@@ -88,12 +88,52 @@ pub(super) fn map_server_info(raw: RawPublicServerInfo) -> ServerInfo {
     }
 }
 
-pub(super) fn parse_user_is_administrator(body: &str) -> Result<bool, ButterfinError> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ParsedUserProfile {
+    pub(super) is_administrator: bool,
+    pub(super) language_preferences: LanguagePreferences,
+}
+
+pub(super) fn parse_user_profile(body: &str) -> Result<ParsedUserProfile, ButterfinError> {
     let user: RawUserProfile = decode(body)?;
-    Ok(user
+    let is_administrator = user
         .policy
         .and_then(|policy| policy.is_administrator)
-        .unwrap_or(false))
+        .unwrap_or(false);
+    let language_preferences = match user.configuration {
+        None => LanguagePreferences::default(),
+        Some(cfg) => {
+            let audio_language = if cfg.play_default_audio_track == Some(true) {
+                None
+            } else {
+                non_empty_trimmed(cfg.audio_language_preference.as_deref())
+                    .map(|code| code.to_ascii_lowercase())
+            };
+            let subtitle_language = non_empty_trimmed(cfg.subtitle_language_preference.as_deref())
+                .map(|code| code.to_ascii_lowercase());
+            let subtitle_mode = cfg
+                .subtitle_mode
+                .as_deref()
+                .map(SubtitleMode::from_jellyfin_str)
+                .unwrap_or_default();
+            LanguagePreferences {
+                audio_language,
+                subtitle_language,
+                subtitle_mode,
+                remember_audio_selections: cfg.remember_audio_selections.unwrap_or(true),
+                remember_subtitle_selections: cfg.remember_subtitle_selections.unwrap_or(true),
+            }
+        }
+    };
+    Ok(ParsedUserProfile {
+        is_administrator,
+        language_preferences,
+    })
+}
+
+#[cfg(test)]
+pub(super) fn parse_user_is_administrator(body: &str) -> Result<bool, ButterfinError> {
+    Ok(parse_user_profile(body)?.is_administrator)
 }
 
 pub(super) fn map_library_scan_status(tasks: Vec<RawScheduledTask>) -> LibraryScanStatus {
@@ -162,63 +202,11 @@ pub(super) fn map_quick_connect_session(
         })?;
     Ok(QuickConnectSession { secret, code })
 }
+#[cfg(test)]
 pub(super) fn parse_user_language_preferences(
     body: &str,
 ) -> Result<LanguagePreferences, ButterfinError> {
-    let root: serde_json::Value = super::dto::decode(body)?;
-    let obj = root.as_object().ok_or_else(|| ButterfinError::Decode {
-        reason: "user payload must be a JSON object".into(),
-    })?;
-    let Some(config_value) = obj.get("Configuration") else {
-        return Ok(LanguagePreferences::default());
-    };
-    if config_value.is_null() {
-        return Ok(LanguagePreferences::default());
-    }
-    let cfg = config_value
-        .as_object()
-        .ok_or_else(|| ButterfinError::Decode {
-            reason: "user Configuration must be a JSON object".into(),
-        })?;
-
-    let play_default_audio = cfg
-        .get("PlayDefaultAudioTrack")
-        .and_then(serde_json::Value::as_bool);
-    let audio_language = if play_default_audio == Some(true) {
-        None
-    } else {
-        non_empty_trimmed(
-            cfg.get("AudioLanguagePreference")
-                .and_then(serde_json::Value::as_str),
-        )
-        .map(|code| code.to_ascii_lowercase())
-    };
-    let subtitle_language = non_empty_trimmed(
-        cfg.get("SubtitleLanguagePreference")
-            .and_then(serde_json::Value::as_str),
-    )
-    .map(|code| code.to_ascii_lowercase());
-    let subtitle_mode = cfg
-        .get("SubtitleMode")
-        .and_then(serde_json::Value::as_str)
-        .map(SubtitleMode::from_jellyfin_str)
-        .unwrap_or_default();
-    let remember_audio_selections = cfg
-        .get("RememberAudioSelections")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(true);
-    let remember_subtitle_selections = cfg
-        .get("RememberSubtitleSelections")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(true);
-
-    Ok(LanguagePreferences {
-        audio_language,
-        subtitle_language,
-        subtitle_mode,
-        remember_audio_selections,
-        remember_subtitle_selections,
-    })
+    Ok(parse_user_profile(body)?.language_preferences)
 }
 
 pub(super) fn patch_user_configuration(
@@ -297,9 +285,7 @@ pub(super) fn map_language_options(raw_cultures: Vec<RawCulture>) -> Vec<Languag
         .collect();
 
     options.sort_by(|a, b| {
-        a.display_name
-            .to_ascii_lowercase()
-            .cmp(&b.display_name.to_ascii_lowercase())
+        super::cmp_ascii_case_insensitive(&a.display_name, &b.display_name)
             .then_with(|| a.display_name.cmp(&b.display_name))
             .then_with(|| a.code.cmp(&b.code))
     });
@@ -361,11 +347,7 @@ fn clean_filter_strings(items: Vec<String>, sort_case_insensitive: bool) -> Vec<
         })
         .collect();
     if sort_case_insensitive {
-        cleaned.sort_by(|a, b| {
-            a.to_ascii_lowercase()
-                .cmp(&b.to_ascii_lowercase())
-                .then_with(|| a.cmp(b))
-        });
+        cleaned.sort_by(|a, b| super::cmp_ascii_case_insensitive(a, b).then_with(|| a.cmp(b)));
     }
     cleaned
 }
@@ -4495,6 +4477,20 @@ mod tests {
         .unwrap();
         assert_eq!(track.width, 320);
         assert_eq!(track.tile_count, 1);
+
+        let duplicate_overwritten: RawBaseItem = decode(
+            r#"{"Id":"mov-dup","Name":"Dup","Type":"Movie","Trickplay":{"320":{"Width":320,"Height":180,"TileWidth":5,"TileHeight":5,"ThumbnailCount":25,"Interval":10000},"320":null}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            map_trickplay(
+                "https://jf.local",
+                &duplicate_overwritten.id,
+                "src-1",
+                duplicate_overwritten.trickplay.as_ref(),
+            ),
+            None
+        );
     }
 
     #[test]
@@ -5305,6 +5301,49 @@ mod tests {
             parse_user_is_administrator("not-json"),
             Err(ButterfinError::Decode { .. })
         ));
+
+        let malformed_config_fields = parse_user_profile(
+            &json!({
+                "Id": "usr-admin-weird-cfg",
+                "Policy": { "IsAdministrator": true },
+                "Configuration": {
+                    "PlayDefaultAudioTrack": "nope",
+                    "AudioLanguagePreference": "eng",
+                    "SubtitleLanguagePreference": 42,
+                    "SubtitleMode": 2,
+                    "RememberAudioSelections": "false",
+                    "RememberSubtitleSelections": false
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(malformed_config_fields.is_administrator);
+        assert_eq!(
+            malformed_config_fields.language_preferences,
+            LanguagePreferences {
+                audio_language: Some("eng".into()),
+                subtitle_language: None,
+                subtitle_mode: SubtitleMode::Default,
+                remember_audio_selections: true,
+                remember_subtitle_selections: false,
+            }
+        );
+
+        let non_object_config = parse_user_profile(
+            &json!({
+                "Id": "usr-admin-str-cfg",
+                "Policy": { "IsAdministrator": true },
+                "Configuration": "unexpected"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(non_object_config.is_administrator);
+        assert_eq!(
+            non_object_config.language_preferences,
+            LanguagePreferences::default()
+        );
     }
 
     #[test]

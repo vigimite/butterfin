@@ -129,9 +129,7 @@ fn deduplicate_servers(
     }
 
     unique.sort_by(|a, b| {
-        a.name
-            .to_ascii_lowercase()
-            .cmp(&b.name.to_ascii_lowercase())
+        super::cmp_ascii_case_insensitive(&a.name, &b.name)
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.url.cmp(&b.url))
     });

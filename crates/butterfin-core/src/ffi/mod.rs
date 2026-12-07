@@ -26,6 +26,7 @@ pub use crate::domain::{
 
 #[derive(uniffi::Object)]
 pub struct ButterfinClient {
+    media_server: Arc<JellyfinServer>,
     auth: AuthService<JellyfinServer, SqliteStore>,
     catalog: CatalogService<JellyfinServer, SqliteStore>,
     playback: PlaybackService<JellyfinServer, SqliteStore>,
@@ -62,9 +63,11 @@ impl ButterfinClient {
             Arc::clone(&store),
             identity.clone(),
         );
-        let playback = PlaybackService::new(media_server, store, identity, profile, hdr);
+        let playback =
+            PlaybackService::new(Arc::clone(&media_server), store, identity, profile, hdr);
 
         Ok(Self {
+            media_server,
             auth,
             catalog,
             playback,
@@ -453,7 +456,8 @@ impl ButterfinClient {
 impl ButterfinClient {
     fn clear_caches(&self) -> Result<(), ButterfinError> {
         self.catalog.clear_caches()?;
-        self.settings.clear_caches()
+        self.settings.clear_caches()?;
+        self.media_server.clear_caches()
     }
 }
 

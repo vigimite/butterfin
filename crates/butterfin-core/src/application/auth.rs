@@ -10,6 +10,7 @@ use crate::domain::{
 };
 
 const DEFAULT_PIN_BACKOFF_BASE: Duration = Duration::from_secs(1);
+const DEFAULT_LOGOUT_TIMEOUT: Duration = Duration::from_millis(1_500);
 const MAX_PIN_BACKOFF_SHIFT: u32 = 2;
 
 #[derive(Debug, Clone, Copy)]
@@ -24,11 +25,12 @@ pub(crate) struct AuthService<M, S> {
     identity: DeviceIdentity,
     pin_attempts: Mutex<HashMap<String, PinAttemptState>>,
     pin_backoff_base: Duration,
+    logout_timeout: Duration,
 }
 
 impl<M, S> AuthService<M, S>
 where
-    M: MediaServer,
+    M: MediaServer + 'static,
     S: LocalStore,
 {
     pub(crate) fn new(media_server: Arc<M>, store: Arc<S>, identity: DeviceIdentity) -> Self {
@@ -47,7 +49,14 @@ where
             identity,
             pin_attempts: Mutex::new(HashMap::new()),
             pin_backoff_base,
+            logout_timeout: DEFAULT_LOGOUT_TIMEOUT,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_logout_timeout(mut self, logout_timeout: Duration) -> Self {
+        self.logout_timeout = logout_timeout;
+        self
     }
 
     pub(crate) fn session(&self) -> Result<Option<SessionSummary>, ButterfinError> {
@@ -259,23 +268,14 @@ where
                 reason: "server ID cannot be empty".into(),
             });
         }
-        let sessions: Vec<ActiveSession> = self
-            .store
-            .saved_accounts()?
-            .into_iter()
-            .filter(|account| account.server_id == server_id)
-            .filter_map(|account| self.store.account_session(&account.account_id).transpose())
-            .collect::<Result<_, _>>()?;
-        self.store.remove_server(server_id)?;
-        for session in &sessions {
-            self.clear_pin_attempts(&session.account_id)?;
-        }
-        for session in &sessions {
-            match self.logout_best_effort(session).await {
-                LogoutOutcome::Done => {}
-                LogoutOutcome::Unreachable => break,
+        let sessions = self.store.remove_server(server_id)?;
+        {
+            let mut attempts = self.lock_pin_attempts()?;
+            for session in &sessions {
+                attempts.remove(&session.account_id);
             }
         }
+        self.logout_sessions_best_effort(sessions).await;
         Ok(())
     }
 
@@ -344,19 +344,66 @@ where
     }
 
     async fn logout_best_effort(&self, session: &ActiveSession) -> LogoutOutcome {
-        match self.media_server.logout(session, &self.identity).await {
-            Ok(())
-            | Err(
-                ButterfinError::Auth { .. }
-                | ButterfinError::Http { .. }
-                | ButterfinError::Decode { .. }
-                | ButterfinError::InvalidUrl { .. }
-                | ButterfinError::InvalidInput { .. }
-                | ButterfinError::NotSignedIn
-                | ButterfinError::Storage { .. },
-            ) => LogoutOutcome::Done,
-            Err(ButterfinError::Network { .. }) => LogoutOutcome::Unreachable,
+        match tokio::time::timeout(
+            self.logout_timeout,
+            self.media_server.logout(session, &self.identity),
+        )
+        .await
+        {
+            Ok(result) => classify_logout_result(result),
+            Err(_) => LogoutOutcome::Unreachable,
         }
+    }
+
+    async fn logout_sessions_best_effort(&self, sessions: Vec<ActiveSession>) {
+        if sessions.is_empty() {
+            return;
+        }
+        if sessions.len() == 1 {
+            if let Some(session) = sessions.first() {
+                match self.logout_best_effort(session).await {
+                    LogoutOutcome::Done | LogoutOutcome::Unreachable => {}
+                }
+            }
+            return;
+        }
+
+        let mut tasks = tokio::task::JoinSet::new();
+        for session in sessions {
+            let media_server = Arc::clone(&self.media_server);
+            let identity = self.identity.clone();
+            tasks.spawn(async move {
+                classify_logout_result(media_server.logout(&session, &identity).await)
+            });
+        }
+
+        match tokio::time::timeout(self.logout_timeout, async {
+            while let Some(joined) = tasks.join_next().await {
+                if matches!(joined, Ok(LogoutOutcome::Unreachable)) {
+                    break;
+                }
+            }
+        })
+        .await
+        {
+            Ok(()) | Err(_) => {}
+        }
+    }
+}
+
+fn classify_logout_result(result: Result<(), ButterfinError>) -> LogoutOutcome {
+    match result {
+        Ok(())
+        | Err(
+            ButterfinError::Auth { .. }
+            | ButterfinError::Http { .. }
+            | ButterfinError::Decode { .. }
+            | ButterfinError::InvalidUrl { .. }
+            | ButterfinError::InvalidInput { .. }
+            | ButterfinError::NotSignedIn
+            | ButterfinError::Storage { .. },
+        ) => LogoutOutcome::Done,
+        Err(ButterfinError::Network { .. }) => LogoutOutcome::Unreachable,
     }
 }
 
