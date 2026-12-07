@@ -76,6 +76,8 @@ internal fun MobileMediaCard(
         MediaThumbnailBox(
             imageUrl = card.imageUrl,
             contentDescription = card.title,
+            mediaKind = card.kind,
+            placeholderTitle = card.title,
             isPlayed = card.isPlayed,
             isFavorite = card.isFavorite,
             remainingBadge = remainingBadgeText(card.badge),

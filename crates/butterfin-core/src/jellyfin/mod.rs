@@ -3,7 +3,8 @@ mod discovery;
 mod dto;
 mod mapper;
 
-use std::collections::HashSet;
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 
 use serde::Serialize;
@@ -11,8 +12,8 @@ use serde::Serialize;
 use crate::domain::presentation;
 use crate::domain::{
     ActiveSession, AdjacentEpisode, AudioCodec, AudioCodecPreference, ButterfinError, CardAspect,
-    DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed, GenreQuery, HdrCapabilities,
-    HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption,
+    CardBadge, DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed, GenreQuery,
+    HdrCapabilities, HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption,
     LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage, LibraryQuery,
     LibraryScanStatus, LibrarySortBy, LibrarySummary, MediaCard, MediaRail, MediaSegment,
     MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport, PlaybackRequest,
@@ -34,7 +35,6 @@ const EPISODE_FIELDS: &str = "Overview,CommunityRating,OfficialRating,PrimaryIma
 const PLAYBACK_FIELDS: &str = "Chapters,Trickplay,MediaSources";
 
 const RAIL_CONTINUE_WATCHING: &str = "continue-watching";
-const RAIL_NEXT_UP: &str = "next-up";
 const RAIL_LATEST: &str = "latest";
 const DEFAULT_MAX_STREAMING_BITRATE: u32 = 120_000_000;
 const JELLYFIN_SUBTITLE_OFF_INDEX: i32 = -1;
@@ -356,13 +356,23 @@ impl MediaServer for JellyfinServer {
         ];
 
         let views_url = format!("{base}/Users/{uid}/Views");
+        let (played_url, played_query) = build_recently_played_episodes_request(base, uid);
 
-        let (resume_body, next_up_body, views_body) = tokio::try_join!(
+        let played_episodes_future = async {
+            Ok::<Vec<RawBaseItem>, ButterfinError>(parse_optional_items_response(
+                self.client
+                    .get_text_with_query(&played_url, &played_query, Some(&auth))
+                    .await,
+            ))
+        };
+
+        let (resume_body, next_up_body, views_body, played_episodes) = tokio::try_join!(
             self.client
                 .get_text_with_query(&resume_url, &resume_query, Some(&auth)),
             self.client
                 .get_text_with_query(&next_up_url, &next_up_query, Some(&auth)),
             self.client.get_text(&views_url, Some(&auth)),
+            played_episodes_future,
         )?;
 
         let resume_items = decode::<RawItemsResponse>(&resume_body)?.items;
@@ -392,26 +402,19 @@ impl MediaServer for JellyfinServer {
         }
 
         let mut rails = Vec::new();
+        let continue_watching_items = merge_continue_watching_items(
+            base,
+            resume_items,
+            next_up_items,
+            played_episodes,
+            widths,
+        );
 
-        if !resume_items.is_empty() {
+        if !continue_watching_items.is_empty() {
             rails.push(MediaRail {
                 id: RAIL_CONTINUE_WATCHING.into(),
                 kind: RailKind::ContinueWatching,
-                items: resume_items
-                    .into_iter()
-                    .map(|item| mapper::map_card(base, item, CardAspect::Backdrop, widths))
-                    .collect(),
-            });
-        }
-
-        if !next_up_items.is_empty() {
-            rails.push(MediaRail {
-                id: RAIL_NEXT_UP.into(),
-                kind: RailKind::NextUp,
-                items: next_up_items
-                    .into_iter()
-                    .map(|item| mapper::map_card(base, item, CardAspect::Backdrop, widths))
-                    .collect(),
+                items: continue_watching_items,
             });
         }
 
@@ -1500,6 +1503,287 @@ fn sort_order_param(sort_order: SortOrder) -> &'static str {
         SortOrder::Ascending => "Ascending",
         SortOrder::Descending => "Descending",
     }
+}
+
+fn build_recently_played_episodes_request(
+    base: &str,
+    uid: &str,
+) -> (String, [(&'static str, &'static str); 8]) {
+    (
+        format!("{base}/Users/{uid}/Items"),
+        [
+            ("Recursive", "true"),
+            ("IncludeItemTypes", "Episode"),
+            ("Filters", "IsPlayed"),
+            ("SortBy", "DatePlayed"),
+            ("SortOrder", "Descending"),
+            ("Limit", "60"),
+            ("EnableImages", "false"),
+            ("EnableTotalRecordCount", "false"),
+        ],
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct UtcTimestamp {
+    unix_secs: i64,
+    nanos: u32,
+}
+
+impl UtcTimestamp {
+    fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        let bytes = trimmed.as_bytes();
+        if bytes.len() < 20 || !trimmed.is_ascii() {
+            return None;
+        }
+        if bytes[4] != b'-'
+            || bytes[7] != b'-'
+            || !matches!(bytes[10], b'T' | b't' | b' ')
+            || bytes[13] != b':'
+            || bytes[16] != b':'
+        {
+            return None;
+        }
+
+        let year = parse_ascii_u32(&bytes[0..4])?;
+        let month = parse_ascii_u32(&bytes[5..7])?;
+        let day = parse_ascii_u32(&bytes[8..10])?;
+        let hour = parse_ascii_u32(&bytes[11..13])?;
+        let minute = parse_ascii_u32(&bytes[14..16])?;
+        let second = parse_ascii_u32(&bytes[17..19])?;
+
+        if !(1..=12).contains(&month)
+            || day == 0
+            || day > days_in_month(i64::from(year), month)
+            || hour > 23
+            || minute > 59
+            || second > 59
+        {
+            return None;
+        }
+
+        let mut rest = &bytes[19..];
+        let mut nanos = 0_u32;
+        if let Some(after_dot) = rest.strip_prefix(b".") {
+            let frac_len = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
+            if frac_len == 0 {
+                return None;
+            }
+            let used = frac_len.min(9);
+            for &b in &after_dot[..used] {
+                nanos = nanos * 10 + u32::from(b - b'0');
+            }
+            for _ in used..9 {
+                nanos *= 10;
+            }
+            rest = &after_dot[frac_len..];
+        }
+
+        let offset_secs = parse_utc_offset_secs(rest)?;
+        let days = days_from_civil(i64::from(year), month, day);
+        let time_of_day = i64::from(hour) * 3_600 + i64::from(minute) * 60 + i64::from(second);
+        let local_secs = days.checked_mul(86_400)?.checked_add(time_of_day)?;
+        let unix_secs = local_secs.checked_sub(offset_secs)?;
+        Some(Self { unix_secs, nanos })
+    }
+}
+
+fn parse_ascii_u32(bytes: &[u8]) -> Option<u32> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut value = 0_u32;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
+    }
+    Some(value)
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400) as u64;
+    let m = u64::from(month);
+    let d = u64::from(day);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+fn parse_utc_offset_secs(bytes: &[u8]) -> Option<i64> {
+    match bytes {
+        [b'Z'] | [b'z'] => Some(0),
+        [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2] | [sign @ (b'+' | b'-'), h1, h2, m1, m2] => {
+            let hours = parse_ascii_u32(&[*h1, *h2])?;
+            let minutes = parse_ascii_u32(&[*m1, *m2])?;
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            let magnitude = i64::from(hours) * 3_600 + i64::from(minutes) * 60;
+            Some(if *sign == b'+' { magnitude } else { -magnitude })
+        }
+        _ => None,
+    }
+}
+
+fn trimmed_non_empty(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|v| !v.is_empty())
+}
+
+fn item_last_played(item: &RawBaseItem) -> Option<UtcTimestamp> {
+    item.user_data
+        .as_ref()
+        .and_then(|u| u.last_played_date.as_deref())
+        .and_then(UtcTimestamp::parse)
+}
+
+fn max_timestamp(a: Option<UtcTimestamp>, b: Option<UtcTimestamp>) -> Option<UtcTimestamp> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.max(y)),
+        (Some(x), None) => Some(x),
+        (None, Some(y)) => Some(y),
+        (None, None) => None,
+    }
+}
+
+fn compare_optional_timestamps_desc(a: Option<UtcTimestamp>, b: Option<UtcTimestamp>) -> Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => b.cmp(&a),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+struct ContinueWatchingCandidate {
+    item: RawBaseItem,
+    last_played: Option<UtcTimestamp>,
+    source_rank: u8,
+    original_index: usize,
+    is_next_up: bool,
+}
+
+fn merge_continue_watching_items(
+    base: &str,
+    resume_items: Vec<RawBaseItem>,
+    next_up_items: Vec<RawBaseItem>,
+    played_episodes: Vec<RawBaseItem>,
+    widths: ImageWidths,
+) -> Vec<MediaCard> {
+    let mut series_last_played: HashMap<String, UtcTimestamp> = HashMap::new();
+    for episode in played_episodes {
+        let Some(series_id) = trimmed_non_empty(episode.series_id.as_deref()) else {
+            continue;
+        };
+        let Some(played_at) = item_last_played(&episode) else {
+            continue;
+        };
+        match series_last_played.get_mut(series_id) {
+            Some(existing) if *existing >= played_at => {}
+            Some(existing) => *existing = played_at,
+            None => {
+                series_last_played.insert(series_id.to_string(), played_at);
+            }
+        }
+    }
+
+    let mut resume_candidates: Vec<ContinueWatchingCandidate> = resume_items
+        .into_iter()
+        .enumerate()
+        .map(|(original_index, item)| {
+            let own_ts = item_last_played(&item);
+            let series_ts = trimmed_non_empty(item.series_id.as_deref())
+                .and_then(|sid| series_last_played.get(sid).copied());
+            let last_played = own_ts.or(series_ts);
+            ContinueWatchingCandidate {
+                item,
+                last_played,
+                source_rank: 0,
+                original_index,
+                is_next_up: false,
+            }
+        })
+        .collect();
+    resume_candidates.sort_by(|a, b| {
+        compare_optional_timestamps_desc(a.last_played, b.last_played)
+            .then_with(|| a.original_index.cmp(&b.original_index))
+    });
+
+    let mut next_up_candidates: Vec<ContinueWatchingCandidate> = next_up_items
+        .into_iter()
+        .enumerate()
+        .map(|(original_index, item)| {
+            let own_ts = item_last_played(&item);
+            let series_ts = trimmed_non_empty(item.series_id.as_deref())
+                .and_then(|sid| series_last_played.get(sid).copied());
+            let last_played = max_timestamp(own_ts, series_ts);
+            ContinueWatchingCandidate {
+                item,
+                last_played,
+                source_rank: 1,
+                original_index,
+                is_next_up: true,
+            }
+        })
+        .collect();
+    next_up_candidates.sort_by(|a, b| {
+        compare_optional_timestamps_desc(a.last_played, b.last_played)
+            .then_with(|| a.original_index.cmp(&b.original_index))
+    });
+
+    let mut seen_ids = HashSet::with_capacity(resume_candidates.len() + next_up_candidates.len());
+    let mut seen_series = HashSet::new();
+    let mut merged = Vec::with_capacity(resume_candidates.len() + next_up_candidates.len());
+
+    for candidate in resume_candidates.into_iter().chain(next_up_candidates) {
+        if !seen_ids.insert(candidate.item.id.clone()) {
+            continue;
+        }
+        if let Some(series_id) = trimmed_non_empty(candidate.item.series_id.as_deref())
+            && !seen_series.insert(series_id.to_string())
+        {
+            continue;
+        }
+        merged.push(candidate);
+    }
+
+    merged.sort_by(|a, b| {
+        compare_optional_timestamps_desc(a.last_played, b.last_played)
+            .then_with(|| a.source_rank.cmp(&b.source_rank))
+            .then_with(|| a.original_index.cmp(&b.original_index))
+    });
+
+    merged
+        .into_iter()
+        .map(|entry| {
+            let mut card = mapper::map_card(base, entry.item, CardAspect::Backdrop, widths);
+            if entry.is_next_up {
+                card.progress_fraction = None;
+                card.can_resume = false;
+                card.badge = Some(CardBadge::NextUp);
+            }
+            card
+        })
+        .collect()
 }
 
 fn partition_home_libraries(views: Vec<RawBaseItem>) -> (Vec<LibrarySummary>, Vec<RawBaseItem>) {
@@ -4194,5 +4478,434 @@ mod tests {
             "MediaBrowser Client=\"Butterfin\", Device=\"Shield TV\", DeviceId=\"dev-1\""
         ));
         assert!(auth.ends_with(", Token=\"tok-logout-123\""));
+    }
+
+    #[test]
+    fn builds_lightweight_recently_played_episodes_request() {
+        let (url, query) = build_recently_played_episodes_request("https://jf.local", "usr-1");
+        assert_eq!(url, "https://jf.local/Users/usr-1/Items");
+        assert_eq!(
+            query,
+            [
+                ("Recursive", "true"),
+                ("IncludeItemTypes", "Episode"),
+                ("Filters", "IsPlayed"),
+                ("SortBy", "DatePlayed"),
+                ("SortOrder", "Descending"),
+                ("Limit", "60"),
+                ("EnableImages", "false"),
+                ("EnableTotalRecordCount", "false"),
+            ]
+        );
+        assert!(!query.iter().any(|(k, _)| *k == "Fields"));
+    }
+
+    #[test]
+    fn continue_watching_interleaves_chronologically_deduplicates_and_tags_next_up() {
+        use crate::domain::DisplayProfile;
+
+        let widths = DisplayProfile::Tv.image_widths();
+        let resume_items = decode::<RawItemsResponse>(
+            &json!({
+                "Items": [
+                    {
+                        "Id": "mov-old",
+                        "Name": "Arrival",
+                        "Type": "Movie",
+                        "RunTimeTicks": 60_000_000_000_u64,
+                        "ImageTags": { "Backdrop": "b-mov" },
+                        "UserData": {
+                            "PlaybackPositionTicks": 30_000_000_000_u64,
+                            "LastPlayedDate": "2026-04-10T10:00:00Z"
+                        }
+                    },
+                    {
+                        "Id": "ep-andor-older-resume",
+                        "Name": "Narkina 5",
+                        "Type": "Episode",
+                        "SeriesId": "ser-andor",
+                        "SeriesName": "Andor",
+                        "ParentIndexNumber": 1,
+                        "IndexNumber": 8,
+                        "RunTimeTicks": 30_000_000_000_u64,
+                        "UserData": {
+                            "PlaybackPositionTicks": 12_000_000_000_u64,
+                            "LastPlayedDate": "2026-04-10T09:00:00Z"
+                        }
+                    },
+                    {
+                        "Id": "ep-andor-resume",
+                        "Name": "One Way Out",
+                        "Type": "Episode",
+                        "SeriesId": "ser-andor",
+                        "SeriesName": "Andor",
+                        "ParentIndexNumber": 1,
+                        "IndexNumber": 10,
+                        "RunTimeTicks": 30_000_000_000_u64,
+                        "UserData": {
+                            "PlaybackPositionTicks": 15_000_000_000_u64,
+                            "LastPlayedDate": "2026-04-10T12:00:00.5Z"
+                        }
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .items;
+
+        let next_up_items = decode::<RawItemsResponse>(
+            &json!({
+                "Items": [
+                    {
+                        "Id": "ep-andor-next",
+                        "Name": "Daughter of Ferrix",
+                        "Type": "Episode",
+                        "SeriesId": "ser-andor",
+                        "SeriesName": "Andor",
+                        "ParentIndexNumber": 1,
+                        "IndexNumber": 11,
+                        "RunTimeTicks": 30_000_000_000_u64,
+                        "UserData": { "Played": false }
+                    },
+                    {
+                        "Id": "ep-sev-next",
+                        "Name": "Hello, Ms. Cobel",
+                        "Type": "Episode",
+                        "SeriesId": "ser-sev",
+                        "SeriesName": "Severance",
+                        "ParentIndexNumber": 2,
+                        "IndexNumber": 1,
+                        "RunTimeTicks": 30_000_000_000_u64,
+                        "UserData": { "Played": false }
+                    },
+                    {
+                        "Id": "ep-silo-next",
+                        "Name": "The Engineer",
+                        "Type": "Episode",
+                        "SeriesId": "ser-silo",
+                        "SeriesName": "Silo",
+                        "ParentIndexNumber": 2,
+                        "IndexNumber": 2,
+                        "RunTimeTicks": 30_000_000_000_u64,
+                        "UserData": { "Played": false }
+                    },
+                    {
+                        "Id": "mov-old",
+                        "Name": "Arrival",
+                        "Type": "Movie",
+                        "UserData": { "Played": false }
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .items;
+
+        let played_episodes = decode::<RawItemsResponse>(
+            &json!({
+                "Items": [
+                    {
+                        "Id": "ep-sev-s1e9",
+                        "Name": "The We We Are",
+                        "Type": "Episode",
+                        "SeriesId": "ser-sev",
+                        "UserData": {
+                            "Played": true,
+                            "LastPlayedDate": "2026-04-10T11:30:00.0000000Z"
+                        }
+                    },
+                    {
+                        "Id": "ep-sev-s1e8",
+                        "Name": "What's for Dinner?",
+                        "Type": "Episode",
+                        "SeriesId": "ser-sev",
+                        "UserData": {
+                            "Played": true,
+                            "LastPlayedDate": "2026-04-09T20:00:00Z"
+                        }
+                    },
+                    {
+                        "Id": "ep-silo-s2e1",
+                        "Name": "The Engineer Prev",
+                        "Type": "Episode",
+                        "SeriesId": "ser-silo",
+                        "UserData": {
+                            "Played": true,
+                            "LastPlayedDate": "2026-04-10T12:00:00Z"
+                        }
+                    },
+                    {
+                        "Id": "ep-andor-s1e9",
+                        "Name": "Nobody's Listening!",
+                        "Type": "Episode",
+                        "SeriesId": "ser-andor",
+                        "UserData": {
+                            "Played": true,
+                            "LastPlayedDate": "2026-04-10T15:00:00Z"
+                        }
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .items;
+
+        let cards = merge_continue_watching_items(
+            "https://jf.local",
+            resume_items,
+            next_up_items,
+            played_episodes,
+            widths,
+        );
+
+        let ids: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["ep-andor-resume", "ep-silo-next", "ep-sev-next", "mov-old"]
+        );
+
+        assert_eq!(
+            cards[0].badge,
+            Some(CardBadge::RemainingMinutes { minutes: 25 })
+        );
+        assert_eq!(cards[0].progress_fraction, Some(0.5));
+
+        assert_eq!(cards[1].badge, Some(CardBadge::NextUp));
+        assert_eq!(cards[1].progress_fraction, None);
+
+        assert_eq!(cards[2].badge, Some(CardBadge::NextUp));
+        assert_eq!(cards[2].progress_fraction, None);
+
+        assert_eq!(
+            cards[3].badge,
+            Some(CardBadge::RemainingMinutes { minutes: 50 })
+        );
+        assert_eq!(cards[3].progress_fraction, Some(0.5));
+    }
+
+    #[test]
+    fn continue_watching_falls_back_to_server_order_when_timestamps_missing_or_equal() {
+        use crate::domain::DisplayProfile;
+
+        let widths = DisplayProfile::Tv.image_widths();
+        let resume_items = decode::<RawItemsResponse>(
+            &json!({
+                "Items": [
+                    {
+                        "Id": "res-1",
+                        "Name": "Dune",
+                        "Type": "Movie",
+                        "RunTimeTicks": 60_000_000_000_u64,
+                        "UserData": { "PlaybackPositionTicks": 12_000_000_000_u64 }
+                    },
+                    {
+                        "Id": "res-2",
+                        "Name": "Contact",
+                        "Type": "Movie",
+                        "RunTimeTicks": 60_000_000_000_u64,
+                        "UserData": {
+                            "PlaybackPositionTicks": 12_000_000_000_u64,
+                            "LastPlayedDate": "2026-04-10T10:00:00Z"
+                        }
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .items;
+
+        let next_up_items = decode::<RawItemsResponse>(
+            &json!({
+                "Items": [
+                    {
+                        "Id": "next-1",
+                        "Name": "Ep 1",
+                        "Type": "Episode",
+                        "SeriesId": "ser-1",
+                        "SeriesName": "Show A",
+                        "UserData": { "LastPlayedDate": "2026-04-10T10:00:00.000Z" }
+                    },
+                    {
+                        "Id": "next-2",
+                        "Name": "Ep 2",
+                        "Type": "Episode",
+                        "SeriesId": "ser-2",
+                        "SeriesName": "Show B",
+                        "UserData": {}
+                    },
+                    {
+                        "Id": "next-3",
+                        "Name": "Ep 3",
+                        "Type": "Episode",
+                        "SeriesId": "ser-3",
+                        "SeriesName": "Show C"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .items;
+
+        let cards = merge_continue_watching_items(
+            "https://jf.local",
+            resume_items,
+            next_up_items,
+            Vec::new(),
+            widths,
+        );
+
+        let ids: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["res-2", "next-1", "res-1", "next-2", "next-3"]);
+    }
+
+    #[test]
+    fn continue_watching_parses_timezone_offsets_rejects_malformed_dates_and_clears_next_up_resume()
+    {
+        use crate::domain::DisplayProfile;
+
+        assert_eq!(
+            UtcTimestamp::parse("2026-04-10T10:00:00+00:00"),
+            UtcTimestamp::parse("2026-04-10T10:00:00Z")
+        );
+        assert_eq!(
+            UtcTimestamp::parse("2026-04-10T12:00:00+02:00"),
+            UtcTimestamp::parse("2026-04-10T10:00:00.0000000Z")
+        );
+        assert!(
+            UtcTimestamp::parse("2026-04-10T06:00:00-05:00").unwrap()
+                > UtcTimestamp::parse("2026-04-10T12:00:00+02:00").unwrap()
+        );
+        assert_eq!(
+            UtcTimestamp::parse("2026-04-10T06:30:00-0430"),
+            UtcTimestamp::parse("2026-04-10T11:00:00Z")
+        );
+        assert_eq!(UtcTimestamp::parse("zzz-not-a-timestamp"), None);
+        assert_eq!(UtcTimestamp::parse("2026-02-29T10:00:00Z"), None);
+        assert_eq!(UtcTimestamp::parse("2026-04-10T10:00:00"), None);
+        assert_eq!(UtcTimestamp::parse("2026-04-10T10:00:00.Z"), None);
+        assert_eq!(UtcTimestamp::parse("2026-04-10T24:00:00Z"), None);
+        assert_eq!(UtcTimestamp::parse("2026-04-10T10:00:00+25:00"), None);
+
+        let widths = DisplayProfile::Tv.image_widths();
+        let resume_items = decode::<RawItemsResponse>(
+            &json!({
+                "Items": [
+                    {
+                        "Id": "mov-garbage",
+                        "Name": "Garbage Date",
+                        "Type": "Movie",
+                        "RunTimeTicks": 60_000_000_000_u64,
+                        "UserData": {
+                            "PlaybackPositionTicks": 10_000_000_000_u64,
+                            "LastPlayedDate": "zzz-garbage"
+                        }
+                    },
+                    {
+                        "Id": "mov-plus-two",
+                        "Name": "Berlin Watch",
+                        "Type": "Movie",
+                        "RunTimeTicks": 60_000_000_000_u64,
+                        "UserData": {
+                            "PlaybackPositionTicks": 10_000_000_000_u64,
+                            "LastPlayedDate": "2026-04-10T12:00:00+02:00"
+                        }
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .items;
+
+        let next_up_items = decode::<RawItemsResponse>(
+            &json!({
+                "Items": [
+                    {
+                        "Id": "ep-minus-five",
+                        "Name": "New York Watch",
+                        "Type": "Episode",
+                        "SeriesId": "ser-ny",
+                        "SeriesName": "NY Show",
+                        "RunTimeTicks": 30_000_000_000_u64,
+                        "UserData": {
+                            "PlaybackPositionTicks": 15_000_000_000_u64,
+                            "Played": false
+                        }
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .items;
+
+        let played_episodes = decode::<RawItemsResponse>(
+            &json!({
+                "Items": [
+                    {
+                        "Id": "ep-ny-prev",
+                        "Name": "Prev",
+                        "Type": "Episode",
+                        "SeriesId": "ser-ny",
+                        "UserData": {
+                            "Played": true,
+                            "LastPlayedDate": "2026-04-10T06:00:00-05:00"
+                        }
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .items;
+
+        let cards = merge_continue_watching_items(
+            "https://jf.local",
+            resume_items,
+            next_up_items,
+            played_episodes,
+            widths,
+        );
+        let ids: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["ep-minus-five", "mov-plus-two", "mov-garbage"]);
+        assert_eq!(cards[0].badge, Some(CardBadge::NextUp));
+        assert_eq!(cards[0].progress_fraction, None);
+        assert!(!cards[0].can_resume);
+
+        let fallback_played = parse_optional_items_response(Err(ButterfinError::Network {
+            reason: "timeout".into(),
+        }));
+        assert!(fallback_played.is_empty());
+        let fallback_cards = merge_continue_watching_items(
+            "https://jf.local",
+            Vec::new(),
+            decode::<RawItemsResponse>(
+                &json!({
+                    "Items": [
+                        {
+                            "Id": "ep-fallback",
+                            "Name": "Fallback",
+                            "Type": "Episode",
+                            "SeriesId": "ser-fb",
+                            "SeriesName": "Fallback Show"
+                        }
+                    ]
+                })
+                .to_string(),
+            )
+            .unwrap()
+            .items,
+            fallback_played,
+            widths,
+        );
+        assert_eq!(fallback_cards.len(), 1);
+        assert_eq!(fallback_cards[0].id, "ep-fallback");
+        assert_eq!(fallback_cards[0].badge, Some(CardBadge::NextUp));
+        assert!(!fallback_cards[0].can_resume);
     }
 }

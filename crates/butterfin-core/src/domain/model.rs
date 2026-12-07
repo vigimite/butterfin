@@ -567,8 +567,8 @@ impl DisplayProfile {
     pub(crate) const fn image_widths(self) -> ImageWidths {
         match self {
             Self::Tv => ImageWidths {
-                poster_px: 260,
-                card_px: 480,
+                poster_px: 320,
+                card_px: 560,
                 backdrop_px: 1280,
             },
             Self::Mobile => ImageWidths {
@@ -717,7 +717,6 @@ pub struct LibraryScanStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RailKind {
     ContinueWatching,
-    NextUp,
     Latest { library_name: String },
 }
 
@@ -747,6 +746,7 @@ pub enum CardClickAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum CardBadge {
     RemainingMinutes { minutes: u32 },
+    NextUp,
     UnwatchedCount { count: u32 },
 }
 
@@ -1433,8 +1433,8 @@ mod tests {
         assert_eq!(
             DisplayProfile::Tv.image_widths(),
             ImageWidths {
-                poster_px: 260,
-                card_px: 480,
+                poster_px: 320,
+                card_px: 560,
                 backdrop_px: 1280,
             }
         );

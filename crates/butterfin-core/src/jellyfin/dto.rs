@@ -367,6 +367,8 @@ pub(super) struct RawUserData {
     pub(super) played: bool,
     #[serde(default)]
     pub(super) is_favorite: bool,
+    #[serde(default)]
+    pub(super) last_played_date: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

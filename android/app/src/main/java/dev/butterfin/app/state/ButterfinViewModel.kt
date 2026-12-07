@@ -4801,7 +4801,16 @@ internal fun ReadyState.withItemPlayed(
             isPlayed = played,
             progressFraction = null,
             canResume = false,
-            badge = if (card.badge is CardBadge.RemainingMinutes) null else card.badge,
+            badge =
+                when (card.badge) {
+                    is CardBadge.RemainingMinutes,
+                    CardBadge.NextUp,
+                    -> null
+
+                    is CardBadge.UnwatchedCount,
+                    null,
+                    -> card.badge
+                },
         )
     }
     val mapped =

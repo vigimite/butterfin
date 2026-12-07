@@ -28,6 +28,7 @@
     <string name="badge_watched">Watched</string>
     <string name="badge_favorite">Favorite</string>
     <string name="badge_remaining">%1$s left</string>
+    <string name="badge_next_up">Next</string>
 
     <!-- Navigation and shell -->
     <string name="nav_home">Home</string>
@@ -102,14 +103,10 @@
 
     <!-- Home -->
     <string name="rail_continue_watching">Continue Watching</string>
-    <string name="rail_next_up">Next Up</string>
     <string name="rail_latest_in">Latest in %1$s</string>
     <string name="home_loading_libraries">Loading your libraries…</string>
     <string name="home_no_libraries">No video libraries found for this user.</string>
     <string name="home_refreshing">Refreshing…</string>
-    <string name="home_hint_play">Select to play · Hold Select for options</string>
-    <string name="home_hint_series">Select for episodes · Hold Select for options</string>
-    <string name="home_hint_collection">Select to browse · Hold Select for options</string>
 
     <!-- Favorites -->
     <string name="favorites_tab_all">All</string>

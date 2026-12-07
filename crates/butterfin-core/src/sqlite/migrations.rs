@@ -52,6 +52,11 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0008_account_pin.sql"),
         hook: None,
     },
+    Migration {
+        version: 9,
+        sql: include_str!("migrations/0009_unified_continue_watching.sql"),
+        hook: None,
+    },
 ];
 
 #[cfg(test)]

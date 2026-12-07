@@ -132,6 +132,7 @@ import dev.butterfin.app.ui.mobile.MOBILE_PIN_SHEET_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_PROFILE_LOCK_BADGE_TAG_PREFIX
 import dev.butterfin.app.ui.mobile.MobileDetailScreen
 import dev.butterfin.app.ui.mobile.MobileLibraryScreen
+import dev.butterfin.app.ui.mobile.MobileMediaCard
 import dev.butterfin.app.ui.mobile.MobileRoot
 import dev.butterfin.app.ui.mobile.MobileSettingsScreen
 import dev.butterfin.app.ui.mobile.alphabetLetterIndexForOffset
@@ -162,6 +163,8 @@ import dev.butterfin.app.ui.shared.AppAboutInfo
 import dev.butterfin.app.ui.shared.BUTTERFIN_WEBSITE_URL
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.LibraryAlphabet
+import dev.butterfin.app.ui.shared.MEDIA_ARTWORK_PLACEHOLDER_TEST_TAG
+import dev.butterfin.app.ui.shared.MEDIA_ARTWORK_PLACEHOLDER_TITLE_TEST_TAG
 import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
 import dev.butterfin.app.ui.shared.formatQuickConnectCode
 import dev.butterfin.app.ui.shared.formatTimestampMs
@@ -177,6 +180,8 @@ import dev.butterfin.app.ui.tv.TV_PIN_DOTS_TEST_TAG
 import dev.butterfin.app.ui.tv.TV_PIN_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.TV_PROFILE_CONTEXT_MENU_TEST_TAG
 import dev.butterfin.app.ui.tv.TV_PROFILE_LOCK_BADGE_TAG_PREFIX
+import dev.butterfin.app.ui.tv.TvBackdropScrim
+import dev.butterfin.app.ui.tv.TvCardCaptionMode
 import dev.butterfin.app.ui.tv.TvCollectionScreen
 import dev.butterfin.app.ui.tv.TvDetailScreen
 import dev.butterfin.app.ui.tv.TvIdleScreen
@@ -224,6 +229,7 @@ import uniffi.butterfin_core.IdleBackdropItem
 import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemMetadata
+import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LanguageOption
 import uniffi.butterfin_core.LanguagePreferences
 import uniffi.butterfin_core.LibraryFilterOptions
@@ -272,6 +278,8 @@ import uniffi.butterfin_core.SubtitleTrack
 import uniffi.butterfin_core.TrickplayTrack
 import uniffi.butterfin_core.VideoResolutionTier
 import uniffi.butterfin_core.WatchStatusFilter
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.time.Duration
 import kotlin.math.abs
 
@@ -12500,6 +12508,339 @@ class TvFocusInvariantsTest {
         assertTrue(canCancelSignInToProfiles(recoveryConnecting))
         assertFalse(canCancelSignInToProfiles(recoveryConnecting.copy(isSubmitting = true)))
         assertFalse(canCancelSignInToProfiles(recoveryConnecting.copy(canCancelToProfiles = false)))
+    }
+
+    @Test
+    fun tvLeftRailSearchAboveHomeDispatchesOpenSearchAndPreservesFocusInvariants() {
+        val events = mutableListOf<AppEvent>()
+        var exitCalls = 0
+        val searchLabel = composeRule.activity.getString(R.string.search_title)
+        val homeLabel = composeRule.activity.getString(R.string.nav_home)
+        val favoritesLabel = composeRule.activity.getString(R.string.nav_favorites)
+        val settingsLabel = composeRule.activity.getString(R.string.settings_title)
+        val switchProfileDesc = composeRule.activity.getString(R.string.nav_switch_profile, "alice")
+        val searchTriggerLabel = composeRule.activity.getString(R.string.search_trigger_all)
+        val homeCard = sampleSearchCard("home-1", "Dune").copy(aspect = CardAspect.BACKDROP)
+        val base = sampleLibraryReadyState()
+        val ready =
+            base.copy(
+                backStack = listOf(AppDestination.Home),
+                home =
+                    base.home.copy(
+                        rails =
+                            listOf(
+                                MediaRail(
+                                    id = "continue-watching",
+                                    kind = RailKind.ContinueWatching,
+                                    items = listOf(homeCard),
+                                ),
+                            ),
+                    ),
+            )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(ready),
+                    dispatch = { events.add(it) },
+                    onExitApp = { exitCalls += 1 },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val cardNode = composeRule.onNode(hasContentDescription("Dune") and isFocusable())
+        cardNode.assertIsFocused()
+        composeRule.onNodeWithText(searchTriggerLabel).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(homeLabel).filterToOne(isFocusable()).assertIsFocused()
+        assertEquals(0, exitCalls)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(searchLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf<AppEvent>(AppEvent.OpenSearch(SearchScope.ALL)), events)
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(homeLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(favoritesLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Movies").filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Shows").filterToOne(isFocusable()).assertIsFocused()
+
+        val profileRailNode = composeRule.onNodeWithContentDescription(switchProfileDesc)
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        profileRailNode.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(settingsLabel).filterToOne(isFocusable()).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        profileRailNode.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.OpenSearch(SearchScope.ALL),
+                AppEvent.OpenProfilePicker,
+            ),
+            events,
+        )
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        cardNode.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(homeLabel).filterToOne(isFocusable()).assertIsFocused()
+        assertEquals(0, exitCalls)
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(1, exitCalls)
+    }
+
+    @Test
+    fun tvHomeRendersUnifiedContinueWatchingBadgesAndTitleOnlyPosters() {
+        val continueWatchingTitle = composeRule.activity.getString(R.string.rail_continue_watching)
+        val latestMoviesTitle = composeRule.activity.getString(R.string.rail_latest_in, "Movies")
+        val nextUpLabel = composeRule.activity.getString(R.string.badge_next_up)
+        val remainingLabel =
+            composeRule.activity.getString(
+                R.string.badge_remaining,
+                composeRule.activity.getString(R.string.duration_minutes, 42),
+            )
+        val resumeMovie =
+            MediaCard(
+                id = "mov-dune",
+                title = "Dune",
+                subtitle = ItemSubtitle.Year(2021u),
+                metadata = ItemMetadata(year = 2021u, runtimeMinutes = 155u, communityRating = 8.0f, officialRating = "PG-13"),
+                overview = "Paul Atreides leads nomadic tribes in a battle to control the desert planet Arrakis.",
+                badge = CardBadge.RemainingMinutes(42u),
+                kind = MediaKind.MOVIE,
+                aspect = CardAspect.BACKDROP,
+                clickAction = CardClickAction.PLAY,
+                seriesId = null,
+                seriesName = null,
+                imageUrl = null,
+                backdropUrl = null,
+                progressFraction = 0.45f,
+                canResume = true,
+                isPlayed = false,
+                isFavorite = false,
+            )
+        val nextUpEpisode =
+            MediaCard(
+                id = "ep-sev-204",
+                title = "Severance",
+                subtitle =
+                    ItemSubtitle.Episode(
+                        seasonNumber = 2u,
+                        episodeNumber = 4u,
+                        episodeTitle = "Woe's Hollow",
+                    ),
+                metadata = ItemMetadata(year = 2025u, runtimeMinutes = 52u, communityRating = 8.9f, officialRating = "TV-MA"),
+                overview = "The team embarks on an outdoor retreat.",
+                badge = CardBadge.NextUp,
+                kind = MediaKind.EPISODE,
+                aspect = CardAspect.BACKDROP,
+                clickAction = CardClickAction.PLAY,
+                seriesId = "ser-sev",
+                seriesName = "Severance",
+                imageUrl = null,
+                backdropUrl = null,
+                progressFraction = null,
+                canResume = false,
+                isPlayed = false,
+                isFavorite = false,
+            )
+        val latestMovie =
+            MediaCard(
+                id = "mov-contact",
+                title = "Contact",
+                subtitle = ItemSubtitle.Year(1997u),
+                metadata = ItemMetadata(year = 1997u, runtimeMinutes = 150u, communityRating = 7.5f, officialRating = "PG"),
+                overview = "Dr. Ellie Arroway discovers a signal from deep space.",
+                badge = null,
+                kind = MediaKind.MOVIE,
+                aspect = CardAspect.POSTER,
+                clickAction = CardClickAction.PLAY,
+                seriesId = null,
+                seriesName = null,
+                imageUrl = null,
+                backdropUrl = null,
+                progressFraction = null,
+                canResume = false,
+                isPlayed = false,
+                isFavorite = false,
+            )
+        val base = sampleLibraryReadyState()
+        val ready =
+            base.copy(
+                backStack = listOf(AppDestination.Home),
+                home =
+                    base.home.copy(
+                        rails =
+                            listOf(
+                                MediaRail(
+                                    id = "continue-watching",
+                                    kind = RailKind.ContinueWatching,
+                                    items = listOf(resumeMovie, nextUpEpisode),
+                                ),
+                                MediaRail(
+                                    id = "latest-movies",
+                                    kind = RailKind.Latest(libraryName = "Movies"),
+                                    items = listOf(latestMovie),
+                                ),
+                            ),
+                    ),
+            )
+
+        val playedReady = ready.withItemPlayed(nextUpEpisode.id, true)
+        assertNull(
+            playedReady.home.rails
+                .first()
+                .items
+                .first { it.id == nextUpEpisode.id }
+                .badge,
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = AppUiState.Ready(ready),
+                    dispatch = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(continueWatchingTitle).assertIsDisplayed()
+        composeRule.onNodeWithText(latestMoviesTitle).assertIsDisplayed()
+        composeRule.onNodeWithText(remainingLabel, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(nextUpLabel, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("S2 E4 · Woe's Hollow", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1997", substring = true, useUnmergedTree = true).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasContentDescription("Contact") and isFocusable()).assertIsFocused()
+        composeRule.onNodeWithText("1997", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun mediaArtworkPlaceholderShowsTitleOnMissingCardsAndOmitsItOnBackdrops() {
+        val posterCard = sampleSearchCard("mov-1", "Arrival")
+        val overlayCard =
+            posterCard.copy(
+                id = "ep-1",
+                title = "Andor",
+                kind = MediaKind.EPISODE,
+                aspect = CardAspect.BACKDROP,
+                badge = CardBadge.NextUp,
+            )
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            val loadingCard = posterCard.copy(imageUrl = "http://127.0.0.1:${server.localPort}/loading.webp")
+            var mode by mutableStateOf("tv-poster")
+
+            composeRule.setContent {
+                ButterfinTheme {
+                    when (mode) {
+                        "tv-poster" -> {
+                            TvMediaCard(
+                                card = posterCard,
+                                onClick = {},
+                                onLongClick = {},
+                            )
+                        }
+
+                        "tv-loading" -> {
+                            TvMediaCard(
+                                card = loadingCard,
+                                onClick = {},
+                                onLongClick = {},
+                            )
+                        }
+
+                        "tv-overlay" -> {
+                            TvMediaCard(
+                                card = overlayCard,
+                                onClick = {},
+                                onLongClick = {},
+                                captionMode = TvCardCaptionMode.Overlay,
+                            )
+                        }
+
+                        "mobile-poster" -> {
+                            MobileMediaCard(
+                                card = posterCard,
+                                onClick = {},
+                                onLongClick = {},
+                            )
+                        }
+
+                        else -> {
+                            TvBackdropScrim(
+                                backdropUrl = null,
+                                contentDescription = "Arrival",
+                                modifier = Modifier.size(width = 320.dp, height = 180.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag(MEDIA_ARTWORK_PLACEHOLDER_TEST_TAG, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag(MEDIA_ARTWORK_PLACEHOLDER_TITLE_TEST_TAG, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("Arrival").assertIsDisplayed()
+
+            composeRule.runOnIdle { mode = "tv-loading" }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag(MEDIA_ARTWORK_PLACEHOLDER_TEST_TAG, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag(MEDIA_ARTWORK_PLACEHOLDER_TITLE_TEST_TAG, useUnmergedTree = true).assertDoesNotExist()
+
+            composeRule.runOnIdle { mode = "tv-overlay" }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag(MEDIA_ARTWORK_PLACEHOLDER_TEST_TAG, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag(MEDIA_ARTWORK_PLACEHOLDER_TITLE_TEST_TAG, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithContentDescription("Andor").assertIsDisplayed()
+
+            composeRule.runOnIdle { mode = "mobile-poster" }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag(MEDIA_ARTWORK_PLACEHOLDER_TEST_TAG, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag(MEDIA_ARTWORK_PLACEHOLDER_TITLE_TEST_TAG, useUnmergedTree = true).assertIsDisplayed()
+
+            composeRule.runOnIdle { mode = "backdrop" }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag(MEDIA_ARTWORK_PLACEHOLDER_TEST_TAG, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag(MEDIA_ARTWORK_PLACEHOLDER_TITLE_TEST_TAG, useUnmergedTree = true).assertDoesNotExist()
+        }
     }
 }
 

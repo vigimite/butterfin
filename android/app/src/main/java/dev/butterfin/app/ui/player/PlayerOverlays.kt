@@ -91,6 +91,7 @@ import dev.butterfin.app.ui.shared.subtitleSyncHintLabel
 import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
+import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaVersionOption
 import uniffi.butterfin_core.PlayMethod
@@ -1972,6 +1973,7 @@ internal fun UpNextCard(
             MediaArtwork(
                 url = state.episode.imageUrl,
                 contentDescription = state.episode.title,
+                mediaKind = MediaKind.EPISODE,
                 crossfadeMs = 0,
                 modifier =
                     Modifier
@@ -2366,6 +2368,8 @@ private fun PickerOptionRow(
                     MediaArtwork(
                         url = imageUrl,
                         contentDescription = title,
+                        mediaKind = MediaKind.EPISODE,
+                        compactPlaceholder = true,
                         crossfadeMs = 0,
                         modifier =
                             Modifier
@@ -2426,6 +2430,8 @@ private fun PickerOptionRow(
                     MediaArtwork(
                         url = imageUrl,
                         contentDescription = title,
+                        mediaKind = MediaKind.EPISODE,
+                        compactPlaceholder = true,
                         crossfadeMs = 0,
                         modifier =
                             Modifier

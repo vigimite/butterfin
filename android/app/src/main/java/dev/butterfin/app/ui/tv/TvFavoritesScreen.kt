@@ -474,8 +474,8 @@ private fun TvFavoritesRail(
             LazyRow(
                 state = rowState,
                 modifier = Modifier.focusRestorer(),
-                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 itemsIndexed(
                     items = cards,

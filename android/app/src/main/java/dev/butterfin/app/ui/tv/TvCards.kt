@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,6 +62,17 @@ import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
 
 private val PILL_SHAPE = RoundedCornerShape(999.dp)
+private val TV_CARD_SHAPE = RoundedCornerShape(12.dp)
+private val TV_POSTER_CARD_WIDTH = 140.dp
+private val TV_LANDSCAPE_CARD_WIDTH = 264.dp
+private const val TV_POSTER_ASPECT_RATIO = 2f / 3f
+private const val TV_LANDSCAPE_ASPECT_RATIO = 264f / 148f
+
+internal enum class TvCardCaptionMode {
+    Standard,
+    TitleOnly,
+    Overlay,
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -94,6 +107,7 @@ internal fun TvMediaCard(
     highlighted: Boolean = false,
     onFocused: (() -> Unit)? = null,
     forcePoster: Boolean = false,
+    captionMode: TvCardCaptionMode = TvCardCaptionMode.Standard,
     focusRequester: FocusRequester? = null,
 ) {
     val colors = ButterfinTheme.colors
@@ -106,7 +120,7 @@ internal fun TvMediaCard(
     val anchorRef = remember { AnchorBoundsRef() }
     val accentBorder =
         remember(colors.accent) {
-            Border(BorderStroke(2.dp, colors.accent))
+            Border(BorderStroke(2.dp, colors.accent), shape = TV_CARD_SHAPE)
         }
     val usePoster =
         forcePoster ||
@@ -114,14 +128,16 @@ internal fun TvMediaCard(
                 CardAspect.POSTER -> true
                 CardAspect.BACKDROP -> false
             }
-    val cardWidth = if (usePoster) 118.dp else 216.dp
-    val imageHeight = if (usePoster) 177.dp else 122.dp
+    val cardWidth = if (usePoster) TV_POSTER_CARD_WIDTH else TV_LANDSCAPE_CARD_WIDTH
+    val cardAspectRatio = if (usePoster) TV_POSTER_ASPECT_RATIO else TV_LANDSCAPE_ASPECT_RATIO
+    val isOverlayCaption = captionMode == TvCardCaptionMode.Overlay
 
     Column(modifier = modifier.width(cardWidth)) {
         Card(
             onClick = onClick,
             onLongClick = { onLongClick(anchorRef.snapshot()) },
-            scale = CardDefaults.scale(focusedScale = 1.04f),
+            shape = CardDefaults.shape(shape = TV_CARD_SHAPE),
+            scale = CardDefaults.scale(focusedScale = 1.06f),
             border =
                 CardDefaults.border(
                     border = if (highlighted) accentBorder else Border.None,
@@ -130,8 +146,8 @@ internal fun TvMediaCard(
             glow = CardDefaults.glow(),
             modifier =
                 Modifier
-                    .width(cardWidth)
-                    .height(imageHeight)
+                    .fillMaxWidth()
+                    .aspectRatio(cardAspectRatio)
                     .captureAnchorBounds(anchorRef)
                     .semantics { contentDescription = card.title }
                     .then(
@@ -155,28 +171,54 @@ internal fun TvMediaCard(
             MediaThumbnailBox(
                 imageUrl = card.imageUrl,
                 contentDescription = card.title,
+                mediaKind = card.kind,
+                placeholderTitle = if (isOverlayCaption) null else card.title,
                 isPlayed = card.isPlayed,
                 isFavorite = card.isFavorite,
                 remainingBadge = remainingBadgeText(card.badge),
                 progressFraction = card.progressFraction,
+                overlayCaptionTitle = if (isOverlayCaption) card.title else null,
+                overlayCaptionSubtitle =
+                    if (isOverlayCaption) {
+                        itemSubtitleText(card.subtitle, includeYear = false)
+                    } else {
+                        null
+                    },
+                crossfadeMs = 0,
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        Spacer(Modifier.height(5.dp))
-        BasicText(
-            text = card.title,
-            style = titleStyle,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        val subtitle = itemSubtitleText(card.subtitle)
-        if (!subtitle.isNullOrBlank()) {
-            BasicText(
-                text = subtitle,
-                style = subtitleStyle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        when (captionMode) {
+            TvCardCaptionMode.Overlay -> Unit
+
+            TvCardCaptionMode.TitleOnly -> {
+                Spacer(Modifier.height(6.dp))
+                BasicText(
+                    text = card.title,
+                    style = titleStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            TvCardCaptionMode.Standard -> {
+                Spacer(Modifier.height(6.dp))
+                BasicText(
+                    text = card.title,
+                    style = titleStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val subtitle = itemSubtitleText(card.subtitle)
+                if (!subtitle.isNullOrBlank()) {
+                    BasicText(
+                        text = subtitle,
+                        style = subtitleStyle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }
@@ -437,13 +479,24 @@ internal fun TvBackdropScrim(
     contentDescription: String,
     modifier: Modifier = Modifier,
     crossfadeMs: Int = 200,
+    fillBackgroundWhenEmpty: Boolean = true,
 ) {
     val background = ButterfinTheme.colors.background
-    Box(modifier = modifier.background(background)) {
+    Box(
+        modifier =
+            modifier.then(
+                if (backdropUrl == null && fillBackgroundWhenEmpty) {
+                    Modifier.background(background)
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
         if (backdropUrl != null) {
             MediaArtwork(
                 url = backdropUrl,
                 contentDescription = contentDescription,
+                showPlaceholder = false,
                 modifier = Modifier.fillMaxSize(),
                 crossfadeMs = crossfadeMs,
             )
@@ -454,15 +507,16 @@ internal fun TvBackdropScrim(
                         .drawWithCache {
                             val horizontal =
                                 Brush.horizontalGradient(
-                                    0.0f to background,
-                                    0.36f to background.copy(alpha = 0.94f),
-                                    0.68f to background.copy(alpha = 0.52f),
-                                    1.0f to background.copy(alpha = 0.20f),
+                                    0.0f to background.copy(alpha = 0.96f),
+                                    0.32f to background.copy(alpha = 0.88f),
+                                    0.62f to background.copy(alpha = 0.36f),
+                                    1.0f to background.copy(alpha = 0.10f),
                                 )
                             val vertical =
                                 Brush.verticalGradient(
-                                    0.0f to background.copy(alpha = 0.18f),
-                                    0.55f to background.copy(alpha = 0.32f),
+                                    0.0f to background.copy(alpha = 0.20f),
+                                    0.42f to background.copy(alpha = 0.28f),
+                                    0.74f to background.copy(alpha = 0.80f),
                                     1.0f to background,
                                 )
                             onDrawBehind {

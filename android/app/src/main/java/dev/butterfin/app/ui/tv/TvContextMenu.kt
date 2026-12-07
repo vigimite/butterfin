@@ -168,6 +168,8 @@ internal fun TvContextMenuOverlay(
                     MediaArtwork(
                         url = imageUrl,
                         contentDescription = menu.title,
+                        mediaKind = menu.kind,
+                        compactPlaceholder = true,
                         crossfadeMs = 0,
                         modifier =
                             Modifier

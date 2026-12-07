@@ -3,6 +3,7 @@ package dev.butterfin.app.ui.tv
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -44,13 +46,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -82,10 +89,15 @@ import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.IdleBackdropItem
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaRail
+import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SessionSummary
 
-private val RAIL_ITEM_SHAPE = RoundedCornerShape(8.dp)
-private val RAIL_INDICATOR_SHAPE = RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)
+internal val TV_COLLAPSED_RAIL_WIDTH = 56.dp
+private val TV_EXPANDED_RAIL_WIDTH = 212.dp
+private val TV_COLLAPSED_SCRIM_WIDTH = 88.dp
+private val TV_EXPANDED_SCRIM_WIDTH = 300.dp
+private val RAIL_ITEM_SHAPE = RoundedCornerShape(999.dp)
+private const val RAIL_ANIMATION_MS = 180
 private const val IDLE_OVERLAY_ENTER_FADE_MS = 600
 private const val IDLE_OVERLAY_EXIT_FADE_MS = 220
 
@@ -469,13 +481,23 @@ private fun TvBrowseShell(
         }
     }
 
+    val contentStartPadding =
+        when (ready.activeNav) {
+            NavDestination.Home -> 0.dp
+
+            NavDestination.Favorites,
+            is NavDestination.Library,
+            NavDestination.Settings,
+            -> TV_COLLAPSED_RAIL_WIDTH
+        }
+
     Box(modifier = Modifier.fillMaxSize()) {
         key(ready.activeNav) {
             Box(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .padding(start = 48.dp)
+                        .padding(start = contentStartPadding)
                         .focusRequester(contentFocus)
                         .focusRestorer(initialContentFocus)
                         .focusGroup(),
@@ -578,10 +600,22 @@ private fun TvOverlayRail(
     val colors = ButterfinTheme.colors
     var railHasFocus by remember { mutableStateOf(false) }
     val selectedRailFocus = remember { FocusRequester() }
-    val railWidth by animateDpAsState(
-        targetValue = if (railHasFocus) 172.dp else 48.dp,
-        label = "tvRailWidth",
-    )
+    val railWidthState =
+        animateDpAsState(
+            targetValue = if (railHasFocus) TV_EXPANDED_RAIL_WIDTH else TV_COLLAPSED_RAIL_WIDTH,
+            animationSpec = tween(durationMillis = RAIL_ANIMATION_MS),
+            label = "tvRailWidth",
+        )
+    val expansionAlphaState =
+        animateFloatAsState(
+            targetValue = if (railHasFocus) 1f else 0f,
+            animationSpec = tween(durationMillis = RAIL_ANIMATION_MS),
+            label = "tvRailExpansionAlpha",
+        )
+    val showLabels by remember {
+        derivedStateOf { railHasFocus || expansionAlphaState.value > 0.01f }
+    }
+    val labelAlpha = remember(expansionAlphaState) { { expansionAlphaState.value } }
     val contentRightModifier =
         remember(contentFocus, allowFocus) {
             Modifier.focusProperties {
@@ -590,13 +624,68 @@ private fun TvOverlayRail(
             }
         }
 
-    Row(modifier = modifier) {
+    Box(modifier = modifier) {
+        Spacer(
+            modifier =
+                Modifier
+                    .width(TV_EXPANDED_SCRIM_WIDTH)
+                    .fillMaxHeight()
+                    .drawWithCache {
+                        val collapsedWidthPx = TV_COLLAPSED_SCRIM_WIDTH.toPx().coerceAtMost(size.width)
+                        val collapsedSize = Size(collapsedWidthPx, size.height)
+                        val collapsedBrush =
+                            Brush.horizontalGradient(
+                                colorStops =
+                                    arrayOf(
+                                        0.0f to colors.background.copy(alpha = 0.80f),
+                                        0.56f to colors.background.copy(alpha = 0.40f),
+                                        1.0f to Color.Transparent,
+                                    ),
+                                startX = 0f,
+                                endX = collapsedWidthPx,
+                            )
+                        val expandedBrush =
+                            Brush.horizontalGradient(
+                                0.0f to colors.railSurface.copy(alpha = 0.98f),
+                                0.64f to colors.railSurface.copy(alpha = 0.94f),
+                                0.84f to colors.railSurface.copy(alpha = 0.56f),
+                                1.0f to Color.Transparent,
+                            )
+                        onDrawBehind {
+                            val progress = expansionAlphaState.value
+                            if (progress < 0.999f) {
+                                drawRect(
+                                    brush = collapsedBrush,
+                                    size = collapsedSize,
+                                    alpha = 1f - progress,
+                                )
+                            }
+                            if (progress > 0.001f) {
+                                drawRect(
+                                    brush = expandedBrush,
+                                    alpha = progress,
+                                )
+                            }
+                        }
+                    },
+        )
+
         Column(
             modifier =
                 Modifier
-                    .width(railWidth)
-                    .fillMaxHeight()
-                    .background(colors.railSurface)
+                    .layout { measurable, constraints ->
+                        val widthPx =
+                            railWidthState.value
+                                .roundToPx()
+                                .coerceIn(constraints.minWidth, constraints.maxWidth)
+                        val placeable =
+                            measurable.measure(
+                                constraints.copy(minWidth = widthPx, maxWidth = widthPx),
+                            )
+                        layout(widthPx, placeable.height) {
+                            placeable.placeRelative(0, 0)
+                        }
+                    }.fillMaxHeight()
                     .clipToBounds()
                     .onFocusChanged {
                         val hasFocus = it.hasFocus
@@ -612,18 +701,18 @@ private fun TvOverlayRail(
                             }
                         }
                     }.focusGroup()
-                    .padding(horizontal = 6.dp, vertical = 14.dp),
+                    .padding(horizontal = 8.dp, vertical = 16.dp),
         ) {
             Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = 6.dp, end = 6.dp, bottom = 12.dp),
+                        .padding(start = 7.dp, end = 7.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ButterfinMark(size = 24.dp)
-                if (railHasFocus) {
-                    Spacer(Modifier.width(8.dp))
+                ButterfinMark(size = 26.dp)
+                if (showLabels) {
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleSmall,
@@ -631,6 +720,7 @@ private fun TvOverlayRail(
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.graphicsLayer { alpha = labelAlpha() },
                     )
                 }
             }
@@ -638,33 +728,59 @@ private fun TvOverlayRail(
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(vertical = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                item(key = "nav-home") {
+                item(key = "nav-search", contentType = "rail-action") {
+                    TvRailItem(
+                        icon = ButterfinIcons.Search,
+                        label = stringResource(R.string.search_title),
+                        selected = null,
+                        expanded = showLabels,
+                        labelAlpha = labelAlpha,
+                        onClick = { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) },
+                        modifier = contentRightModifier,
+                    )
+                }
+                item(key = "nav-home", contentType = "rail-nav") {
                     TvRailItem(
                         icon = ButterfinIcons.Home,
                         label = stringResource(R.string.nav_home),
                         selected = activeNav == NavDestination.Home,
-                        expanded = railHasFocus,
+                        expanded = showLabels,
+                        labelAlpha = labelAlpha,
                         onClick = { dispatch(AppEvent.SelectNav(NavDestination.Home)) },
                         modifier = contentRightModifier,
                         focusRequester = if (activeNav == NavDestination.Home) selectedRailFocus else null,
                     )
                 }
-                item(key = "nav-favorites") {
+                item(key = "nav-favorites", contentType = "rail-nav") {
                     TvRailItem(
                         icon = ButterfinIcons.Favorite,
                         label = stringResource(R.string.nav_favorites),
                         selected = activeNav == NavDestination.Favorites,
-                        expanded = railHasFocus,
+                        expanded = showLabels,
+                        labelAlpha = labelAlpha,
                         onClick = { dispatch(AppEvent.SelectNav(NavDestination.Favorites)) },
                         modifier = contentRightModifier,
                         focusRequester = if (activeNav == NavDestination.Favorites) selectedRailFocus else null,
                     )
                 }
+                if (libraries.isNotEmpty()) {
+                    item(key = "nav-separator", contentType = "rail-separator") {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .height(1.dp)
+                                    .background(colors.subtleBorder.copy(alpha = 0.35f)),
+                        )
+                    }
+                }
                 items(
                     items = libraries,
                     key = { lib -> "nav-lib-${lib.id}" },
+                    contentType = { "rail-nav" },
                 ) { lib ->
                     val activeLib = activeNav as? NavDestination.Library
                     val isSelected = activeLib?.libraryId == lib.id
@@ -672,7 +788,8 @@ private fun TvOverlayRail(
                         icon = ButterfinIcons.forLibrary(lib.kind),
                         label = lib.name,
                         selected = isSelected,
-                        expanded = railHasFocus,
+                        expanded = showLabels,
+                        labelAlpha = labelAlpha,
                         onClick = {
                             dispatch(AppEvent.SelectNav(NavDestination.Library(lib.id, lib.name)))
                         },
@@ -682,36 +799,30 @@ private fun TvOverlayRail(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
 
             TvRailProfileItem(
                 session = session,
-                expanded = railHasFocus,
+                expanded = showLabels,
+                labelAlpha = labelAlpha,
                 onClick = { dispatch(AppEvent.OpenProfilePicker) },
                 modifier = contentRightModifier,
             )
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
 
             val isSettingsSelected = activeNav == NavDestination.Settings
             TvRailItem(
                 icon = ButterfinIcons.Settings,
                 label = stringResource(R.string.settings_title),
                 selected = isSettingsSelected,
-                expanded = railHasFocus,
+                expanded = showLabels,
+                labelAlpha = labelAlpha,
                 onClick = { dispatch(AppEvent.SelectNav(NavDestination.Settings)) },
                 modifier = contentRightModifier,
                 focusRequester = if (isSettingsSelected) selectedRailFocus else null,
             )
         }
-
-        Box(
-            modifier =
-                Modifier
-                    .width(1.dp)
-                    .fillMaxHeight()
-                    .background(colors.subtleBorder.copy(alpha = 0.45f)),
-        )
     }
 }
 
@@ -719,6 +830,7 @@ private fun TvOverlayRail(
 private fun TvRailProfileItem(
     session: SessionSummary,
     expanded: Boolean,
+    labelAlpha: () -> Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -744,30 +856,31 @@ private fun TvRailProfileItem(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(34.dp)
+                .height(40.dp)
                 .semantics { contentDescription = switchProfileDescription },
     ) {
         Row(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .padding(start = 7.dp, end = 8.dp),
+                    .padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             UserAvatar(
                 avatarUrl = session.avatarUrl,
                 username = session.username,
-                size = 21.dp,
+                size = 22.dp,
                 highlighted = true,
             )
             if (expanded) {
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
                 Text(
                     text = session.username,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer { alpha = labelAlpha() },
                 )
             }
         }
@@ -778,8 +891,9 @@ private fun TvRailProfileItem(
 private fun TvRailItem(
     icon: ImageVector,
     label: String,
-    selected: Boolean,
+    selected: Boolean?,
     expanded: Boolean,
+    labelAlpha: () -> Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
@@ -789,79 +903,92 @@ private fun TvRailItem(
         remember(colors.accent) {
             Border(BorderStroke(2.dp, colors.accent), shape = RAIL_ITEM_SHAPE)
         }
-    Surface(
-        selected = selected,
-        onClick = onClick,
-        shape = SelectableSurfaceDefaults.shape(shape = RAIL_ITEM_SHAPE),
-        colors =
-            SelectableSurfaceDefaults.colors(
-                containerColor = Color.Transparent,
-                contentColor = colors.mutedText,
-                selectedContainerColor = colors.accent.copy(alpha = 0.16f),
-                selectedContentColor = colors.accent,
-                focusedContainerColor = colors.accent.copy(alpha = 0.24f),
-                focusedContentColor = Color.White,
-                focusedSelectedContainerColor = colors.accent.copy(alpha = 0.30f),
-                focusedSelectedContentColor = Color.White,
-            ),
-        scale =
-            SelectableSurfaceDefaults.scale(
-                focusedScale = 1.0f,
-                focusedSelectedScale = 1.0f,
-            ),
-        border =
-            SelectableSurfaceDefaults.border(
-                focusedBorder = focusedBorder,
-                focusedSelectedBorder = focusedBorder,
-            ),
-        glow = SelectableSurfaceDefaults.glow(),
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .height(34.dp)
-                .then(
-                    if (focusRequester != null) {
-                        Modifier.focusRequester(focusRequester)
-                    } else {
-                        Modifier
-                    },
-                ),
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (selected) {
-                Box(
-                    modifier =
-                        Modifier
-                            .align(Alignment.CenterStart)
-                            .width(3.dp)
-                            .height(16.dp)
-                            .clip(RAIL_INDICATOR_SHAPE)
-                            .background(colors.accent),
-                )
-            }
-            Row(
-                modifier =
+    val itemModifier =
+        modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .then(
+                if (focusRequester != null) {
+                    Modifier.focusRequester(focusRequester)
+                } else {
                     Modifier
-                        .fillMaxSize()
-                        .padding(start = 9.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    modifier = Modifier.size(17.dp),
+                },
+            )
+    val content: @Composable () -> Unit = {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                modifier = Modifier.size(20.dp),
+            )
+            if (expanded) {
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer { alpha = labelAlpha() },
                 )
-                if (expanded) {
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
+        }
+    }
+
+    if (selected != null) {
+        Surface(
+            selected = selected,
+            onClick = onClick,
+            shape = SelectableSurfaceDefaults.shape(shape = RAIL_ITEM_SHAPE),
+            colors =
+                SelectableSurfaceDefaults.colors(
+                    containerColor = Color.Transparent,
+                    contentColor = colors.mutedText,
+                    selectedContainerColor = colors.accent.copy(alpha = 0.18f),
+                    selectedContentColor = colors.accent,
+                    focusedContainerColor = colors.accent.copy(alpha = 0.26f),
+                    focusedContentColor = Color.White,
+                    focusedSelectedContainerColor = colors.accent.copy(alpha = 0.34f),
+                    focusedSelectedContentColor = Color.White,
+                ),
+            scale =
+                SelectableSurfaceDefaults.scale(
+                    focusedScale = 1.0f,
+                    focusedSelectedScale = 1.0f,
+                ),
+            border =
+                SelectableSurfaceDefaults.border(
+                    focusedBorder = focusedBorder,
+                    focusedSelectedBorder = focusedBorder,
+                ),
+            glow = SelectableSurfaceDefaults.glow(),
+            modifier = itemModifier,
+        ) {
+            content()
+        }
+    } else {
+        Surface(
+            onClick = onClick,
+            shape = ClickableSurfaceDefaults.shape(shape = RAIL_ITEM_SHAPE),
+            colors =
+                ClickableSurfaceDefaults.colors(
+                    containerColor = Color.Transparent,
+                    contentColor = colors.mutedText,
+                    focusedContainerColor = colors.accent.copy(alpha = 0.26f),
+                    focusedContentColor = Color.White,
+                ),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+            border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder),
+            glow = ClickableSurfaceDefaults.glow(),
+            modifier = itemModifier,
+        ) {
+            content()
         }
     }
 }

@@ -401,6 +401,7 @@ private fun TvDetailHeroBlock(
             MediaThumbnailBox(
                 imageUrl = detail.posterUrl,
                 contentDescription = detail.title,
+                mediaKind = detail.kind,
                 isPlayed = detail.isPlayed,
                 isFavorite = detail.isFavorite,
                 progressFraction = detail.progressFraction,
@@ -1119,8 +1120,8 @@ private fun TvDetailMediaRail(
                     .fillMaxWidth()
                     .focusRestorer(firstCardFocus)
                     .focusGroup(),
-            contentPadding = PaddingValues(horizontal = 58.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = 58.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             itemsIndexed(
                 items = items,

@@ -9,11 +9,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -50,10 +50,21 @@ import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.railTitle
 import kotlinx.coroutines.delay
-import uniffi.butterfin_core.CardClickAction
+import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaRail
-import uniffi.butterfin_core.SearchScope
+import uniffi.butterfin_core.RailKind
+
+private val HOME_CONTENT_START_PADDING = TV_COLLAPSED_RAIL_WIDTH + 28.dp
+private const val HOME_BACKDROP_HEIGHT_FRACTION = 0.68f
+private const val HOME_BACKDROP_DEBOUNCE_MS = 150L
+private val STATUS_PILL_SHAPE = RoundedCornerShape(8.dp)
+
+private enum class TvHomeCardContentType {
+    ContinueWatching,
+    LatestPoster,
+    LatestBackdrop,
+}
 
 @Stable
 private class HomeHeroSelection(
@@ -147,10 +158,6 @@ internal fun TvHomeScreen(
         remember(railFocus) {
             Modifier.focusProperties { left = railFocus }
         }
-    val onSearchClick =
-        remember(dispatch) {
-            { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) }
-        }
     val onCardClick =
         remember(dispatch) {
             { card: MediaCard -> dispatch(AppEvent.CardClick(card)) }
@@ -171,103 +178,137 @@ internal fun TvHomeScreen(
             }
         }
 
-    Column(
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        Box(
+    Box(modifier = Modifier.fillMaxSize()) {
+        TvHomeBackdrop(
+            selection = heroSelection,
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .weight(0.37f),
-        ) {
+                    .fillMaxHeight(HOME_BACKDROP_HEIGHT_FRACTION)
+                    .align(Alignment.TopCenter),
+        )
+
+        Column(modifier = Modifier.fillMaxSize()) {
             TvHomeHero(
                 selection = heroSelection,
                 isRefreshing = home.isRefreshing,
                 error = home.error,
-                modifier = Modifier.fillMaxSize(),
-            )
-            TvSearchTrigger(
-                placeholder = stringResource(R.string.search_trigger_all),
-                onClick = onSearchClick,
-                modifier =
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 16.dp)
-                        .width(280.dp)
-                        .then(railLeftModifier),
-            )
-        }
-
-        val horizontalBringIntoView = LocalBringIntoViewSpec.current
-        ProvideTvPivotScroll(parentFraction = 0.14f) {
-            LazyColumn(
-                state = browseMemory.homeColumnState,
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .weight(0.63f)
-                        .focusRestorer(),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 48.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                if (home.rails.isEmpty()) {
-                    item(key = "home-empty") {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text =
-                                    stringResource(
-                                        if (home.isRefreshing) {
-                                            R.string.home_loading_libraries
-                                        } else {
-                                            R.string.home_no_libraries
-                                        },
+                        .weight(0.35f),
+            )
+
+            val horizontalBringIntoView = LocalBringIntoViewSpec.current
+            ProvideTvPivotScroll(parentFraction = 0.12f) {
+                LazyColumn(
+                    state = browseMemory.homeColumnState,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(0.65f)
+                            .focusRestorer(),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 56.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    if (home.rails.isEmpty()) {
+                        item(key = "home-empty", contentType = "home-empty") {
+                            Column(
+                                modifier =
+                                    Modifier.padding(
+                                        start = HOME_CONTENT_START_PADDING,
+                                        end = 32.dp,
+                                        top = 16.dp,
+                                        bottom = 16.dp,
                                     ),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.mutedText,
-                            )
-                            if (!home.isRefreshing) {
-                                TvActionButton(
-                                    label = stringResource(R.string.action_refresh),
-                                    onClick = { dispatch(AppEvent.RefreshHome) },
-                                    modifier =
-                                        Modifier
-                                            .focusRequester(initialFocus)
-                                            .then(railLeftModifier),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    text =
+                                        stringResource(
+                                            if (home.isRefreshing) {
+                                                R.string.home_loading_libraries
+                                            } else {
+                                                R.string.home_no_libraries
+                                            },
+                                        ),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = colors.mutedText,
                                 )
+                                if (!home.isRefreshing) {
+                                    TvActionButton(
+                                        label = stringResource(R.string.action_refresh),
+                                        onClick = { dispatch(AppEvent.RefreshHome) },
+                                        modifier =
+                                            Modifier
+                                                .focusRequester(initialFocus)
+                                                .then(railLeftModifier),
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                itemsIndexed(
-                    items = home.rails,
-                    key = { _, rail -> rail.id },
-                ) { index, rail ->
-                    val targetCardIndex =
-                        when {
-                            restoreTarget != null && restoreTarget.first == index -> restoreTarget.second
-                            restoreTarget == null && index == firstNonEmptyRailIndex -> 0
-                            else -> -1
-                        }
-                    TvHomeRail(
-                        rail = rail,
-                        rowState = browseMemory.homeRowState(rail.id),
-                        selectedItemId = selectedItemId,
-                        onCardClick = onCardClick,
-                        onCardLongClick = onCardLongClick,
-                        onCardFocused = onCardFocused,
-                        horizontalBringIntoView = horizontalBringIntoView,
-                        railLeftModifier = railLeftModifier,
-                        initialCardIndex = targetCardIndex,
-                        initialCardFocus = if (targetCardIndex >= 0) initialFocus else null,
-                    )
+                    itemsIndexed(
+                        items = home.rails,
+                        key = { _, rail -> rail.id },
+                        contentType = { _, rail ->
+                            when (rail.kind) {
+                                RailKind.ContinueWatching -> "continue-watching-rail"
+                                is RailKind.Latest -> "latest-rail"
+                            }
+                        },
+                    ) { index, rail ->
+                        val targetCardIndex =
+                            when {
+                                restoreTarget != null && restoreTarget.first == index -> restoreTarget.second
+                                restoreTarget == null && index == firstNonEmptyRailIndex -> 0
+                                else -> -1
+                            }
+                        TvHomeRail(
+                            rail = rail,
+                            rowState = browseMemory.homeRowState(rail.id),
+                            selectedItemId = selectedItemId,
+                            onCardClick = onCardClick,
+                            onCardLongClick = onCardLongClick,
+                            onCardFocused = onCardFocused,
+                            horizontalBringIntoView = horizontalBringIntoView,
+                            railLeftModifier = railLeftModifier,
+                            initialCardIndex = targetCardIndex,
+                            initialCardFocus = if (targetCardIndex >= 0) initialFocus else null,
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun TvHomeBackdrop(
+    selection: HomeHeroSelection,
+    modifier: Modifier = Modifier,
+) {
+    val card = selection.card
+    val targetBackdrop = card?.backdropUrl ?: card?.imageUrl
+    var settledBackdrop by remember { mutableStateOf(targetBackdrop) }
+
+    LaunchedEffect(card?.id, targetBackdrop) {
+        if (settledBackdrop == null) {
+            settledBackdrop = targetBackdrop
+        } else if (settledBackdrop != targetBackdrop) {
+            delay(HOME_BACKDROP_DEBOUNCE_MS)
+            settledBackdrop = targetBackdrop
+        }
+    }
+
+    TvBackdropScrim(
+        backdropUrl = settledBackdrop,
+        contentDescription = card?.title.orEmpty(),
+        crossfadeMs = 220,
+        fillBackgroundWhenEmpty = false,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -279,26 +320,8 @@ private fun TvHomeHero(
 ) {
     val colors = ButterfinTheme.colors
     val card = selection.card
-    val targetBackdrop = card?.backdropUrl ?: card?.imageUrl
-    var settledBackdrop by remember { mutableStateOf(targetBackdrop) }
-
-    LaunchedEffect(card?.id, targetBackdrop) {
-        if (settledBackdrop == null) {
-            settledBackdrop = targetBackdrop
-        } else if (settledBackdrop != targetBackdrop) {
-            delay(150)
-            settledBackdrop = targetBackdrop
-        }
-    }
 
     Box(modifier = modifier) {
-        TvBackdropScrim(
-            backdropUrl = settledBackdrop,
-            contentDescription = card?.title.orEmpty(),
-            crossfadeMs = 220,
-            modifier = Modifier.fillMaxSize(),
-        )
-
         if (isRefreshing || error != null) {
             val statusText = error ?: stringResource(R.string.home_refreshing)
             val statusColor = if (error != null) MaterialTheme.colorScheme.error else colors.accent
@@ -313,33 +336,29 @@ private fun TvHomeHero(
                         .align(Alignment.TopEnd)
                         .padding(top = 18.dp, end = 32.dp)
                         .widthIn(max = 360.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(STATUS_PILL_SHAPE)
                         .background(colors.railSurface.copy(alpha = 0.86f))
                         .padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
 
         if (card != null) {
-            val actionHint =
-                stringResource(
-                    when (card.clickAction) {
-                        CardClickAction.PLAY -> R.string.home_hint_play
-                        CardClickAction.OPEN_SERIES -> R.string.home_hint_series
-                        CardClickAction.OPEN_COLLECTION -> R.string.home_hint_collection
-                    },
-                )
-
             Column(
                 modifier =
                     Modifier
                         .align(Alignment.BottomStart)
-                        .fillMaxWidth(0.58f)
-                        .padding(start = 28.dp, end = 24.dp, top = 62.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                        .fillMaxWidth(0.62f)
+                        .padding(
+                            start = HOME_CONTENT_START_PADDING,
+                            end = 24.dp,
+                            top = 24.dp,
+                            bottom = 12.dp,
+                        ),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = card.title,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.headlineMedium,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -349,8 +368,8 @@ private fun TvHomeHero(
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White.copy(alpha = 0.9f),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White.copy(alpha = 0.90f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -358,7 +377,7 @@ private fun TvHomeHero(
                 if (!metaLine.isNullOrBlank()) {
                     Text(
                         text = metaLine,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelLarge,
                         color = colors.accent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -366,23 +385,15 @@ private fun TvHomeHero(
                 }
                 val overview = card.overview
                 if (!overview.isNullOrBlank()) {
-                    Spacer(Modifier.height(1.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = overview,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.82f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.80f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = actionHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.mutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }
@@ -403,6 +414,12 @@ private fun TvHomeRail(
     initialCardIndex: Int = -1,
     initialCardFocus: FocusRequester? = null,
 ) {
+    val captionMode =
+        when (rail.kind) {
+            RailKind.ContinueWatching -> TvCardCaptionMode.Overlay
+            is RailKind.Latest -> TvCardCaptionMode.TitleOnly
+        }
+
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -411,7 +428,7 @@ private fun TvHomeRail(
             text = railTitle(rail.kind),
             style = MaterialTheme.typography.titleSmall,
             color = Color.White,
-            modifier = Modifier.padding(horizontal = 28.dp),
+            modifier = Modifier.padding(start = HOME_CONTENT_START_PADDING, end = 32.dp),
         )
         CompositionLocalProvider(
             LocalBringIntoViewSpec provides horizontalBringIntoView,
@@ -419,13 +436,30 @@ private fun TvHomeRail(
             LazyRow(
                 state = rowState,
                 modifier = Modifier.focusRestorer(),
-                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding =
+                    PaddingValues(
+                        start = HOME_CONTENT_START_PADDING,
+                        end = 32.dp,
+                        top = 8.dp,
+                        bottom = 8.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 itemsIndexed(
                     items = rail.items,
                     key = { _, card -> card.id },
-                    contentType = { _, card -> card.aspect },
+                    contentType = { _, card ->
+                        when (rail.kind) {
+                            RailKind.ContinueWatching -> TvHomeCardContentType.ContinueWatching
+
+                            is RailKind.Latest -> {
+                                when (card.aspect) {
+                                    CardAspect.POSTER -> TvHomeCardContentType.LatestPoster
+                                    CardAspect.BACKDROP -> TvHomeCardContentType.LatestBackdrop
+                                }
+                            }
+                        }
+                    },
                 ) { cardIndex, card ->
                     TvMediaCard(
                         card = card,
@@ -433,6 +467,7 @@ private fun TvHomeRail(
                         onClick = { onCardClick(card) },
                         onLongClick = { anchor -> onCardLongClick(card, anchor) },
                         onFocused = { onCardFocused(rail.id, card) },
+                        captionMode = captionMode,
                         modifier = if (cardIndex == 0) railLeftModifier else Modifier,
                         focusRequester = if (cardIndex == initialCardIndex) initialCardFocus else null,
                     )

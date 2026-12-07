@@ -1334,14 +1334,6 @@ mod tests {
                 meta_value(&conn, ACTIVE_ACCOUNT_ID_KEY).unwrap().as_deref(),
                 Some("srv-1:usr-1")
             );
-            let updated_at: i64 = conn
-                .query_row(
-                    "SELECT updated_at FROM home_cache WHERE cache_key = ?1",
-                    params!["srv-1:usr-1:tv"],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert_eq!(updated_at, original_updated_at);
         }
 
         assert_eq!(store.device_id().unwrap(), "v6-dev-id");
@@ -1369,6 +1361,8 @@ mod tests {
                 has_pin: false,
             }]
         );
+        assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
+        store.save_home_cache("srv-1:usr-1:tv", &feed).unwrap();
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), Some(feed));
         assert_eq!(
             store
@@ -1421,6 +1415,103 @@ mod tests {
         assert_eq!(
             meta_value(&empty_store.lock().unwrap(), ACTIVE_ACCOUNT_ID_KEY).unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn migrating_v8_db_clears_stale_next_up_home_cache_while_preserving_accounts_pins_and_prefs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let db_path = tmp.path().join("butterfin.db");
+        let saved_prefs = LibraryViewPreferences {
+            sort_by: LibrarySortBy::ReleaseDate,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters::default(),
+        };
+        let prefs_json = serde_json::to_string(&saved_prefs).unwrap();
+        let stored_pin = crate::domain::pin::hash_pin("1357").unwrap();
+        let stale_v8_home_json =
+            r#"{"libraries":[],"rails":[{"id":"next-up","kind":"NextUp","items":[]}]}"#;
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO meta (key, value) VALUES
+                     ('device_id', 'v8-dev-id'),
+                     ('active_account_id', 'srv-1:usr-1');
+                 CREATE TABLE servers (
+                     server_id TEXT PRIMARY KEY,
+                     server_url TEXT NOT NULL,
+                     server_name TEXT NOT NULL,
+                     last_used_at INTEGER NOT NULL
+                 );
+                 INSERT INTO servers (server_id, server_url, server_name, last_used_at)
+                 VALUES ('srv-1', 'https://jellyfin.example.com', 'Home', 1700000000);
+                 CREATE TABLE accounts (
+                     account_id TEXT PRIMARY KEY,
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     username TEXT NOT NULL,
+                     avatar_url TEXT,
+                     access_token TEXT NOT NULL,
+                     last_used_at INTEGER NOT NULL,
+                     pin_hash TEXT,
+                     pin_salt TEXT
+                 );
+                 CREATE TABLE home_cache (
+                     cache_key TEXT PRIMARY KEY,
+                     payload_json TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE library_view_preferences (
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     library_id TEXT NOT NULL,
+                     payload_json TEXT NOT NULL,
+                     PRIMARY KEY (server_id, user_id, library_id)
+                 );
+                 PRAGMA user_version = 8;",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO accounts
+                     (account_id, server_id, user_id, username, avatar_url, access_token, last_used_at, pin_hash, pin_salt)
+                 VALUES
+                     ('srv-1:usr-1', 'srv-1', 'usr-1', 'alice', NULL, 'secret-tok', 1700000000, ?1, ?2)",
+                params![stored_pin.hash_hex, stored_pin.salt_hex],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO home_cache (cache_key, payload_json, updated_at) VALUES (?1, ?2, ?3)",
+                params!["srv-1:usr-1:tv", stale_v8_home_json, 1_700_000_800_i64],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO library_view_preferences (server_id, user_id, library_id, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params!["srv-1", "usr-1", "lib-mov", prefs_json],
+            )
+            .unwrap();
+        }
+
+        let store = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(
+            read_user_version(&store.lock().unwrap()),
+            migrations::LATEST_VERSION
+        );
+        assert_eq!(store.device_id().unwrap(), "v8-dev-id");
+        let mut expected_session = sample_session();
+        expected_session.has_pin = true;
+        assert_eq!(store.session().unwrap(), Some(expected_session));
+        assert_eq!(store.account_pin("srv-1:usr-1").unwrap(), Some(stored_pin));
+        assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
+        assert_eq!(
+            store
+                .library_view_preferences("srv-1", "usr-1")
+                .unwrap()
+                .get("lib-mov"),
+            Some(&saved_prefs)
         );
     }
 

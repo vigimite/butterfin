@@ -263,6 +263,7 @@ private fun MobileDetailHeader(
                 MediaArtwork(
                     url = detail.backdropUrl,
                     contentDescription = detail.title,
+                    showPlaceholder = false,
                     crossfadeMs = 200,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -307,6 +308,7 @@ private fun MobileDetailHeader(
                     MediaThumbnailBox(
                         imageUrl = detail.posterUrl,
                         contentDescription = detail.title,
+                        mediaKind = detail.kind,
                         isPlayed = detail.isPlayed,
                         isFavorite = detail.isFavorite,
                         progressFraction = detail.progressFraction,

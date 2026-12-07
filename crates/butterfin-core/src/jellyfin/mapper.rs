@@ -2066,7 +2066,7 @@ mod tests {
         assert_eq!(
             card.image_url.as_deref(),
             Some(
-                "https://jf.local/Items/series-1/Images/Backdrop/0?maxWidth=480&quality=85&format=webp&tag=bdtag"
+                "https://jf.local/Items/series-1/Images/Backdrop/0?maxWidth=560&quality=85&format=webp&tag=bdtag"
             )
         );
         assert_eq!(
@@ -2247,7 +2247,7 @@ mod tests {
         assert_eq!(
             overview.episodes[0].image_url.as_deref(),
             Some(
-                "https://jf.local/Items/ep-201/Images/Primary?maxWidth=480&quality=85&format=webp&tag=epstill"
+                "https://jf.local/Items/ep-201/Images/Primary?maxWidth=560&quality=85&format=webp&tag=epstill"
             )
         );
     }
@@ -2474,7 +2474,7 @@ mod tests {
         assert_eq!(
             card.image_url.as_deref(),
             Some(
-                "https://jf.local/Items/ser-7/Images/Primary?maxWidth=260&quality=85&format=webp&tag=sp7"
+                "https://jf.local/Items/ser-7/Images/Primary?maxWidth=320&quality=85&format=webp&tag=sp7"
             )
         );
         assert_eq!(
@@ -2551,7 +2551,7 @@ mod tests {
         assert_eq!(
             detail.poster_url.as_deref(),
             Some(
-                "https://jf.local/Items/mov-42/Images/Primary?maxWidth=260&quality=85&format=webp&tag=p42"
+                "https://jf.local/Items/mov-42/Images/Primary?maxWidth=320&quality=85&format=webp&tag=p42"
             )
         );
         assert_eq!(
@@ -3917,7 +3917,7 @@ mod tests {
                 episode_number: Some(1),
                 title: "Good News About Hell".into(),
                 image_url: Some(
-                    "https://jf.local/Items/ep-1/Images/Primary?maxWidth=480&quality=85&format=webp&tag=ep1-primary"
+                    "https://jf.local/Items/ep-1/Images/Primary?maxWidth=560&quality=85&format=webp&tag=ep1-primary"
                         .into()
                 ),
             })
@@ -3930,7 +3930,7 @@ mod tests {
                 episode_number: Some(3),
                 title: "In Perpetuity".into(),
                 image_url: Some(
-                    "https://jf.local/Items/ser-1/Images/Backdrop/0?maxWidth=480&quality=85&format=webp&tag=ser-bd"
+                    "https://jf.local/Items/ser-1/Images/Backdrop/0?maxWidth=560&quality=85&format=webp&tag=ser-bd"
                         .into()
                 ),
             })
@@ -5660,7 +5660,7 @@ mod tests {
         assert_eq!(
             card.image_url.as_deref(),
             Some(
-                "https://jf.local/Items/col-dune/Images/Primary?maxWidth=260&quality=85&format=webp&tag=p-col"
+                "https://jf.local/Items/col-dune/Images/Primary?maxWidth=320&quality=85&format=webp&tag=p-col"
             )
         );
     }

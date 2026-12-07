@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
@@ -47,10 +49,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -101,11 +109,29 @@ import androidx.tv.material3.darkColorScheme as tvDarkColorScheme
 private const val PAGINATION_PREFETCH_THRESHOLD = 30
 private val BUTTERFIN_MARK_BACKGROUND = Color(0xFFFFF8E1)
 private val THUMBNAIL_BADGE_BACKGROUND = Color.Black.copy(alpha = 0.72f)
+private val PROGRESS_BAR_TRACK_COLOR = Color.White.copy(alpha = 0.24f)
 internal val FAVORITE_BADGE_TINT = Color(0xFFF47265)
-private val REMAINING_BADGE_SHAPE = RoundedCornerShape(6.dp)
+private val REMAINING_BADGE_SHAPE = RoundedCornerShape(999.dp)
+private val PROGRESS_BAR_SHAPE = RoundedCornerShape(999.dp)
 private val SPEC_BADGE_SHAPE = RoundedCornerShape(6.dp)
 internal val GENRE_PILL_SHAPE = RoundedCornerShape(999.dp)
 private val FAVORITE_BADGE_CLEARANCE = Modifier.padding(start = 28.dp)
+internal const val MEDIA_ARTWORK_PLACEHOLDER_TEST_TAG = "media_artwork_placeholder"
+internal const val MEDIA_ARTWORK_PLACEHOLDER_TITLE_TEST_TAG = "media_artwork_placeholder_title"
+private val OVERLAY_CAPTION_TITLE_STYLE =
+    TextStyle(
+        color = Color.White,
+        fontSize = 13.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+private val OVERLAY_CAPTION_SUBTITLE_STYLE =
+    TextStyle(
+        color = Color.White.copy(alpha = 0.78f),
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        fontWeight = FontWeight.Normal,
+    )
 private const val BUTTERFIN_MARK_CORNER_RATIO = 0.22f
 private const val BUTTERFIN_MARK_FOREGROUND_SCALE = 1.35f
 private const val BPS_PER_MBPS = 1_000_000L
@@ -415,7 +441,6 @@ fun bitrateBpsLabel(bps: Long): String =
 fun railTitle(kind: RailKind): String =
     when (kind) {
         RailKind.ContinueWatching -> stringResource(R.string.rail_continue_watching)
-        RailKind.NextUp -> stringResource(R.string.rail_next_up)
         is RailKind.Latest -> stringResource(R.string.rail_latest_in, kind.libraryName)
     }
 
@@ -464,6 +489,8 @@ fun remainingBadgeText(badge: CardBadge?): String? =
         -> null
 
         is CardBadge.RemainingMinutes -> remainingMinutesBadgeText(badge.minutes)
+
+        CardBadge.NextUp -> stringResource(R.string.badge_next_up)
     }
 
 @Composable
@@ -715,10 +742,12 @@ fun PersonAvatar(
             url = imageUrl,
             contentDescription = name,
             crossfadeMs = 0,
+            showPlaceholder = false,
             modifier =
                 modifier
                     .size(size)
-                    .clip(CircleShape),
+                    .clip(CircleShape)
+                    .background(colors.cardPlaceholder),
         )
     } else {
         Box(
@@ -758,10 +787,12 @@ fun UserAvatar(
             url = avatarUrl,
             contentDescription = username,
             crossfadeMs = 0,
+            showPlaceholder = false,
             modifier =
                 modifier
                     .size(size)
                     .clip(CircleShape)
+                    .background(colors.cardPlaceholder)
                     .border(borderWidth, borderColor, CircleShape),
         )
     } else {
@@ -1263,8 +1294,14 @@ fun MediaArtwork(
     modifier: Modifier = Modifier,
     crossfadeMs: Int = 0,
     contentScale: ContentScale = ContentScale.Crop,
+    mediaKind: MediaKind? = null,
+    placeholderTitle: String? = null,
+    showPlaceholder: Boolean = true,
+    compactPlaceholder: Boolean = false,
 ) {
+    val colors = ButterfinTheme.colors
     val context = LocalContext.current
+    var loadFailed by remember(url) { mutableStateOf(false) }
     val request =
         remember(url, crossfadeMs) {
             url?.let {
@@ -1275,15 +1312,125 @@ fun MediaArtwork(
                     .build()
             }
         }
+    val displayPlaceholder = showPlaceholder && (request == null || loadFailed)
+    val baseModifier =
+        if (displayPlaceholder) {
+            modifier
+        } else if (showPlaceholder) {
+            modifier.background(colors.cardPlaceholder)
+        } else {
+            modifier
+        }
 
-    Box(modifier = modifier.background(ButterfinTheme.colors.cardPlaceholder)) {
-        if (request != null) {
+    Box(modifier = baseModifier) {
+        if (displayPlaceholder) {
+            MediaArtworkPlaceholder(
+                contentDescription = contentDescription,
+                mediaKind = mediaKind,
+                fallbackTitle = placeholderTitle,
+                compact = compactPlaceholder,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (request != null) {
             AsyncImage(
                 model = request,
                 contentDescription = contentDescription,
                 contentScale = contentScale,
+                onSuccess = { loadFailed = false },
+                onError = { loadFailed = true },
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+    }
+}
+
+@Composable
+private fun MediaArtworkPlaceholder(
+    contentDescription: String,
+    mediaKind: MediaKind?,
+    fallbackTitle: String?,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = ButterfinTheme.colors
+    val titleStyle =
+        remember(colors.mutedText) {
+            TextStyle(
+                color = colors.mutedText.copy(alpha = 0.80f),
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+            )
+        }
+    val iconSize = if (compact) 16.dp else 28.dp
+    val contentModifier =
+        if (compact) {
+            Modifier.padding(4.dp)
+        } else {
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+        }
+
+    Box(
+        modifier =
+            modifier
+                .semantics {
+                    testTag = MEDIA_ARTWORK_PLACEHOLDER_TEST_TAG
+                    if (contentDescription.isNotBlank()) {
+                        this.contentDescription = contentDescription
+                    }
+                }.drawWithCache {
+                    val gradient =
+                        Brush.linearGradient(
+                            colorStops =
+                                arrayOf(
+                                    0.0f to colors.cardPlaceholder,
+                                    0.64f to colors.railSurface,
+                                    1.0f to colors.railSurface,
+                                ),
+                            start = Offset.Zero,
+                            end = Offset(size.width, size.height),
+                        )
+                    val accentWash =
+                        Brush.radialGradient(
+                            colorStops =
+                                arrayOf(
+                                    0.0f to colors.accent.copy(alpha = 0.14f),
+                                    1.0f to Color.Transparent,
+                                ),
+                            center = Offset(size.width * 0.86f, size.height * 0.14f),
+                            radius = size.maxDimension * 0.9f,
+                        )
+                    onDrawBehind {
+                        drawRect(brush = gradient)
+                        drawRect(brush = accentWash)
+                    }
+                },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = contentModifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp),
+        ) {
+            M3Icon(
+                imageVector = ButterfinIcons.forMedia(mediaKind),
+                contentDescription = null,
+                tint = colors.mutedText.copy(alpha = 0.42f),
+                modifier = Modifier.size(iconSize),
+            )
+            if (!compact && !fallbackTitle.isNullOrBlank()) {
+                BasicText(
+                    text = fallbackTitle,
+                    style = titleStyle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier.clearAndSetSemantics {
+                            testTag = MEDIA_ARTWORK_PLACEHOLDER_TITLE_TEST_TAG
+                        },
+                )
+            }
         }
     }
 }
@@ -1292,21 +1439,26 @@ fun MediaArtwork(
 fun WatchProgressBar(
     fraction: Float?,
     modifier: Modifier = Modifier,
-    height: Dp = 4.dp,
+    height: Dp = 3.5.dp,
+    insetHorizontal: Dp = 0.dp,
+    insetBottom: Dp = 0.dp,
 ) {
     if (fraction == null || fraction <= 0f) return
     Box(
         modifier =
             modifier
                 .fillMaxWidth()
+                .padding(start = insetHorizontal, end = insetHorizontal, bottom = insetBottom)
                 .height(height)
-                .background(THUMBNAIL_BADGE_BACKGROUND),
+                .clip(PROGRESS_BAR_SHAPE)
+                .background(PROGRESS_BAR_TRACK_COLOR),
     ) {
         Box(
             modifier =
                 Modifier
                     .fillMaxWidth(fraction.coerceIn(0f, 1f))
                     .height(height)
+                    .clip(PROGRESS_BAR_SHAPE)
                     .background(ButterfinTheme.colors.accent),
         )
     }
@@ -1321,16 +1473,17 @@ private fun CardCornerBadge(
     Box(
         modifier =
             modifier
-                .padding(6.dp)
+                .padding(8.dp)
                 .clip(REMAINING_BADGE_SHAPE)
                 .background(THUMBNAIL_BADGE_BACKGROUND)
-                .padding(horizontal = 7.dp, vertical = 3.dp),
+                .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
             color = Color.White,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -1370,15 +1523,22 @@ fun MediaStatusOverlay(
     modifier: Modifier = Modifier,
     remainingBadge: String? = null,
     progressFraction: Float? = null,
-    progressBarHeight: Dp = 4.dp,
+    progressBarHeight: Dp = 3.5.dp,
+    progressBarInsetHorizontal: Dp = 8.dp,
+    progressBarInsetBottom: Dp = 6.dp,
+    showProgressBar: Boolean = true,
 ) {
     Box(modifier = modifier) {
         if (!isPlayed) {
-            WatchProgressBar(
-                fraction = progressFraction,
-                height = progressBarHeight,
-                modifier = Modifier.align(Alignment.BottomStart),
-            )
+            if (showProgressBar) {
+                WatchProgressBar(
+                    fraction = progressFraction,
+                    height = progressBarHeight,
+                    insetHorizontal = progressBarInsetHorizontal,
+                    insetBottom = progressBarInsetBottom,
+                    modifier = Modifier.align(Alignment.BottomStart),
+                )
+            }
             CardCornerBadge(
                 text = remainingBadge,
                 modifier =
@@ -1410,27 +1570,91 @@ fun MediaThumbnailBox(
     imageUrl: String?,
     contentDescription: String,
     modifier: Modifier = Modifier,
+    mediaKind: MediaKind? = null,
+    placeholderTitle: String? = null,
     isPlayed: Boolean = false,
     isFavorite: Boolean = false,
     remainingBadge: String? = null,
     progressFraction: Float? = null,
-    progressBarHeight: Dp = 4.dp,
+    progressBarHeight: Dp = 3.5.dp,
+    progressBarInsetHorizontal: Dp = 8.dp,
+    progressBarInsetBottom: Dp = 6.dp,
+    overlayCaptionTitle: String? = null,
+    overlayCaptionSubtitle: String? = null,
     crossfadeMs: Int = 0,
 ) {
+    val captionTitle = overlayCaptionTitle?.takeIf { it.isNotBlank() }
+    val captionSubtitle = overlayCaptionSubtitle?.takeIf { it.isNotBlank() }
+    val hasProgress = !isPlayed && progressFraction != null && progressFraction > 0f
     Box(modifier = modifier) {
         MediaArtwork(
             url = imageUrl,
             contentDescription = contentDescription,
+            mediaKind = mediaKind,
+            placeholderTitle = if (captionTitle != null) null else placeholderTitle,
             modifier = Modifier.fillMaxSize(),
             crossfadeMs = crossfadeMs,
         )
-        if (isPlayed || isFavorite || !remainingBadge.isNullOrBlank() || (progressFraction != null && progressFraction > 0f)) {
+        if (captionTitle != null) {
+            Spacer(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val scrim =
+                                Brush.verticalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.36f to Color.Transparent,
+                                    0.68f to Color.Black.copy(alpha = 0.56f),
+                                    1.0f to Color.Black.copy(alpha = 0.90f),
+                                )
+                            onDrawBehind {
+                                drawRect(brush = scrim)
+                            }
+                        },
+            )
+            Column(
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+            ) {
+                BasicText(
+                    text = captionTitle,
+                    style = OVERLAY_CAPTION_TITLE_STYLE,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (captionSubtitle != null) {
+                    Spacer(Modifier.height(1.dp))
+                    BasicText(
+                        text = captionSubtitle,
+                        style = OVERLAY_CAPTION_SUBTITLE_STYLE,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (hasProgress) {
+                    Spacer(Modifier.height(6.dp))
+                    WatchProgressBar(
+                        fraction = progressFraction,
+                        height = 3.5.dp,
+                    )
+                }
+            }
+        }
+        val showStatusProgress = captionTitle == null && hasProgress
+        if (isPlayed || isFavorite || !remainingBadge.isNullOrBlank() || showStatusProgress) {
             MediaStatusOverlay(
                 isPlayed = isPlayed,
                 isFavorite = isFavorite,
                 remainingBadge = remainingBadge,
-                progressFraction = progressFraction,
+                progressFraction = if (showStatusProgress) progressFraction else null,
                 progressBarHeight = progressBarHeight,
+                progressBarInsetHorizontal = progressBarInsetHorizontal,
+                progressBarInsetBottom = progressBarInsetBottom,
+                showProgressBar = showStatusProgress,
                 modifier = Modifier.fillMaxSize(),
             )
         }

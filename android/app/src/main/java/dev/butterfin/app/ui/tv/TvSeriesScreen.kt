@@ -56,6 +56,7 @@ import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.remainingMinutesBadgeText
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.EpisodeItem
+import uniffi.butterfin_core.MediaKind
 
 private val EPISODE_THUMBNAIL_SHAPE = RoundedCornerShape(8.dp)
 
@@ -361,11 +362,12 @@ private fun TvEpisodeRow(
             MediaThumbnailBox(
                 imageUrl = episode.imageUrl,
                 contentDescription = episode.title,
+                mediaKind = MediaKind.EPISODE,
                 isPlayed = episode.isPlayed,
                 isFavorite = episode.isFavorite,
                 remainingBadge = remainingMinutesBadgeText(episode.remainingMinutes),
                 progressFraction = episode.progressFraction,
-                progressBarHeight = 5.dp,
+                progressBarHeight = 4.dp,
                 modifier =
                     Modifier
                         .width(216.dp)

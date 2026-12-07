@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 import uniffi.butterfin_core.LibraryKind
+import uniffi.butterfin_core.MediaKind
 
 object ButterfinIcons {
     val Home: ImageVector by lazy {
@@ -1296,6 +1297,22 @@ object ButterfinIcons {
             LibraryKind.TV_SHOWS -> TvShows
             LibraryKind.COLLECTIONS -> Collections
             LibraryKind.OTHER -> Library
+        }
+
+    fun forMedia(kind: MediaKind?): ImageVector =
+        when (kind) {
+            MediaKind.MOVIE -> Movie
+
+            MediaKind.SERIES,
+            MediaKind.SEASON,
+            MediaKind.EPISODE,
+            -> TvShows
+
+            MediaKind.COLLECTION -> Collections
+
+            MediaKind.OTHER,
+            null,
+            -> Library
         }
 
     private fun vector(

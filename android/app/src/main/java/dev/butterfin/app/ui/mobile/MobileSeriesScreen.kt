@@ -47,6 +47,7 @@ import dev.butterfin.app.ui.shared.episodeProgressStatusText
 import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.remainingMinutesBadgeText
 import uniffi.butterfin_core.EpisodeItem
+import uniffi.butterfin_core.MediaKind
 
 private val EPISODE_THUMBNAIL_SHAPE = RoundedCornerShape(8.dp)
 
@@ -185,6 +186,7 @@ internal fun MobileSeriesScreen(
                                 MediaArtwork(
                                     url = overview.backdropUrl,
                                     contentDescription = overview.title,
+                                    showPlaceholder = false,
                                     modifier =
                                         Modifier
                                             .fillMaxWidth()
@@ -328,11 +330,12 @@ private fun MobileEpisodeRow(
         MediaThumbnailBox(
             imageUrl = episode.imageUrl,
             contentDescription = episode.title,
+            mediaKind = MediaKind.EPISODE,
             isPlayed = episode.isPlayed,
             isFavorite = episode.isFavorite,
             remainingBadge = remainingMinutesBadgeText(episode.remainingMinutes),
             progressFraction = episode.progressFraction,
-            progressBarHeight = 5.dp,
+            progressBarHeight = 4.dp,
             modifier =
                 Modifier
                     .width(136.dp)
