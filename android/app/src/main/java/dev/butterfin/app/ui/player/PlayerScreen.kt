@@ -2059,7 +2059,7 @@ private fun PlayerBottomHud(
         } else {
             Box(
                 modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
+                contentAlignment = Alignment.CenterEnd,
             ) {
                 switcherControls(Modifier)
             }

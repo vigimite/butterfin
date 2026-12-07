@@ -381,7 +381,13 @@ private fun MobileTabbedScaffold(
         modifier =
             Modifier
                 .fillMaxSize()
-                .butterfinAmbientBackground(colors),
+                .then(
+                    if (activeNav is NavDestination.Home && hasHomeHero) {
+                        Modifier.background(colors.background)
+                    } else {
+                        Modifier.butterfinAmbientBackground(colors)
+                    },
+                ),
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {

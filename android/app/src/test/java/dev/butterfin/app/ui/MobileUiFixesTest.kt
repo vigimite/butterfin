@@ -561,8 +561,8 @@ class MobileUiFixesTest {
             assertTrue(timeline.top.value >= play.bottom.value)
             assertTrue(chapters.top.value >= timeline.bottom.value)
             assertTrue(abs(chapters.top.value - options.top.value) <= 1f)
-            val switcherCenterX = (chapters.left.value + options.right.value) / 2f
-            assertTrue(abs(switcherCenterX - expectedCenterX) <= 1.5f)
+            assertTrue(abs(options.right.value - (expectedWidthDp - 16f)) <= 2f)
+            assertTrue(chapters.left.value > 16f)
             assertTrue(chapters.right.value < quality.left.value)
             assertTrue(quality.right.value < audio.left.value)
             assertTrue(audio.right.value < subtitles.left.value)

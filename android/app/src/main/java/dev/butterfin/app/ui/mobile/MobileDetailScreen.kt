@@ -34,9 +34,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,7 +63,7 @@ import dev.butterfin.app.state.RemoteSubtitleSource
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.DETAIL_SUBTITLES_BUTTON_TEST_TAG
-import dev.butterfin.app.ui.shared.DetailBadgesAndGenresRow
+import dev.butterfin.app.ui.shared.DetailSpecBadgesRow
 import dev.butterfin.app.ui.shared.FAVORITE_BADGE_TINT
 import dev.butterfin.app.ui.shared.GENRE_PILL_SHAPE
 import dev.butterfin.app.ui.shared.MediaArtwork
@@ -116,8 +118,16 @@ internal fun MobileDetailScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
+            containerColor = colors.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 TopAppBar(
+                    colors =
+                        TopAppBarDefaults.topAppBarColors(
+                            containerColor = colors.background,
+                            titleContentColor = Color.White,
+                            navigationIconContentColor = Color.White,
+                        ),
                     navigationIcon = {
                         MobileBackButton(onClick = { dispatch(AppEvent.NavigateBack) })
                     },
@@ -302,7 +312,11 @@ private fun MobileDetailHeader(
                             .drawWithCache {
                                 val scrim =
                                     Brush.verticalGradient(
-                                        0.45f to Color.Transparent,
+                                        0.0f to Color.Transparent,
+                                        0.35f to Color.Transparent,
+                                        0.68f to colors.background.copy(alpha = 0.58f),
+                                        0.86f to colors.background.copy(alpha = 0.92f),
+                                        0.95f to colors.background,
                                         1.0f to colors.background,
                                     )
                                 onDrawBehind {
@@ -325,8 +339,13 @@ private fun MobileDetailHeader(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = if (detail.backdropUrl != null) 0.dp else 12.dp,
+                        bottom = 12.dp,
+                    ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -356,6 +375,7 @@ private fun MobileDetailHeader(
                     Text(
                         text = detail.title,
                         style = MaterialTheme.typography.headlineSmall,
+                        color = Color.White,
                     )
                     val subtitle = itemSubtitleText(detail.subtitle, includeYear = detail.metadata.year == null)
                     if (!subtitle.isNullOrBlank()) {
@@ -384,26 +404,9 @@ private fun MobileDetailHeader(
                             color = colors.mutedText,
                         )
                     }
-                }
-            }
-
-            DetailBadgesAndGenresRow(
-                badges = detail.mediaBadges,
-                genres = detail.genres,
-            ) { _, genre ->
-                Surface(
-                    onClick = { dispatch(AppEvent.OpenGenre(genre)) },
-                    shape = GENRE_PILL_SHAPE,
-                    color = colors.railSurface.copy(alpha = 0.82f),
-                    contentColor = Color.White.copy(alpha = 0.88f),
-                    border = BorderStroke(1.dp, colors.subtleBorder),
-                ) {
-                    Text(
-                        text = genre,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    DetailSpecBadgesRow(
+                        badges = detail.mediaBadges,
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }
@@ -425,28 +428,64 @@ private fun MobileDetailHeader(
                 dispatch = dispatch,
             )
 
+            val overview = detail.overview
+            val crewLine = crewCreditLine(directors = detail.directors, writers = detail.writers)
+            if (!overview.isNullOrBlank() || !crewLine.isNullOrBlank() || detail.genres.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (!overview.isNullOrBlank()) {
+                        Text(
+                            text = overview,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.92f),
+                        )
+                    }
+                    if (!crewLine.isNullOrBlank()) {
+                        Text(
+                            text = crewLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.mutedText,
+                        )
+                    }
+                    val genres = remember(detail.genres) { detail.genres.distinct() }
+                    if (genres.isNotEmpty()) {
+                        val genreBorder = remember(colors.subtleBorder) { BorderStroke(1.dp, colors.subtleBorder) }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(
+                                items = genres,
+                                key = { it },
+                                contentType = { "genre-chip" },
+                            ) { genre ->
+                                Surface(
+                                    onClick = { dispatch(AppEvent.OpenGenre(genre)) },
+                                    shape = GENRE_PILL_SHAPE,
+                                    color = colors.railSurface.copy(alpha = 0.82f),
+                                    contentColor = Color.White.copy(alpha = 0.88f),
+                                    border = genreBorder,
+                                ) {
+                                    Text(
+                                        text = genre,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (hasMultipleVersions) {
                 MobileDetailVersionSelector(
                     versions = detail.mediaVersions,
                     selectedMediaSourceId = selectedMediaSourceId,
                     onSelectVersion = onSelectVersion,
-                )
-            }
-
-            val overview = detail.overview
-            if (!overview.isNullOrBlank()) {
-                Text(
-                    text = overview,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-
-            val crewLine = crewCreditLine(directors = detail.directors, writers = detail.writers)
-            if (!crewLine.isNullOrBlank()) {
-                Text(
-                    text = crewLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.mutedText,
                 )
             }
         }

@@ -7810,14 +7810,12 @@ class TvFocusInvariantsTest {
             val transportCenterX = (seekBack.left.value + seekForward.right.value) / 2f
             val playCenterX = (play.left.value + play.right.value) / 2f
             val playCenterY = (play.top.value + play.bottom.value) / 2f
-            val switcherCenterX = (chapters.left.value + options.right.value) / 2f
-            val audioCenterX = (audio.left.value + audio.right.value) / 2f
 
             assertTrue(abs(transportCenterX - expectedCenterX) <= 1.5f)
             assertTrue(abs(playCenterX - expectedCenterX) <= 1.5f)
             assertTrue(abs(playCenterY - expectedCenterY) <= 1.5f)
-            assertTrue(abs(switcherCenterX - expectedCenterX) <= 1.5f)
-            assertTrue(abs(audioCenterX - expectedCenterX) <= 1.5f)
+            assertTrue(abs(options.right.value - (expectedWidthDp - 16f)) <= 2f)
+            assertTrue(chapters.left.value > 16f)
 
             assertTrue(seekBack.right.value < play.left.value)
             assertTrue(play.right.value < seekForward.left.value)

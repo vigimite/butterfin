@@ -483,9 +483,11 @@ private fun MobileHomeHeroPage(
                         val bottomScrim =
                             Brush.verticalGradient(
                                 0.0f to Color.Transparent,
-                                0.34f to Color.Transparent,
-                                0.64f to colors.background.copy(alpha = 0.62f),
-                                0.88f to colors.background.copy(alpha = 0.92f),
+                                0.26f to Color.Transparent,
+                                0.48f to colors.background.copy(alpha = 0.26f),
+                                0.66f to colors.background.copy(alpha = 0.66f),
+                                0.82f to colors.background.copy(alpha = 0.92f),
+                                0.93f to colors.background,
                                 1.0f to colors.background,
                             )
                         onDrawBehind {

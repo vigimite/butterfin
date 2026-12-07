@@ -781,31 +781,6 @@ fun DetailSpecBadgesRow(
 }
 
 @Composable
-fun DetailBadgesAndGenresRow(
-    badges: MediaBadges,
-    genres: List<String>,
-    modifier: Modifier = Modifier,
-    genreChip: @Composable (index: Int, genre: String) -> Unit,
-) {
-    val specBadges = mediaBadgeLabels(badges)
-    if (specBadges.isEmpty() && genres.isEmpty()) return
-
-    FlowRow(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (badge in specBadges) {
-            DetailSpecBadge(label = badge)
-        }
-        genres.forEachIndexed { index, genre ->
-            genreChip(index, genre)
-        }
-    }
-}
-
-@Composable
 fun PersonAvatar(
     imageUrl: String?,
     name: String,
