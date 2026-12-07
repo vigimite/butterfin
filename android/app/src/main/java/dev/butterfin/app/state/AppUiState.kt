@@ -191,16 +191,18 @@ data class FavoritesState(
         itemId: String,
         updateCard: (MediaCard) -> MediaCard,
     ): FavoritesState {
-        val hasMovie = feed.movies.any { it.id == itemId }
-        val hasSeries = feed.series.any { it.id == itemId }
-        val hasEpisode = feed.episodes.any { it.id == itemId }
-        if (!hasMovie && !hasSeries && !hasEpisode) return this
+        val nextMovies = feed.movies.mapMatchingCard(itemId, updateCard)
+        val nextSeries = feed.series.mapMatchingCard(itemId, updateCard)
+        val nextEpisodes = feed.episodes.mapMatchingCard(itemId, updateCard)
+        if (nextMovies === feed.movies && nextSeries === feed.series && nextEpisodes === feed.episodes) {
+            return this
+        }
         return copy(
             feed =
                 FavoritesFeed(
-                    movies = if (hasMovie) feed.movies.map { if (it.id == itemId) updateCard(it) else it } else feed.movies,
-                    series = if (hasSeries) feed.series.map { if (it.id == itemId) updateCard(it) else it } else feed.series,
-                    episodes = if (hasEpisode) feed.episodes.map { if (it.id == itemId) updateCard(it) else it } else feed.episodes,
+                    movies = nextMovies,
+                    series = nextSeries,
+                    episodes = nextEpisodes,
                 ),
         )
     }
@@ -1089,6 +1091,10 @@ sealed interface AppEvent {
     data class ToggleFavorite(
         val itemId: String,
         val favorite: Boolean,
+    ) : AppEvent
+
+    data class RemoveFromContinueWatching(
+        val itemId: String,
     ) : AppEvent
 
     data class OpenSearch(

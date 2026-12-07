@@ -971,6 +971,29 @@ fun buildContextMenuActions(
                 onSelect = { dispatch(AppEvent.ToggleFavorite(menu.itemId, !menu.isFavorite)) },
             ),
         )
+        val canRemoveFromContinueWatching =
+            menu.canResume &&
+                when (menu.kind) {
+                    MediaKind.MOVIE,
+                    MediaKind.EPISODE,
+                    MediaKind.OTHER,
+                    -> true
+
+                    MediaKind.SERIES,
+                    MediaKind.SEASON,
+                    MediaKind.COLLECTION,
+                    -> false
+                }
+        if (canRemoveFromContinueWatching) {
+            add(
+                ContextMenuAction(
+                    key = "remove-continue-watching",
+                    label = stringResource(R.string.action_remove_continue_watching),
+                    icon = ButterfinIcons.Close,
+                    onSelect = { dispatch(AppEvent.RemoveFromContinueWatching(menu.itemId)) },
+                ),
+            )
+        }
     }
 
 fun formatTimestampMs(ms: Long): String {

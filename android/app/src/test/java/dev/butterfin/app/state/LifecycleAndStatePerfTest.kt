@@ -25,6 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.butterfin_core.CardAspect
+import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
@@ -47,6 +48,7 @@ import uniffi.butterfin_core.ServerInfo
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SubtitleMode
 import uniffi.butterfin_core.SubtitleSelection
+import uniffi.butterfin_core.WatchStatusFilter
 import java.time.Duration
 
 @OptIn(UnstableApi::class)
@@ -145,6 +147,380 @@ class LifecycleAndStatePerfTest {
         val noopFavorite = initial.withItemFavorite("mov-1", favorite = true)
         assertSame(initial.home, noopFavorite.home)
         assertSame(initial.home.rails, noopFavorite.home.rails)
+    }
+
+    @Test
+    fun removeFromContinueWatchingClearsResumePreservesIdentityAndRollsBackCleanly() {
+        val resumableMovie =
+            sampleCard(
+                id = "mov-1",
+                title = "Arrival",
+                isPlayed = false,
+                isFavorite = true,
+                canResume = true,
+                progressFraction = 0.45f,
+                badge = CardBadge.RemainingMinutes(64u),
+            )
+        val cwSibling =
+            sampleCard(
+                id = "mov-2",
+                title = "Dune",
+                isPlayed = false,
+                isFavorite = false,
+                canResume = true,
+                progressFraction = 0.25f,
+                badge = CardBadge.RemainingMinutes(110u),
+            )
+        val untouchedCard =
+            sampleCard(
+                id = "mov-3",
+                title = "Blade Runner",
+                isPlayed = false,
+                isFavorite = false,
+            )
+        val nextUpCard =
+            sampleCard(
+                id = "ep-next",
+                title = "Episode 2",
+                isPlayed = false,
+                isFavorite = false,
+                canResume = false,
+                progressFraction = null,
+                badge = CardBadge.NextUp,
+            )
+        val resumableEpisode =
+            sampleEpisode(
+                id = "ep-1",
+                title = "Pilot",
+                progressFraction = 0.35f,
+                resumePositionMs = 900_000UL,
+                remainingMinutes = 30u,
+                canResume = true,
+                isFavorite = true,
+            )
+        val untouchedEpisode = sampleEpisode(id = "ep-2", title = "Two")
+        val resumableDetail =
+            sampleDetail(
+                id = "mov-1",
+                title = "Arrival",
+                similar = listOf(untouchedCard),
+                progressFraction = 0.45f,
+                resumePositionMs = 2_400_000UL,
+                canStartOver = true,
+                isFavorite = true,
+            )
+        val referencingDetail =
+            sampleDetail(
+                id = "mov-other",
+                title = "Interstellar",
+                similar = listOf(resumableMovie),
+            )
+        val untouchedDetail =
+            sampleDetail(
+                id = "mov-3",
+                title = "Blade Runner",
+                similar = listOf(untouchedCard),
+            )
+
+        val initial =
+            ReadyState(
+                session = sampleSession(),
+                home =
+                    HomeState(
+                        rails =
+                            listOf(
+                                MediaRail(
+                                    id = "continue-watching",
+                                    kind = RailKind.ContinueWatching,
+                                    items = listOf(resumableMovie, cwSibling),
+                                ),
+                                MediaRail(
+                                    id = "latest-movies",
+                                    kind = RailKind.Latest("Movies"),
+                                    items = listOf(resumableMovie, untouchedCard),
+                                ),
+                                MediaRail(
+                                    id = "latest-shows",
+                                    kind = RailKind.Latest("TV Shows"),
+                                    items = listOf(nextUpCard),
+                                ),
+                            ),
+                    ),
+                favorites =
+                    FavoritesState(
+                        feed =
+                            FavoritesFeed(
+                                movies = listOf(resumableMovie),
+                                series = listOf(untouchedCard),
+                                episodes = emptyList(),
+                            ),
+                        hasLoaded = true,
+                    ),
+                library =
+                    LibraryState(
+                        libraryId = "lib-movies",
+                        name = "Movies",
+                        kind = LibraryKind.MOVIES,
+                        items = listOf(resumableMovie, untouchedCard),
+                    ),
+                cachedLibrariesById =
+                    mapOf(
+                        "lib-cached" to
+                            LibraryState(
+                                libraryId = "lib-cached",
+                                name = "Cached",
+                                items = listOf(resumableMovie),
+                            ),
+                        "lib-untouched" to
+                            LibraryState(
+                                libraryId = "lib-untouched",
+                                name = "Untouched",
+                                items = listOf(untouchedCard),
+                            ),
+                    ),
+                search = SearchState(query = "Arrival", results = listOf(resumableMovie, untouchedCard), hasSearched = true),
+                seriesById =
+                    mapOf(
+                        "ser-1" to
+                            SeriesState(
+                                seriesId = "ser-1",
+                                overview = sampleSeriesOverview("ser-1", listOf(resumableEpisode)),
+                            ),
+                        "ser-untouched" to
+                            SeriesState(
+                                seriesId = "ser-untouched",
+                                overview = sampleSeriesOverview("ser-untouched", listOf(untouchedEpisode)),
+                            ),
+                    ),
+                detailById =
+                    mapOf(
+                        "mov-1" to DetailState(itemId = "mov-1", detail = resumableDetail),
+                        "mov-other" to DetailState(itemId = "mov-other", detail = referencingDetail),
+                        "mov-3" to DetailState(itemId = "mov-3", detail = untouchedDetail),
+                    ),
+                collectionById =
+                    mapOf(
+                        "col-1" to CollectionState(collectionId = "col-1", items = listOf(resumableMovie)),
+                        "col-untouched" to CollectionState(collectionId = "col-untouched", items = listOf(untouchedCard)),
+                    ),
+                genreByName =
+                    mapOf(
+                        "Sci-Fi" to GenreState(genre = "Sci-Fi", items = listOf(resumableMovie)),
+                        "Drama" to GenreState(genre = "Drama", items = listOf(untouchedCard)),
+                    ),
+            )
+
+        assertSame(initial, initial.withItemResumeCleared("mov-missing"))
+        assertSame(initial, initial.withItemResumeCleared("ep-next"))
+        val untouchedShowsRail = initial.home.rails[2]
+        assertEquals(CardBadge.NextUp, untouchedShowsRail.items.single().badge)
+
+        val movieRollback = initial.captureResumeRollback("mov-1")
+        val cleared = initial.withItemResumeCleared("mov-1")
+
+        val clearedCwRail = cleared.home.rails[0]
+        assertEquals(listOf(cwSibling), clearedCwRail.items)
+        assertSame(cwSibling, clearedCwRail.items.single())
+        assertSame(initial.home.rails[2], cleared.home.rails[2])
+        assertSame(initial.seriesById, cleared.seriesById)
+        assertSame(initial.favorites.feed.series, cleared.favorites.feed.series)
+        assertSame(initial.cachedLibrariesById.getValue("lib-untouched"), cleared.cachedLibrariesById.getValue("lib-untouched"))
+        assertSame(initial.detailById.getValue("mov-3"), cleared.detailById.getValue("mov-3"))
+        assertSame(initial.collectionById.getValue("col-untouched"), cleared.collectionById.getValue("col-untouched"))
+        assertSame(initial.genreByName.getValue("Drama"), cleared.genreByName.getValue("Drama"))
+
+        val clearedCached = cleared.cachedLibrariesById.getValue("lib-cached")
+        val clearedFavorites = cleared.favorites.feed
+        val clearedOtherDetail = requireNotNull(cleared.detailById.getValue("mov-other").detail)
+        val clearedCollection = cleared.collectionById.getValue("col-1")
+        val clearedGenre = cleared.genreByName.getValue("Sci-Fi")
+        val clearedCards =
+            listOf(
+                cleared.home.rails[1].items[0],
+                requireNotNull(cleared.library).items[0],
+                clearedCached.items.single(),
+                clearedFavorites.movies.single(),
+                cleared.search.results[0],
+                clearedOtherDetail.similar.single(),
+                clearedCollection.items.single(),
+                clearedGenre.items.single(),
+            )
+        for (card in clearedCards) {
+            assertFalse(card.canResume)
+            assertNull(card.progressFraction)
+            assertNull(card.badge)
+            assertFalse(card.isPlayed)
+            assertTrue(card.isFavorite)
+        }
+        val clearedDetail = requireNotNull(cleared.detailById.getValue("mov-1").detail)
+        assertNull(clearedDetail.progressFraction)
+        assertEquals(0UL, clearedDetail.resumePositionMs)
+        assertFalse(clearedDetail.canStartOver)
+        assertFalse(clearedDetail.isPlayed)
+        assertTrue(clearedDetail.isFavorite)
+
+        val rolledBack = cleared.restoreResumeProgress(movieRollback)
+        val rolledBackFavorites = rolledBack.favorites.feed
+        val rolledBackOtherDetail = requireNotNull(rolledBack.detailById.getValue("mov-other").detail)
+        val rolledBackCollection = rolledBack.collectionById.getValue("col-1")
+        val rolledBackGenre = rolledBack.genreByName.getValue("Sci-Fi")
+        assertEquals(listOf(resumableMovie, cwSibling), rolledBack.home.rails[0].items)
+        assertSame(cleared.home.rails[2], rolledBack.home.rails[2])
+        assertSame(cleared.seriesById, rolledBack.seriesById)
+        assertEquals(resumableMovie, rolledBack.home.rails[1].items[0])
+        assertEquals(resumableMovie, requireNotNull(rolledBack.library).items[0])
+        assertEquals(resumableMovie, rolledBackFavorites.movies.single())
+        assertEquals(resumableMovie, rolledBack.search.results[0])
+        assertEquals(resumableDetail, rolledBack.detailById.getValue("mov-1").detail)
+        assertEquals(resumableMovie, rolledBackOtherDetail.similar.single())
+        assertEquals(resumableMovie, rolledBackCollection.items.single())
+        assertEquals(resumableMovie, rolledBackGenre.items.single())
+
+        val lastCwRollback = cleared.captureResumeRollback("mov-2")
+        val withoutCwRail = cleared.withItemResumeCleared("mov-2")
+        assertEquals(2, withoutCwRail.home.rails.size)
+        assertTrue(withoutCwRail.home.rails.none { it.kind == RailKind.ContinueWatching })
+        assertSame(cleared.home.rails[1], withoutCwRail.home.rails[0])
+        assertSame(cleared.home.rails[2], withoutCwRail.home.rails[1])
+
+        val restoredCwRail = withoutCwRail.restoreResumeProgress(lastCwRollback)
+        assertEquals(3, restoredCwRail.home.rails.size)
+        assertEquals(RailKind.ContinueWatching, restoredCwRail.home.rails[0].kind)
+        assertEquals(listOf(cwSibling), restoredCwRail.home.rails[0].items)
+        assertSame(withoutCwRail.home.rails[0], restoredCwRail.home.rails[1])
+        assertSame(withoutCwRail.home.rails[1], restoredCwRail.home.rails[2])
+
+        val episodeRollback = initial.captureResumeRollback("ep-1")
+        val clearedEpisodeState = initial.withItemResumeCleared("ep-1")
+        assertSame(initial.home, clearedEpisodeState.home)
+        assertSame(initial.seriesById.getValue("ser-untouched"), clearedEpisodeState.seriesById.getValue("ser-untouched"))
+        val clearedEp =
+            requireNotNull(clearedEpisodeState.seriesById.getValue("ser-1").overview)
+                .episodes
+                .single()
+        assertFalse(clearedEp.canResume)
+        assertNull(clearedEp.progressFraction)
+        assertEquals(0UL, clearedEp.resumePositionMs)
+        assertNull(clearedEp.remainingMinutes)
+        assertFalse(clearedEp.isPlayed)
+        assertTrue(clearedEp.isFavorite)
+
+        val restoredEpisodeState = clearedEpisodeState.restoreResumeProgress(episodeRollback)
+        assertEquals(
+            resumableEpisode,
+            requireNotNull(restoredEpisodeState.seriesById.getValue("ser-1").overview).episodes.single(),
+        )
+
+        val markedWatchedInFlight = cleared.withItemPlayed("mov-1", played = true)
+        val rolledBackAfterWatched = markedWatchedInFlight.restoreResumeProgress(movieRollback)
+        assertSame(markedWatchedInFlight, rolledBackAfterWatched)
+        val watchedCwRail = rolledBackAfterWatched.home.rails[0]
+        assertTrue(watchedCwRail.items.none { it.id == "mov-1" })
+        val watchedLatestCard = rolledBackAfterWatched.home.rails[1].items[0]
+        assertTrue(watchedLatestCard.isPlayed)
+        assertFalse(watchedLatestCard.canResume)
+        assertNull(watchedLatestCard.progressFraction)
+
+        val unfavoritedInFlight = cleared.withItemFavorite("mov-1", favorite = false)
+        val rolledBackAfterUnfavorite = unfavoritedInFlight.restoreResumeProgress(movieRollback)
+        val unfavoritedCwRail = rolledBackAfterUnfavorite.home.rails[0]
+        val restoredCwAfterUnfavorite = unfavoritedCwRail.items.first { it.id == "mov-1" }
+        assertFalse(restoredCwAfterUnfavorite.isFavorite)
+        assertTrue(restoredCwAfterUnfavorite.canResume)
+        assertEquals(0.45f, restoredCwAfterUnfavorite.progressFraction)
+        val restoredLatestAfterUnfavorite = rolledBackAfterUnfavorite.home.rails[1].items[0]
+        assertFalse(restoredLatestAfterUnfavorite.isFavorite)
+        assertTrue(restoredLatestAfterUnfavorite.canResume)
+
+        val rewatchedMovie =
+            sampleCard(
+                id = "mov-rewatch",
+                title = "Heat",
+                isPlayed = true,
+                isFavorite = false,
+                canResume = true,
+                progressFraction = 0.35f,
+                badge = CardBadge.RemainingMinutes(50u),
+            )
+        val rewatchedDetail =
+            sampleDetail(
+                id = "mov-rewatch",
+                title = "Heat",
+                similar = emptyList(),
+                progressFraction = 0.35f,
+                resumePositionMs = 1_800_000UL,
+                canStartOver = true,
+                isPlayed = true,
+            )
+        val rewatchInitial =
+            ReadyState(
+                session = sampleSession(),
+                home =
+                    HomeState(
+                        rails =
+                            listOf(
+                                MediaRail(
+                                    id = "continue-watching",
+                                    kind = RailKind.ContinueWatching,
+                                    items = listOf(rewatchedMovie),
+                                ),
+                                MediaRail(
+                                    id = "latest-movies",
+                                    kind = RailKind.Latest("Movies"),
+                                    items = listOf(rewatchedMovie),
+                                ),
+                            ),
+                    ),
+                detailById = mapOf("mov-rewatch" to DetailState(itemId = "mov-rewatch", detail = rewatchedDetail)),
+            )
+        val rewatchRollback = rewatchInitial.captureResumeRollback("mov-rewatch")
+        assertTrue(rewatchRollback.wasPlayed)
+        val rewatchCleared = rewatchInitial.withItemResumeCleared("mov-rewatch")
+        assertTrue(rewatchCleared.home.rails.none { it.kind == RailKind.ContinueWatching })
+        val rewatchClearedRail = rewatchCleared.home.rails.single()
+        val clearedRewatchLatest = rewatchClearedRail.items.single()
+        assertTrue(clearedRewatchLatest.isPlayed)
+        assertFalse(clearedRewatchLatest.canResume)
+        assertNull(clearedRewatchLatest.progressFraction)
+        assertNull(clearedRewatchLatest.badge)
+        val clearedRewatchDetail = requireNotNull(rewatchCleared.detailById.getValue("mov-rewatch").detail)
+        assertTrue(clearedRewatchDetail.isPlayed)
+        assertFalse(clearedRewatchDetail.canStartOver)
+        assertEquals(0UL, clearedRewatchDetail.resumePositionMs)
+
+        val rewatchRestored = rewatchCleared.restoreResumeProgress(rewatchRollback)
+        val rewatchRestoredRails = rewatchRestored.home.rails
+        assertEquals(RailKind.ContinueWatching, rewatchRestoredRails[0].kind)
+        assertEquals(rewatchedMovie, rewatchRestoredRails[0].items.single())
+        assertEquals(rewatchedMovie, rewatchRestoredRails[1].items.single())
+        assertEquals(rewatchedDetail, rewatchRestored.detailById.getValue("mov-rewatch").detail)
+
+        assertSame(initial, initial.withoutCachedResumableLibraries())
+        val allCached =
+            LibraryState(
+                libraryId = "lib-all",
+                name = "Movies",
+                filters = DEFAULT_LIBRARY_FILTERS,
+                items = listOf(untouchedCard),
+            )
+        val resumableCached =
+            LibraryState(
+                libraryId = "lib-resumable",
+                name = "In Progress",
+                filters = DEFAULT_LIBRARY_FILTERS.copy(watchStatus = WatchStatusFilter.RESUMABLE),
+                items = listOf(resumableMovie),
+            )
+        val withResumableCache =
+            initial.copy(
+                cachedLibrariesById =
+                    mapOf(
+                        "lib-all" to allCached,
+                        "lib-resumable" to resumableCached,
+                    ),
+            )
+        val evicted = withResumableCache.withoutCachedResumableLibraries()
+        assertEquals(setOf("lib-all"), evicted.cachedLibrariesById.keys)
+        assertSame(allCached, evicted.cachedLibrariesById.getValue("lib-all"))
     }
 
     @Test
@@ -500,6 +876,9 @@ private fun sampleCard(
     title: String,
     isPlayed: Boolean = false,
     isFavorite: Boolean = false,
+    canResume: Boolean = false,
+    progressFraction: Float? = null,
+    badge: CardBadge? = null,
 ): MediaCard =
     MediaCard(
         id = id,
@@ -513,7 +892,7 @@ private fun sampleCard(
                 officialRating = null,
             ),
         overview = null,
-        badge = null,
+        badge = badge,
         kind = MediaKind.MOVIE,
         aspect = CardAspect.POSTER,
         clickAction = CardClickAction.PLAY,
@@ -521,8 +900,8 @@ private fun sampleCard(
         seriesName = null,
         imageUrl = null,
         backdropUrl = null,
-        progressFraction = null,
-        canResume = false,
+        progressFraction = progressFraction,
+        canResume = canResume,
         isPlayed = isPlayed,
         isFavorite = isFavorite,
     )
@@ -530,6 +909,11 @@ private fun sampleCard(
 private fun sampleEpisode(
     id: String,
     title: String,
+    progressFraction: Float? = null,
+    resumePositionMs: ULong = 0UL,
+    remainingMinutes: UInt? = null,
+    canResume: Boolean = false,
+    isFavorite: Boolean = false,
 ): EpisodeItem =
     EpisodeItem(
         id = id,
@@ -545,12 +929,12 @@ private fun sampleEpisode(
             ),
         overview = null,
         imageUrl = null,
-        progressFraction = null,
-        resumePositionMs = 0UL,
-        remainingMinutes = null,
-        canResume = false,
+        progressFraction = progressFraction,
+        resumePositionMs = resumePositionMs,
+        remainingMinutes = remainingMinutes,
+        canResume = canResume,
         isPlayed = false,
-        isFavorite = false,
+        isFavorite = isFavorite,
     )
 
 private fun sampleSeriesOverview(
@@ -579,6 +963,11 @@ private fun sampleDetail(
     id: String,
     title: String,
     similar: List<MediaCard>,
+    progressFraction: Float? = null,
+    resumePositionMs: ULong = 0UL,
+    canStartOver: Boolean = false,
+    isPlayed: Boolean = false,
+    isFavorite: Boolean = false,
 ): ItemDetail =
     ItemDetail(
         id = id,
@@ -611,11 +1000,11 @@ private fun sampleDetail(
         posterUrl = null,
         seriesId = null,
         seriesName = null,
-        progressFraction = null,
-        canStartOver = false,
-        isPlayed = false,
-        isFavorite = false,
-        resumePositionMs = 0UL,
+        progressFraction = progressFraction,
+        canStartOver = canStartOver,
+        isPlayed = isPlayed,
+        isFavorite = isFavorite,
+        resumePositionMs = resumePositionMs,
         similar = similar,
         extras = emptyList(),
         localTrailerId = null,

@@ -15,6 +15,7 @@
     <string name="action_resume">Resume %1$s</string>
     <string name="action_resume_plain">Resume</string>
     <string name="action_start_over">Start Over</string>
+    <string name="action_remove_continue_watching">Remove from Continue Watching</string>
     <string name="action_details">Details</string>
     <string name="action_episodes">Episodes</string>
     <string name="action_open_collection">Open Collection</string>
@@ -107,6 +108,7 @@
     <string name="home_loading_libraries">Loading your libraries…</string>
     <string name="home_no_libraries">No video libraries found for this user.</string>
     <string name="home_refreshing">Refreshing…</string>
+    <string name="home_remove_continue_watching_error">Unable to remove from Continue Watching.</string>
 
     <!-- Favorites -->
     <string name="favorites_tab_all">All</string>

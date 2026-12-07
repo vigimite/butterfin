@@ -350,6 +350,17 @@ where
             .await
     }
 
+    pub(crate) async fn clear_resume_progress(
+        &self,
+        item_id: String,
+    ) -> Result<(), ButterfinError> {
+        let session = self.store.require_session()?;
+        let item_id = ItemId::parse(item_id)?;
+        self.media_server
+            .clear_resume_progress(&session, &self.identity, &item_id)
+            .await
+    }
+
     pub(crate) async fn search(
         &self,
         query: String,

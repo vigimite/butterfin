@@ -69,12 +69,14 @@ import uniffi.butterfin_core.LibraryViewPreferences
 import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
+import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackOptions
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.QuickConnectSession
 import uniffi.butterfin_core.QuickConnectStatus
+import uniffi.butterfin_core.RailKind
 import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SegmentSkipPreferences
@@ -83,6 +85,7 @@ import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.StartupBehavior
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleStyle
+import uniffi.butterfin_core.WatchStatusFilter
 import uniffi.butterfin_core.bitratePresets
 import uniffi.butterfin_core.coreVersion
 import uniffi.butterfin_core.idleTimeoutPresets
@@ -222,6 +225,7 @@ class ButterfinViewModel(
     private var isAppForegrounded = true
     private var activeQuickConnectPoll: QuickConnectPollBudget? = null
     private var suspendedReadyState: ReadyState? = null
+    private var refreshHomeOnResume = false
     private var signInOrigin = SignInOrigin.ColdStart
     private val jobs = mutableMapOf<LoadSlot, Job>()
     private var sessionGeneration = 0L
@@ -240,6 +244,7 @@ class ButterfinViewModel(
     private val closedPlaySessions = LinkedHashSet<String>()
     private val pendingPlayedUpdates = mutableSetOf<String>()
     private val pendingFavoriteUpdates = mutableSetOf<String>()
+    private val pendingResumeClears = mutableSetOf<String>()
 
     private val _state = MutableStateFlow<AppUiState>(AppUiState.Booting())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
@@ -502,6 +507,10 @@ class ButterfinViewModel(
                 toggleFavorite(event.itemId, event.favorite)
             }
 
+            is AppEvent.RemoveFromContinueWatching -> {
+                removeFromContinueWatching(event.itemId)
+            }
+
             is AppEvent.OpenSearch -> {
                 openSearch(event.scope)
             }
@@ -673,6 +682,7 @@ class ButterfinViewModel(
             val coldStartState = snapshot.coldStartState
             if (coldStartState != null) {
                 suspendedReadyState = null
+                refreshHomeOnResume = false
                 if (coldStartState is AppUiState.SignIn) {
                     signInOrigin = SignInOrigin.ColdStart
                     _state.value = coldStartState
@@ -830,10 +840,12 @@ class ButterfinViewModel(
         sessionGeneration += 1
         confirmedLanguagePrefs = null
         suspendedReadyState = null
+        refreshHomeOnResume = false
         activeQuickConnectPoll = null
         signInOrigin = SignInOrigin.ColdStart
         pendingPlayedUpdates.clear()
         pendingFavoriteUpdates.clear()
+        pendingResumeClears.clear()
         closedPlaySessions.clear()
         cancelAllSlots(except = exceptSlot)
         cancelLanguagePrefsWrites()
@@ -854,6 +866,16 @@ class ButterfinViewModel(
     private inline fun updateReady(transform: (ReadyState) -> ReadyState) {
         val current = _state.value as? AppUiState.Ready ?: return
         _state.value = AppUiState.Ready(transform(current.ready))
+    }
+
+    private inline fun updateReadyOrSuspended(transform: (ReadyState) -> ReadyState) {
+        val current = _state.value as? AppUiState.Ready
+        if (current != null) {
+            _state.value = AppUiState.Ready(transform(current.ready))
+            return
+        }
+        val suspended = suspendedReadyState ?: return
+        suspendedReadyState = transform(suspended)
     }
 
     private fun currentReady(): ReadyState? = (_state.value as? AppUiState.Ready)?.ready
@@ -2387,6 +2409,7 @@ class ButterfinViewModel(
         if (!current.canCancel || current.isBusy || current.pinPrompt?.isVerifying == true) return
         val restored = suspendedReadyState ?: return
         suspendedReadyState = null
+        refreshHomeOnResume = false
         cancelSlot(LoadSlot.PROFILE_ACTION)
         restoreSuspendedReadyState(restored = restored, activeSettings = current.settings)
     }
@@ -2884,6 +2907,7 @@ class ButterfinViewModel(
                     } == true
                 if (accounts.isEmpty()) {
                     suspendedReadyState = null
+                    refreshHomeOnResume = false
                     signInOrigin = SignInOrigin.ColdStart
                     _state.value =
                         AppUiState.SignIn(
@@ -2976,6 +3000,7 @@ class ButterfinViewModel(
             SignInOrigin.Ready -> {
                 val restored = suspendedReadyState
                 suspendedReadyState = null
+                refreshHomeOnResume = false
                 signInOrigin = SignInOrigin.ColdStart
                 if (restored != null) {
                     restoreSuspendedReadyState(restored = restored, activeSettings = current.settings)
@@ -3005,8 +3030,12 @@ class ButterfinViewModel(
                     hasPendingUpdates = pendingLanguageUpdates > 0,
                 )
         _state.value = AppUiState.Ready(nextReady)
+        val shouldRefreshHome = refreshHomeOnResume
+        refreshHomeOnResume = false
         if (nextReady.home.rails.isEmpty() && nextReady.home.error == null) {
             refreshHome()
+        } else if (shouldRefreshHome) {
+            refreshHome(silent = true)
         }
         when (val dest = nextReady.currentDestination) {
             AppDestination.Settings -> {
@@ -3074,6 +3103,9 @@ class ButterfinViewModel(
             is AppDestination.Player,
             -> Unit
         }
+        if (shouldRefreshHome) {
+            refreshActiveBackStack(refreshResumableLibrary = true)
+        }
     }
 
     private fun reloadProfilePickerOrSignIn(preservedSettings: AppSettings) {
@@ -3088,6 +3120,7 @@ class ButterfinViewModel(
                 if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                 if (accounts.isEmpty()) {
                     suspendedReadyState = null
+                    refreshHomeOnResume = false
                     _state.value =
                         AppUiState.SignIn(
                             savedServers = servers,
@@ -3101,6 +3134,7 @@ class ButterfinViewModel(
                             accounts.any { it.accountId == suspendedReadyState?.session?.accountId }
                     if (!canStillCancel) {
                         suspendedReadyState = null
+                        refreshHomeOnResume = false
                     }
                     _state.value =
                         AppUiState.ProfilePicker(
@@ -3448,45 +3482,61 @@ class ButterfinViewModel(
         }
     }
 
-    private fun refreshHome(clearError: Boolean = true) {
+    private fun refreshHome(
+        clearError: Boolean = true,
+        silent: Boolean = false,
+    ) {
         val core = client ?: return
         if (currentReady() == null) return
         val expectedGeneration = sessionGeneration
         launchSlot(LoadSlot.HOME) {
-            updateReady {
-                it.copy(
-                    home =
-                        it.home.copy(
-                            isRefreshing = true,
-                            error = if (clearError) null else it.home.error,
-                        ),
-                )
+            if (!silent) {
+                updateReady {
+                    it.copy(
+                        home =
+                            it.home.copy(
+                                isRefreshing = true,
+                                error = if (clearError) null else it.home.error,
+                            ),
+                    )
+                }
             }
             try {
                 val feed = withContext(Dispatchers.IO) { core.refreshHome() }
                 if (sessionGeneration != expectedGeneration) return@launchSlot
-                updateReady {
-                    it.copy(
-                        home =
-                            HomeState(
-                                libraries = feed.libraries,
-                                rails = feed.rails,
-                                isRefreshing = false,
-                            ),
-                    )
+                updateReady { ready ->
+                    val nextHome =
+                        HomeState(
+                            libraries = feed.libraries,
+                            rails = feed.rails,
+                            isRefreshing = false,
+                        )
+                    val adjustedHome =
+                        if (pendingResumeClears.isEmpty()) {
+                            nextHome
+                        } else {
+                            pendingResumeClears.fold(nextHome) { acc, pendingId ->
+                                acc.withItemResumeCleared(pendingId)
+                            }
+                        }
+                    ready.copy(home = adjustedHome)
                 }
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
                 if (sessionGeneration != expectedGeneration) return@launchSlot
-                updateReady {
-                    it.copy(
-                        home =
-                            it.home.copy(
-                                isRefreshing = false,
-                                error = e.displayMessage(),
-                            ),
-                    )
+                if (silent) {
+                    Log.w(TAG, "Silent home refresh failed: ${e.displayMessage()}")
+                } else {
+                    updateReady {
+                        it.copy(
+                            home =
+                                it.home.copy(
+                                    isRefreshing = false,
+                                    error = e.displayMessage(),
+                                ),
+                        )
+                    }
                 }
             }
         }
@@ -4562,6 +4612,59 @@ class ButterfinViewModel(
         }
     }
 
+    private fun removeFromContinueWatching(itemId: String) {
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        val expectedGeneration = sessionGeneration
+        if (!pendingResumeClears.add(itemId)) return
+        val rollback = ready.captureResumeRollback(itemId)
+        val canceledHomeLoad = jobs[LoadSlot.HOME]?.isActive == true
+        if (canceledHomeLoad) {
+            cancelSlot(LoadSlot.HOME)
+        }
+        updateReady { state ->
+            val base =
+                state
+                    .copy(contextMenu = null, transientError = null)
+                    .withItemResumeCleared(itemId)
+            if (canceledHomeLoad && base.home.isRefreshing) {
+                base.copy(home = base.home.copy(isRefreshing = false))
+            } else {
+                base
+            }
+        }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { core.clearResumeProgress(itemId) }
+                if (sessionGeneration != expectedGeneration) return@launch
+                pendingResumeClears.remove(itemId)
+                updateReadyOrSuspended { state -> state.withoutCachedResumableLibraries() }
+                if (currentReady() != null) {
+                    refreshHome(silent = true)
+                    refreshActiveBackStack(refreshResumableLibrary = true)
+                } else if (suspendedReadyState != null) {
+                    refreshHomeOnResume = true
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                if (handleSessionAuthError(e, expectedGeneration)) return@launch
+                if (sessionGeneration != expectedGeneration) return@launch
+                Log.w(TAG, "Failed to clear resume progress for $itemId: ${e.displayMessage()}")
+                val errorMessage =
+                    getApplication<Application>().getString(R.string.home_remove_continue_watching_error)
+                updateReadyOrSuspended { state ->
+                    state
+                        .restoreResumeProgress(rollback)
+                        .copy(transientError = errorMessage)
+                }
+            } finally {
+                if (sessionGeneration == expectedGeneration) {
+                    pendingResumeClears.remove(itemId)
+                }
+            }
+        }
+    }
+
     private fun openSearch(scope: SearchScope) {
         pauseLibraryScanPolling()
         cancelSlot(LoadSlot.SEARCH)
@@ -5075,7 +5178,10 @@ class ButterfinViewModel(
         }
     }
 
-    private fun refreshActiveBackStack(excludeDetailId: String? = null) {
+    private fun refreshActiveBackStack(
+        excludeDetailId: String? = null,
+        refreshResumableLibrary: Boolean = false,
+    ) {
         val ready = currentReady() ?: return
         val topDetail =
             ready.backStack
@@ -5111,6 +5217,25 @@ class ButterfinViewModel(
                 .firstOrNull()
         if (topGenre != null) {
             refreshGenreSilently(topGenre.genre)
+        }
+
+        if (refreshResumableLibrary) {
+            val activeLib = ready.library
+            if (
+                activeLib != null &&
+                activeLib.filters.watchStatus == WatchStatusFilter.RESUMABLE &&
+                !activeLib.isLoading &&
+                jobs[LoadSlot.LIBRARY]?.isActive != true
+            ) {
+                loadLibraryFirstPage(
+                    libraryId = activeLib.libraryId,
+                    name = activeLib.name,
+                    sortBy = activeLib.sortBy,
+                    sortOrder = activeLib.sortOrder,
+                    filters = activeLib.filters,
+                    silent = activeLib.items.isNotEmpty(),
+                )
+            }
         }
 
         if (ready.backStack.any { it == AppDestination.Favorites } &&
@@ -5410,7 +5535,29 @@ private inline fun <K, V> Map<K, V>.mapValuesPreserving(transform: (K, V) -> V):
     return result ?: this
 }
 
-private fun List<MediaCard>.mapMatchingCard(
+private inline fun <T : Any> List<T>.mapNotNullPreserving(transform: (T) -> T?): List<T> {
+    var result: MutableList<T>? = null
+    for (index in indices) {
+        val item = this[index]
+        val mapped = transform(item)
+        if (mapped !== item) {
+            if (result == null) {
+                result = ArrayList(size)
+                for (prefix in 0 until index) {
+                    result.add(this[prefix])
+                }
+            }
+            if (mapped != null) {
+                result.add(mapped)
+            }
+        } else if (result != null) {
+            result.add(item)
+        }
+    }
+    return result ?: this
+}
+
+internal fun List<MediaCard>.mapMatchingCard(
     itemId: String,
     updateCard: (MediaCard) -> MediaCard,
 ): List<MediaCard> =
@@ -5689,18 +5836,389 @@ internal fun ReadyState.withItemFavorite(
     }
 }
 
+internal data class RemovedContinueWatchingCard(
+    val railId: String,
+    val railIndex: Int,
+    val cardIndex: Int,
+    val card: MediaCard,
+)
+
+internal data class ResumeCardProgress(
+    val progressFraction: Float?,
+    val canResume: Boolean,
+    val remainingBadge: CardBadge.RemainingMinutes?,
+)
+
+internal data class ResumeEpisodeProgress(
+    val progressFraction: Float?,
+    val resumePositionMs: ULong,
+    val remainingMinutes: UInt?,
+    val canResume: Boolean,
+)
+
+internal data class ResumeDetailProgress(
+    val progressFraction: Float?,
+    val resumePositionMs: ULong,
+    val canStartOver: Boolean,
+)
+
+internal data class ResumeRollbackSnapshot(
+    val itemId: String,
+    val wasPlayed: Boolean,
+    val removedContinueWatching: RemovedContinueWatchingCard?,
+    val cardProgress: ResumeCardProgress?,
+    val episodeProgress: ResumeEpisodeProgress?,
+    val detailProgress: ResumeDetailProgress?,
+)
+
+private data class ItemWatchFlags(
+    val isPlayed: Boolean,
+    val isFavorite: Boolean,
+)
+
+internal fun ReadyState.withoutCachedResumableLibraries(): ReadyState {
+    if (cachedLibrariesById.values.none { it.filters.watchStatus == WatchStatusFilter.RESUMABLE }) {
+        return this
+    }
+    return copy(
+        cachedLibrariesById =
+            cachedLibrariesById.filterValues { it.filters.watchStatus != WatchStatusFilter.RESUMABLE },
+    )
+}
+
+private fun ReadyState.findMatchingCard(predicate: (MediaCard) -> Boolean): MediaCard? {
+    home.rails.firstNotNullOfOrNull { it.items.firstOrNull(predicate) }?.let { return it }
+    library?.items?.firstOrNull(predicate)?.let { return it }
+    cachedLibrariesById.values.firstNotNullOfOrNull { it.items.firstOrNull(predicate) }?.let { return it }
+    val feed = favorites.feed
+    feed.movies.firstOrNull(predicate)?.let { return it }
+    feed.series.firstOrNull(predicate)?.let { return it }
+    feed.episodes.firstOrNull(predicate)?.let { return it }
+    search.results.firstOrNull(predicate)?.let { return it }
+    for (state in detailById.values) {
+        val detail = state.detail ?: continue
+        detail.similar.firstOrNull(predicate)?.let { return it }
+        detail.extras.firstOrNull(predicate)?.let { return it }
+    }
+    collectionById.values.firstNotNullOfOrNull { it.items.firstOrNull(predicate) }?.let { return it }
+    return genreByName.values.firstNotNullOfOrNull { it.items.firstOrNull(predicate) }
+}
+
+private fun ReadyState.findItemWatchFlags(itemId: String): ItemWatchFlags? {
+    detailById[itemId]?.detail?.let { return ItemWatchFlags(it.isPlayed, it.isFavorite) }
+    for (state in seriesById.values) {
+        val episode = state.overview?.episodes?.firstOrNull { it.id == itemId } ?: continue
+        return ItemWatchFlags(episode.isPlayed, episode.isFavorite)
+    }
+    return findMatchingCard { it.id == itemId }?.let { ItemWatchFlags(it.isPlayed, it.isFavorite) }
+}
+
+private fun clearCardResume(card: MediaCard): MediaCard {
+    val nextBadge =
+        when (card.badge) {
+            is CardBadge.RemainingMinutes -> null
+
+            CardBadge.NextUp,
+            is CardBadge.UnwatchedCount,
+            null,
+            -> card.badge
+        }
+    return if (card.progressFraction == null && !card.canResume && nextBadge === card.badge) {
+        card
+    } else {
+        card.copy(
+            progressFraction = null,
+            canResume = false,
+            badge = nextBadge,
+        )
+    }
+}
+
+private fun clearEpisodeResume(episode: EpisodeItem): EpisodeItem =
+    if (
+        episode.progressFraction == null &&
+        episode.resumePositionMs == 0UL &&
+        episode.remainingMinutes == null &&
+        !episode.canResume
+    ) {
+        episode
+    } else {
+        episode.copy(
+            progressFraction = null,
+            resumePositionMs = 0UL,
+            remainingMinutes = null,
+            canResume = false,
+        )
+    }
+
+private fun clearDetailResume(detail: ItemDetail): ItemDetail =
+    if (
+        detail.progressFraction == null &&
+        detail.resumePositionMs == 0UL &&
+        !detail.canStartOver
+    ) {
+        detail
+    } else {
+        detail.copy(
+            progressFraction = null,
+            resumePositionMs = 0UL,
+            canStartOver = false,
+        )
+    }
+
+private fun HomeState.withItemResumeCleared(itemId: String): HomeState {
+    val nextRails =
+        rails.mapNotNullPreserving { rail ->
+            when (rail.kind) {
+                RailKind.ContinueWatching -> {
+                    val hasItem = rail.items.any { it.id == itemId }
+                    if (!hasItem) {
+                        rail
+                    } else {
+                        val remaining = rail.items.filterNot { it.id == itemId }
+                        if (remaining.isEmpty()) null else rail.copy(items = remaining)
+                    }
+                }
+
+                is RailKind.Latest -> {
+                    val nextItems = rail.items.mapMatchingCard(itemId, ::clearCardResume)
+                    if (nextItems === rail.items) rail else rail.copy(items = nextItems)
+                }
+            }
+        }
+    return if (nextRails === rails) this else copy(rails = nextRails)
+}
+
+internal fun ReadyState.withItemResumeCleared(itemId: String): ReadyState {
+    val mapped =
+        mapItemState(
+            itemId = itemId,
+            updateCard = ::clearCardResume,
+            updateEpisode = ::clearEpisodeResume,
+            updateDetail = ::clearDetailResume,
+            updateHome = { it.withItemResumeCleared(itemId) },
+        )
+    val nextFavorites = mapped.favorites.mapCards(itemId, ::clearCardResume)
+    return if (nextFavorites === mapped.favorites) {
+        mapped
+    } else {
+        mapped.copy(favorites = nextFavorites)
+    }
+}
+
+internal fun ReadyState.captureResumeRollback(itemId: String): ResumeRollbackSnapshot {
+    var removedContinueWatching: RemovedContinueWatchingCard? = null
+    for ((railIndex, rail) in home.rails.withIndex()) {
+        if (rail.kind == RailKind.ContinueWatching) {
+            val cardIndex = rail.items.indexOfFirst { it.id == itemId }
+            if (cardIndex >= 0) {
+                removedContinueWatching =
+                    RemovedContinueWatchingCard(
+                        railId = rail.id,
+                        railIndex = railIndex,
+                        cardIndex = cardIndex,
+                        card = rail.items[cardIndex],
+                    )
+                break
+            }
+        }
+    }
+
+    fun MediaCard.hasResumeProgress(): Boolean = canResume || progressFraction != null || badge is CardBadge.RemainingMinutes
+
+    val resumableCard =
+        removedContinueWatching?.card?.takeIf(MediaCard::hasResumeProgress)
+            ?: findMatchingCard { card -> card.id == itemId && card.hasResumeProgress() }
+    val cardProgress =
+        resumableCard?.let { card ->
+            ResumeCardProgress(
+                progressFraction = card.progressFraction,
+                canResume = card.canResume,
+                remainingBadge = card.badge as? CardBadge.RemainingMinutes,
+            )
+        }
+
+    val matchedEpisode =
+        seriesById.values.firstNotNullOfOrNull { state ->
+            state.overview?.episodes?.firstOrNull { episode ->
+                episode.id == itemId &&
+                    (
+                        episode.canResume ||
+                            episode.progressFraction != null ||
+                            episode.resumePositionMs > 0UL ||
+                            episode.remainingMinutes != null
+                    )
+            }
+        }
+    val episodeProgress =
+        matchedEpisode?.let { episode ->
+            ResumeEpisodeProgress(
+                progressFraction = episode.progressFraction,
+                resumePositionMs = episode.resumePositionMs,
+                remainingMinutes = episode.remainingMinutes,
+                canResume = episode.canResume,
+            )
+        }
+
+    val matchedDetail =
+        detailById[itemId]
+            ?.detail
+            ?.takeIf { detail ->
+                detail.canStartOver || detail.progressFraction != null || detail.resumePositionMs > 0UL
+            }
+    val detailProgress =
+        matchedDetail?.let { detail ->
+            ResumeDetailProgress(
+                progressFraction = detail.progressFraction,
+                resumePositionMs = detail.resumePositionMs,
+                canStartOver = detail.canStartOver,
+            )
+        }
+
+    val wasPlayed =
+        resumableCard?.isPlayed
+            ?: removedContinueWatching?.card?.isPlayed
+            ?: matchedEpisode?.isPlayed
+            ?: matchedDetail?.isPlayed
+            ?: false
+
+    return ResumeRollbackSnapshot(
+        itemId = itemId,
+        wasPlayed = wasPlayed,
+        removedContinueWatching = removedContinueWatching,
+        cardProgress = cardProgress,
+        episodeProgress = episodeProgress,
+        detailProgress = detailProgress,
+    )
+}
+
+internal fun ReadyState.restoreResumeProgress(snapshot: ResumeRollbackSnapshot): ReadyState {
+    if (
+        snapshot.removedContinueWatching == null &&
+        snapshot.cardProgress == null &&
+        snapshot.episodeProgress == null &&
+        snapshot.detailProgress == null
+    ) {
+        return this
+    }
+    val currentFlags = findItemWatchFlags(snapshot.itemId)
+    if (!snapshot.wasPlayed && currentFlags?.isPlayed == true) {
+        return this
+    }
+    val cardProgress = snapshot.cardProgress
+    val restoreCard: (MediaCard) -> MediaCard = { card ->
+        if (cardProgress == null) {
+            card
+        } else {
+            card.copy(
+                progressFraction = cardProgress.progressFraction,
+                canResume = cardProgress.canResume,
+                badge = card.badge ?: cardProgress.remainingBadge,
+            )
+        }
+    }
+    val episodeProgress = snapshot.episodeProgress
+    val restoreEpisode: (EpisodeItem) -> EpisodeItem = { episode ->
+        if (episodeProgress == null) {
+            episode
+        } else {
+            episode.copy(
+                progressFraction = episodeProgress.progressFraction,
+                resumePositionMs = episodeProgress.resumePositionMs,
+                remainingMinutes = episodeProgress.remainingMinutes,
+                canResume = episodeProgress.canResume,
+            )
+        }
+    }
+    val detailProgress = snapshot.detailProgress
+    val restoreDetail: (ItemDetail) -> ItemDetail = { detail ->
+        if (detailProgress == null) {
+            detail
+        } else {
+            detail.copy(
+                progressFraction = detailProgress.progressFraction,
+                resumePositionMs = detailProgress.resumePositionMs,
+                canStartOver = detailProgress.canStartOver,
+            )
+        }
+    }
+    val mapped =
+        mapItemState(
+            itemId = snapshot.itemId,
+            updateCard = restoreCard,
+            updateEpisode = restoreEpisode,
+            updateDetail = restoreDetail,
+        )
+    val nextFavorites = mapped.favorites.mapCards(snapshot.itemId, restoreCard)
+    val nextHome =
+        snapshot.removedContinueWatching?.let { removed ->
+            val restoredCard =
+                if (
+                    currentFlags != null &&
+                    (removed.card.isPlayed != currentFlags.isPlayed || removed.card.isFavorite != currentFlags.isFavorite)
+                ) {
+                    removed.card.copy(
+                        isPlayed = currentFlags.isPlayed,
+                        isFavorite = currentFlags.isFavorite,
+                    )
+                } else {
+                    removed.card
+                }
+            val cwIndex = mapped.home.rails.indexOfFirst { it.kind == RailKind.ContinueWatching }
+            val nextRails =
+                if (cwIndex >= 0) {
+                    val cwRail = mapped.home.rails[cwIndex]
+                    if (cwRail.items.any { it.id == restoredCard.id }) {
+                        mapped.home.rails
+                    } else {
+                        val restoredItems =
+                            buildList(cwRail.items.size + 1) {
+                                addAll(cwRail.items)
+                                add(removed.cardIndex.coerceIn(0, cwRail.items.size), restoredCard)
+                            }
+                        mapped.home.rails.mapPreserving { rail ->
+                            if (rail === cwRail) rail.copy(items = restoredItems) else rail
+                        }
+                    }
+                } else {
+                    val restoredRail =
+                        MediaRail(
+                            id = removed.railId,
+                            kind = RailKind.ContinueWatching,
+                            items = listOf(restoredCard),
+                        )
+                    buildList(mapped.home.rails.size + 1) {
+                        addAll(mapped.home.rails)
+                        add(removed.railIndex.coerceIn(0, mapped.home.rails.size), restoredRail)
+                    }
+                }
+            if (nextRails === mapped.home.rails) mapped.home else mapped.home.copy(rails = nextRails)
+        } ?: mapped.home
+    return if (nextHome === mapped.home && nextFavorites === mapped.favorites) {
+        mapped
+    } else {
+        mapped.copy(home = nextHome, favorites = nextFavorites)
+    }
+}
+
 private fun ReadyState.mapItemState(
     itemId: String,
     updateCard: (MediaCard) -> MediaCard,
     updateEpisode: (EpisodeItem) -> EpisodeItem,
     updateDetail: (ItemDetail) -> ItemDetail,
+    updateHome: ((HomeState) -> HomeState)? = null,
 ): ReadyState {
-    val nextRails =
-        home.rails.mapPreserving { rail ->
-            val nextItems = rail.items.mapMatchingCard(itemId, updateCard)
-            if (nextItems === rail.items) rail else rail.copy(items = nextItems)
+    val nextHome =
+        if (updateHome != null) {
+            updateHome(home)
+        } else {
+            val nextRails =
+                home.rails.mapPreserving { rail ->
+                    val nextItems = rail.items.mapMatchingCard(itemId, updateCard)
+                    if (nextItems === rail.items) rail else rail.copy(items = nextItems)
+                }
+            if (nextRails === home.rails) home else home.copy(rails = nextRails)
         }
-    val nextHome = if (nextRails === home.rails) home else home.copy(rails = nextRails)
     val nextLibrary =
         library?.let { lib ->
             val nextItems = lib.items.mapMatchingCard(itemId, updateCard)

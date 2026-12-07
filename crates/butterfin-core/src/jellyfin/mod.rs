@@ -770,6 +770,25 @@ impl MediaServer for JellyfinServer {
         }
     }
 
+    async fn clear_resume_progress(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_id: &ItemId,
+    ) -> Result<(), ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        execute_clear_resume_progress(
+            session.server_url.as_str(),
+            &session.user_id,
+            item_id.as_str(),
+            |url, payload| {
+                let auth = auth.as_str();
+                async move { self.client.post_json_empty(&url, auth, &payload).await }
+            },
+        )
+        .await
+    }
+
     async fn search(
         &self,
         session: &ActiveSession,
@@ -992,6 +1011,38 @@ fn build_logout_request(session: &ActiveSession, identity: &DeviceIdentity) -> (
     let url = format!("{}/Sessions/Logout", session.server_url.as_str());
     let auth = build_auth_header(identity, Some(&session.access_token));
     (url, auth)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct ClearResumeProgressPayload {
+    playback_position_ticks: u64,
+}
+
+async fn execute_clear_resume_progress<F, Fut>(
+    base: &str,
+    uid: &str,
+    item_id: &str,
+    mut post_json: F,
+) -> Result<(), ButterfinError>
+where
+    F: FnMut(String, ClearResumeProgressPayload) -> Fut,
+    Fut: Future<Output = Result<(), ButterfinError>>,
+{
+    let payload = ClearResumeProgressPayload {
+        playback_position_ticks: 0,
+    };
+    let primary_url = format!("{base}/UserItems/{item_id}/UserData");
+    match post_json(primary_url, payload).await {
+        Ok(()) => Ok(()),
+        Err(ButterfinError::Http {
+            status: 404 | 405, ..
+        }) => {
+            let fallback_url = format!("{base}/Users/{uid}/Items/{item_id}/UserData");
+            post_json(fallback_url, payload).await
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn build_quick_connect_poll_url(base: &str, secret: &str) -> String {
@@ -5658,5 +5709,114 @@ mod tests {
         });
         inputs.sort_by(|a, b| cmp_ascii_case_insensitive(a, b).then_with(|| a.cmp(b)));
         assert_eq!(inputs, expected);
+    }
+
+    #[tokio::test]
+    async fn execute_clear_resume_progress_sends_only_zero_position_and_falls_back_on_404_or_405() {
+        let primary_calls = std::sync::Mutex::new(Vec::<(String, serde_json::Value)>::new());
+        execute_clear_resume_progress("https://jf.local", "usr-1", "mov-1", |url, payload| {
+            let value = serde_json::to_value(payload).unwrap();
+            primary_calls.lock().unwrap().push((url, value));
+            async { Ok(()) }
+        })
+        .await
+        .unwrap();
+
+        let recorded = primary_calls.into_inner().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].0, "https://jf.local/UserItems/mov-1/UserData");
+        let obj = recorded[0].1.as_object().unwrap();
+        assert_eq!(obj.len(), 1);
+        assert_eq!(obj.get("PlaybackPositionTicks"), Some(&json!(0)));
+        assert!(!obj.contains_key("Played"));
+        assert!(!obj.contains_key("IsFavorite"));
+
+        for fallback_status in [404_u16, 405_u16] {
+            let fallback_calls = std::sync::Mutex::new(Vec::<(String, serde_json::Value)>::new());
+            execute_clear_resume_progress("https://jf.local", "usr-9", "ep-42", |url, payload| {
+                let value = serde_json::to_value(payload).unwrap();
+                let call_index = {
+                    let mut calls = fallback_calls.lock().unwrap();
+                    calls.push((url, value));
+                    calls.len()
+                };
+                async move {
+                    if call_index == 1 {
+                        Err(ButterfinError::Http {
+                            status: fallback_status,
+                            reason: "fallback".into(),
+                        })
+                    } else {
+                        Ok(())
+                    }
+                }
+            })
+            .await
+            .unwrap();
+
+            let fallback_recorded = fallback_calls.into_inner().unwrap();
+            assert_eq!(fallback_recorded.len(), 2);
+            assert_eq!(
+                fallback_recorded[0].0,
+                "https://jf.local/UserItems/ep-42/UserData"
+            );
+            assert_eq!(
+                fallback_recorded[1].0,
+                "https://jf.local/Users/usr-9/Items/ep-42/UserData"
+            );
+            assert_eq!(
+                fallback_recorded[1].1,
+                json!({ "PlaybackPositionTicks": 0 })
+            );
+        }
+
+        let non_404_calls = std::sync::Mutex::new(Vec::<String>::new());
+        let server_err =
+            execute_clear_resume_progress("https://jf.local", "usr-9", "ep-42", |url, _| {
+                non_404_calls.lock().unwrap().push(url);
+                async {
+                    Err(ButterfinError::Http {
+                        status: 500,
+                        reason: "internal error".into(),
+                    })
+                }
+            })
+            .await;
+        assert_eq!(
+            server_err,
+            Err(ButterfinError::Http {
+                status: 500,
+                reason: "internal error".into(),
+            })
+        );
+        assert_eq!(
+            non_404_calls.into_inner().unwrap(),
+            vec!["https://jf.local/UserItems/ep-42/UserData".to_string()]
+        );
+
+        let fallback_err = execute_clear_resume_progress(
+            "https://jf.local",
+            "usr-9",
+            "ep-42",
+            |url, _| async move {
+                if url.contains("/Users/") {
+                    Err(ButterfinError::Network {
+                        reason: "connection reset".into(),
+                    })
+                } else {
+                    Err(ButterfinError::Http {
+                        status: 404,
+                        reason: "Not Found".into(),
+                    })
+                }
+            },
+        )
+        .await;
+        assert_eq!(
+            fallback_err,
+            Err(ButterfinError::Network {
+                reason: "connection reset".into(),
+            })
+        );
     }
 }

@@ -133,6 +133,7 @@ internal class TvBrowseFocusMemory {
     private val homeRowStates = mutableMapOf<String, LazyListState>()
     var homeFocusedRailId: String? = null
     var homeFocusedCardId: String? = null
+    var homeFocusedCardIndex: Int = 0
 
     private val libraryStates = mutableMapOf<String, TvLibraryScrollMemory>()
 
@@ -161,12 +162,15 @@ internal suspend fun requestFocusWithRetry(focusRequester: FocusRequester): Bool
     return false
 }
 
-private suspend fun restoreFocusGroup(focusRequester: FocusRequester) {
+private suspend fun restoreFocusGroup(
+    focusRequester: FocusRequester,
+    fallbackFocus: FocusRequester? = null,
+) {
     if (focusRequester.restoreFocusedChild()) return
     withFrameNanos {}
-    if (!focusRequester.restoreFocusedChild()) {
-        focusRequester.requestFocusSafely()
-    }
+    if (focusRequester.restoreFocusedChild()) return
+    if (fallbackFocus != null && requestFocusWithRetry(fallbackFocus)) return
+    focusRequester.requestFocusSafely()
 }
 
 @Composable
@@ -329,6 +333,7 @@ private fun TvReadyContent(
 ) {
     val dest = ready.currentDestination
     val screenFocus = remember(dest) { FocusRequester() }
+    val browseFallbackFocus = remember(dest) { FocusRequester() }
     val browseMemory = remember(ready.session.accountId) { TvBrowseFocusMemory() }
     var previousMenuDest by remember { mutableStateOf<AppDestination?>(null) }
 
@@ -342,7 +347,7 @@ private fun TvReadyContent(
             val shouldRestore = previousMenuDest == dest && dest !is AppDestination.Player
             previousMenuDest = null
             if (shouldRestore) {
-                restoreFocusGroup(screenFocus)
+                restoreFocusGroup(screenFocus, browseFallbackFocus)
             }
         }
     }
@@ -441,6 +446,7 @@ private fun TvReadyContent(
                             ready = ready,
                             selectedItemId = selectedItemId,
                             browseMemory = browseMemory,
+                            initialContentFocus = browseFallbackFocus,
                             dispatch = dispatch,
                             onExitApp = onExitApp,
                         )
@@ -475,6 +481,7 @@ private fun TvBrowseShell(
     ready: ReadyState,
     selectedItemId: String?,
     browseMemory: TvBrowseFocusMemory,
+    initialContentFocus: FocusRequester,
     dispatch: (AppEvent) -> Unit,
     onExitApp: () -> Unit,
 ) {
@@ -491,7 +498,6 @@ private fun TvBrowseShell(
             { railFocusGate.allowFocus = true }
         }
     val contentFocus = remember(ready.activeNav) { FocusRequester() }
-    val initialContentFocus = remember(ready.activeNav) { FocusRequester() }
     val autoFocusContent = remember(ready.activeNav) { !railFocusFlag.isFocused }
 
     LaunchedEffect(Unit) {

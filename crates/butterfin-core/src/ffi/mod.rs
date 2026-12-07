@@ -400,6 +400,10 @@ impl ButterfinClient {
         self.catalog.set_favorite(item_id, favorite).await
     }
 
+    pub async fn clear_resume_progress(&self, item_id: String) -> Result<(), ButterfinError> {
+        self.catalog.clear_resume_progress(item_id).await
+    }
+
     pub async fn search(
         &self,
         query: String,
@@ -545,6 +549,10 @@ mod tests {
         assert_eq!(
             client
                 .save_library_view_preferences("lib-1".into(), LibraryViewPreferences::default(),),
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            client.clear_resume_progress("mov-1".into()).await,
             Err(ButterfinError::NotSignedIn)
         );
         assert_eq!(client.settings().unwrap(), AppSettings::default());

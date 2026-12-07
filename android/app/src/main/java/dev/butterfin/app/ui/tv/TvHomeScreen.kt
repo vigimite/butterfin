@@ -88,29 +88,52 @@ internal fun TvHomeScreen(
 ) {
     val colors = ButterfinTheme.colors
     val firstNonEmptyRailIndex = home.rails.indexOfFirst { it.items.isNotEmpty() }
-    val fallbackCard =
-        home.rails
-            .getOrNull(firstNonEmptyRailIndex)
-            ?.items
-            ?.firstOrNull()
     val restoreTarget =
         remember(home.rails, browseMemory) {
             val targetRailId = browseMemory.homeFocusedRailId
             val targetCardId = browseMemory.homeFocusedCardId
-            if (targetRailId != null && targetCardId != null) {
-                val railIndex = home.rails.indexOfFirst { it.id == targetRailId }
-                val rail = home.rails.getOrNull(railIndex)
-                val cardIndex = rail?.items?.indexOfFirst { it.id == targetCardId } ?: -1
-                if (rail != null && cardIndex >= 0) {
-                    Triple(railIndex, cardIndex, rail.items[cardIndex])
+            val railIndex =
+                if (targetRailId != null) {
+                    home.rails.indexOfFirst { it.id == targetRailId }
+                } else {
+                    -1
+                }
+            val rail = home.rails.getOrNull(railIndex)
+            if (rail != null && rail.items.isNotEmpty()) {
+                val matchedIndex =
+                    if (targetCardId != null) {
+                        rail.items.indexOfFirst { it.id == targetCardId }
+                    } else {
+                        -1
+                    }
+                val resolvedIndex =
+                    if (matchedIndex >= 0) {
+                        matchedIndex
+                    } else {
+                        browseMemory.homeFocusedCardIndex.coerceIn(0, rail.items.lastIndex)
+                    }
+                Triple(railIndex, resolvedIndex, rail.items[resolvedIndex])
+            } else {
+                val fallbackRail = home.rails.getOrNull(firstNonEmptyRailIndex)
+                if (fallbackRail != null && fallbackRail.items.isNotEmpty()) {
+                    val visibleIndex =
+                        browseMemory
+                            .homeRowState(fallbackRail.id)
+                            .firstVisibleItemIndex
+                            .coerceIn(0, fallbackRail.items.lastIndex)
+                    Triple(firstNonEmptyRailIndex, visibleIndex, fallbackRail.items[visibleIndex])
                 } else {
                     null
                 }
-            } else {
-                null
             }
         }
-    val heroSelection = remember { HomeHeroSelection(restoreTarget?.third ?: fallbackCard) }
+    val fallbackCard =
+        restoreTarget?.third
+            ?: home.rails
+                .getOrNull(firstNonEmptyRailIndex)
+                ?.items
+                ?.firstOrNull()
+    val heroSelection = remember { HomeHeroSelection(fallbackCard) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
 
     LaunchedEffect(home.rails) {
@@ -171,10 +194,11 @@ internal fun TvHomeScreen(
         }
     val onCardFocused =
         remember(heroSelection, browseMemory, onContentFocused) {
-            { railId: String, card: MediaCard ->
+            { railId: String, cardIndex: Int, card: MediaCard ->
                 heroSelection.card = card
                 browseMemory.homeFocusedRailId = railId
                 browseMemory.homeFocusedCardId = card.id
+                browseMemory.homeFocusedCardIndex = cardIndex
                 onContentFocused()
             }
         }
@@ -208,7 +232,7 @@ internal fun TvHomeScreen(
                         Modifier
                             .fillMaxWidth()
                             .weight(0.65f)
-                            .focusRestorer(),
+                            .focusRestorer(initialFocus),
                     contentPadding = PaddingValues(top = 4.dp, bottom = 56.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
@@ -416,7 +440,7 @@ private fun TvHomeRail(
     selectedItemId: String?,
     onCardClick: (MediaCard) -> Unit,
     onCardLongClick: (MediaCard, AnchorBounds?) -> Unit,
-    onCardFocused: (String, MediaCard) -> Unit,
+    onCardFocused: (String, Int, MediaCard) -> Unit,
     horizontalBringIntoView: BringIntoViewSpec,
     modifier: Modifier = Modifier,
     railLeftModifier: Modifier = Modifier,
@@ -444,7 +468,12 @@ private fun TvHomeRail(
         ) {
             LazyRow(
                 state = rowState,
-                modifier = Modifier.focusRestorer(),
+                modifier =
+                    if (initialCardFocus != null) {
+                        Modifier.focusRestorer(initialCardFocus)
+                    } else {
+                        Modifier.focusRestorer()
+                    },
                 contentPadding =
                     PaddingValues(
                         start = HOME_CONTENT_START_PADDING,
@@ -475,7 +504,7 @@ private fun TvHomeRail(
                         highlighted = selectedItemId == card.id,
                         onClick = { onCardClick(card) },
                         onLongClick = { anchor -> onCardLongClick(card, anchor) },
-                        onFocused = { onCardFocused(rail.id, card) },
+                        onFocused = { onCardFocused(rail.id, cardIndex, card) },
                         captionMode = captionMode,
                         modifier = if (cardIndex == 0) railLeftModifier else Modifier,
                         focusRequester = if (cardIndex == initialCardIndex) initialCardFocus else null,

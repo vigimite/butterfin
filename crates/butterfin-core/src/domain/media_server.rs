@@ -155,6 +155,13 @@ pub(crate) trait MediaServer: Send + Sync {
         favorite: bool,
     ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
 
+    fn clear_resume_progress(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_id: &ItemId,
+    ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+
     fn search(
         &self,
         session: &ActiveSession,

@@ -390,6 +390,8 @@ mod tests {
         reported: Mutex<Vec<PlaybackReport>>,
         played_updates: Mutex<Vec<(String, bool)>>,
         favorite_updates: Mutex<Vec<(String, bool)>>,
+        cleared_resume_items: Mutex<Vec<String>>,
+        clear_resume_progress_error: Mutex<Option<ButterfinError>>,
         language_prefs: Mutex<LanguagePreferences>,
         language_updates: Mutex<Vec<LanguagePreferences>>,
         languages_requests: Mutex<Vec<(String, String)>>,
@@ -786,6 +788,22 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((item_id.as_str().to_string(), favorite));
+            Ok(())
+        }
+
+        async fn clear_resume_progress(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            item_id: &ItemId,
+        ) -> Result<(), ButterfinError> {
+            self.cleared_resume_items
+                .lock()
+                .unwrap()
+                .push(item_id.as_str().to_string());
+            if let Some(err) = self.clear_resume_progress_error.lock().unwrap().clone() {
+                return Err(err);
+            }
             Ok(())
         }
 
@@ -1531,6 +1549,31 @@ mod tests {
             vec![("mov-1".to_string(), true)]
         );
 
+        catalog
+            .clear_resume_progress("  mov-1  ".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            *server.cleared_resume_items.lock().unwrap(),
+            vec!["mov-1".to_string()]
+        );
+        assert!(matches!(
+            catalog.clear_resume_progress("   ".into()).await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        *server.clear_resume_progress_error.lock().unwrap() = Some(ButterfinError::Http {
+            status: 503,
+            reason: "unavailable".into(),
+        });
+        assert_eq!(
+            catalog.clear_resume_progress("mov-1".into()).await,
+            Err(ButterfinError::Http {
+                status: 503,
+                reason: "unavailable".into(),
+            })
+        );
+        *server.clear_resume_progress_error.lock().unwrap() = None;
+
         let all_favorites = catalog.favorites(false).await.unwrap();
         assert_eq!(all_favorites.movies.len(), 1);
         let unwatched_favorites = catalog.favorites(true).await.unwrap();
@@ -1545,6 +1588,10 @@ mod tests {
 
         auth.sign_out().await.unwrap();
         assert_eq!(catalog.cached_home().unwrap(), None);
+        assert_eq!(
+            catalog.clear_resume_progress("mov-1".into()).await,
+            Err(ButterfinError::NotSignedIn)
+        );
     }
 
     #[tokio::test]
