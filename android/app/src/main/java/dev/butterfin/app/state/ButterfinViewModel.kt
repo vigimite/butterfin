@@ -82,6 +82,8 @@ import uniffi.butterfin_core.RailKind
 import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SegmentSkipPreferences
+import uniffi.butterfin_core.SeriesSubtitlePreference
+import uniffi.butterfin_core.SeriesTrackPreference
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.StartupBehavior
@@ -250,6 +252,10 @@ class ButterfinViewModel(
     private var confirmedLanguagePrefs: LanguagePreferences? = null
     private val libraryPrefsMutex = Mutex()
     private val libraryPrefsJobs = mutableMapOf<String, Job>()
+    private val seriesTrackPrefsMutex = Mutex()
+    private val seriesTrackPrefsJobs = mutableListOf<Job>()
+    private val pendingSeriesTrackUpdates = mutableMapOf<String, Int>()
+    private val confirmedSeriesTrackPrefs = mutableMapOf<String, SeriesTrackPreference?>()
     private val playbackReportMutex = Mutex()
     private val closedPlaySessions = LinkedHashSet<String>()
     private val pendingPlayedUpdates = mutableSetOf<String>()
@@ -515,6 +521,18 @@ class ButterfinViewModel(
 
             is AppEvent.SelectSeason -> {
                 selectSeason(event.seriesId, event.seasonId)
+            }
+
+            is AppEvent.SaveSeriesTrackPreference -> {
+                saveSeriesTrackPreference(
+                    seriesId = event.seriesId,
+                    audioLanguage = event.audioLanguage,
+                    subtitle = event.subtitle,
+                )
+            }
+
+            is AppEvent.ClearSeriesTrackPreference -> {
+                clearSeriesTrackPreference(event.seriesId)
             }
 
             is AppEvent.PlayItem -> {
@@ -916,6 +934,7 @@ class ButterfinViewModel(
         cancelAllSlots(except = exceptSlot)
         cancelLanguagePrefsWrites()
         cancelLibraryPrefsWrites()
+        cancelSeriesTrackPrefsWrites()
         return sessionGeneration
     }
 
@@ -2277,16 +2296,18 @@ class ButterfinViewModel(
                     val completed =
                         libraryPrefsMutex.withLock {
                             languagePrefsMutex.withLock {
-                                if (!currentCoroutineContext().isActive ||
-                                    sessionGeneration != expectedGeneration
-                                ) {
-                                    return@withLock null
-                                }
-                                val session =
-                                    withContext(Dispatchers.IO) {
-                                        core.completeQuickConnect(serverUrl, qcSession.secret)
+                                seriesTrackPrefsMutex.withLock {
+                                    if (!currentCoroutineContext().isActive ||
+                                        sessionGeneration != expectedGeneration
+                                    ) {
+                                        return@withLock null
                                     }
-                                session to invalidateSessionState(exceptSlot = LoadSlot.QUICK_CONNECT)
+                                    val session =
+                                        withContext(Dispatchers.IO) {
+                                            core.completeQuickConnect(serverUrl, qcSession.secret)
+                                        }
+                                    session to invalidateSessionState(exceptSlot = LoadSlot.QUICK_CONNECT)
+                                }
                             }
                         } ?: return
                     val (session, nextGeneration) = completed
@@ -2370,16 +2391,18 @@ class ButterfinViewModel(
                 val signedIn =
                     libraryPrefsMutex.withLock {
                         languagePrefsMutex.withLock {
-                            if (!currentCoroutineContext().isActive ||
-                                sessionGeneration != expectedGeneration
-                            ) {
-                                return@withLock null
-                            }
-                            val session =
-                                withContext(Dispatchers.IO) {
-                                    core.signIn(serverUrl, username, password)
+                            seriesTrackPrefsMutex.withLock {
+                                if (!currentCoroutineContext().isActive ||
+                                    sessionGeneration != expectedGeneration
+                                ) {
+                                    return@withLock null
                                 }
-                            session to invalidateSessionState(exceptSlot = LoadSlot.SIGN_IN)
+                                val session =
+                                    withContext(Dispatchers.IO) {
+                                        core.signIn(serverUrl, username, password)
+                                    }
+                                session to invalidateSessionState(exceptSlot = LoadSlot.SIGN_IN)
+                            }
                         }
                     } ?: return@launchSlot
                 val (session, nextGeneration) = signedIn
@@ -2575,16 +2598,18 @@ class ButterfinViewModel(
                 val switched =
                     libraryPrefsMutex.withLock {
                         languagePrefsMutex.withLock {
-                            if (!currentCoroutineContext().isActive ||
-                                sessionGeneration != expectedGeneration
-                            ) {
-                                return@withLock null
-                            }
-                            val session =
-                                withContext(Dispatchers.IO) {
-                                    core.switchAccountWithPin(accountId, pin)
+                            seriesTrackPrefsMutex.withLock {
+                                if (!currentCoroutineContext().isActive ||
+                                    sessionGeneration != expectedGeneration
+                                ) {
+                                    return@withLock null
                                 }
-                            session to invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
+                                val session =
+                                    withContext(Dispatchers.IO) {
+                                        core.switchAccountWithPin(accountId, pin)
+                                    }
+                                session to invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
+                            }
                         }
                     } ?: return@launchSlot
                 val (session, nextGeneration) = switched
@@ -2961,27 +2986,29 @@ class ButterfinViewModel(
                 val removed =
                     libraryPrefsMutex.withLock {
                         languagePrefsMutex.withLock {
-                            if (!currentCoroutineContext().isActive ||
-                                sessionGeneration != expectedGeneration
-                            ) {
-                                return@withLock null
+                            seriesTrackPrefsMutex.withLock {
+                                if (!currentCoroutineContext().isActive ||
+                                    sessionGeneration != expectedGeneration
+                                ) {
+                                    return@withLock null
+                                }
+                                val (accounts, servers) =
+                                    withContext(Dispatchers.IO) {
+                                        core.removeAccount(accountId)
+                                        core.savedAccounts() to core.savedServers()
+                                    }
+                                val activeSuspendedId = suspendedReadyState?.session?.accountId
+                                val activeStillPresent =
+                                    activeSuspendedId != null &&
+                                        accounts.any { it.accountId == activeSuspendedId }
+                                val nextGeneration =
+                                    if (activeSuspendedId != null && !activeStillPresent) {
+                                        invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
+                                    } else {
+                                        expectedGeneration
+                                    }
+                                Triple(accounts, servers, nextGeneration)
                             }
-                            val (accounts, servers) =
-                                withContext(Dispatchers.IO) {
-                                    core.removeAccount(accountId)
-                                    core.savedAccounts() to core.savedServers()
-                                }
-                            val activeSuspendedId = suspendedReadyState?.session?.accountId
-                            val activeStillPresent =
-                                activeSuspendedId != null &&
-                                    accounts.any { it.accountId == activeSuspendedId }
-                            val nextGeneration =
-                                if (activeSuspendedId != null && !activeStillPresent) {
-                                    invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
-                                } else {
-                                    expectedGeneration
-                                }
-                            Triple(accounts, servers, nextGeneration)
                         }
                     } ?: return@launchSlot
                 val (accounts, servers, nextGeneration) = removed
@@ -3370,19 +3397,22 @@ class ButterfinViewModel(
                 val remaining =
                     libraryPrefsMutex.withLock {
                         languagePrefsMutex.withLock {
-                            if (!currentCoroutineContext().isActive ||
-                                sessionGeneration != expectedGeneration
-                            ) {
-                                return@withLock null
-                            }
-                            val loaded =
-                                withContext(Dispatchers.IO) {
-                                    core.signOut()
-                                    core.savedAccounts() to core.savedServers()
+                            seriesTrackPrefsMutex.withLock {
+                                if (!currentCoroutineContext().isActive ||
+                                    sessionGeneration != expectedGeneration
+                                ) {
+                                    return@withLock null
                                 }
-                            cancelLanguagePrefsWrites()
-                            cancelLibraryPrefsWrites()
-                            loaded
+                                val loaded =
+                                    withContext(Dispatchers.IO) {
+                                        core.signOut()
+                                        core.savedAccounts() to core.savedServers()
+                                    }
+                                cancelLanguagePrefsWrites()
+                                cancelLibraryPrefsWrites()
+                                cancelSeriesTrackPrefsWrites()
+                                loaded
+                            }
                         }
                     } ?: return@launchSlot
                 if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
@@ -4437,16 +4467,28 @@ class ButterfinViewModel(
         cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         launchSlot(LoadSlot.SERIES) {
             try {
+                seriesTrackPrefsMutex.withLock {}
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                 val overview = withContext(Dispatchers.IO) { core.seriesOverview(seriesId) }
                 if (sessionGeneration != expectedGeneration) return@launchSlot
+                val hasPendingTrackUpdate = (pendingSeriesTrackUpdates[seriesId] ?: 0) > 0
+                if (!hasPendingTrackUpdate) {
+                    confirmedSeriesTrackPrefs[seriesId] = overview.savedTrackPreference
+                }
                 updateReady { ready ->
                     val current = ready.seriesById[seriesId] ?: return@updateReady ready
+                    val mergedOverview =
+                        if (hasPendingTrackUpdate) {
+                            overview.copy(savedTrackPreference = current.overview?.savedTrackPreference)
+                        } else {
+                            overview
+                        }
                     ready.copy(
                         seriesById =
                             ready.seriesById + (
                                 seriesId to
                                     current.copy(
-                                        overview = overview,
+                                        overview = mergedOverview,
                                         isLoading = false,
                                         error = null,
                                     )
@@ -4557,6 +4599,149 @@ class ButterfinViewModel(
                 }
             }
         }
+    }
+
+    private fun cancelSeriesTrackPrefsWrites() {
+        val pending = seriesTrackPrefsJobs.toList()
+        seriesTrackPrefsJobs.clear()
+        pendingSeriesTrackUpdates.clear()
+        confirmedSeriesTrackPrefs.clear()
+        pending.forEach { it.cancel() }
+    }
+
+    private fun seedConfirmedSeriesTrackPreference(seriesId: String) {
+        if (seriesId in confirmedSeriesTrackPrefs) return
+        val existing =
+            (currentReady() ?: suspendedReadyState)
+                ?.seriesById
+                ?.get(seriesId)
+                ?.overview
+                ?.savedTrackPreference
+        confirmedSeriesTrackPrefs[seriesId] = existing
+    }
+
+    private fun decrementPendingSeriesTrackUpdate(
+        seriesId: String,
+        expectedGeneration: Long,
+    ) {
+        if (sessionGeneration != expectedGeneration) return
+        val remaining = (pendingSeriesTrackUpdates[seriesId] ?: 0) - 1
+        if (remaining <= 0) {
+            pendingSeriesTrackUpdates.remove(seriesId)
+        } else {
+            pendingSeriesTrackUpdates[seriesId] = remaining
+        }
+    }
+
+    private fun saveSeriesTrackPreference(
+        seriesId: String,
+        audioLanguage: String?,
+        subtitle: SeriesSubtitlePreference?,
+    ) {
+        val core = client ?: return
+        val trimmedSeriesId = seriesId.trim().takeIf { it.isNotEmpty() } ?: return
+        val expectedGeneration = sessionGeneration
+        seedConfirmedSeriesTrackPreference(trimmedSeriesId)
+        pendingSeriesTrackUpdates[trimmedSeriesId] = (pendingSeriesTrackUpdates[trimmedSeriesId] ?: 0) + 1
+        lateinit var job: Job
+        job =
+            viewModelScope.launch(start = CoroutineStart.LAZY) {
+                var decremented = false
+
+                fun releasePendingUpdate() {
+                    if (decremented) return
+                    decremented = true
+                    decrementPendingSeriesTrackUpdate(trimmedSeriesId, expectedGeneration)
+                }
+                try {
+                    seriesTrackPrefsMutex.withLock {
+                        try {
+                            if (sessionGeneration != expectedGeneration) return@withLock
+                            val saved =
+                                withContext(Dispatchers.IO) {
+                                    core.saveSeriesTrackPreference(trimmedSeriesId, audioLanguage, subtitle)
+                                }
+                            if (sessionGeneration != expectedGeneration) return@withLock
+                            confirmedSeriesTrackPrefs[trimmedSeriesId] = saved
+                            if ((pendingSeriesTrackUpdates[trimmedSeriesId] ?: 0) <= 1) {
+                                updateReadyOrSuspended { it.withSeriesTrackPreference(trimmedSeriesId, saved) }
+                            }
+                        } catch (t: Throwable) {
+                            val e = t.asCoreErrorOrRethrow()
+                            if (sessionGeneration != expectedGeneration) return@withLock
+                            Log.w(
+                                TAG,
+                                "Failed to save series track preference for $trimmedSeriesId: ${e.displayMessage()}",
+                            )
+                        } finally {
+                            releasePendingUpdate()
+                        }
+                    }
+                } finally {
+                    seriesTrackPrefsJobs.remove(job)
+                    releasePendingUpdate()
+                }
+            }
+        seriesTrackPrefsJobs.add(job)
+        job.start()
+    }
+
+    private fun clearSeriesTrackPreference(seriesId: String) {
+        val core = client ?: return
+        val trimmedSeriesId = seriesId.trim().takeIf { it.isNotEmpty() } ?: return
+        val expectedGeneration = sessionGeneration
+        seedConfirmedSeriesTrackPreference(trimmedSeriesId)
+        pendingSeriesTrackUpdates[trimmedSeriesId] = (pendingSeriesTrackUpdates[trimmedSeriesId] ?: 0) + 1
+        updateReadyOrSuspended { ready ->
+            ready.withSeriesTrackPreference(trimmedSeriesId, null).copy(transientError = null)
+        }
+        lateinit var job: Job
+        job =
+            viewModelScope.launch(start = CoroutineStart.LAZY) {
+                var decremented = false
+
+                fun releasePendingUpdate() {
+                    if (decremented) return
+                    decremented = true
+                    decrementPendingSeriesTrackUpdate(trimmedSeriesId, expectedGeneration)
+                }
+                try {
+                    seriesTrackPrefsMutex.withLock {
+                        try {
+                            if (sessionGeneration != expectedGeneration) return@withLock
+                            withContext(Dispatchers.IO) {
+                                core.clearSeriesTrackPreference(trimmedSeriesId)
+                            }
+                            if (sessionGeneration != expectedGeneration) return@withLock
+                            confirmedSeriesTrackPrefs[trimmedSeriesId] = null
+                            if ((pendingSeriesTrackUpdates[trimmedSeriesId] ?: 0) <= 1) {
+                                updateReadyOrSuspended { it.withSeriesTrackPreference(trimmedSeriesId, null) }
+                            }
+                        } catch (t: Throwable) {
+                            val e = t.asCoreErrorOrRethrow()
+                            if (sessionGeneration != expectedGeneration) return@withLock
+                            val isLastPending = (pendingSeriesTrackUpdates[trimmedSeriesId] ?: 0) <= 1
+                            val rollbackPreference = confirmedSeriesTrackPrefs[trimmedSeriesId]
+                            updateReadyOrSuspended { ready ->
+                                val restored =
+                                    if (isLastPending) {
+                                        ready.withSeriesTrackPreference(trimmedSeriesId, rollbackPreference)
+                                    } else {
+                                        ready
+                                    }
+                                restored.copy(transientError = e.displayMessage())
+                            }
+                        } finally {
+                            releasePendingUpdate()
+                        }
+                    }
+                } finally {
+                    seriesTrackPrefsJobs.remove(job)
+                    releasePendingUpdate()
+                }
+            }
+        seriesTrackPrefsJobs.add(job)
+        job.start()
     }
 
     private fun openDetail(
@@ -5169,6 +5354,8 @@ class ButterfinViewModel(
                 )
             }
             try {
+                seriesTrackPrefsMutex.withLock {}
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                 val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
                 val plan =
                     withContext(Dispatchers.IO) {
@@ -5307,6 +5494,12 @@ class ButterfinViewModel(
                 val app = getApplication<Application>()
                 val targetMediaSourceId = event.mediaSourceId ?: event.currentPlan.mediaSourceId
                 val isSwitchingMediaSource = targetMediaSourceId != event.currentPlan.mediaSourceId
+                if (isSwitchingMediaSource) {
+                    seriesTrackPrefsMutex.withLock {}
+                    if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                        return@launchSlot
+                    }
+                }
                 val nextPlan =
                     withContext(Dispatchers.IO) {
                         val audioCodecs =
@@ -5394,6 +5587,8 @@ class ButterfinViewModel(
                 expectedGeneration = expectedGeneration,
             )
             try {
+                seriesTrackPrefsMutex.withLock {}
+                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                 val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
                 val app = getApplication<Application>()
                 val nextPlan =
@@ -6218,6 +6413,10 @@ class ButterfinViewModel(
         } else {
             launchSlot(LoadSlot.SERIES) {
                 try {
+                    seriesTrackPrefsMutex.withLock {}
+                    if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                        return@launchSlot
+                    }
                     val overview =
                         withContext(Dispatchers.IO) {
                             val loaded = core.seriesOverview(seriesId)
@@ -6233,14 +6432,24 @@ class ButterfinViewModel(
                             }
                         }
                     if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                    val hasPendingTrackUpdate = (pendingSeriesTrackUpdates[seriesId] ?: 0) > 0
+                    if (!hasPendingTrackUpdate) {
+                        confirmedSeriesTrackPrefs[seriesId] = overview.savedTrackPreference
+                    }
                     updateReady { ready ->
                         val existing = ready.seriesById[seriesId] ?: return@updateReady ready
+                        val mergedOverview =
+                            if (hasPendingTrackUpdate) {
+                                overview.copy(savedTrackPreference = existing.overview?.savedTrackPreference)
+                            } else {
+                                overview
+                            }
                         ready.copy(
                             seriesById =
                                 ready.seriesById + (
                                     seriesId to
                                         existing.copy(
-                                            overview = overview,
+                                            overview = mergedOverview,
                                             isLoading = false,
                                         )
                                 ),
@@ -6328,6 +6537,7 @@ class ButterfinViewModel(
                             Log.w(TAG, "Failed to flush pending audio offset on close", e)
                         }
                     }
+                    seriesTrackPrefsMutex.withLock {}
                     try {
                         closing.close()
                     } catch (cancelled: CancellationException) {

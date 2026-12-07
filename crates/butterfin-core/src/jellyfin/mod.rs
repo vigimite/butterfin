@@ -852,12 +852,28 @@ impl MediaServer for JellyfinServer {
 
         match item.item_type {
             RawItemType::Series => {
+                let series_id = item.id.clone();
                 item = self
-                    .resolve_series_episode(base, uid, &item.id, &auth)
+                    .resolve_series_episode(base, uid, &series_id, &auth)
                     .await?;
+                if item
+                    .series_id
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty())
+                {
+                    item.series_id = Some(series_id);
+                }
             }
             RawItemType::Season => {
+                let season_series_id = item.series_id.clone();
                 item = self.resolve_season_episode(base, uid, &item, &auth).await?;
+                if item
+                    .series_id
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty())
+                {
+                    item.series_id = season_series_id;
+                }
             }
             RawItemType::Movie
             | RawItemType::Episode
@@ -1578,18 +1594,6 @@ fn jellyfin_audio_codec_name(codec: AudioCodec) -> &'static str {
     }
 }
 
-fn audio_codec_supported_in_mp4(codec: AudioCodec) -> bool {
-    match codec {
-        AudioCodec::Aac
-        | AudioCodec::Mp3
-        | AudioCodec::Ac3
-        | AudioCodec::Eac3
-        | AudioCodec::Opus
-        | AudioCodec::Flac => true,
-        AudioCodec::Vorbis | AudioCodec::Dts | AudioCodec::TrueHd => false,
-    }
-}
-
 fn format_direct_play_audio_codecs(
     preference: &AudioCodecPreference,
     include_mkv_only: bool,
@@ -1600,9 +1604,7 @@ fn format_direct_play_audio_codecs(
     };
     let names: Vec<&'static str> = CANONICAL_AUDIO_CODECS
         .into_iter()
-        .filter(|codec| {
-            codecs.contains(codec) && (include_mkv_only || audio_codec_supported_in_mp4(*codec))
-        })
+        .filter(|codec| codecs.contains(codec) && (include_mkv_only || codec.supported_in_mp4()))
         .map(jellyfin_audio_codec_name)
         .collect();
     if names.is_empty() {

@@ -404,7 +404,7 @@ where
         let session = self.store.require_session()?;
         let series_id = ItemId::parse(series_id)?;
         let widths = self.profile.image_widths();
-        let (overview, _) = execute_with_failover(
+        let (mut overview, used_session) = execute_with_failover(
             self.media_server.as_ref(),
             self.store.as_ref(),
             session,
@@ -421,6 +421,14 @@ where
             },
         )
         .await?;
+        let lookup_id = if overview.id.trim().is_empty() {
+            series_id.as_str()
+        } else {
+            overview.id.as_str()
+        };
+        overview.saved_track_preference = self
+            .store
+            .series_track_preference(&used_session.account_id, lookup_id)?;
         Ok(overview)
     }
 

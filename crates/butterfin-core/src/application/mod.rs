@@ -82,21 +82,22 @@ mod tests {
     use super::*;
     use crate::domain::{
         AccentPalette, ActiveSession, AppSettings, AudioCodec, AudioCodecPreference,
-        AudioNormalizationMode, ButterfinError, CardAspect, CardClickAction, DateFormatPreference,
-        DeviceIdentity, DiscoveredServer, DisplayProfile, EpisodeItem, FavoritesFeed, GenreQuery,
-        HdrCapabilities, HomeFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, ItemMetadata,
-        ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters,
-        LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery, LibraryScanStatus,
-        LibrarySortBy, LibrarySummary, LibraryViewPreferences, LocalStore, MatchFrameRateMode,
-        MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo, PlayMethod,
-        PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser,
-        QuickConnectSession, QuickConnectStatus, RailKind, RemoteSubtitleQuery,
-        RemoteSubtitleResult, SavedAccount, SavedServer, SearchQuery, SearchScope, SegmentSkipMode,
-        SegmentSkipPreferences, SeriesOverview, ServerEndpointKind, ServerEndpoints, ServerInfo,
-        ServerUrl, SortOrder, StartupBehavior, StoredAccountPin, SubtitleBackground, SubtitleColor,
-        SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize,
-        SubtitleStyle, TimeFormatPreference, WatchStatusFilter, resolve_endpoint_kind,
-        rewrite_url_base,
+        AudioNormalizationMode, AudioTrack, ButterfinError, CardAspect, CardClickAction,
+        DateFormatPreference, DeviceIdentity, DiscoveredServer, DisplayProfile, EpisodeItem,
+        FavoritesFeed, GenreQuery, HdrCapabilities, HomeFeed, IdleBackdropItem, ImageWidths,
+        ItemDetail, ItemId, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
+        LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
+        LibraryQuery, LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences,
+        LocalStore, MatchFrameRateMode, MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer,
+        MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
+        PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind,
+        RemoteSubtitleQuery, RemoteSubtitleResult, SavedAccount, SavedServer, SearchQuery,
+        SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
+        SeriesSubtitlePreference, SeriesTrackPreference, ServerEndpointKind, ServerEndpoints,
+        ServerInfo, ServerUrl, SortOrder, StartupBehavior, StoredAccountPin, SubtitleBackground,
+        SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode,
+        SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
+        TimeFormatPreference, WatchStatusFilter, resolve_endpoint_kind, rewrite_url_base,
     };
 
     fn make_test_session(
@@ -137,6 +138,7 @@ mod tests {
         settings: Mutex<AppSettings>,
         settings_reads: Mutex<u32>,
         library_views: Mutex<HashMap<(String, String, String), LibraryViewPreferences>>,
+        series_track_prefs: Mutex<HashMap<(String, String), SeriesTrackPreference>>,
     }
 
     impl FakeStore {
@@ -442,6 +444,10 @@ mod tests {
                 .lock()
                 .unwrap()
                 .retain(|(srv, usr, _), _| srv != &session.server_id || usr != &session.user_id);
+            self.series_track_prefs
+                .lock()
+                .unwrap()
+                .retain(|(acc, _), _| acc != account_id);
             let mut active = self.active_account_id.lock().unwrap();
             if active.as_deref() == Some(account_id) {
                 *active = None;
@@ -504,6 +510,14 @@ mod tests {
                 .lock()
                 .unwrap()
                 .retain(|(srv, _, _), _| srv != server_id);
+            self.series_track_prefs
+                .lock()
+                .unwrap()
+                .retain(|(acc, _), _| {
+                    !removed_accounts
+                        .iter()
+                        .any(|session| session.account_id == *acc)
+                });
             {
                 let mut active = self.active_account_id.lock().unwrap();
                 if active.as_deref().is_some_and(|id| {
@@ -573,6 +587,60 @@ mod tests {
             }
             Ok(())
         }
+
+        fn has_any_series_track_preferences(
+            &self,
+            account_id: &str,
+        ) -> Result<bool, ButterfinError> {
+            Ok(self
+                .series_track_prefs
+                .lock()
+                .unwrap()
+                .keys()
+                .any(|(acc, _)| acc == account_id))
+        }
+
+        fn series_track_preference(
+            &self,
+            account_id: &str,
+            series_id: &str,
+        ) -> Result<Option<SeriesTrackPreference>, ButterfinError> {
+            Ok(self
+                .series_track_prefs
+                .lock()
+                .unwrap()
+                .get(&(account_id.to_string(), series_id.to_string()))
+                .cloned())
+        }
+
+        fn save_series_track_preference(
+            &self,
+            account_id: &str,
+            series_id: &str,
+            pref: &SeriesTrackPreference,
+        ) -> Result<(), ButterfinError> {
+            let normalized = pref.normalized();
+            let mut prefs = self.series_track_prefs.lock().unwrap();
+            let key = (account_id.to_string(), series_id.to_string());
+            if normalized.is_empty() {
+                prefs.remove(&key);
+            } else {
+                prefs.insert(key, normalized);
+            }
+            Ok(())
+        }
+
+        fn clear_series_track_preference(
+            &self,
+            account_id: &str,
+            series_id: &str,
+        ) -> Result<(), ButterfinError> {
+            self.series_track_prefs
+                .lock()
+                .unwrap()
+                .remove(&(account_id.to_string(), series_id.to_string()));
+            Ok(())
+        }
     }
 
     #[derive(Default)]
@@ -608,6 +676,7 @@ mod tests {
         genre_requests: Mutex<Vec<GenreQuery>>,
         search_queries: Mutex<Vec<SearchQuery>>,
         playback_plan: Mutex<Option<PlaybackPlan>>,
+        playback_plans_by_item: Mutex<HashMap<String, PlaybackPlan>>,
         playback_requests: Mutex<Vec<PlaybackRequest>>,
         playback_widths: Mutex<Vec<ImageWidths>>,
         reported: Mutex<Vec<PlaybackReport>>,
@@ -619,6 +688,7 @@ mod tests {
         cleared_resume_items: Mutex<Vec<String>>,
         clear_resume_progress_error: Mutex<Option<ButterfinError>>,
         language_prefs: Mutex<LanguagePreferences>,
+        language_prefs_error: Mutex<Option<ButterfinError>>,
         language_updates: Mutex<Vec<LanguagePreferences>>,
         languages_requests: Mutex<Vec<(String, String)>>,
         languages_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
@@ -973,6 +1043,7 @@ mod tests {
                 selected_season_id: None,
                 focus_episode_id: None,
                 episodes: Vec::new(),
+                saved_track_preference: None,
             })
         }
 
@@ -1105,11 +1176,13 @@ mod tests {
             }
             self.playback_requests.lock().unwrap().push(request.clone());
             self.playback_widths.lock().unwrap().push(widths);
-            Ok(self
-                .playback_plan
+            let mut plan = self
+                .playback_plans_by_item
                 .lock()
                 .unwrap()
-                .clone()
+                .get(request.item_id.as_str())
+                .cloned()
+                .or_else(|| self.playback_plan.lock().unwrap().clone())
                 .unwrap_or(PlaybackPlan {
                     item_id: request.item_id.as_str().into(),
                     media_source_id: "src-1".into(),
@@ -1137,7 +1210,15 @@ mod tests {
                     segments: Vec::new(),
                     artwork_url: None,
                     media_kind: Some(MediaKind::Movie),
-                }))
+                    series_id: None,
+                });
+            if let Some(audio_idx) = request.audio_stream_index {
+                plan.selected_audio_index = Some(audio_idx);
+            }
+            if let Some(subtitle) = request.subtitle_selection {
+                plan.selected_subtitle = subtitle;
+            }
+            Ok(plan)
         }
 
         async fn report_playback(
@@ -1212,6 +1293,9 @@ mod tests {
                 .get(session.server_url.as_str())
                 .cloned()
             {
+                return Err(err);
+            }
+            if let Some(err) = self.language_prefs_error.lock().unwrap().clone() {
                 return Err(err);
             }
             Ok(self.language_prefs.lock().unwrap().clone())
@@ -3684,5 +3768,797 @@ mod tests {
             })
         );
         assert!(server.probe_calls.lock().unwrap().is_empty());
+    }
+
+    fn make_audio_track(
+        index: u32,
+        language: Option<&str>,
+        normalized_language: Option<&str>,
+        channels: Option<u32>,
+        is_default: bool,
+    ) -> AudioTrack {
+        AudioTrack {
+            index,
+            title: None,
+            language: language.map(str::to_owned),
+            normalized_language: normalized_language.map(str::to_owned),
+            codec: Some("AAC".into()),
+            codec_kind: Some(AudioCodec::Aac),
+            channels,
+            channel_layout: None,
+            is_default,
+        }
+    }
+
+    fn make_subtitle_track(
+        index: u32,
+        language: Option<&str>,
+        is_default: bool,
+        is_forced: bool,
+        is_text: bool,
+        direct_play_supported: bool,
+        delivery: SubtitleDelivery,
+    ) -> SubtitleTrack {
+        SubtitleTrack {
+            index,
+            title: None,
+            language: language.map(str::to_owned),
+            normalized_language: crate::domain::normalize_language_code(language),
+            codec: Some(if is_text { "SRT" } else { "PGSSUB" }.into()),
+            codec_kind: Some(if is_text {
+                SubtitleCodec::Srt
+            } else {
+                SubtitleCodec::Pgs
+            }),
+            mime_type: None,
+            url: None,
+            is_default,
+            is_forced,
+            is_text,
+            direct_play_supported,
+            delivery,
+        }
+    }
+
+    fn make_episode_plan(
+        item_id: &str,
+        series_id: Option<&str>,
+        play_method: PlayMethod,
+        audio_tracks: Vec<AudioTrack>,
+        subtitle_tracks: Vec<SubtitleTrack>,
+        selected_audio_index: Option<u32>,
+        selected_subtitle: SubtitleSelection,
+    ) -> PlaybackPlan {
+        let active_audio = selected_audio_index
+            .and_then(|idx| audio_tracks.iter().find(|t| t.index == idx))
+            .or_else(|| audio_tracks.first());
+        PlaybackPlan {
+            item_id: item_id.into(),
+            media_source_id: format!("src-{item_id}"),
+            play_session_id: format!("ps-{item_id}"),
+            title: "Anime Show".into(),
+            subtitle: None,
+            stream_url: format!("https://jf.local/Videos/{item_id}/stream"),
+            auth_header: "MediaBrowser ...".into(),
+            play_method,
+            is_hls: play_method == PlayMethod::Transcode,
+            resume_position_ms: 0,
+            duration_ms: Some(1_440_000),
+            audio_tracks: audio_tracks.clone(),
+            subtitle_tracks,
+            previous_episode: None,
+            next_episode: None,
+            selected_audio_index,
+            selected_subtitle,
+            max_bitrate_bps: None,
+            bitrate_options: crate::domain::presentation::default_bitrate_options(),
+            media_versions: Vec::new(),
+            media_info: MediaStreamInfo {
+                audio_codec: active_audio.and_then(|a| a.codec.clone()),
+                audio_channels: active_audio.and_then(|a| a.channels),
+                audio_language: active_audio.and_then(|a| a.language.clone()),
+                ..MediaStreamInfo::default()
+            },
+            trickplay: None,
+            chapters: Vec::new(),
+            segments: Vec::new(),
+            artwork_url: None,
+            media_kind: Some(MediaKind::Episode),
+            series_id: series_id.map(str::to_owned),
+        }
+    }
+
+    #[tokio::test]
+    async fn series_track_memory_matches_across_episodes_merges_updates_and_populates_overview() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let catalog = CatalogService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+        );
+        let playback = PlaybackService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+            HdrCapabilities::SDR_ONLY,
+        );
+
+        auth.sign_in("https://jf.local", "alice", "pw")
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            playback
+                .save_series_track_preference("   ".into(), Some("ja".into()), None)
+                .await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            playback.clear_series_track_preference("  ".into()),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        let saved_audio = playback
+            .save_series_track_preference("ser-anime".into(), Some(" JPN ".into()), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            saved_audio,
+            Some(SeriesTrackPreference {
+                audio_language: Some("ja".into()),
+                subtitle: SeriesSubtitlePreference::Unset,
+            })
+        );
+
+        let merged = playback
+            .save_series_track_preference(
+                "ser-anime".into(),
+                None,
+                Some(SeriesSubtitlePreference::Track {
+                    language: "ENG".into(),
+                    forced: false,
+                }),
+            )
+            .await
+            .unwrap();
+        let expected_pref = SeriesTrackPreference {
+            audio_language: Some("ja".into()),
+            subtitle: SeriesSubtitlePreference::Track {
+                language: "en".into(),
+                forced: false,
+            },
+        };
+        assert_eq!(merged, Some(expected_pref.clone()));
+
+        let ignored_blank = playback
+            .save_series_track_preference(
+                "ser-anime".into(),
+                Some("   ".into()),
+                Some(SeriesSubtitlePreference::Track {
+                    language: "und".into(),
+                    forced: true,
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ignored_blank, Some(expected_pref.clone()));
+
+        let overview = catalog.series_overview("ser-anime".into()).await.unwrap();
+        assert_eq!(overview.saved_track_preference, Some(expected_pref));
+
+        let ep2_plan = make_episode_plan(
+            "ep-2",
+            Some("ser-anime"),
+            PlayMethod::DirectPlay,
+            vec![
+                make_audio_track(1, Some("ENG"), Some("en"), Some(6), true),
+                make_audio_track(2, Some("JPN"), Some("ja"), Some(2), false),
+                make_audio_track(3, Some("JPN"), Some("ja"), Some(6), false),
+            ],
+            vec![
+                make_subtitle_track(
+                    1,
+                    Some("ENG"),
+                    true,
+                    true,
+                    true,
+                    true,
+                    SubtitleDelivery::Embedded,
+                ),
+                make_subtitle_track(
+                    2,
+                    Some("ENG"),
+                    false,
+                    false,
+                    true,
+                    true,
+                    SubtitleDelivery::Embedded,
+                ),
+                make_subtitle_track(
+                    3,
+                    Some("ENG"),
+                    true,
+                    false,
+                    false,
+                    true,
+                    SubtitleDelivery::Embedded,
+                ),
+            ],
+            Some(1),
+            SubtitleSelection::Track { index: 1 },
+        );
+        server
+            .playback_plans_by_item
+            .lock()
+            .unwrap()
+            .insert("ep-2".into(), ep2_plan);
+
+        server.playback_requests.lock().unwrap().clear();
+        let resolved_ep2 = playback
+            .resolve("ep-2".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(resolved_ep2.selected_audio_index, Some(3));
+        assert_eq!(
+            resolved_ep2.selected_subtitle,
+            SubtitleSelection::Track { index: 2 }
+        );
+        assert_eq!(
+            resolved_ep2.media_info.audio_language.as_deref(),
+            Some("JPN")
+        );
+        assert_eq!(resolved_ep2.media_info.audio_channels, Some(6));
+        assert_eq!(server.playback_requests.lock().unwrap().len(), 1);
+
+        let overridden = playback
+            .resolve(
+                "ep-2".into(),
+                PlaybackOptions {
+                    audio_stream_index: Some(1),
+                    subtitle_selection: Some(SubtitleSelection::Track { index: 1 }),
+                    ..PlaybackOptions::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(overridden.selected_audio_index, Some(1));
+        assert_eq!(
+            overridden.selected_subtitle,
+            SubtitleSelection::Track { index: 1 }
+        );
+
+        let ep3_missing_lang = make_episode_plan(
+            "ep-3",
+            Some("ser-anime"),
+            PlayMethod::DirectPlay,
+            vec![make_audio_track(1, Some("FRA"), Some("fr"), Some(2), true)],
+            vec![make_subtitle_track(
+                4,
+                Some("FRA"),
+                true,
+                false,
+                true,
+                true,
+                SubtitleDelivery::Embedded,
+            )],
+            Some(1),
+            SubtitleSelection::Track { index: 4 },
+        );
+        server
+            .playback_plans_by_item
+            .lock()
+            .unwrap()
+            .insert("ep-3".into(), ep3_missing_lang);
+        let fallback = playback
+            .resolve("ep-3".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(fallback.selected_audio_index, Some(1));
+        assert_eq!(
+            fallback.selected_subtitle,
+            SubtitleSelection::Track { index: 4 }
+        );
+
+        playback
+            .clear_series_track_preference("ser-anime".into())
+            .unwrap();
+        let cleared_overview = catalog.series_overview("ser-anime".into()).await.unwrap();
+        assert_eq!(cleared_overview.saved_track_preference, None);
+
+        let after_clear = playback
+            .resolve("ep-2".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(after_clear.selected_audio_index, Some(1));
+        assert_eq!(
+            after_clear.selected_subtitle,
+            SubtitleSelection::Track { index: 1 }
+        );
+    }
+
+    #[tokio::test]
+    async fn series_track_memory_persists_explicit_off_and_reresolves_transcode_and_burn_in() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let playback = PlaybackService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+            HdrCapabilities::SDR_ONLY,
+        );
+
+        auth.sign_in("https://jf.local", "alice", "pw")
+            .await
+            .unwrap();
+
+        playback
+            .save_series_track_preference(
+                "ser-off".into(),
+                None,
+                Some(SeriesSubtitlePreference::Off),
+            )
+            .await
+            .unwrap();
+
+        let ep_off = make_episode_plan(
+            "ep-off-2",
+            Some("ser-off"),
+            PlayMethod::DirectPlay,
+            vec![make_audio_track(1, Some("ENG"), Some("en"), Some(2), true)],
+            vec![make_subtitle_track(
+                2,
+                Some("ENG"),
+                true,
+                false,
+                true,
+                true,
+                SubtitleDelivery::Embedded,
+            )],
+            Some(1),
+            SubtitleSelection::Track { index: 2 },
+        );
+        let other_series_ep = make_episode_plan(
+            "ep-other",
+            Some("ser-other"),
+            PlayMethod::DirectPlay,
+            vec![make_audio_track(1, Some("ENG"), Some("en"), Some(2), true)],
+            vec![make_subtitle_track(
+                2,
+                Some("ENG"),
+                true,
+                false,
+                true,
+                true,
+                SubtitleDelivery::Embedded,
+            )],
+            Some(1),
+            SubtitleSelection::Track { index: 2 },
+        );
+        {
+            let mut plans = server.playback_plans_by_item.lock().unwrap();
+            plans.insert("ep-off-2".into(), ep_off);
+            plans.insert("ep-other".into(), other_series_ep);
+        }
+
+        server.playback_requests.lock().unwrap().clear();
+        let resolved_off = playback
+            .resolve("ep-off-2".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(resolved_off.selected_subtitle, SubtitleSelection::Off);
+        assert_eq!(server.playback_requests.lock().unwrap().len(), 1);
+
+        let unaffected = playback
+            .resolve("ep-other".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            unaffected.selected_subtitle,
+            SubtitleSelection::Track { index: 2 }
+        );
+
+        playback
+            .save_series_track_preference(
+                "ser-transcode".into(),
+                Some("ja".into()),
+                Some(SeriesSubtitlePreference::Track {
+                    language: "en".into(),
+                    forced: false,
+                }),
+            )
+            .await
+            .unwrap();
+
+        let transcode_ep = make_episode_plan(
+            "ep-tx",
+            Some("ser-transcode"),
+            PlayMethod::Transcode,
+            vec![
+                make_audio_track(1, Some("ENG"), Some("en"), Some(2), true),
+                make_audio_track(5, Some("JPN"), Some("ja"), Some(6), false),
+            ],
+            vec![make_subtitle_track(
+                6,
+                Some("ENG"),
+                false,
+                false,
+                true,
+                true,
+                SubtitleDelivery::Hls,
+            )],
+            Some(1),
+            SubtitleSelection::Off,
+        );
+        let burn_in_ep = make_episode_plan(
+            "ep-pgs",
+            Some("ser-transcode"),
+            PlayMethod::DirectPlay,
+            vec![make_audio_track(1, Some("ENG"), Some("en"), Some(2), true)],
+            vec![make_subtitle_track(
+                7,
+                Some("ENG"),
+                false,
+                false,
+                false,
+                false,
+                SubtitleDelivery::BurnedIn,
+            )],
+            Some(1),
+            SubtitleSelection::Off,
+        );
+        {
+            let mut plans = server.playback_plans_by_item.lock().unwrap();
+            plans.insert("ep-tx".into(), transcode_ep);
+            plans.insert("ep-pgs".into(), burn_in_ep);
+        }
+
+        server.playback_requests.lock().unwrap().clear();
+        let resolved_tx = playback
+            .resolve("ep-tx".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(resolved_tx.selected_audio_index, Some(5));
+        assert_eq!(
+            resolved_tx.selected_subtitle,
+            SubtitleSelection::Track { index: 6 }
+        );
+        {
+            let requests = server.playback_requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[0].audio_stream_index, None);
+            assert_eq!(requests[0].subtitle_selection, None);
+            assert_eq!(requests[1].audio_stream_index, Some(5));
+            assert_eq!(
+                requests[1].subtitle_selection,
+                Some(SubtitleSelection::Track { index: 6 })
+            );
+            assert_eq!(requests[1].media_source_id.as_deref(), Some("src-ep-tx"));
+        }
+
+        server.playback_requests.lock().unwrap().clear();
+        let resolved_burn = playback
+            .resolve("ep-pgs".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            resolved_burn.selected_subtitle,
+            SubtitleSelection::Track { index: 7 }
+        );
+        {
+            let requests = server.playback_requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(
+                requests[1].subtitle_selection,
+                Some(SubtitleSelection::Track { index: 7 })
+            );
+            assert!(requests[1].force_burn_in_subtitles);
+        }
+
+        let direct_play_pgs_ep = make_episode_plan(
+            "ep-direct-pgs",
+            Some("ser-transcode"),
+            PlayMethod::DirectPlay,
+            vec![make_audio_track(1, Some("ENG"), Some("en"), Some(2), true)],
+            vec![make_subtitle_track(
+                8,
+                Some("ENG"),
+                false,
+                false,
+                false,
+                true,
+                SubtitleDelivery::Embedded,
+            )],
+            Some(1),
+            SubtitleSelection::Off,
+        );
+        let burned_in_flag_pgs_ep = make_episode_plan(
+            "ep-burned-flag-pgs",
+            Some("ser-transcode"),
+            PlayMethod::DirectPlay,
+            vec![make_audio_track(1, Some("ENG"), Some("en"), Some(2), true)],
+            vec![make_subtitle_track(
+                9,
+                Some("ENG"),
+                false,
+                false,
+                false,
+                true,
+                SubtitleDelivery::BurnedIn,
+            )],
+            Some(1),
+            SubtitleSelection::Off,
+        );
+        let mut dts_audio = make_audio_track(4, Some("JPN"), Some("ja"), Some(6), false);
+        dts_audio.codec = Some("DTS".into());
+        dts_audio.codec_kind = Some(AudioCodec::Dts);
+        let mut unsupported_audio_ep = make_episode_plan(
+            "ep-dts-audio",
+            Some("ser-transcode"),
+            PlayMethod::DirectPlay,
+            vec![
+                make_audio_track(1, Some("ENG"), Some("en"), Some(2), true),
+                dts_audio.clone(),
+            ],
+            Vec::new(),
+            Some(1),
+            SubtitleSelection::Off,
+        );
+        unsupported_audio_ep.media_info.container = Some("MKV".into());
+        let mut mp4_dts_ep = make_episode_plan(
+            "ep-mp4-dts",
+            Some("ser-transcode"),
+            PlayMethod::DirectPlay,
+            vec![
+                make_audio_track(1, Some("ENG"), Some("en"), Some(2), true),
+                dts_audio,
+            ],
+            Vec::new(),
+            Some(1),
+            SubtitleSelection::Off,
+        );
+        mp4_dts_ep.media_info.container = Some("MP4".into());
+        {
+            let mut plans = server.playback_plans_by_item.lock().unwrap();
+            plans.insert("ep-direct-pgs".into(), direct_play_pgs_ep);
+            plans.insert("ep-burned-flag-pgs".into(), burned_in_flag_pgs_ep);
+            plans.insert("ep-dts-audio".into(), unsupported_audio_ep);
+            plans.insert("ep-mp4-dts".into(), mp4_dts_ep);
+        }
+
+        server.playback_requests.lock().unwrap().clear();
+        let resolved_direct_pgs = playback
+            .resolve("ep-direct-pgs".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            resolved_direct_pgs.selected_subtitle,
+            SubtitleSelection::Track { index: 8 }
+        );
+        assert_eq!(server.playback_requests.lock().unwrap().len(), 1);
+
+        server.playback_requests.lock().unwrap().clear();
+        let resolved_burned_flag = playback
+            .resolve("ep-burned-flag-pgs".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            resolved_burned_flag.selected_subtitle,
+            SubtitleSelection::Track { index: 9 }
+        );
+        {
+            let requests = server.playback_requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(
+                requests[1].subtitle_selection,
+                Some(SubtitleSelection::Track { index: 9 })
+            );
+            assert!(requests[1].force_burn_in_subtitles);
+        }
+
+        server.playback_requests.lock().unwrap().clear();
+        let resolved_dts = playback
+            .resolve(
+                "ep-dts-audio".into(),
+                PlaybackOptions {
+                    audio_codecs: AudioCodecPreference::DeviceSupported {
+                        codecs: vec![AudioCodec::Aac, AudioCodec::Ac3],
+                    },
+                    ..PlaybackOptions::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(resolved_dts.selected_audio_index, Some(4));
+        {
+            let requests = server.playback_requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[1].audio_stream_index, Some(4));
+            assert!(!requests[1].force_transcode);
+            assert!(!requests[1].force_burn_in_subtitles);
+        }
+
+        server.playback_requests.lock().unwrap().clear();
+        let resolved_mp4_dts = playback
+            .resolve(
+                "ep-mp4-dts".into(),
+                PlaybackOptions {
+                    audio_codecs: AudioCodecPreference::DeviceSupported {
+                        codecs: vec![AudioCodec::Aac, AudioCodec::Dts],
+                    },
+                    ..PlaybackOptions::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(resolved_mp4_dts.selected_audio_index, Some(4));
+        assert_eq!(server.playback_requests.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn series_track_memory_respects_remember_toggles_and_degrades_offline() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+        let playback = PlaybackService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            test_identity(),
+            DisplayProfile::Tv,
+            HdrCapabilities::SDR_ONLY,
+        );
+
+        auth.sign_in("https://jf.local", "alice", "pw")
+            .await
+            .unwrap();
+
+        *server.language_prefs.lock().unwrap() = LanguagePreferences {
+            remember_audio_selections: false,
+            remember_subtitle_selections: true,
+            ..LanguagePreferences::default()
+        };
+        let saved = playback
+            .save_series_track_preference(
+                "ser-toggle".into(),
+                Some("ja".into()),
+                Some(SeriesSubtitlePreference::Track {
+                    language: "en".into(),
+                    forced: false,
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            saved,
+            Some(SeriesTrackPreference {
+                audio_language: None,
+                subtitle: SeriesSubtitlePreference::Track {
+                    language: "en".into(),
+                    forced: false,
+                },
+            })
+        );
+
+        *server.language_prefs.lock().unwrap() = LanguagePreferences {
+            remember_audio_selections: true,
+            remember_subtitle_selections: false,
+            ..LanguagePreferences::default()
+        };
+        let merged = playback
+            .save_series_track_preference(
+                "ser-toggle".into(),
+                Some("ja".into()),
+                Some(SeriesSubtitlePreference::Off),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            merged,
+            Some(SeriesTrackPreference {
+                audio_language: Some("ja".into()),
+                subtitle: SeriesSubtitlePreference::Track {
+                    language: "en".into(),
+                    forced: false,
+                },
+            })
+        );
+
+        let ep = make_episode_plan(
+            "ep-toggle",
+            Some("ser-toggle"),
+            PlayMethod::DirectPlay,
+            vec![
+                make_audio_track(1, Some("ENG"), Some("en"), Some(2), true),
+                make_audio_track(2, Some("JPN"), Some("ja"), Some(2), false),
+            ],
+            vec![make_subtitle_track(
+                3,
+                Some("ENG"),
+                false,
+                false,
+                true,
+                true,
+                SubtitleDelivery::Embedded,
+            )],
+            Some(1),
+            SubtitleSelection::Off,
+        );
+        server
+            .playback_plans_by_item
+            .lock()
+            .unwrap()
+            .insert("ep-toggle".into(), ep);
+
+        let audio_only = playback
+            .resolve("ep-toggle".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(audio_only.selected_audio_index, Some(2));
+        assert_eq!(audio_only.selected_subtitle, SubtitleSelection::Off);
+
+        *server.language_prefs.lock().unwrap() = LanguagePreferences {
+            remember_audio_selections: false,
+            remember_subtitle_selections: true,
+            ..LanguagePreferences::default()
+        };
+        let sub_only = playback
+            .resolve("ep-toggle".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(sub_only.selected_audio_index, Some(1));
+        assert_eq!(
+            sub_only.selected_subtitle,
+            SubtitleSelection::Track { index: 3 }
+        );
+
+        *server.language_prefs_error.lock().unwrap() = Some(ButterfinError::Network {
+            reason: "offline".into(),
+        });
+        let offline_resolved = playback
+            .resolve("ep-toggle".into(), PlaybackOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(offline_resolved.selected_audio_index, Some(2));
+        assert_eq!(
+            offline_resolved.selected_subtitle,
+            SubtitleSelection::Track { index: 3 }
+        );
+
+        let offline_saved = playback
+            .save_series_track_preference("ser-offline".into(), Some("es".into()), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            offline_saved,
+            Some(SeriesTrackPreference {
+                audio_language: Some("es".into()),
+                subtitle: SeriesSubtitlePreference::Unset,
+            })
+        );
+
+        server.language_pref_urls.lock().unwrap().clear();
+        let noop_same = playback
+            .save_series_track_preference("ser-offline".into(), Some("SPA".into()), None)
+            .await
+            .unwrap();
+        assert_eq!(noop_same, offline_saved);
+        let noop_blank = playback
+            .save_series_track_preference(
+                "ser-offline".into(),
+                Some("  ".into()),
+                Some(SeriesSubtitlePreference::Track {
+                    language: "und".into(),
+                    forced: false,
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(noop_blank, offline_saved);
+        assert!(server.language_pref_urls.lock().unwrap().is_empty());
     }
 }

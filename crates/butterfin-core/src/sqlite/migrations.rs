@@ -62,6 +62,11 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0010_dual_server_urls.sql"),
         hook: Some(backfill_server_endpoints),
     },
+    Migration {
+        version: 11,
+        sql: include_str!("migrations/0011_series_track_preferences.sql"),
+        hook: None,
+    },
 ];
 
 #[cfg(test)]

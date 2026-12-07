@@ -18,11 +18,11 @@ pub use crate::domain::{
     MediaVersionOption, PersonCredit, PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions,
     PlaybackPlan, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind,
     RemoteSubtitleResult, SavedAccount, SavedServer, SearchScope, SeasonSummary, SegmentSkipMode,
-    SegmentSkipPreferences, SeriesOverview, ServerConnectionInfo, ServerEndpointKind, ServerInfo,
-    SessionSummary, SortOrder, StartupBehavior, SubtitleBackground, SubtitleCodec, SubtitleColor,
-    SubtitleDelivery, SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection,
-    SubtitleSize, SubtitleStyle, SubtitleTrack, TimeFormatPreference, TrickplayTrack,
-    VideoResolutionTier, WatchStatusFilter,
+    SegmentSkipPreferences, SeriesOverview, SeriesSubtitlePreference, SeriesTrackPreference,
+    ServerConnectionInfo, ServerEndpointKind, ServerInfo, SessionSummary, SortOrder,
+    StartupBehavior, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery,
+    SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
+    SubtitleTrack, TimeFormatPreference, TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -473,6 +473,21 @@ impl ButterfinClient {
         self.playback.resolve(item_id, options).await
     }
 
+    pub async fn save_series_track_preference(
+        &self,
+        series_id: String,
+        audio_language: Option<String>,
+        subtitle: Option<SeriesSubtitlePreference>,
+    ) -> Result<Option<SeriesTrackPreference>, ButterfinError> {
+        self.playback
+            .save_series_track_preference(series_id, audio_language, subtitle)
+            .await
+    }
+
+    pub fn clear_series_track_preference(&self, series_id: String) -> Result<(), ButterfinError> {
+        self.playback.clear_series_track_preference(series_id)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn report_playback(
         &self,
@@ -640,6 +655,16 @@ mod tests {
             client
                 .download_remote_subtitle("mov-1".into(), "sub-1".into())
                 .await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            client
+                .save_series_track_preference("ser-1".into(), Some("ja".into()), None)
+                .await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            client.clear_series_track_preference("ser-1".into()),
             Err(ButterfinError::NotSignedIn)
         );
         assert_eq!(client.settings().unwrap(), AppSettings::default());

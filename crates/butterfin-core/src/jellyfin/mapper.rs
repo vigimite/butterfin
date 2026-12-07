@@ -10,7 +10,7 @@ use crate::domain::{
     MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit, PlayMethod,
     PlaybackChapter, PlaybackPlan, PublicUser, QuickConnectSession, RemoteSubtitleResult,
     SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec, SubtitleDelivery, SubtitleMode,
-    SubtitleSelection, SubtitleTrack, TrickplayTrack, VideoResolutionTier,
+    SubtitleSelection, SubtitleTrack, TrickplayTrack, VideoResolutionTier, normalize_language_code,
     parse_remote_subtitle_id,
 };
 
@@ -627,6 +627,7 @@ pub(super) fn map_series_overview(
         selected_season_id,
         focus_episode_id,
         episodes,
+        saved_track_preference: None,
     }
 }
 
@@ -1296,6 +1297,7 @@ pub(super) fn map_playback_plan(
         ),
     };
     let media_kind = Some(map_media_kind(item.item_type));
+    let series_id = non_empty_trimmed(item.series_id.as_deref());
 
     Ok(PlaybackPlan {
         item_id: item.id.clone(),
@@ -1324,6 +1326,7 @@ pub(super) fn map_playback_plan(
         segments: ctx.segments,
         artwork_url,
         media_kind,
+        series_id,
     })
 }
 
@@ -1552,235 +1555,6 @@ fn non_empty_uppercase(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_ascii_uppercase)
-}
-
-const ISO_639_2_TO_1: &[(&str, &str)] = &[
-    ("aar", "aa"),
-    ("abk", "ab"),
-    ("afr", "af"),
-    ("aka", "ak"),
-    ("alb", "sq"),
-    ("amh", "am"),
-    ("ara", "ar"),
-    ("arg", "an"),
-    ("arm", "hy"),
-    ("asm", "as"),
-    ("ava", "av"),
-    ("ave", "ae"),
-    ("aym", "ay"),
-    ("aze", "az"),
-    ("bak", "ba"),
-    ("bam", "bm"),
-    ("baq", "eu"),
-    ("bel", "be"),
-    ("ben", "bn"),
-    ("bis", "bi"),
-    ("bod", "bo"),
-    ("bos", "bs"),
-    ("bre", "br"),
-    ("bul", "bg"),
-    ("bur", "my"),
-    ("cat", "ca"),
-    ("ces", "cs"),
-    ("cha", "ch"),
-    ("che", "ce"),
-    ("chi", "zh"),
-    ("chu", "cu"),
-    ("chv", "cv"),
-    ("cor", "kw"),
-    ("cos", "co"),
-    ("cre", "cr"),
-    ("cym", "cy"),
-    ("cze", "cs"),
-    ("dan", "da"),
-    ("deu", "de"),
-    ("div", "dv"),
-    ("dut", "nl"),
-    ("dzo", "dz"),
-    ("ell", "el"),
-    ("eng", "en"),
-    ("epo", "eo"),
-    ("est", "et"),
-    ("eus", "eu"),
-    ("ewe", "ee"),
-    ("fao", "fo"),
-    ("fas", "fa"),
-    ("fij", "fj"),
-    ("fin", "fi"),
-    ("fra", "fr"),
-    ("fre", "fr"),
-    ("fry", "fy"),
-    ("ful", "ff"),
-    ("geo", "ka"),
-    ("ger", "de"),
-    ("gla", "gd"),
-    ("gle", "ga"),
-    ("glg", "gl"),
-    ("glv", "gv"),
-    ("gre", "el"),
-    ("grn", "gn"),
-    ("guj", "gu"),
-    ("hat", "ht"),
-    ("hau", "ha"),
-    ("heb", "he"),
-    ("her", "hz"),
-    ("hin", "hi"),
-    ("hmo", "ho"),
-    ("hrv", "hr"),
-    ("hun", "hu"),
-    ("hye", "hy"),
-    ("ibo", "ig"),
-    ("ice", "is"),
-    ("ido", "io"),
-    ("iii", "ii"),
-    ("iku", "iu"),
-    ("ile", "ie"),
-    ("ina", "ia"),
-    ("ind", "id"),
-    ("ipk", "ik"),
-    ("isl", "is"),
-    ("ita", "it"),
-    ("jav", "jv"),
-    ("jpn", "ja"),
-    ("kal", "kl"),
-    ("kan", "kn"),
-    ("kas", "ks"),
-    ("kat", "ka"),
-    ("kau", "kr"),
-    ("kaz", "kk"),
-    ("khm", "km"),
-    ("kik", "ki"),
-    ("kin", "rw"),
-    ("kir", "ky"),
-    ("kom", "kv"),
-    ("kon", "kg"),
-    ("kor", "ko"),
-    ("kua", "kj"),
-    ("kur", "ku"),
-    ("lao", "lo"),
-    ("lat", "la"),
-    ("lav", "lv"),
-    ("lim", "li"),
-    ("lin", "ln"),
-    ("lit", "lt"),
-    ("ltz", "lb"),
-    ("lub", "lu"),
-    ("lug", "lg"),
-    ("mac", "mk"),
-    ("mah", "mh"),
-    ("mal", "ml"),
-    ("mao", "mi"),
-    ("mar", "mr"),
-    ("may", "ms"),
-    ("mkd", "mk"),
-    ("mlg", "mg"),
-    ("mlt", "mt"),
-    ("mol", "ro"),
-    ("mon", "mn"),
-    ("mri", "mi"),
-    ("msa", "ms"),
-    ("mya", "my"),
-    ("nau", "na"),
-    ("nav", "nv"),
-    ("nbl", "nr"),
-    ("nde", "nd"),
-    ("ndo", "ng"),
-    ("nep", "ne"),
-    ("nld", "nl"),
-    ("nno", "nn"),
-    ("nob", "nb"),
-    ("nor", "no"),
-    ("nya", "ny"),
-    ("oci", "oc"),
-    ("oji", "oj"),
-    ("ori", "or"),
-    ("orm", "om"),
-    ("oss", "os"),
-    ("pan", "pa"),
-    ("per", "fa"),
-    ("pli", "pi"),
-    ("pol", "pl"),
-    ("por", "pt"),
-    ("pus", "ps"),
-    ("que", "qu"),
-    ("roh", "rm"),
-    ("ron", "ro"),
-    ("rum", "ro"),
-    ("run", "rn"),
-    ("rus", "ru"),
-    ("sag", "sg"),
-    ("san", "sa"),
-    ("scc", "sr"),
-    ("scr", "hr"),
-    ("sin", "si"),
-    ("slk", "sk"),
-    ("slo", "sk"),
-    ("slv", "sl"),
-    ("sme", "se"),
-    ("smo", "sm"),
-    ("sna", "sn"),
-    ("snd", "sd"),
-    ("som", "so"),
-    ("sot", "st"),
-    ("spa", "es"),
-    ("sqi", "sq"),
-    ("srd", "sc"),
-    ("srp", "sr"),
-    ("ssw", "ss"),
-    ("sun", "su"),
-    ("swa", "sw"),
-    ("swe", "sv"),
-    ("tah", "ty"),
-    ("tam", "ta"),
-    ("tat", "tt"),
-    ("tel", "te"),
-    ("tgk", "tg"),
-    ("tgl", "tl"),
-    ("tha", "th"),
-    ("tib", "bo"),
-    ("tir", "ti"),
-    ("ton", "to"),
-    ("tsn", "tn"),
-    ("tso", "ts"),
-    ("tuk", "tk"),
-    ("tur", "tr"),
-    ("twi", "tw"),
-    ("uig", "ug"),
-    ("ukr", "uk"),
-    ("urd", "ur"),
-    ("uzb", "uz"),
-    ("ven", "ve"),
-    ("vie", "vi"),
-    ("vol", "vo"),
-    ("wel", "cy"),
-    ("wln", "wa"),
-    ("wol", "wo"),
-    ("xho", "xh"),
-    ("yid", "yi"),
-    ("yor", "yo"),
-    ("zha", "za"),
-    ("zho", "zh"),
-    ("zul", "zu"),
-];
-
-fn normalize_language_code(raw: Option<&str>) -> Option<String> {
-    let trimmed = raw?.trim().to_ascii_lowercase();
-    let primary = trimmed.split(['-', '_']).next().unwrap_or("");
-    if primary.is_empty() || primary == "und" || primary == "unknown" {
-        return None;
-    }
-    let normalized = match primary {
-        "iw" => "he",
-        "in" => "id",
-        "ji" => "yi",
-        "mo" => "ro",
-        _ if primary.len() == 3 => ISO_639_2_TO_1
-            .binary_search_by_key(&primary, |&(code, _)| code)
-            .map(|idx| ISO_639_2_TO_1[idx].1)
-            .unwrap_or(primary),
-        _ => primary,
-    };
-    Some(normalized.to_string())
 }
 
 fn parse_audio_codec(raw: &str) -> Option<AudioCodec> {
@@ -3815,14 +3589,6 @@ mod tests {
 
     #[test]
     fn normalizes_languages_codecs_badges_initials_and_resume_flags() {
-        for pair in ISO_639_2_TO_1.windows(2) {
-            assert!(
-                pair[0].0 < pair[1].0,
-                "ISO_639_2_TO_1 must stay strictly sorted: {} >= {}",
-                pair[0].0,
-                pair[1].0
-            );
-        }
         assert_eq!(normalize_language_code(Some("eng")).as_deref(), Some("en"));
         assert_eq!(
             normalize_language_code(Some("  GER  ")).as_deref(),
@@ -5893,6 +5659,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(movie_plan.media_kind, Some(MediaKind::Movie));
+        assert_eq!(movie_plan.series_id, None);
         assert_eq!(
             movie_plan.artwork_url.as_deref(),
             Some(
@@ -5926,6 +5693,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(episode_plan.media_kind, Some(MediaKind::Episode));
+        assert_eq!(episode_plan.series_id.as_deref(), Some("ser-1"));
         assert_eq!(
             episode_plan.artwork_url.as_deref(),
             Some(

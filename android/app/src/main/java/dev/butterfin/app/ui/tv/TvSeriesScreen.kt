@@ -2,6 +2,7 @@ package dev.butterfin.app.ui.tv
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -33,6 +35,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,7 +49,9 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.SeriesState
+import dev.butterfin.app.state.hasSavedTracks
 import dev.butterfin.app.ui.shared.AnchorBoundsRef
+import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.captureAnchorBounds
@@ -88,9 +93,62 @@ internal fun TvSeriesScreen(
         }
     val initialEpisodeFocus = remember(state.seriesId) { FocusRequester() }
     val selectedSeasonFocus = remember(state.seriesId) { FocusRequester() }
+    val seasonRowFocus = remember(state.seriesId) { FocusRequester() }
+    val episodeListFocus = remember(state.seriesId) { FocusRequester() }
+    val resetTracksFocus = remember(state.seriesId) { FocusRequester() }
+    val seasonFocusMemory = remember(state.seriesId) { SeriesFocusTarget() }
+    val episodeFocusMemory = remember(state.seriesId, overview?.selectedSeasonId) { SeriesFocusTarget() }
+    val hasSavedTracks = overview?.savedTrackPreference.hasSavedTracks()
+    val hasSeasons = overview?.seasons?.isNotEmpty() == true
+    val hasEpisodes = overview?.episodes?.isNotEmpty() == true
+    var resetTracksHadFocus by remember(state.seriesId) { mutableStateOf(false) }
+    val currentHasSavedTracks = rememberUpdatedState(hasSavedTracks)
     var hasFocusedInitial by remember(state.seriesId) { mutableStateOf(false) }
     var lastAppliedTargetKey by remember(state.seriesId) {
         mutableStateOf<Triple<String, String?, String?>?>(null)
+    }
+
+    LaunchedEffect(hasSavedTracks) {
+        if (hasSavedTracks || !resetTracksHadFocus) return@LaunchedEffect
+        resetTracksHadFocus = false
+        when {
+            hasSeasons -> {
+                if (seasonFocusMemory.lastFocused?.requestFocusSafely() == true) return@LaunchedEffect
+                if (seasonRowFocus.restoreFocusedChildSafely()) return@LaunchedEffect
+                withFrameNanos {}
+                if (seasonFocusMemory.lastFocused?.requestFocusSafely() == true) return@LaunchedEffect
+                if (seasonRowFocus.restoreFocusedChildSafely()) return@LaunchedEffect
+                if (seasonRowFocus.requestFocusSafely()) return@LaunchedEffect
+                val seasonVisible =
+                    seasonListState.layoutInfo.visibleItemsInfo.any { it.index == selectedSeasonIndex }
+                if (!seasonVisible) {
+                    seasonListState.scrollToItem(selectedSeasonIndex)
+                }
+                withFrameNanos {}
+                if (!seasonRowFocus.requestFocusSafely()) {
+                    selectedSeasonFocus.requestFocusSafely()
+                }
+            }
+
+            hasEpisodes -> {
+                if (episodeFocusMemory.lastFocused?.requestFocusSafely() == true) return@LaunchedEffect
+                if (episodeListFocus.restoreFocusedChildSafely()) return@LaunchedEffect
+                withFrameNanos {}
+                if (episodeFocusMemory.lastFocused?.requestFocusSafely() == true) return@LaunchedEffect
+                if (episodeListFocus.restoreFocusedChildSafely()) return@LaunchedEffect
+                if (episodeListFocus.requestFocusSafely()) return@LaunchedEffect
+                val episodeListIndex = targetEpisodeIndex + errorHeaderOffset
+                val episodeVisible =
+                    episodeListState.layoutInfo.visibleItemsInfo.any { it.index == episodeListIndex }
+                if (!episodeVisible) {
+                    episodeListState.scrollToItem(episodeListIndex)
+                }
+                withFrameNanos {}
+                if (!episodeListFocus.requestFocusSafely()) {
+                    initialEpisodeFocus.requestFocusSafely()
+                }
+            }
+        }
     }
 
     LaunchedEffect(overview?.id, overview?.selectedSeasonId, overview?.focusEpisodeId) {
@@ -121,6 +179,7 @@ internal fun TvSeriesScreen(
             when {
                 loaded.episodes.isNotEmpty() -> initialEpisodeFocus
                 loaded.seasons.isNotEmpty() -> selectedSeasonFocus
+                loaded.savedTrackPreference.hasSavedTracks() -> resetTracksFocus
                 else -> null
             } ?: return@LaunchedEffect
         if (!target.requestFocusSafely()) {
@@ -156,13 +215,104 @@ internal fun TvSeriesScreen(
                         .padding(start = 56.dp, end = 56.dp, top = 24.dp, bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = heroTitle,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = heroTitle,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (hasSavedTracks && overview != null) {
+                        val resetTracksModifier =
+                            remember(
+                                resetTracksFocus,
+                                seasonFocusMemory,
+                                episodeFocusMemory,
+                                seasonRowFocus,
+                                episodeListFocus,
+                                hasSeasons,
+                                hasEpisodes,
+                            ) {
+                                Modifier
+                                    .focusRequester(resetTracksFocus)
+                                    .onFocusChanged { focusState ->
+                                        if (focusState.hasFocus) {
+                                            resetTracksHadFocus = true
+                                        } else if (currentHasSavedTracks.value) {
+                                            resetTracksHadFocus = false
+                                        }
+                                    }.focusProperties {
+                                        up = FocusRequester.Cancel
+                                        left = FocusRequester.Cancel
+                                        right = FocusRequester.Cancel
+                                        down =
+                                            when {
+                                                hasSeasons -> {
+                                                    val savedKey = seasonFocusMemory.lastFocusedKey
+                                                    val savedVisible =
+                                                        savedKey != null &&
+                                                            seasonListState.layoutInfo.visibleItemsInfo.any {
+                                                                it.key == savedKey
+                                                            }
+                                                    if (savedVisible) {
+                                                        seasonFocusMemory.lastFocused ?: seasonRowFocus
+                                                    } else {
+                                                        seasonRowFocus
+                                                    }
+                                                }
+
+                                                hasEpisodes -> {
+                                                    val savedKey = episodeFocusMemory.lastFocusedKey
+                                                    val savedVisible =
+                                                        savedKey != null &&
+                                                            episodeListState.layoutInfo.visibleItemsInfo.any {
+                                                                it.key == savedKey
+                                                            }
+                                                    if (savedVisible) {
+                                                        episodeFocusMemory.lastFocused ?: episodeListFocus
+                                                    } else {
+                                                        episodeListFocus
+                                                    }
+                                                }
+
+                                                else -> FocusRequester.Cancel
+                                            }
+                                    }
+                            }
+                        TvFilterChip(
+                            label = stringResource(R.string.series_reset_saved_tracks),
+                            selected = false,
+                            leadingIcon = ButterfinIcons.Replay,
+                            onClick = {
+                                when {
+                                    hasSeasons -> {
+                                        if (seasonFocusMemory.lastFocused?.requestFocusSafely() != true &&
+                                            !seasonRowFocus.restoreFocusedChildSafely()
+                                        ) {
+                                            seasonRowFocus.requestFocusSafely()
+                                        }
+                                    }
+
+                                    hasEpisodes -> {
+                                        if (episodeFocusMemory.lastFocused?.requestFocusSafely() != true &&
+                                            !episodeListFocus.restoreFocusedChildSafely()
+                                        ) {
+                                            episodeListFocus.requestFocusSafely()
+                                        }
+                                    }
+                                }
+                                dispatch(AppEvent.ClearSeriesTrackPreference(overview.id))
+                            },
+                            modifier = resetTracksModifier,
+                        )
+                    }
+                }
                 val metaLine = overview?.let { metadataLineText(it.metadata) }
                 if (!metaLine.isNullOrBlank()) {
                     Text(
@@ -188,18 +338,26 @@ internal fun TvSeriesScreen(
 
         if (overview != null && overview.seasons.isNotEmpty()) {
             val seasonChipModifier =
-                remember {
-                    Modifier.focusProperties { up = FocusRequester.Cancel }
+                remember(hasSavedTracks, resetTracksFocus) {
+                    Modifier.focusProperties {
+                        up = if (hasSavedTracks) resetTracksFocus else FocusRequester.Cancel
+                    }
                 }
             val selectedSeasonModifier =
-                remember(selectedSeasonFocus) {
+                remember(selectedSeasonFocus, hasSavedTracks, resetTracksFocus) {
                     Modifier
                         .focusRequester(selectedSeasonFocus)
-                        .focusProperties { up = FocusRequester.Cancel }
+                        .focusProperties {
+                            up = if (hasSavedTracks) resetTracksFocus else FocusRequester.Cancel
+                        }
                 }
             LazyRow(
                 state = seasonListState,
-                modifier = Modifier.focusRestorer(selectedSeasonFocus),
+                modifier =
+                    Modifier
+                        .focusRequester(seasonRowFocus)
+                        .focusRestorer(selectedSeasonFocus)
+                        .focusGroup(),
                 contentPadding = PaddingValues(horizontal = 56.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -208,11 +366,24 @@ internal fun TvSeriesScreen(
                     key = { _, season -> season.id },
                     contentType = { _, _ -> "season-chip" },
                 ) { index, season ->
+                    val itemFocus = remember(season.id) { FocusRequester() }
+                    val baseModifier = if (index == selectedSeasonIndex) selectedSeasonModifier else seasonChipModifier
+                    val itemModifier =
+                        remember(itemFocus, baseModifier, seasonFocusMemory) {
+                            baseModifier
+                                .focusRequester(itemFocus)
+                                .onFocusChanged { focusState ->
+                                    if (focusState.isFocused) {
+                                        seasonFocusMemory.lastFocusedKey = season.id
+                                        seasonFocusMemory.lastFocused = itemFocus
+                                    }
+                                }
+                        }
                     TvFilterChip(
                         label = season.name,
                         selected = season.id == overview.selectedSeasonId,
                         onClick = { dispatch(AppEvent.SelectSeason(overview.id, season.id)) },
-                        modifier = if (index == selectedSeasonIndex) selectedSeasonModifier else seasonChipModifier,
+                        modifier = itemModifier,
                     )
                 }
             }
@@ -268,13 +439,29 @@ internal fun TvSeriesScreen(
                         remember(initialEpisodeFocus) {
                             Modifier.focusRequester(initialEpisodeFocus)
                         }
+                    val firstEpisodeUpModifier =
+                        remember(hasSeasons, hasSavedTracks, resetTracksFocus) {
+                            if (!hasSeasons) {
+                                Modifier.focusProperties {
+                                    up = if (hasSavedTracks) resetTracksFocus else FocusRequester.Cancel
+                                }
+                            } else {
+                                Modifier
+                            }
+                        }
+                    val initialFirstEpisodeModifier =
+                        remember(initialEpisodeModifier, firstEpisodeUpModifier) {
+                            initialEpisodeModifier.then(firstEpisodeUpModifier)
+                        }
                     ProvideTvPivotScroll(parentFraction = 0.22f) {
                         LazyColumn(
                             state = episodeListState,
                             modifier =
                                 Modifier
                                     .fillMaxSize()
-                                    .focusRestorer(),
+                                    .focusRequester(episodeListFocus)
+                                    .focusRestorer()
+                                    .focusGroup(),
                             contentPadding =
                                 PaddingValues(
                                     start = 56.dp,
@@ -298,6 +485,25 @@ internal fun TvSeriesScreen(
                                 key = { _, ep -> ep.id },
                                 contentType = { _, _ -> "episode" },
                             ) { index, ep ->
+                                val itemFocus = remember(ep.id) { FocusRequester() }
+                                val baseModifier =
+                                    when {
+                                        index == targetEpisodeIndex && index == 0 -> initialFirstEpisodeModifier
+                                        index == targetEpisodeIndex -> initialEpisodeModifier
+                                        index == 0 -> firstEpisodeUpModifier
+                                        else -> Modifier
+                                    }
+                                val itemModifier =
+                                    remember(itemFocus, baseModifier, episodeFocusMemory) {
+                                        baseModifier
+                                            .focusRequester(itemFocus)
+                                            .onFocusChanged { focusState ->
+                                                if (focusState.isFocused) {
+                                                    episodeFocusMemory.lastFocusedKey = ep.id
+                                                    episodeFocusMemory.lastFocused = itemFocus
+                                                }
+                                            }
+                                    }
                                 TvEpisodeRow(
                                     episode = ep,
                                     highlighted = selectedItemId == ep.id,
@@ -305,12 +511,7 @@ internal fun TvSeriesScreen(
                                     onLongClick = { anchor ->
                                         dispatch(AppEvent.EpisodeLongPress(overview.id, ep, anchor))
                                     },
-                                    modifier =
-                                        if (index == targetEpisodeIndex) {
-                                            initialEpisodeModifier
-                                        } else {
-                                            Modifier
-                                        },
+                                    modifier = itemModifier,
                                 )
                             }
                         }
@@ -449,3 +650,15 @@ private fun TvEpisodeRow(
         }
     }
 }
+
+private class SeriesFocusTarget {
+    var lastFocusedKey: String? = null
+    var lastFocused: FocusRequester? = null
+}
+
+private fun FocusRequester.restoreFocusedChildSafely(): Boolean =
+    try {
+        restoreFocusedChild()
+    } catch (_: IllegalStateException) {
+        false
+    }

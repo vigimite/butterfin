@@ -192,6 +192,7 @@
     <string name="series_load_error">Unable to load series.</string>
     <string name="series_no_episodes_season">No episodes found for this season.</string>
     <string name="series_no_episodes">No episodes available.</string>
+    <string name="series_reset_saved_tracks">Reset saved tracks</string>
     <string name="detail_fallback_title">Details</string>
     <string name="detail_unavailable">Item details unavailable.</string>
     <string name="detail_load_error">Unable to load item details.</string>

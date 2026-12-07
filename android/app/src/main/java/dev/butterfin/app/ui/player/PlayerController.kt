@@ -121,6 +121,7 @@ import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SegmentSkipPreferences
+import uniffi.butterfin_core.SeriesSubtitlePreference
 import uniffi.butterfin_core.SubtitleCodec
 import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
@@ -2426,6 +2427,9 @@ internal class PlayerController(
     ) {
         closePicker()
         if (track.index == hudState.selectedAudioIndex) return
+        track.normalizedLanguage?.takeIf { it.isNotBlank() }?.let { language ->
+            persistManualSeriesTrackPreference(audioLanguage = language)
+        }
         when (activePlan.playMethod) {
             PlayMethod.DIRECT_PLAY -> {
                 val requireDistinct = hudState.selectedAudioIndex != null
@@ -2468,6 +2472,7 @@ internal class PlayerController(
         val currentIsExternalOrOff = currentTrack == null || currentTrack.delivery == SubtitleDelivery.EXTERNAL
         when (selection) {
             SubtitleSelection.Off -> {
+                persistManualSeriesTrackPreference(subtitle = SeriesSubtitlePreference.Off)
                 when (activePlan.playMethod) {
                     PlayMethod.DIRECT_PLAY -> {
                         disableTextTracks()
@@ -2514,6 +2519,15 @@ internal class PlayerController(
 
             is SubtitleSelection.Track -> {
                 val track = activePlan.subtitleTracks.firstOrNull { it.index == selection.index } ?: return
+                track.normalizedLanguage?.takeIf { it.isNotBlank() }?.let { language ->
+                    persistManualSeriesTrackPreference(
+                        subtitle =
+                            SeriesSubtitlePreference.Track(
+                                language = language,
+                                forced = track.isForced,
+                            ),
+                    )
+                }
                 when (activePlan.playMethod) {
                     PlayMethod.DIRECT_PLAY -> {
                         if (track.directPlaySupported && applySubtitleTrack(player.currentTracks, track)) {
@@ -2577,6 +2591,21 @@ internal class PlayerController(
                 }
             }
         }
+    }
+
+    private fun persistManualSeriesTrackPreference(
+        audioLanguage: String? = null,
+        subtitle: SeriesSubtitlePreference? = null,
+    ) {
+        val seriesId = activePlan.seriesId?.takeIf { it.isNotBlank() } ?: return
+        if (audioLanguage == null && subtitle == null) return
+        dispatch(
+            AppEvent.SaveSeriesTrackPreference(
+                seriesId = seriesId,
+                audioLanguage = audioLanguage,
+                subtitle = subtitle,
+            ),
+        )
     }
 
     fun switchToPreviousEpisode() {

@@ -16,10 +16,10 @@ use crate::domain::presentation::{
 use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, AudioNormalizationMode, ButterfinError,
     DateFormatPreference, HomeFeed, LibraryViewPreferences, LocalStore, MatchFrameRateMode,
-    SavedAccount, SavedServer, SegmentSkipMode, SegmentSkipPreferences, ServerEndpoints, ServerUrl,
-    StartupBehavior, StoredAccountPin, SubtitleBackground, SubtitleColor, SubtitleEdge,
-    SubtitlePosition, SubtitleSize, SubtitleStyle, TimeFormatPreference, resolve_endpoint_kind,
-    rewrite_url_base,
+    SavedAccount, SavedServer, SegmentSkipMode, SegmentSkipPreferences, SeriesSubtitlePreference,
+    SeriesTrackPreference, ServerEndpoints, ServerUrl, StartupBehavior, StoredAccountPin,
+    SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
+    TimeFormatPreference, normalize_language_code, resolve_endpoint_kind, rewrite_url_base,
 };
 
 const DEVICE_ID_KEY: &str = "device_id";
@@ -943,6 +943,128 @@ impl LocalStore for SqliteStore {
                  ON CONFLICT(server_id, user_id, library_id) DO UPDATE SET
                     payload_json = excluded.payload_json",
                 params![server_id, user_id, library_id, json],
+            )
+            .map_err(storage_err)?;
+        Ok(())
+    }
+
+    fn has_any_series_track_preferences(&self, account_id: &str) -> Result<bool, ButterfinError> {
+        let state = self.lock()?;
+        let mut stmt = state
+            .conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM series_track_preferences WHERE account_id = ?1)",
+            )
+            .map_err(storage_err)?;
+        let exists: i64 = stmt
+            .query_row(params![account_id], |row| row.get(0))
+            .map_err(storage_err)?;
+        Ok(exists != 0)
+    }
+
+    fn series_track_preference(
+        &self,
+        account_id: &str,
+        series_id: &str,
+    ) -> Result<Option<SeriesTrackPreference>, ButterfinError> {
+        let row: Option<(Option<String>, String, Option<String>, i64)> = {
+            let state = self.lock()?;
+            let mut stmt = state
+                .conn
+                .prepare_cached(
+                    "SELECT audio_language, subtitle_mode, subtitle_language, subtitle_forced
+                     FROM series_track_preferences
+                     WHERE account_id = ?1 AND series_id = ?2",
+                )
+                .map_err(storage_err)?;
+            stmt.query_row(params![account_id, series_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .optional()
+            .map_err(storage_err)?
+        };
+
+        let Some((raw_audio, subtitle_mode, raw_sub_lang, raw_sub_forced)) = row else {
+            return Ok(None);
+        };
+        let audio_language = normalize_language_code(raw_audio.as_deref());
+        let subtitle = match subtitle_mode.trim().to_ascii_lowercase().as_str() {
+            "off" => SeriesSubtitlePreference::Off,
+            "track" => match normalize_language_code(raw_sub_lang.as_deref()) {
+                Some(language) => SeriesSubtitlePreference::Track {
+                    language,
+                    forced: raw_sub_forced != 0,
+                },
+                None => SeriesSubtitlePreference::Unset,
+            },
+            _ => SeriesSubtitlePreference::Unset,
+        };
+        let pref = SeriesTrackPreference {
+            audio_language,
+            subtitle,
+        };
+        Ok((!pref.is_empty()).then_some(pref))
+    }
+
+    fn save_series_track_preference(
+        &self,
+        account_id: &str,
+        series_id: &str,
+        pref: &SeriesTrackPreference,
+    ) -> Result<(), ButterfinError> {
+        let normalized = pref.normalized();
+        if normalized.is_empty() {
+            return self.clear_series_track_preference(account_id, series_id);
+        }
+        let (subtitle_mode, subtitle_language, subtitle_forced) = match normalized.subtitle {
+            SeriesSubtitlePreference::Unset => ("none", None, 0_i64),
+            SeriesSubtitlePreference::Off => ("off", None, 0_i64),
+            SeriesSubtitlePreference::Track { language, forced } => {
+                ("track", Some(language), i64::from(forced))
+            }
+        };
+        let updated_at = unix_timestamp_seconds();
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        tx.execute(
+            "INSERT INTO series_track_preferences
+                (account_id, series_id, audio_language, subtitle_mode, subtitle_language, subtitle_forced, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(account_id, series_id) DO UPDATE SET
+                audio_language = excluded.audio_language,
+                subtitle_mode = excluded.subtitle_mode,
+                subtitle_language = excluded.subtitle_language,
+                subtitle_forced = excluded.subtitle_forced,
+                updated_at = excluded.updated_at",
+            params![
+                account_id,
+                series_id,
+                normalized.audio_language,
+                subtitle_mode,
+                subtitle_language,
+                subtitle_forced,
+                updated_at,
+            ],
+        )
+        .map_err(storage_err)?;
+        tx.commit().map_err(storage_err)
+    }
+
+    fn clear_series_track_preference(
+        &self,
+        account_id: &str,
+        series_id: &str,
+    ) -> Result<(), ButterfinError> {
+        let state = self.lock()?;
+        state
+            .conn
+            .execute(
+                "DELETE FROM series_track_preferences
+                 WHERE account_id = ?1 AND series_id = ?2",
+                params![account_id, series_id],
             )
             .map_err(storage_err)?;
         Ok(())
@@ -3733,6 +3855,344 @@ mod tests {
         assert_eq!(
             vpn_after.active_endpoint_kind,
             crate::domain::ServerEndpointKind::Remote
+        );
+    }
+
+    #[test]
+    fn migrating_v10_db_adds_series_track_preferences_preserving_existing_state_and_cascades() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let db_path = tmp.path().join("butterfin.db");
+        let saved_prefs = LibraryViewPreferences {
+            sort_by: LibrarySortBy::CommunityRating,
+            sort_order: SortOrder::Descending,
+            filters: LibraryFilters::default(),
+        };
+        let prefs_json = serde_json::to_string(&saved_prefs).unwrap();
+        let feed = sample_home_feed();
+        let feed_json = serde_json::to_string(&feed).unwrap();
+        let stored_pin = crate::domain::pin::hash_pin("3579").unwrap();
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "PRAGMA foreign_keys = ON;
+                 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO meta (key, value) VALUES
+                     ('device_id', 'v10-dev-id'),
+                     ('active_account_id', 'srv-1:usr-1');
+                 CREATE TABLE servers (
+                     server_id TEXT PRIMARY KEY,
+                     server_url TEXT NOT NULL,
+                     local_url TEXT,
+                     remote_url TEXT,
+                     server_name TEXT NOT NULL,
+                     last_used_at INTEGER NOT NULL
+                 );
+                 INSERT INTO servers (server_id, server_url, local_url, remote_url, server_name, last_used_at)
+                 VALUES
+                     ('srv-1', 'http://192.168.1.50:8096', 'http://192.168.1.50:8096', 'https://jellyfin.example.com', 'Home', 300),
+                     ('srv-2', 'https://other.example.com', NULL, 'https://other.example.com', 'Other', 200);
+                 CREATE TABLE accounts (
+                     account_id TEXT PRIMARY KEY,
+                     server_id TEXT NOT NULL REFERENCES servers(server_id) ON DELETE CASCADE,
+                     user_id TEXT NOT NULL,
+                     username TEXT NOT NULL,
+                     avatar_url TEXT,
+                     access_token TEXT NOT NULL,
+                     last_used_at INTEGER NOT NULL,
+                     pin_hash TEXT,
+                     pin_salt TEXT,
+                     UNIQUE(server_id, user_id)
+                 );
+                 CREATE TABLE home_cache (
+                     cache_key TEXT PRIMARY KEY,
+                     payload_json TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE library_view_preferences (
+                     server_id TEXT NOT NULL,
+                     user_id TEXT NOT NULL,
+                     library_id TEXT NOT NULL,
+                     payload_json TEXT NOT NULL,
+                     PRIMARY KEY (server_id, user_id, library_id)
+                 );
+                 PRAGMA user_version = 10;",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO accounts
+                     (account_id, server_id, user_id, username, avatar_url, access_token, last_used_at, pin_hash, pin_salt)
+                 VALUES
+                     ('srv-1:usr-1', 'srv-1', 'usr-1', 'alice', NULL, 'tok-1', 300, ?1, ?2),
+                     ('srv-1:usr-2', 'srv-1', 'usr-2', 'bob', NULL, 'tok-2', 250, NULL, NULL),
+                     ('srv-2:usr-3', 'srv-2', 'usr-3', 'carol', NULL, 'tok-3', 200, NULL, NULL)",
+                params![stored_pin.hash_hex, stored_pin.salt_hex],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO home_cache (cache_key, payload_json, updated_at) VALUES (?1, ?2, ?3)",
+                params!["srv-1:usr-1:tv:320x560x1280", feed_json, 300_i64],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO library_view_preferences (server_id, user_id, library_id, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params!["srv-1", "usr-1", "lib-tv", prefs_json],
+            )
+            .unwrap();
+        }
+
+        let store = SqliteStore::open(data_dir).unwrap();
+        assert_eq!(
+            read_user_version(&store.lock().unwrap().conn),
+            migrations::LATEST_VERSION
+        );
+        assert_eq!(store.device_id().unwrap(), "v10-dev-id");
+        let session = store.session().unwrap().unwrap();
+        assert_eq!(session.account_id, "srv-1:usr-1");
+        assert_eq!(
+            session.local_url.as_ref().map(ServerUrl::as_str),
+            Some("http://192.168.1.50:8096")
+        );
+        assert_eq!(
+            session.remote_url.as_ref().map(ServerUrl::as_str),
+            Some("https://jellyfin.example.com")
+        );
+        assert!(session.has_pin);
+        assert_eq!(store.account_pin("srv-1:usr-1").unwrap(), Some(stored_pin));
+        assert_eq!(
+            store.home_cache("srv-1:usr-1:tv:320x560x1280").unwrap(),
+            Some(feed)
+        );
+        assert_eq!(
+            store
+                .library_view_preferences("srv-1", "usr-1")
+                .unwrap()
+                .get("lib-tv"),
+            Some(&saved_prefs)
+        );
+
+        assert_eq!(
+            store
+                .series_track_preference("srv-1:usr-1", "ser-1")
+                .unwrap(),
+            None
+        );
+
+        let anime_pref = SeriesTrackPreference {
+            audio_language: Some(" JPN ".into()),
+            subtitle: SeriesSubtitlePreference::Track {
+                language: "ENG".into(),
+                forced: false,
+            },
+        };
+        store
+            .save_series_track_preference("srv-1:usr-1", "ser-1", &anime_pref)
+            .unwrap();
+        assert_eq!(
+            store
+                .series_track_preference("srv-1:usr-1", "ser-1")
+                .unwrap(),
+            Some(SeriesTrackPreference {
+                audio_language: Some("ja".into()),
+                subtitle: SeriesSubtitlePreference::Track {
+                    language: "en".into(),
+                    forced: false,
+                },
+            })
+        );
+        assert_eq!(
+            store
+                .series_track_preference("srv-1:usr-2", "ser-1")
+                .unwrap(),
+            None
+        );
+
+        let off_pref = SeriesTrackPreference {
+            audio_language: None,
+            subtitle: SeriesSubtitlePreference::Off,
+        };
+        store
+            .save_series_track_preference("srv-1:usr-2", "ser-1", &off_pref)
+            .unwrap();
+        assert_eq!(
+            store
+                .series_track_preference("srv-1:usr-2", "ser-1")
+                .unwrap(),
+            Some(off_pref.clone())
+        );
+
+        let forced_pref = SeriesTrackPreference {
+            audio_language: Some("deu".into()),
+            subtitle: SeriesSubtitlePreference::Track {
+                language: "fre".into(),
+                forced: true,
+            },
+        };
+        store
+            .save_series_track_preference("srv-2:usr-3", "ser-2", &forced_pref)
+            .unwrap();
+        assert_eq!(
+            store
+                .series_track_preference("srv-2:usr-3", "ser-2")
+                .unwrap(),
+            Some(SeriesTrackPreference {
+                audio_language: Some("de".into()),
+                subtitle: SeriesSubtitlePreference::Track {
+                    language: "fr".into(),
+                    forced: true,
+                },
+            })
+        );
+
+        store
+            .save_series_track_preference(
+                "srv-1:usr-1",
+                "ser-empty",
+                &SeriesTrackPreference::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .series_track_preference("srv-1:usr-1", "ser-empty")
+                .unwrap(),
+            None
+        );
+
+        store
+            .save_series_track_preference("srv-1:usr-1", "ser-1", &SeriesTrackPreference::default())
+            .unwrap();
+        assert_eq!(
+            store
+                .series_track_preference("srv-1:usr-1", "ser-1")
+                .unwrap(),
+            None
+        );
+
+        store
+            .save_series_track_preference("srv-1:usr-1", "ser-1", &anime_pref)
+            .unwrap();
+        store
+            .clear_series_track_preference("srv-1:usr-1", "ser-1")
+            .unwrap();
+        assert_eq!(
+            store
+                .series_track_preference("srv-1:usr-1", "ser-1")
+                .unwrap(),
+            None
+        );
+
+        store
+            .save_series_track_preference("srv-1:usr-1", "ser-1", &anime_pref)
+            .unwrap();
+        store.remove_account("srv-1:usr-1").unwrap();
+        assert_eq!(
+            store
+                .series_track_preference("srv-1:usr-1", "ser-1")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            store
+                .series_track_preference("srv-1:usr-2", "ser-1")
+                .unwrap(),
+            Some(off_pref)
+        );
+        assert!(
+            store
+                .series_track_preference("srv-2:usr-3", "ser-2")
+                .unwrap()
+                .is_some()
+        );
+
+        store.remove_server("srv-1").unwrap();
+        assert_eq!(
+            store
+                .series_track_preference("srv-1:usr-2", "ser-1")
+                .unwrap(),
+            None
+        );
+        assert!(
+            !store
+                .has_any_series_track_preferences("srv-1:usr-2")
+                .unwrap()
+        );
+        assert!(
+            store
+                .has_any_series_track_preferences("srv-2:usr-3")
+                .unwrap()
+        );
+        assert!(
+            store
+                .series_track_preference("srv-2:usr-3", "ser-2")
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn corrupt_series_track_preference_rows_degrade_gracefully_to_unset_or_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(dir.path().to_str().unwrap()).unwrap();
+        let session = sample_session();
+        store.save_session(&session).unwrap();
+        assert!(
+            !store
+                .has_any_series_track_preferences(&session.account_id)
+                .unwrap()
+        );
+
+        {
+            let state = store.lock().unwrap();
+            state
+                .conn
+                .execute_batch(
+                    "INSERT INTO series_track_preferences
+                        (account_id, series_id, audio_language, subtitle_mode, subtitle_language, subtitle_forced, updated_at)
+                     VALUES
+                        ('srv-1:usr-1', 'ser-garbage-with-audio', 'JPN', 'garbage', 'eng', 1, 100),
+                        ('srv-1:usr-1', 'ser-garbage-only', NULL, 'garbage', 'eng', 0, 100),
+                        ('srv-1:usr-1', 'ser-track-null-lang', NULL, 'track', NULL, 1, 100),
+                        ('srv-1:usr-1', 'ser-track-und-lang', 'ENG', 'track', 'und', 0, 100);",
+                )
+                .unwrap();
+        }
+
+        assert!(
+            store
+                .has_any_series_track_preferences(&session.account_id)
+                .unwrap()
+        );
+        assert_eq!(
+            store
+                .series_track_preference(&session.account_id, "ser-garbage-with-audio")
+                .unwrap(),
+            Some(SeriesTrackPreference {
+                audio_language: Some("ja".into()),
+                subtitle: SeriesSubtitlePreference::Unset,
+            })
+        );
+        assert_eq!(
+            store
+                .series_track_preference(&session.account_id, "ser-garbage-only")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            store
+                .series_track_preference(&session.account_id, "ser-track-null-lang")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            store
+                .series_track_preference(&session.account_id, "ser-track-und-lang")
+                .unwrap(),
+            Some(SeriesTrackPreference {
+                audio_language: Some("en".into()),
+                subtitle: SeriesSubtitlePreference::Unset,
+            })
         );
     }
 }

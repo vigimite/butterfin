@@ -10,15 +10,18 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -39,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.SeriesState
+import dev.butterfin.app.state.hasSavedTracks
+import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
@@ -215,6 +220,19 @@ internal fun MobileSeriesScreen(
                                     Text(
                                         text = synopsis,
                                         style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                                if (overview.savedTrackPreference.hasSavedTracks()) {
+                                    AssistChip(
+                                        onClick = { dispatch(AppEvent.ClearSeriesTrackPreference(overview.id)) },
+                                        label = { Text(stringResource(R.string.series_reset_saved_tracks)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = ButterfinIcons.Replay,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
                                     )
                                 }
                             }

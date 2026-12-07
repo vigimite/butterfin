@@ -579,6 +579,281 @@ fn normalize_language_pref(raw: Option<&str>) -> Option<String> {
         .map(str::to_ascii_lowercase)
 }
 
+const ISO_639_2_TO_1: &[(&str, &str)] = &[
+    ("aar", "aa"),
+    ("abk", "ab"),
+    ("afr", "af"),
+    ("aka", "ak"),
+    ("alb", "sq"),
+    ("amh", "am"),
+    ("ara", "ar"),
+    ("arg", "an"),
+    ("arm", "hy"),
+    ("asm", "as"),
+    ("ava", "av"),
+    ("ave", "ae"),
+    ("aym", "ay"),
+    ("aze", "az"),
+    ("bak", "ba"),
+    ("bam", "bm"),
+    ("baq", "eu"),
+    ("bel", "be"),
+    ("ben", "bn"),
+    ("bis", "bi"),
+    ("bod", "bo"),
+    ("bos", "bs"),
+    ("bre", "br"),
+    ("bul", "bg"),
+    ("bur", "my"),
+    ("cat", "ca"),
+    ("ces", "cs"),
+    ("cha", "ch"),
+    ("che", "ce"),
+    ("chi", "zh"),
+    ("chu", "cu"),
+    ("chv", "cv"),
+    ("cor", "kw"),
+    ("cos", "co"),
+    ("cre", "cr"),
+    ("cym", "cy"),
+    ("cze", "cs"),
+    ("dan", "da"),
+    ("deu", "de"),
+    ("div", "dv"),
+    ("dut", "nl"),
+    ("dzo", "dz"),
+    ("ell", "el"),
+    ("eng", "en"),
+    ("epo", "eo"),
+    ("est", "et"),
+    ("eus", "eu"),
+    ("ewe", "ee"),
+    ("fao", "fo"),
+    ("fas", "fa"),
+    ("fij", "fj"),
+    ("fin", "fi"),
+    ("fra", "fr"),
+    ("fre", "fr"),
+    ("fry", "fy"),
+    ("ful", "ff"),
+    ("geo", "ka"),
+    ("ger", "de"),
+    ("gla", "gd"),
+    ("gle", "ga"),
+    ("glg", "gl"),
+    ("glv", "gv"),
+    ("gre", "el"),
+    ("grn", "gn"),
+    ("guj", "gu"),
+    ("hat", "ht"),
+    ("hau", "ha"),
+    ("heb", "he"),
+    ("her", "hz"),
+    ("hin", "hi"),
+    ("hmo", "ho"),
+    ("hrv", "hr"),
+    ("hun", "hu"),
+    ("hye", "hy"),
+    ("ibo", "ig"),
+    ("ice", "is"),
+    ("ido", "io"),
+    ("iii", "ii"),
+    ("iku", "iu"),
+    ("ile", "ie"),
+    ("ina", "ia"),
+    ("ind", "id"),
+    ("ipk", "ik"),
+    ("isl", "is"),
+    ("ita", "it"),
+    ("jav", "jv"),
+    ("jpn", "ja"),
+    ("kal", "kl"),
+    ("kan", "kn"),
+    ("kas", "ks"),
+    ("kat", "ka"),
+    ("kau", "kr"),
+    ("kaz", "kk"),
+    ("khm", "km"),
+    ("kik", "ki"),
+    ("kin", "rw"),
+    ("kir", "ky"),
+    ("kom", "kv"),
+    ("kon", "kg"),
+    ("kor", "ko"),
+    ("kua", "kj"),
+    ("kur", "ku"),
+    ("lao", "lo"),
+    ("lat", "la"),
+    ("lav", "lv"),
+    ("lim", "li"),
+    ("lin", "ln"),
+    ("lit", "lt"),
+    ("ltz", "lb"),
+    ("lub", "lu"),
+    ("lug", "lg"),
+    ("mac", "mk"),
+    ("mah", "mh"),
+    ("mal", "ml"),
+    ("mao", "mi"),
+    ("mar", "mr"),
+    ("may", "ms"),
+    ("mkd", "mk"),
+    ("mlg", "mg"),
+    ("mlt", "mt"),
+    ("mol", "ro"),
+    ("mon", "mn"),
+    ("mri", "mi"),
+    ("msa", "ms"),
+    ("mya", "my"),
+    ("nau", "na"),
+    ("nav", "nv"),
+    ("nbl", "nr"),
+    ("nde", "nd"),
+    ("ndo", "ng"),
+    ("nep", "ne"),
+    ("nld", "nl"),
+    ("nno", "nn"),
+    ("nob", "nb"),
+    ("nor", "no"),
+    ("nya", "ny"),
+    ("oci", "oc"),
+    ("oji", "oj"),
+    ("ori", "or"),
+    ("orm", "om"),
+    ("oss", "os"),
+    ("pan", "pa"),
+    ("per", "fa"),
+    ("pli", "pi"),
+    ("pol", "pl"),
+    ("por", "pt"),
+    ("pus", "ps"),
+    ("que", "qu"),
+    ("roh", "rm"),
+    ("ron", "ro"),
+    ("rum", "ro"),
+    ("run", "rn"),
+    ("rus", "ru"),
+    ("sag", "sg"),
+    ("san", "sa"),
+    ("scc", "sr"),
+    ("scr", "hr"),
+    ("sin", "si"),
+    ("slk", "sk"),
+    ("slo", "sk"),
+    ("slv", "sl"),
+    ("sme", "se"),
+    ("smo", "sm"),
+    ("sna", "sn"),
+    ("snd", "sd"),
+    ("som", "so"),
+    ("sot", "st"),
+    ("spa", "es"),
+    ("sqi", "sq"),
+    ("srd", "sc"),
+    ("srp", "sr"),
+    ("ssw", "ss"),
+    ("sun", "su"),
+    ("swa", "sw"),
+    ("swe", "sv"),
+    ("tah", "ty"),
+    ("tam", "ta"),
+    ("tat", "tt"),
+    ("tel", "te"),
+    ("tgk", "tg"),
+    ("tgl", "tl"),
+    ("tha", "th"),
+    ("tib", "bo"),
+    ("tir", "ti"),
+    ("ton", "to"),
+    ("tsn", "tn"),
+    ("tso", "ts"),
+    ("tuk", "tk"),
+    ("tur", "tr"),
+    ("twi", "tw"),
+    ("uig", "ug"),
+    ("ukr", "uk"),
+    ("urd", "ur"),
+    ("uzb", "uz"),
+    ("ven", "ve"),
+    ("vie", "vi"),
+    ("vol", "vo"),
+    ("wel", "cy"),
+    ("wln", "wa"),
+    ("wol", "wo"),
+    ("xho", "xh"),
+    ("yid", "yi"),
+    ("yor", "yo"),
+    ("zha", "za"),
+    ("zho", "zh"),
+    ("zul", "zu"),
+];
+
+pub(crate) fn normalize_language_code(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim().to_ascii_lowercase();
+    let primary = trimmed.split(['-', '_']).next().unwrap_or("");
+    if primary.is_empty() || primary == "und" || primary == "unknown" {
+        return None;
+    }
+    let normalized = match primary {
+        "iw" => "he",
+        "in" => "id",
+        "ji" => "yi",
+        "mo" => "ro",
+        _ if primary.len() == 3 => ISO_639_2_TO_1
+            .binary_search_by_key(&primary, |&(code, _)| code)
+            .map(|idx| ISO_639_2_TO_1[idx].1)
+            .unwrap_or(primary),
+        _ => primary,
+    };
+    Some(normalized.to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, uniffi::Enum)]
+pub enum SeriesSubtitlePreference {
+    #[default]
+    Unset,
+    Off,
+    Track {
+        language: String,
+        forced: bool,
+    },
+}
+
+impl SeriesSubtitlePreference {
+    pub(crate) fn normalized(&self) -> Self {
+        match self {
+            Self::Unset => Self::Unset,
+            Self::Off => Self::Off,
+            Self::Track { language, forced } => match normalize_language_code(Some(language)) {
+                Some(normalized) => Self::Track {
+                    language: normalized,
+                    forced: *forced,
+                },
+                None => Self::Unset,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, uniffi::Record)]
+pub struct SeriesTrackPreference {
+    pub audio_language: Option<String>,
+    pub subtitle: SeriesSubtitlePreference,
+}
+
+impl SeriesTrackPreference {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.audio_language.is_none() && self.subtitle == SeriesSubtitlePreference::Unset
+    }
+
+    pub(crate) fn normalized(&self) -> Self {
+        Self {
+            audio_language: normalize_language_code(self.audio_language.as_deref()),
+            subtitle: self.subtitle.normalized(),
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum StartupBehavior {
     #[default]
@@ -1410,6 +1685,8 @@ pub struct SeriesOverview {
     pub selected_season_id: Option<String>,
     pub focus_episode_id: Option<String>,
     pub episodes: Vec<EpisodeItem>,
+    #[uniffi(default = None)]
+    pub saved_track_preference: Option<SeriesTrackPreference>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1514,6 +1791,15 @@ pub enum AudioCodec {
     TrueHd,
 }
 
+impl AudioCodec {
+    pub(crate) fn supported_in_mp4(self) -> bool {
+        match self {
+            Self::Aac | Self::Mp3 | Self::Ac3 | Self::Eac3 | Self::Opus | Self::Flac => true,
+            Self::Vorbis | Self::Dts | Self::TrueHd => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum SubtitleCodec {
     Srt,
@@ -1541,6 +1827,37 @@ pub enum AudioCodecPreference {
     DeviceSupported {
         codecs: Vec<AudioCodec>,
     },
+}
+
+impl AudioCodecPreference {
+    pub(crate) fn supports_direct_play(
+        &self,
+        codec_kind: Option<AudioCodec>,
+        container: Option<&str>,
+    ) -> bool {
+        let Some(codec) = codec_kind else {
+            return false;
+        };
+        let include_mkv_only = !container.is_some_and(|raw| {
+            matches!(
+                raw.trim().to_ascii_lowercase().as_str(),
+                "mp4" | "m4v" | "mov"
+            )
+        });
+        match self {
+            Self::SafeFallback => matches!(codec, AudioCodec::Aac | AudioCodec::Mp3),
+            Self::DeviceSupported { codecs } => {
+                let has_matching = codecs
+                    .iter()
+                    .any(|candidate| include_mkv_only || candidate.supported_in_mp4());
+                if !has_matching {
+                    matches!(codec, AudioCodec::Aac | AudioCodec::Mp3)
+                } else {
+                    codecs.contains(&codec) && (include_mkv_only || codec.supported_in_mp4())
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1688,6 +2005,8 @@ pub struct PlaybackPlan {
     pub artwork_url: Option<String>,
     #[uniffi(default = None)]
     pub media_kind: Option<MediaKind>,
+    #[uniffi(default = None)]
+    pub series_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -2564,5 +2883,61 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn iso_639_table_is_strictly_sorted_and_series_track_preference_normalizes() {
+        for pair in ISO_639_2_TO_1.windows(2) {
+            assert!(
+                pair[0].0 < pair[1].0,
+                "ISO_639_2_TO_1 not sorted at {:?}",
+                pair
+            );
+        }
+
+        assert_eq!(normalize_language_code(Some("JPN")), Some("ja".into()));
+        assert_eq!(normalize_language_code(Some("ja")), Some("ja".into()));
+        assert_eq!(normalize_language_code(Some("eng")), Some("en".into()));
+        assert_eq!(normalize_language_code(Some("en-US")), Some("en".into()));
+        assert_eq!(normalize_language_code(Some("chi")), Some("zh".into()));
+        assert_eq!(normalize_language_code(Some("zho")), Some("zh".into()));
+        assert_eq!(normalize_language_code(Some("fre")), Some("fr".into()));
+        assert_eq!(normalize_language_code(Some("fra")), Some("fr".into()));
+        assert_eq!(normalize_language_code(Some("ger")), Some("de".into()));
+        assert_eq!(normalize_language_code(Some("deu")), Some("de".into()));
+        assert_eq!(normalize_language_code(Some("spa")), Some("es".into()));
+        assert_eq!(normalize_language_code(Some("und")), None);
+        assert_eq!(normalize_language_code(Some("  ")), None);
+
+        let normalized = SeriesTrackPreference {
+            audio_language: Some(" JPN ".into()),
+            subtitle: SeriesSubtitlePreference::Track {
+                language: "ENG-US".into(),
+                forced: true,
+            },
+        }
+        .normalized();
+        assert_eq!(
+            normalized,
+            SeriesTrackPreference {
+                audio_language: Some("ja".into()),
+                subtitle: SeriesSubtitlePreference::Track {
+                    language: "en".into(),
+                    forced: true,
+                },
+            }
+        );
+        assert!(!normalized.is_empty());
+
+        let blank = SeriesTrackPreference {
+            audio_language: Some("und".into()),
+            subtitle: SeriesSubtitlePreference::Track {
+                language: "   ".into(),
+                forced: false,
+            },
+        }
+        .normalized();
+        assert!(blank.is_empty());
+        assert_eq!(blank, SeriesTrackPreference::default());
     }
 }

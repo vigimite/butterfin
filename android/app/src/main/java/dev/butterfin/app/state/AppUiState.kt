@@ -37,6 +37,8 @@ import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SeriesOverview
+import uniffi.butterfin_core.SeriesSubtitlePreference
+import uniffi.butterfin_core.SeriesTrackPreference
 import uniffi.butterfin_core.ServerConnectionInfo
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
@@ -338,6 +340,16 @@ data class SeriesState(
     val isLoadingSeason: Boolean = false,
     val error: String? = null,
 )
+
+internal fun SeriesTrackPreference?.hasSavedTracks(): Boolean {
+    if (this == null) return false
+    if (!audioLanguage.isNullOrBlank()) return true
+    return when (val sub = subtitle) {
+        SeriesSubtitlePreference.Unset -> false
+        SeriesSubtitlePreference.Off -> true
+        is SeriesSubtitlePreference.Track -> sub.language.isNotBlank()
+    }
+}
 
 @Immutable
 data class DetailState(
@@ -1013,6 +1025,18 @@ data class ReadyState(
             )
         return updated to endpointFlipped
     }
+
+    internal fun withSeriesTrackPreference(
+        seriesId: String,
+        preference: SeriesTrackPreference?,
+    ): ReadyState {
+        val current = seriesById[seriesId] ?: return this
+        val overview = current.overview ?: return this
+        val normalized = preference?.takeIf { it.hasSavedTracks() }
+        if (overview.savedTrackPreference == normalized) return this
+        val updated = current.copy(overview = overview.copy(savedTrackPreference = normalized))
+        return copy(seriesById = seriesById + (seriesId to updated))
+    }
 }
 
 @Immutable
@@ -1311,6 +1335,16 @@ sealed interface AppEvent {
     data class SelectSeason(
         val seriesId: String,
         val seasonId: String,
+    ) : AppEvent
+
+    data class SaveSeriesTrackPreference(
+        val seriesId: String,
+        val audioLanguage: String?,
+        val subtitle: SeriesSubtitlePreference?,
+    ) : AppEvent
+
+    data class ClearSeriesTrackPreference(
+        val seriesId: String,
     ) : AppEvent
 
     data class PlayItem(

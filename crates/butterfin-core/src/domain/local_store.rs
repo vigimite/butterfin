@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::domain::{
     ActiveSession, AppSettings, ButterfinError, HomeFeed, LibraryViewPreferences, SavedAccount,
-    SavedServer, ServerUrl, StoredAccountPin,
+    SavedServer, SeriesTrackPreference, ServerUrl, StoredAccountPin,
 };
 
 pub(crate) trait LocalStore: Send + Sync {
@@ -50,6 +50,23 @@ pub(crate) trait LocalStore: Send + Sync {
         user_id: &str,
         library_id: &str,
         prefs: &LibraryViewPreferences,
+    ) -> Result<(), ButterfinError>;
+    fn has_any_series_track_preferences(&self, account_id: &str) -> Result<bool, ButterfinError>;
+    fn series_track_preference(
+        &self,
+        account_id: &str,
+        series_id: &str,
+    ) -> Result<Option<SeriesTrackPreference>, ButterfinError>;
+    fn save_series_track_preference(
+        &self,
+        account_id: &str,
+        series_id: &str,
+        pref: &SeriesTrackPreference,
+    ) -> Result<(), ButterfinError>;
+    fn clear_series_track_preference(
+        &self,
+        account_id: &str,
+        series_id: &str,
     ) -> Result<(), ButterfinError>;
 
     fn require_session(&self) -> Result<ActiveSession, ButterfinError> {
