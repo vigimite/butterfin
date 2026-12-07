@@ -171,7 +171,7 @@ internal fun TvPinOverlay(
             focusedContainerColor = colors.cardPlaceholder,
             focusedContentColor = Color.White,
         )
-    val actionScale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
+    val actionScale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     val focusedActionBorder =
         remember(colors.accent) {
             Border(BorderStroke(2.dp, colors.accent), shape = TV_PIN_ACTION_SHAPE)
@@ -335,10 +335,7 @@ internal fun TvPinOverlay(
             Spacer(Modifier.height(14.dp))
 
             Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { alpha = keypadAlpha },
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 for (row in 0 until PIN_KEYPAD_ROWS) {
@@ -363,7 +360,10 @@ internal fun TvPinOverlay(
                                         .then(keyFocusModifiers[index]),
                             ) {
                                 Box(
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer { alpha = keypadAlpha },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     TvPinKeyContent(key = key)
@@ -407,6 +407,7 @@ internal fun TvPinOverlay(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
+                                .graphicsLayer { alpha = keypadAlpha }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }

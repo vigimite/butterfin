@@ -34,9 +34,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
@@ -75,6 +77,37 @@ internal enum class TvCardCaptionMode {
     TitleOnly,
     Overlay,
 }
+
+internal fun Modifier.horizontalFocusBleed(padding: Dp): Modifier =
+    layout { measurable, constraints ->
+        val padPx = padding.roundToPx()
+        if (padPx <= 0 || !constraints.hasBoundedWidth) {
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) {
+                placeable.placeRelative(0, 0)
+            }
+        } else {
+            val extra = padPx * 2
+            val maxWidth = (constraints.maxWidth + extra).coerceAtLeast(0)
+            val minWidth =
+                if (constraints.minWidth > 0) {
+                    (constraints.minWidth + extra).coerceAtMost(maxWidth)
+                } else {
+                    0
+                }
+            val placeable =
+                measurable.measure(
+                    constraints.copy(
+                        minWidth = minWidth,
+                        maxWidth = maxWidth,
+                    ),
+                )
+            val reportedWidth = (placeable.width - extra).coerceIn(constraints.minWidth, constraints.maxWidth)
+            layout(reportedWidth, placeable.height) {
+                placeable.placeRelative(-padPx, 0)
+            }
+        }
+    }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -232,29 +265,34 @@ internal fun TvActionButton(
     modifier: Modifier = Modifier,
     primary: Boolean = false,
     enabled: Boolean = true,
+    contentAlpha: Float = 1f,
     icon: ImageVector? = null,
 ) {
     val colors = ButterfinTheme.colors
     val shape = PILL_SHAPE
+    val effectiveAlpha = contentAlpha.coerceIn(0f, 1f)
     val buttonColors =
         if (primary) {
             ButtonDefaults.colors(
-                containerColor = colors.accent,
-                contentColor = colors.onAccent,
-                focusedContainerColor = colors.accent,
-                focusedContentColor = colors.onAccent,
+                containerColor = colors.accent.copy(alpha = colors.accent.alpha * effectiveAlpha),
+                contentColor = colors.onAccent.copy(alpha = colors.onAccent.alpha * effectiveAlpha),
+                focusedContainerColor = colors.accent.copy(alpha = colors.accent.alpha * effectiveAlpha),
+                focusedContentColor = colors.onAccent.copy(alpha = colors.onAccent.alpha * effectiveAlpha),
             )
         } else {
             ButtonDefaults.colors(
-                containerColor = colors.railSurface,
-                contentColor = Color.White,
-                focusedContainerColor = colors.accent,
-                focusedContentColor = colors.onAccent,
+                containerColor = colors.railSurface.copy(alpha = colors.railSurface.alpha * effectiveAlpha),
+                contentColor = Color.White.copy(alpha = effectiveAlpha),
+                focusedContainerColor = colors.accent.copy(alpha = colors.accent.alpha * effectiveAlpha),
+                focusedContentColor = colors.onAccent.copy(alpha = colors.onAccent.alpha * effectiveAlpha),
             )
         }
     val defaultBorder =
-        remember(colors.subtleBorder) {
-            Border(BorderStroke(1.dp, colors.subtleBorder), shape = PILL_SHAPE)
+        remember(colors.subtleBorder, effectiveAlpha) {
+            Border(
+                BorderStroke(1.dp, colors.subtleBorder.copy(alpha = colors.subtleBorder.alpha * effectiveAlpha)),
+                shape = PILL_SHAPE,
+            )
         }
     val buttonBorder =
         if (primary) {
@@ -273,6 +311,7 @@ internal fun TvActionButton(
         enabled = enabled,
         shape = ButtonDefaults.shape(shape = shape),
         colors = buttonColors,
+        scale = ButtonDefaults.scale(focusedScale = 1.04f),
         border = buttonBorder,
         glow = ButtonDefaults.glow(),
         modifier = modifier,

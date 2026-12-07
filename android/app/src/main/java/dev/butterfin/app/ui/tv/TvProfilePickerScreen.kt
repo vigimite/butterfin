@@ -529,7 +529,7 @@ private fun TvProfileContextMenuOverlay(
             focusedContainerColor = colors.cardPlaceholder,
             focusedContentColor = M3MaterialTheme.colorScheme.error,
         )
-    val rowScale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
+    val rowScale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     val focusedBorder =
         remember(colors.accent) {
             Border(BorderStroke(2.dp, colors.accent), shape = PROFILE_MENU_ROW_SHAPE)

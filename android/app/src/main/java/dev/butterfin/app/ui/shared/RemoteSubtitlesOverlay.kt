@@ -143,7 +143,7 @@ private fun rememberTvClickableRowStyle(colors: ButterfinColors): TvClickableRow
             focusedContainerColor = colors.cardPlaceholder,
             focusedContentColor = Color.White,
         )
-    val scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
+    val scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     val border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder)
     val glow = ClickableSurfaceDefaults.glow()
     return remember(shape, surfaceColors, scale, border, glow) {
@@ -177,8 +177,8 @@ private fun rememberTvSelectableRowStyle(colors: ButterfinColors): TvSelectableR
         )
     val scale =
         SelectableSurfaceDefaults.scale(
-            focusedScale = 1.01f,
-            focusedSelectedScale = 1.01f,
+            focusedScale = 1.0f,
+            focusedSelectedScale = 1.0f,
         )
     val border =
         SelectableSurfaceDefaults.border(
@@ -705,7 +705,7 @@ private fun RemoteSubtitleSearchContent(
 
             LazyColumn(
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(vertical = 2.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 itemsIndexed(
@@ -813,10 +813,13 @@ private fun LanguageSwitcherPill(
                     focusedBorder = PILL_FOCUSED_BORDER,
                 ),
             glow = ClickableSurfaceDefaults.glow(),
-            modifier = modifier.graphicsLayer { alpha = pillAlpha },
+            modifier = modifier,
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier =
+                    Modifier
+                        .graphicsLayer { alpha = pillAlpha }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -953,7 +956,13 @@ private fun RemoteSubtitleResultRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = if (isTv) 10.dp else 11.dp),
+                    .then(
+                        if (tvRowStyle != null) {
+                            Modifier.graphicsLayer { alpha = rowAlpha }
+                        } else {
+                            Modifier
+                        },
+                    ).padding(horizontal = 12.dp, vertical = if (isTv) 10.dp else 11.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1059,7 +1068,7 @@ private fun RemoteSubtitleResultRow(
             scale = tvRowStyle.scale,
             border = tvRowStyle.border,
             glow = tvRowStyle.glow,
-            modifier = modifier.graphicsLayer { alpha = rowAlpha },
+            modifier = modifier,
         ) {
             rowContent()
         }
@@ -1281,7 +1290,7 @@ private fun RemoteSubtitleLanguagePickerContent(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(max = 390.dp),
-                contentPadding = PaddingValues(vertical = 2.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 itemsIndexed(

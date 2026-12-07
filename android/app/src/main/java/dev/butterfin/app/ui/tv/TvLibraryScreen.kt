@@ -337,8 +337,10 @@ internal fun TvLibraryScreen(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
+                                        .horizontalFocusBleed(8.dp)
                                         .focusRestorer()
                                         .focusGroup(),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -812,7 +814,7 @@ private fun TvBrowseGridScreen(
                                 PaddingValues(
                                     start = 44.dp,
                                     end = 44.dp,
-                                    top = 8.dp,
+                                    top = 12.dp,
                                     bottom = 64.dp,
                                 ),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),

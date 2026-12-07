@@ -128,8 +128,8 @@ private fun rememberTvOverlayRowStyle(colors: ButterfinColors): TvOverlayRowStyl
         )
     val scale =
         SelectableSurfaceDefaults.scale(
-            focusedScale = 1.01f,
-            focusedSelectedScale = 1.01f,
+            focusedScale = 1.0f,
+            focusedSelectedScale = 1.0f,
         )
     val border =
         SelectableSurfaceDefaults.border(
@@ -169,7 +169,7 @@ private fun rememberTvOverlayHeaderStyle(colors: ButterfinColors): TvOverlayHead
             focusedContainerColor = colors.cardPlaceholder,
             focusedContentColor = Color.White,
         )
-    val scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
+    val scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     val border = ClickableSurfaceDefaults.border(focusedBorder = focusedRowBorder)
     val glow = ClickableSurfaceDefaults.glow()
     return remember(shape, defaultColors, activeColors, scale, border, glow) {
@@ -340,7 +340,7 @@ internal fun TvLibraryFilterOverlay(
         ProvideTvPivotScroll(parentFraction = 0.35f) {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(vertical = 2.dp),
+                contentPadding = PaddingValues(vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 item(key = "header-status", contentType = "section-label") {

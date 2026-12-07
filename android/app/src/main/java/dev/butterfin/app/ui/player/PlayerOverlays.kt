@@ -219,8 +219,8 @@ private fun rememberTvPickerRowStyle(colors: ButterfinColors): TvPickerRowStyle 
         )
     val scale =
         SelectableSurfaceDefaults.scale(
-            focusedScale = 1.01f,
-            focusedSelectedScale = 1.01f,
+            focusedScale = 1.0f,
+            focusedSelectedScale = 1.0f,
         )
     val border =
         SelectableSurfaceDefaults.border(
@@ -840,7 +840,6 @@ private fun PickerSyncActionRow(
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
-    val rowAlpha = if (enabled) 1f else 0.45f
     if (isTv) {
         val focusedBorder =
             remember(colors.accent) {
@@ -856,14 +855,13 @@ private fun PickerSyncActionRow(
                     contentColor = Color.White,
                     focusedContainerColor = colors.cardPlaceholder,
                     focusedContentColor = Color.White,
+                    disabledContainerColor = Color.White.copy(alpha = 0.03f),
+                    disabledContentColor = Color.White.copy(alpha = 0.45f),
                 ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
             border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder),
             glow = ClickableSurfaceDefaults.glow(),
-            modifier =
-                modifier
-                    .fillMaxWidth()
-                    .graphicsLayer { alpha = rowAlpha },
+            modifier = modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier =
@@ -888,19 +886,20 @@ private fun PickerSyncActionRow(
                     TvText(
                         text = value,
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (enabled) colors.accent else colors.mutedText,
+                        color = if (enabled) colors.accent else colors.mutedText.copy(alpha = 0.45f),
                         maxLines = 1,
                     )
                     TvIcon(
                         imageVector = ButterfinIcons.ChevronRight,
                         contentDescription = null,
-                        tint = colors.mutedText,
+                        tint = if (enabled) colors.mutedText else colors.mutedText.copy(alpha = 0.45f),
                         modifier = Modifier.size(16.dp),
                     )
                 }
             }
         }
     } else {
+        val rowAlpha = if (enabled) 1f else 0.45f
         M3Surface(
             onClick = onClick,
             enabled = enabled,
@@ -1070,7 +1069,7 @@ internal fun SyncAdjusterOverlay(
                         focusedContainerColor = colors.cardPlaceholder,
                         focusedContentColor = Color.White,
                     ),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
                 border =
                     ClickableSurfaceDefaults.border(
                         border = stepperUnfocusedBorder,
@@ -1347,11 +1346,14 @@ private fun SyncAdjusterActionButton(
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
-    val buttonAlpha = if (enabled) 1f else 0.4f
     if (isTv) {
         val secondaryBorder =
             remember(colors.subtleBorder) {
                 Border(BorderStroke(1.dp, colors.subtleBorder), shape = SYNC_BUTTON_SHAPE)
+            }
+        val disabledSecondaryBorder =
+            remember(colors.subtleBorder) {
+                Border(BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.4f)), shape = SYNC_BUTTON_SHAPE)
             }
         Surface(
             onClick = { if (enabled) onClick() },
@@ -1364,6 +1366,8 @@ private fun SyncAdjusterActionButton(
                         contentColor = colors.onAccent,
                         focusedContainerColor = colors.accent,
                         focusedContentColor = colors.onAccent,
+                        disabledContainerColor = colors.accent.copy(alpha = 0.4f),
+                        disabledContentColor = colors.onAccent.copy(alpha = 0.4f),
                     )
                 } else {
                     ClickableSurfaceDefaults.colors(
@@ -1371,6 +1375,8 @@ private fun SyncAdjusterActionButton(
                         contentColor = Color.White,
                         focusedContainerColor = colors.accent,
                         focusedContentColor = colors.onAccent,
+                        disabledContainerColor = Color.White.copy(alpha = 0.05f),
+                        disabledContentColor = Color.White.copy(alpha = 0.4f),
                     )
                 },
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
@@ -1378,9 +1384,10 @@ private fun SyncAdjusterActionButton(
                 ClickableSurfaceDefaults.border(
                     border = if (primary) Border.None else secondaryBorder,
                     focusedBorder = SYNC_BUTTON_FOCUSED_BORDER,
+                    disabledBorder = if (primary) Border.None else disabledSecondaryBorder,
                 ),
             glow = ClickableSurfaceDefaults.glow(),
-            modifier = modifier.graphicsLayer { alpha = buttonAlpha },
+            modifier = modifier,
         ) {
             TvText(
                 text = label,
@@ -1390,6 +1397,7 @@ private fun SyncAdjusterActionButton(
             )
         }
     } else {
+        val buttonAlpha = if (enabled) 1f else 0.4f
         M3Surface(
             onClick = onClick,
             enabled = enabled,
@@ -1439,7 +1447,7 @@ private fun AudioLevelingPickerRow(
                     focusedContainerColor = colors.cardPlaceholder,
                     focusedContentColor = Color.White,
                 ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
             border =
                 ClickableSurfaceDefaults.border(
                     border = if (active) activeBorder else Border.None,

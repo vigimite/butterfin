@@ -123,7 +123,7 @@ private fun TvServerConnectStep(
             focusedContainerColor = colors.accent.copy(alpha = 0.22f),
             focusedContentColor = Color.White,
         )
-    val serverTileScale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
+    val serverTileScale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     val restingServerBorder =
         remember(colors.subtleBorder) {
             Border(BorderStroke(1.dp, colors.subtleBorder), shape = SERVER_TILE_SHAPE)
@@ -599,9 +599,9 @@ private fun TvAccountPickerContent(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     contentPadding =
                         PaddingValues(
-                            start = 6.dp,
-                            top = 6.dp,
-                            end = 6.dp,
+                            start = 8.dp,
+                            top = 10.dp,
+                            end = 8.dp,
                             bottom = 36.dp,
                         ),
                     modifier =

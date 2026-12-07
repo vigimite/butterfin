@@ -521,10 +521,11 @@ private fun TvDetailHeroBlock(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .horizontalFocusBleed(8.dp)
                             .focusRequester(genresFocus)
                             .focusRestorer(firstGenreFocus)
                             .focusGroup(),
-                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -696,10 +697,11 @@ private fun TvDetailVersionRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .horizontalFocusBleed(10.dp)
                     .focusRequester(versionsFocus)
                     .focusRestorer(selectedVersionFocus)
                     .focusGroup(),
-            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -814,9 +816,10 @@ private fun TvDetailActionRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .horizontalFocusBleed(10.dp)
                     .focusRestorer(primaryFocus)
                     .focusGroup(),
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -909,7 +912,7 @@ private fun TvDetailActionRow(
                                 label = stringResource(R.string.action_go_to_series, seriesName),
                                 icon = ButterfinIcons.TvShows,
                                 onClick = { dispatch(AppEvent.OpenSeries(seriesId, detail.seriesName)) },
-                                modifier = actionFocusModifier,
+                                modifier = actionFocusModifier.widthIn(max = 280.dp),
                             )
                         }
                     }

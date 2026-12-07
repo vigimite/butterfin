@@ -123,14 +123,16 @@ internal fun TvSettingsToggleRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    enabled: Boolean = true,
 ) {
     val colors = ButterfinTheme.colors
     val focusedBorder =
         remember(colors.accent) {
             Border(BorderStroke(2.dp, colors.accent), shape = SETTINGS_ROW_SHAPE)
         }
+    val rowAlpha = if (enabled) 1f else 0.55f
     Surface(
-        onClick = { onCheckedChange(!checked) },
+        onClick = { if (enabled) onCheckedChange(!checked) },
         shape = ClickableSurfaceDefaults.shape(shape = SETTINGS_ROW_SHAPE),
         colors =
             ClickableSurfaceDefaults.colors(
@@ -139,7 +141,7 @@ internal fun TvSettingsToggleRow(
                 focusedContainerColor = colors.cardPlaceholder,
                 focusedContentColor = Color.White,
             ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
         border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder),
         glow = ClickableSurfaceDefaults.glow(),
         modifier =
@@ -154,6 +156,7 @@ internal fun TvSettingsToggleRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .graphicsLayer { alpha = rowAlpha }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -208,18 +211,16 @@ internal fun TvSettingsSelectRow(
                 focusedContainerColor = colors.cardPlaceholder,
                 focusedContentColor = Color.White,
             ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
         border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder),
         glow = ClickableSurfaceDefaults.glow(),
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .graphicsLayer { alpha = rowAlpha },
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .graphicsLayer { alpha = rowAlpha }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -287,7 +288,7 @@ internal fun <T> TvSettingsCycleRow(
                 focusedContainerColor = colors.cardPlaceholder,
                 focusedContentColor = Color.White,
             ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
         border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder),
         glow = ClickableSurfaceDefaults.glow(),
         modifier =
@@ -393,7 +394,7 @@ internal fun TvSettingsStepperRow(
                 focusedContainerColor = colors.cardPlaceholder,
                 focusedContentColor = Color.White,
             ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
         border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder),
         glow = ClickableSurfaceDefaults.glow(),
         modifier =
@@ -531,18 +532,16 @@ internal fun TvSettingsActionRow(
                 focusedContainerColor = colors.cardPlaceholder,
                 focusedContentColor = titleColor,
             ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
         border = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder),
         glow = ClickableSurfaceDefaults.glow(),
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .graphicsLayer { alpha = rowAlpha },
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .graphicsLayer { alpha = rowAlpha }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -643,8 +642,8 @@ internal fun <T> TvOptionPickerOverlay(
         )
     val rowScale =
         SelectableSurfaceDefaults.scale(
-            focusedScale = 1.01f,
-            focusedSelectedScale = 1.01f,
+            focusedScale = 1.0f,
+            focusedSelectedScale = 1.0f,
         )
     val rowBorder =
         SelectableSurfaceDefaults.border(

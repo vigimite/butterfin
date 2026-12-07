@@ -186,7 +186,7 @@ private val ACCENT_SWATCH_SELECTED_BORDER =
     Border(BorderStroke(2.dp, Color.White.copy(alpha = 0.78f)), shape = CircleShape)
 private val ACCENT_SWATCH_FOCUSED_BORDER =
     Border(BorderStroke(2.5.dp, Color.White), shape = CircleShape)
-private val ACCENT_SWATCH_ROW_PADDING = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+private val ACCENT_SWATCH_ROW_PADDING = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
 private val DETAIL_CONTENT_PADDING = PaddingValues(start = 24.dp, end = 40.dp, top = 24.dp, bottom = 36.dp)
 private val MATCH_FRAME_RATE_MODES: List<MatchFrameRateMode> =
     listOf(
@@ -2025,7 +2025,7 @@ internal fun TvOpenSourceLicensesOverlay(onDismiss: () -> Unit) {
             focusedContainerColor = colors.cardPlaceholder,
             focusedContentColor = Color.White,
         )
-    val rowScale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
+    val rowScale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     val rowBorder = ClickableSurfaceDefaults.border(focusedBorder = focusedRowBorder)
     val rowGlow = ClickableSurfaceDefaults.glow()
     val sideLockedFocus =
@@ -2358,14 +2358,10 @@ private fun TvServerEndpointsOverlay(
                 title = stringResource(R.string.settings_server_urls_verify_label),
                 subtitle = stringResource(R.string.settings_server_urls_verify_desc),
                 checked = verifyConnectivity,
-                onCheckedChange = { checked ->
-                    if (!editor.isSaving) {
-                        verifyConnectivity = checked
-                    }
-                },
+                onCheckedChange = { verifyConnectivity = it },
+                enabled = !editor.isSaving,
                 modifier =
                     Modifier
-                        .graphicsLayer { alpha = savingAlpha }
                         .focusRequester(verifyFocus)
                         .focusProperties {
                             up = if (editor.isSaving) FocusRequester.Cancel else remoteFocus
@@ -2395,9 +2391,9 @@ private fun TvServerEndpointsOverlay(
                         }
                     },
                     primary = false,
+                    contentAlpha = savingAlpha,
                     modifier =
                         Modifier
-                            .graphicsLayer { alpha = savingAlpha }
                             .focusRequester(cancelFocus)
                             .focusProperties {
                                 up = verifyFocus
@@ -2413,9 +2409,9 @@ private fun TvServerEndpointsOverlay(
                         ),
                     onClick = submit,
                     primary = true,
+                    contentAlpha = savingAlpha,
                     modifier =
                         Modifier
-                            .graphicsLayer { alpha = savingAlpha }
                             .focusRequester(saveFocus)
                             .focusProperties {
                                 up = verifyFocus
@@ -2481,7 +2477,7 @@ internal fun TvHomeLayoutOverlay(
             focusedContainerColor = colors.cardPlaceholder,
             focusedContentColor = Color.White,
         )
-    val toggleScale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
+    val toggleScale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     val toggleBorder = ClickableSurfaceDefaults.border(focusedBorder = focusedRowBorder)
     val toggleGlow = ClickableSurfaceDefaults.glow()
 
@@ -2604,7 +2600,7 @@ internal fun TvHomeLayoutOverlay(
                             .weight(1f, fill = false)
                             .fillMaxWidth()
                             .focusGroup(),
-                    contentPadding = PaddingValues(vertical = 2.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     itemsIndexed(
@@ -2709,7 +2705,6 @@ internal fun TvHomeLayoutOverlay(
                                 modifier =
                                     Modifier
                                         .size(36.dp)
-                                        .graphicsLayer { alpha = upAlpha }
                                         .focusRequester(rowFocus.moveUp)
                                         .focusProperties {
                                             left = rowFocus.toggle
@@ -2721,7 +2716,10 @@ internal fun TvHomeLayoutOverlay(
                                         },
                             ) {
                                 Box(
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer { alpha = upAlpha },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
@@ -2755,7 +2753,6 @@ internal fun TvHomeLayoutOverlay(
                                 modifier =
                                     Modifier
                                         .size(36.dp)
-                                        .graphicsLayer { alpha = downAlpha }
                                         .focusRequester(rowFocus.moveDown)
                                         .focusProperties {
                                             left = rowFocus.moveUp
@@ -2767,7 +2764,10 @@ internal fun TvHomeLayoutOverlay(
                                         },
                             ) {
                                 Box(
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer { alpha = downAlpha },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
@@ -2803,9 +2803,9 @@ internal fun TvHomeLayoutOverlay(
                         }
                     },
                     primary = false,
+                    contentAlpha = resetAlpha,
                     modifier =
                         Modifier
-                            .graphicsLayer { alpha = resetAlpha }
                             .focusRequester(resetFocus)
                             .focusProperties {
                                 left = FocusRequester.Cancel

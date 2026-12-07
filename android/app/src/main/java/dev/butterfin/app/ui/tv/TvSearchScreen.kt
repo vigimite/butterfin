@@ -210,7 +210,7 @@ internal fun TvSearchScreen(
                             PaddingValues(
                                 start = 44.dp,
                                 end = 44.dp,
-                                top = 10.dp,
+                                top = 12.dp,
                                 bottom = 64.dp,
                             ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),

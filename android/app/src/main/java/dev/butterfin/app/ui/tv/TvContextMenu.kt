@@ -120,7 +120,7 @@ internal fun TvContextMenuOverlay(
             focusedContainerColor = colors.cardPlaceholder,
             focusedContentColor = Color.White,
         )
-    val rowScale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
+    val rowScale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     val focusedBorder =
         remember(colors.accent) {
             Border(BorderStroke(2.dp, colors.accent), shape = MENU_ROW_SHAPE)

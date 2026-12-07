@@ -457,11 +457,11 @@
     <string name="settings_subtitle_mode_only_forced">Only Forced</string>
     <string name="settings_subtitle_mode_always">Always</string>
     <string name="settings_subtitle_mode_none">Off</string>
-    <string name="settings_subtitle_mode_desc_default">Default: Show subtitles marked as default or forced by the media file.</string>
-    <string name="settings_subtitle_mode_desc_smart">Smart: Show subtitles automatically when audio isn\'t in your preferred language.</string>
-    <string name="settings_subtitle_mode_desc_only_forced">Only Forced: Show only forced subtitles for foreign dialogue or signs.</string>
-    <string name="settings_subtitle_mode_desc_always">Always: Always load subtitles matching your preferred subtitle language.</string>
-    <string name="settings_subtitle_mode_desc_none">Off: Do not select subtitles automatically.</string>
+    <string name="settings_subtitle_mode_desc_default">Show subtitles marked as default or forced by the media file.</string>
+    <string name="settings_subtitle_mode_desc_smart">Show subtitles automatically when audio isn\'t in your preferred language.</string>
+    <string name="settings_subtitle_mode_desc_only_forced">Show only forced subtitles for foreign dialogue or signs.</string>
+    <string name="settings_subtitle_mode_desc_always">Always load subtitles matching your preferred subtitle language.</string>
+    <string name="settings_subtitle_mode_desc_none">Do not select subtitles automatically.</string>
     <string name="settings_remember_audio_track">Remember audio track</string>
     <string name="settings_remember_subtitle_track">Remember subtitle track</string>
     <string name="settings_idle_screen_section">Ambient idle screen</string>

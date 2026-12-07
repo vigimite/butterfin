@@ -403,7 +403,7 @@ internal fun TvFavoritesScreen(
                                             PaddingValues(
                                                 start = 28.dp,
                                                 end = 28.dp,
-                                                top = 8.dp,
+                                                top = 12.dp,
                                                 bottom = 64.dp,
                                             ),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),

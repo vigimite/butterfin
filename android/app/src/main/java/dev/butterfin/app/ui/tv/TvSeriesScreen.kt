@@ -540,7 +540,7 @@ private fun TvEpisodeRow(
         onClick = onClick,
         onLongClick = { onLongClick(anchorRef.snapshot()) },
         colors = CardDefaults.colors(containerColor = colors.railSurface),
-        scale = CardDefaults.scale(focusedScale = 1.02f),
+        scale = CardDefaults.scale(focusedScale = 1.0f),
         border =
             CardDefaults.border(
                 border = if (highlighted) accentBorder else Border.None,

@@ -129,8 +129,8 @@ internal fun TvLanguagePickerOverlay(
         )
     val rowScale =
         SelectableSurfaceDefaults.scale(
-            focusedScale = 1.01f,
-            focusedSelectedScale = 1.01f,
+            focusedScale = 1.0f,
+            focusedSelectedScale = 1.0f,
         )
     val rowBorder =
         SelectableSurfaceDefaults.border(
