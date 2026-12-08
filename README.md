@@ -1,47 +1,31 @@
 <p align="center">
-  <img src="assets/butterfin-icon.svg" width="84" height="84" alt="Butterfin" />
-</p>
-
-<h1 align="center">Butterfin</h1>
-
-<p align="center">
-  A simple, fast Jellyfin client for Android TV and Android.
+  <img src="assets/store/feature-graphic-1024x500.png" alt="Butterfin: Simple, fast Jellyfin for Android TV and Android" width="100%" />
+  <br />
+  <sub>Sample artwork from <a href="https://studio.blender.org/films/">Blender Studio</a> (CC-BY).</sub>
 </p>
 
 > Early development. Currently built from source with no prebuilt releases yet.
-
-<p align="center">
-  <img src="assets/screenshots/hero-showcase.webp" alt="Butterfin on Android TV and Android" width="100%" />
-</p>
 
 ## Why Butterfin
 
 Most Jellyfin clients feel sluggish on low-power Android TV sticks or get crowded with menus you rarely touch. Butterfin aims to stay simple and stay fast: smooth scrolling, predictable remote navigation, quick startup, and reliable playback on both TVs and phones.
 
-## Screenshots
+## Features
 
-| TV Home | TV Player |
-| :---: | :---: |
-| ![Butterfin Android TV Home](assets/screenshots/tv-home.webp) | ![Butterfin Android TV Player](assets/screenshots/tv-player.webp) |
-
-| Mobile Home | Mobile Library | Mobile Detail |
-| :---: | :---: | :---: |
-| ![Butterfin Mobile Home](assets/screenshots/mobile-home.webp) | ![Butterfin Mobile Library](assets/screenshots/mobile-library.webp) | ![Butterfin Mobile Detail](assets/screenshots/mobile-detail.webp) |
-
-| Mobile Player |
-| :---: |
-| <img src="assets/screenshots/mobile-player.webp" alt="Butterfin Mobile Player" width="680" /> |
-
-<sub>Sample artwork from <a href="https://studio.blender.org/films/">Blender Studio</a> (CC-BY).</sub>
-
-## What Sets It Apart
-
-- **One native app for TV and phone**, combining a dedicated 10-foot remote UI and a touch-first mobile UI built to stay smooth on low-power Android TV sticks.
-- **Automatic local and remote failover** when both a LAN and remote URL are configured for the same server.
+- **Native Android TV and mobile app** with a dedicated 10-foot remote UI and a touch-first phone UI, tuned to stay smooth on low-power Android TV sticks.
+- **Customizable Home screen** with unified Continue Watching and Next Up, plus reordering or hiding Home rows.
+- **Library filtering and A-Z jump** with persistent per-library sorting, filters (status, genres, years, ratings, tags), and an A-Z jump bar.
+- **Direct Play and HDR** with automatic transcoding fallback, bitrate caps, and Stats for Nerds.
+- **Multi-version selection** to switch between media versions (such as 4K HDR vs. 1080p) on the detail screen or during playback.
+- **Picture-in-Picture and mobile controls**, including playback speed, aspect ratio modes, touch lock, and swipe/double-tap gestures for seek, brightness, volume, and 2× hold.
+- **Trickplay, chapters, and auto-skip** with scrubbing thumbnail previews, chapter markers, configurable intro/recap/credits skipping, and Up Next auto-play.
+- **Android TV frame-rate matching** with opt-in HDMI refresh-rate switching to match video frame rate.
 - **Dialogue Boost and Night Mode** audio leveling for clearer voices and quiet late-night viewing.
-- **Per-series audio and subtitle track memory** across episodes, live sync offsets, customizable subtitle styling, and in-player subtitle search and download.
-- **Opt-in Android TV frame-rate matching**, Trickplay scrubbing previews, configurable intro/recap/credits auto-skip, multi-version switching, Picture-in-Picture, and mobile touch gestures.
-- **Multi-server profiles with optional PIN locks**, unified Continue Watching, customizable Home rows, 6 accent themes, and an ambient TV idle screen.
+- **Per-series track memory** that remembers your chosen audio and subtitle tracks across episodes of a show.
+- **Live audio and subtitle sync** to adjust timing on the fly, with a saveable default audio offset.
+- **Subtitles and downloads**, with customizable subtitle styling, live preview, and remote subtitle search and download from the detail screen or player.
+- **Automatic local and remote failover** when both a LAN and remote URL are saved for the same server.
+- **Personalization and admin tools**, including 6 accent themes, an ambient TV idle screen, configurable time/date formats, and library rescans for server admins.
 
 ## Development
 
