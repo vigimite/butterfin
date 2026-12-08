@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#100D17">
+  <meta name="description" content="Butterfin is a fast, native open-source Jellyfin client for Android TV and Android built with Jetpack Compose, Media3, and a shared Rust core.">
+  <title>Butterfin | Fast Native Jellyfin Client for Android TV and Android</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/butterfin-icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link visually-hidden" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/">
+        <img src="/assets/butterfin-icon.svg" alt="" width="34" height="34">
+        <span>Butterfin</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <ul>
+          <li><a href="/" aria-current="page">Home</a></li>
+          <li><a href="/privacy/">Privacy</a></li>
+          <li><a href="/support/">Support</a></li>
+          <li><a href="https://github.com/vigimite/butterfin">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <img class="hero-mark" src="/assets/butterfin-icon.svg" alt="" width="68" height="68">
+        <h1 id="main-content" tabindex="-1">Butterfin</h1>
+        <p class="hero-pitch">A fast, native Jellyfin client for Android TV and Android.</p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="https://github.com/vigimite/butterfin/releases">Download APK on GitHub</a>
+          <a class="button button-secondary" href="https://github.com/vigimite/butterfin">View Source (GPL-3.0)</a>
+        </div>
+        <p class="hero-meta">Android 8.0+ and Android TV &middot; Free, open source, zero telemetry &middot; Google Play listing coming soon</p>
+        <div class="hero-media">
+          <img
+            src="/assets/hero-showcase.webp"
+            alt="Butterfin running on Android TV and an Android phone showing the home screen"
+            width="1840"
+            height="980"
+            fetchpriority="high"
+          >
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <h2>Built to stay fast on living-room hardware</h2>
+        <p class="section-lead">
+          One native app pairing a dedicated 10-foot D-pad interface for Android TV with a touch-first mobile experience, backed by a shared Rust core and Media3 playback.
+        </p>
+        <ul class="feature-grid" role="list">
+          <li>
+            <h3>10-Foot TV &amp; Mobile UI</h3>
+            <p>Predictable D-pad navigation, crisp focus states, and smooth scrolling even on modest Android TV sticks, plus touch gestures and Picture-in-Picture on phones.</p>
+          </li>
+          <li>
+            <h3>Rust Core &amp; Media3 Direct Play</h3>
+            <p>Device HDR and audio codec negotiation favors Direct Play or audio-only remuxing, alongside Trickplay scrubbing previews and opt-in TV frame-rate matching.</p>
+          </li>
+          <li>
+            <h3>Subtitles &amp; Audio Control</h3>
+            <p>Per-series audio and subtitle track memory, live sync offsets, custom subtitle styling, in-player subtitle search and download, and Dialogue Boost / Night Mode.</p>
+          </li>
+          <li>
+            <h3>Private &amp; Multi-Server Ready</h3>
+            <p>Connects solely to your Jellyfin server(s) with automatic LAN/remote failover, multi-account PIN locks, and zero analytics, ads, or third-party tracking.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <h2>Screenshots</h2>
+        <p class="section-lead">Native interfaces tailored to both the couch and your pocket.</p>
+
+        <div class="gallery-tv">
+          <figure class="shot">
+            <img src="/assets/tv-home.webp" alt="Butterfin Android TV home screen with featured hero artwork and media rows" width="1328" height="770" loading="lazy">
+            <figcaption>Android TV Home</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="/assets/tv-player.webp" alt="Butterfin Android TV video player showing playback timeline and track controls" width="1328" height="770" loading="lazy">
+            <figcaption>Android TV Player</figcaption>
+          </figure>
+        </div>
+
+        <div class="gallery-mobile">
+          <figure class="shot">
+            <img src="/assets/mobile-home.webp" alt="Butterfin mobile home screen with hero carousel and media shelves" width="494" height="1007" loading="lazy">
+            <figcaption>Mobile Home</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="/assets/mobile-library.webp" alt="Butterfin mobile library grid with filter and sort options" width="494" height="1007" loading="lazy">
+            <figcaption>Mobile Library</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="/assets/mobile-detail.webp" alt="Butterfin mobile movie detail screen with playback metadata and version picker" width="494" height="1007" loading="lazy">
+            <figcaption>Mobile Detail</figcaption>
+          </figure>
+        </div>
+
+        <div class="gallery-mobile-wide">
+          <figure class="shot">
+            <img src="/assets/mobile-player.webp" alt="Butterfin mobile landscape video player with transport and track controls" width="1276" height="616" loading="lazy">
+            <figcaption>Mobile Player</figcaption>
+          </figure>
+        </div>
+
+        <p class="credit">Sample artwork shown in screenshots from <a href="https://studio.blender.org/films/">Blender Studio</a> (CC-BY).</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>Butterfin &middot; Licensed under <a href="https://github.com/vigimite/butterfin/blob/main/LICENSE">GPL-3.0</a></p>
+      <nav aria-label="Footer">
+        <ul>
+          <li><a href="/privacy/">Privacy Policy</a></li>
+          <li><a href="/support/">Support</a></li>
+          <li><a href="https://github.com/vigimite/butterfin">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

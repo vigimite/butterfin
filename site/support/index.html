@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#100D17">
+  <meta name="description" content="Butterfin support, setup tips for Jellyfin LAN/HTTPS connections, Quick Connect, playback troubleshooting, and issue reporting.">
+  <title>Support | Butterfin</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/butterfin-icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link visually-hidden" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/">
+        <img src="/assets/butterfin-icon.svg" alt="" width="34" height="34">
+        <span>Butterfin</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <ul>
+          <li><a href="/">Home</a></li>
+          <li><a href="/privacy/">Privacy</a></li>
+          <li><a href="/support/" aria-current="page">Support</a></li>
+          <li><a href="https://github.com/vigimite/butterfin">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="prose prose-container">
+      <h1 id="main-content" tabindex="-1">Support</h1>
+      <p class="prose-meta">Setup pointers and troubleshooting for Butterfin on Android TV and Android.</p>
+
+      <section>
+        <h2>Requirements</h2>
+        <ul>
+          <li><strong>Device:</strong> Android 8.0 (API 26) or newer on phones, tablets, Android TV, or Google TV.</li>
+          <li><strong>Server:</strong> A running <a href="https://jellyfin.org/">Jellyfin</a> server (Jellyfin 10.9+ recommended; 10.10+ for Trickplay and full Media Segments support). Butterfin does not bundle or provide media content.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Connecting Over LAN, HTTP, and HTTPS</h2>
+        <ul>
+          <li><strong>HTTPS recommended:</strong> Use an <code>https://</code> URL (for example via a reverse proxy with a trusted certificate) whenever connecting over the internet.</li>
+          <li><strong>Local network HTTP:</strong> Plain <code>http://</code> LAN addresses (such as <code>http://192.168.1.50:8096</code>) are supported for local home-network servers.</li>
+          <li><strong>Automatic failover:</strong> You can configure both a local LAN URL and a remote URL for the same server under Settings &rarr; Accounts &amp; Servers. Butterfin prefers the local URL when reachable and falls back automatically when you are away from home.</li>
+          <li><strong>Custom CAs:</strong> If you use a private certificate authority, install the root CA certificate in your Android device's user certificate store.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Using Quick Connect</h2>
+        <p>Quick Connect lets you sign in on Android TV without typing a password with a remote:</p>
+        <ul>
+          <li>Enable Quick Connect in your Jellyfin server under <strong>Dashboard &rarr; General &rarr; Quick Connect</strong>.</li>
+          <li>Enter your server URL in Butterfin and select <strong>Quick Connect</strong> to generate a 6-digit code.</li>
+          <li>Approve the code from an already-signed-in Jellyfin web or mobile session under <strong>Profile &rarr; Quick Connect</strong>.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Playback &amp; Subtitles</h2>
+        <ul>
+          <li><strong>Direct Play vs. Transcoding:</strong> Open the player info sheet to see whether a title is playing directly, audio-remuxing, or transcoding, along with container, codec, and bitrate details.</li>
+          <li><strong>Track memory:</strong> Per-series audio and subtitle track memory respects your Jellyfin account's <em>Remember audio/subtitle track selections</em> settings.</li>
+          <li><strong>Subtitle downloads:</strong> In-player subtitle search and download uses subtitle plugins configured on your Jellyfin server (such as OpenSubtitles) and requires Jellyfin permission to manage subtitles.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Reporting a Bug</h2>
+        <p>Please open an issue on <a href="https://github.com/vigimite/butterfin/issues">GitHub Issues</a> or email <a href="mailto:support@butterfin.dev">support@butterfin.dev</a>. Including the diagnostics summary from <strong>Settings &rarr; About</strong> (app version, Jellyfin server version, and device model) helps reproduce issues quickly.</p>
+      </section>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>Butterfin &middot; Licensed under <a href="https://github.com/vigimite/butterfin/blob/main/LICENSE">GPL-3.0</a></p>
+      <nav aria-label="Footer">
+        <ul>
+          <li><a href="/privacy/">Privacy Policy</a></li>
+          <li><a href="/support/">Support</a></li>
+          <li><a href="https://github.com/vigimite/butterfin">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
