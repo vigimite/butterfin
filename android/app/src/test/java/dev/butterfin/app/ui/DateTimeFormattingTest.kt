@@ -770,10 +770,10 @@ class DateTimeFormattingTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
+        repeat(3) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
 
         composeRule.onNodeWithText(dateTimeGroup).assertIsDisplayed()
         val timeRow = composeRule.onNodeWithText(timeFormatLabel)

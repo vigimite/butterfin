@@ -458,6 +458,8 @@ private fun MobileTabbedScaffold(
                                     Text(
                                         text = stringResource(R.string.settings_title),
                                         style = MaterialTheme.typography.titleLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
 
@@ -511,13 +513,27 @@ private fun MobileTabbedScaffold(
                     selected = activeNav is NavDestination.Home,
                     onClick = { dispatch(AppEvent.SelectNav(NavDestination.Home)) },
                     icon = { Icon(ButterfinIcons.Home, contentDescription = homeLabel) },
-                    label = { Text(homeLabel) },
+                    label = {
+                        Text(
+                            text = homeLabel,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                 )
                 NavigationBarItem(
                     selected = activeNav is NavDestination.Favorites,
                     onClick = { dispatch(AppEvent.SelectNav(NavDestination.Favorites)) },
                     icon = { Icon(ButterfinIcons.Favorite, contentDescription = favoritesLabel) },
-                    label = { Text(favoritesLabel) },
+                    label = {
+                        Text(
+                            text = favoritesLabel,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                 )
                 NavigationBarItem(
                     selected = activeNav is NavDestination.Library,
@@ -528,13 +544,27 @@ private fun MobileTabbedScaffold(
                         }
                     },
                     icon = { Icon(ButterfinIcons.Library, contentDescription = librariesLabel) },
-                    label = { Text(librariesLabel) },
+                    label = {
+                        Text(
+                            text = librariesLabel,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                 )
                 NavigationBarItem(
                     selected = activeNav is NavDestination.Settings,
                     onClick = { dispatch(AppEvent.SelectNav(NavDestination.Settings)) },
                     icon = { Icon(ButterfinIcons.Settings, contentDescription = settingsLabel) },
-                    label = { Text(settingsLabel) },
+                    label = {
+                        Text(
+                            text = settingsLabel,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                 )
             }
         },

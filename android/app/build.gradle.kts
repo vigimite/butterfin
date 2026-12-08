@@ -95,6 +95,7 @@ android {
     namespace = "dev.butterfin.app"
     compileSdk = 37
     buildToolsVersion = "37.0.0"
+    ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "dev.butterfin.app"
@@ -147,6 +148,12 @@ android {
 
     androidResources {
         generateLocaleConfig = true
+    }
+
+    bundle {
+        language {
+            enableSplit = false
+        }
     }
 
     buildFeatures {

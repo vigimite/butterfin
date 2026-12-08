@@ -6532,8 +6532,10 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
+        repeat(2) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
 
         val idleRow = composeRule.onNodeWithText(idleScreenLabel)
         idleRow.assertIsDisplayed().assertIsFocused()

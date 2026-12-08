@@ -94,11 +94,14 @@ import dev.butterfin.app.ui.player.subtitleColorLabel
 import dev.butterfin.app.ui.player.subtitleEdgeLabel
 import dev.butterfin.app.ui.player.subtitlePositionLabel
 import dev.butterfin.app.ui.player.subtitleSizeLabel
+import dev.butterfin.app.ui.shared.APP_LANGUAGE_CHOICES
 import dev.butterfin.app.ui.shared.AUDIO_NORMALIZATION_MODES
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_STEP_MS
 import dev.butterfin.app.ui.shared.AppAboutInfo
+import dev.butterfin.app.ui.shared.AppLanguageChoice
+import dev.butterfin.app.ui.shared.AppLocaleManager
 import dev.butterfin.app.ui.shared.BUTTERFIN_LICENSE
 import dev.butterfin.app.ui.shared.BUTTERFIN_PROJECT_LINKS
 import dev.butterfin.app.ui.shared.ButterfinIcons
@@ -118,6 +121,9 @@ import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.accountPinSubtitle
 import dev.butterfin.app.ui.shared.accountPinTitle
+import dev.butterfin.app.ui.shared.appLanguageLabel
+import dev.butterfin.app.ui.shared.appLanguageSummaryLabel
+import dev.butterfin.app.ui.shared.appLocaleDisplaySubtitle
 import dev.butterfin.app.ui.shared.audioNormalizationModeDescription
 import dev.butterfin.app.ui.shared.audioNormalizationModeLabel
 import dev.butterfin.app.ui.shared.audioSyncHintLabel
@@ -141,6 +147,8 @@ import dev.butterfin.app.ui.shared.homeSectionTitle
 import dev.butterfin.app.ui.shared.libraryScanStatusText
 import dev.butterfin.app.ui.shared.modeFor
 import dev.butterfin.app.ui.shared.projectLinkLabel
+import dev.butterfin.app.ui.shared.rememberCurrentAppLanguageTag
+import dev.butterfin.app.ui.shared.resolveAppLanguageChoice
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
@@ -202,6 +210,8 @@ private sealed interface MobileSettingsSheet {
 
     data object SubtitleMode : MobileSettingsSheet
 
+    data object AppLanguage : MobileSettingsSheet
+
     data object TimeFormat : MobileSettingsSheet
 
     data object DateFormat : MobileSettingsSheet
@@ -229,7 +239,20 @@ internal fun MobileSettingsScreen(
     serverEndpointsEditor: ServerEndpointsEditorState? = null,
     lastCrashLog: String? = null,
     aboutInfo: AppAboutInfo? = null,
+    currentAppLanguageTag: String? = rememberCurrentAppLanguageTag(),
+    onSelectAppLanguage: ((String?) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    var localAppLanguageTag by remember(currentAppLanguageTag) { mutableStateOf(currentAppLanguageTag) }
+    val activeAppLanguageTag = if (onSelectAppLanguage != null) currentAppLanguageTag else localAppLanguageTag
+    val handleSelectAppLanguage: (String?) -> Unit = { tag ->
+        if (onSelectAppLanguage != null) {
+            onSelectAppLanguage(tag)
+        } else {
+            localAppLanguageTag = tag
+            AppLocaleManager.setAppLanguage(context, tag)
+        }
+    }
     var activeCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
     var activeSheet by remember { mutableStateOf<MobileSettingsSheet?>(null) }
     var showLicensesDialog by remember { mutableStateOf(false) }
@@ -258,6 +281,7 @@ internal fun MobileSettingsScreen(
             libraries = libraries,
             homeLayout = homeLayout,
             aboutInfo = aboutInfo,
+            currentAppLanguageTag = activeAppLanguageTag,
             onSelectCategory = { activeCategory = it },
             modifier = modifier,
         )
@@ -274,6 +298,7 @@ internal fun MobileSettingsScreen(
             homeLayout = homeLayout,
             lastCrashLog = lastCrashLog,
             aboutInfo = aboutInfo,
+            currentAppLanguageTag = activeAppLanguageTag,
             onBack = { activeCategory = null },
             onOpenSheet = openSheet,
             onOpenLicenses = { showLicensesDialog = true },
@@ -290,6 +315,8 @@ internal fun MobileSettingsScreen(
         languageSettings = languageSettings,
         libraries = libraries,
         homeLayout = homeLayout,
+        currentAppLanguageTag = activeAppLanguageTag,
+        onSelectAppLanguage = handleSelectAppLanguage,
         dispatch = dispatch,
         onDismiss = { activeSheet = null },
     )
@@ -351,6 +378,7 @@ private fun MobileSettingsCategoryHub(
     libraries: List<LibrarySummary>,
     homeLayout: HomeLayoutPreferences,
     aboutInfo: AppAboutInfo?,
+    currentAppLanguageTag: String?,
     onSelectCategory: (SettingsCategory) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -398,6 +426,7 @@ private fun MobileSettingsCategoryHub(
             )
         }
     val accentSummary = accentLabel(settings.accent)
+    val languageSummary = appLanguageSummaryLabel(currentAppLanguageTag)
     val metadataSeparator = stringResource(R.string.metadata_separator)
     val timeSummary =
         if (settings.timeFormat == TimeFormatPreference.SYSTEM) {
@@ -413,7 +442,7 @@ private fun MobileSettingsCategoryHub(
         }
     val homeLayoutCustomSummary = homeLayoutCustomSummary(homeLayout, libraries)
     val appearanceSummary =
-        listOfNotNull(accentSummary, timeSummary, dateSummary, homeLayoutCustomSummary)
+        listOfNotNull(accentSummary, languageSummary, timeSummary, dateSummary, homeLayoutCustomSummary)
             .joinToString(metadataSeparator)
     val accountSummary =
         stringResource(
@@ -521,6 +550,7 @@ private fun MobileSettingsCategorySubScreen(
     homeLayout: HomeLayoutPreferences,
     lastCrashLog: String?,
     aboutInfo: AppAboutInfo?,
+    currentAppLanguageTag: String?,
     onBack: () -> Unit,
     onOpenSheet: (MobileSettingsSheet) -> Unit,
     onOpenLicenses: () -> Unit,
@@ -581,6 +611,7 @@ private fun MobileSettingsCategorySubScreen(
                         settings = settings,
                         libraries = libraries,
                         homeLayout = homeLayout,
+                        currentAppLanguageTag = currentAppLanguageTag,
                         onOpenSheet = onOpenSheet,
                         dispatch = dispatch,
                     )
@@ -888,6 +919,7 @@ private fun LazyListScope.mobileAppearanceCategoryItems(
     settings: AppSettings,
     libraries: List<LibrarySummary>,
     homeLayout: HomeLayoutPreferences,
+    currentAppLanguageTag: String?,
     onOpenSheet: (MobileSettingsSheet) -> Unit,
     dispatch: (AppEvent) -> Unit,
 ) {
@@ -910,11 +942,19 @@ private fun LazyListScope.mobileAppearanceCategoryItems(
                         text = stringResource(R.string.settings_accent_section),
                         style = MaterialTheme.typography.bodyLarge,
                         color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
                     )
                     Text(
                         text = accentLabel(settings.accent),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 FlowRow(
@@ -930,6 +970,16 @@ private fun LazyListScope.mobileAppearanceCategoryItems(
                     }
                 }
             }
+        }
+    }
+
+    item(key = "appearance-language", contentType = "settings-group") {
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_language)) {
+            MobileSettingsSelectRow(
+                title = stringResource(R.string.settings_app_language_label),
+                value = appLanguageLabel(currentAppLanguageTag),
+                onClick = { onOpenSheet(MobileSettingsSheet.AppLanguage) },
+            )
         }
     }
 
@@ -1013,6 +1063,9 @@ private fun LazyListScope.mobileAccountAndServerCategoryItems(
                             text = stringResource(R.string.settings_server_url_label),
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         ServerEndpointBadge(kind = session.activeEndpointKind)
                     }
@@ -1350,6 +1403,8 @@ private fun MobileSettingsSheetHost(
     languageSettings: LanguageSettingsState,
     libraries: List<LibrarySummary>,
     homeLayout: HomeLayoutPreferences,
+    currentAppLanguageTag: String?,
+    onSelectAppLanguage: (String?) -> Unit,
     dispatch: (AppEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1490,6 +1545,44 @@ private fun MobileSettingsSheetHost(
                     onDismiss = onDismiss,
                 )
             }
+        }
+
+        MobileSettingsSheet.AppLanguage -> {
+            val displayLocale = currentDisplayLocale()
+            val selectedOption = resolveAppLanguageChoice(currentAppLanguageTag)
+            MobileOptionPickerSheet(
+                title = stringResource(R.string.settings_app_language_label),
+                options = APP_LANGUAGE_CHOICES,
+                selectedOption = selectedOption,
+                key = { choice ->
+                    when (choice) {
+                        AppLanguageChoice.SystemDefault -> "system"
+                        is AppLanguageChoice.Supported -> choice.locale.languageTag
+                    }
+                },
+                label = { choice ->
+                    when (choice) {
+                        AppLanguageChoice.SystemDefault -> stringResource(R.string.settings_app_language_system)
+                        is AppLanguageChoice.Supported -> choice.locale.nativeName
+                    }
+                },
+                description = { choice ->
+                    when (choice) {
+                        AppLanguageChoice.SystemDefault -> null
+                        is AppLanguageChoice.Supported -> appLocaleDisplaySubtitle(choice.locale, displayLocale)
+                    }
+                },
+                onSelect = { choice ->
+                    onDismiss()
+                    val selectedTag =
+                        when (choice) {
+                            AppLanguageChoice.SystemDefault -> null
+                            is AppLanguageChoice.Supported -> choice.locale.languageTag
+                        }
+                    onSelectAppLanguage(selectedTag)
+                },
+                onDismiss = onDismiss,
+            )
         }
 
         MobileSettingsSheet.TimeFormat -> {

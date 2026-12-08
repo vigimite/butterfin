@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import androidx.annotation.OptIn
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.AudioAttributes
@@ -22,6 +23,7 @@ import dev.butterfin.app.ui.player.queryLocalDecoderMimeTypes
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.AppAboutInfo
+import dev.butterfin.app.ui.shared.AppLocaleManager
 import dev.butterfin.app.ui.shared.currentAppAboutInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -996,6 +998,18 @@ class ButterfinViewModel(
     }
 
     private fun currentReady(): ReadyState? = (_state.value as? AppUiState.Ready)?.ready
+
+    private fun localizedString(
+        @StringRes resId: Int,
+        vararg formatArgs: Any,
+    ): String {
+        val localized = AppLocaleManager.localizedContext(getApplication<Application>())
+        return if (formatArgs.isEmpty()) {
+            localized.getString(resId)
+        } else {
+            localized.getString(resId, *formatArgs)
+        }
+    }
 
     private inline fun updateSettings(transform: (AppSettings) -> AppSettings) {
         suspendedReadyState = suspendedReadyState?.let { it.copy(settings = transform(it.settings)) }
@@ -2616,8 +2630,7 @@ class ButterfinViewModel(
                         }
                     if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                     if (!verified) {
-                        val incorrect =
-                            getApplication<Application>().getString(R.string.pin_error_incorrect)
+                        val incorrect = localizedString(R.string.pin_error_incorrect)
                         updateProfilePicker { picker ->
                             picker.copy(
                                 isBusy = false,
@@ -2666,7 +2679,7 @@ class ButterfinViewModel(
                 if (pin != null) {
                     val errorMessage =
                         if (e is ButterfinException.Auth) {
-                            getApplication<Application>().getString(R.string.pin_error_incorrect)
+                            localizedString(R.string.pin_error_incorrect)
                         } else {
                             e.displayMessage()
                         }
@@ -2861,7 +2874,7 @@ class ButterfinViewModel(
         if (pinState.isVerifying) return
         val accountId = ready.session.accountId
         val expectedGeneration = sessionGeneration
-        val mismatchError = getApplication<Application>().getString(R.string.pin_error_mismatch)
+        val mismatchError = localizedString(R.string.pin_error_mismatch)
 
         when (val outcome = resolveAccountPinStep(pinState, pin, mismatchError)) {
             is AccountPinStepOutcome.Updated -> {
@@ -2955,8 +2968,7 @@ class ButterfinViewModel(
                                         )
                                     }
                                 } else {
-                                    val incorrect =
-                                        getApplication<Application>().getString(R.string.pin_error_incorrect)
+                                    val incorrect = localizedString(R.string.pin_error_incorrect)
                                     updateReady { current ->
                                         current.copy(
                                             accountPin =
@@ -2993,7 +3005,7 @@ class ButterfinViewModel(
                         }
                         val errorMessage =
                             if (e is ButterfinException.Auth) {
-                                getApplication<Application>().getString(R.string.pin_error_incorrect)
+                                localizedString(R.string.pin_error_incorrect)
                             } else {
                                 e.displayMessage()
                             }
@@ -3316,7 +3328,7 @@ class ButterfinViewModel(
         val expiredSession = ready.session
         val preservedSettings = ready.settings
         val expiredMessage =
-            getApplication<Application>().getString(
+            localizedString(
                 R.string.sign_in_session_expired,
                 expiredSession.username,
             )
@@ -5361,8 +5373,7 @@ class ButterfinViewModel(
                 if (handleSessionAuthError(e, expectedGeneration)) return@launch
                 if (sessionGeneration != expectedGeneration) return@launch
                 Log.w(TAG, "Failed to clear resume progress for $itemId: ${e.displayMessage()}")
-                val errorMessage =
-                    getApplication<Application>().getString(R.string.home_remove_continue_watching_error)
+                val errorMessage = localizedString(R.string.home_remove_continue_watching_error)
                 updateReadyOrSuspended { state ->
                     state
                         .restoreResumeProgress(rollback)
@@ -6378,8 +6389,7 @@ class ButterfinViewModel(
                     }
 
                     RemoteSubtitleSource.Detail -> {
-                        val confirmation =
-                            getApplication<Application>().getString(R.string.remote_subtitles_downloaded)
+                        val confirmation = localizedString(R.string.remote_subtitles_downloaded)
                         updateReady { current ->
                             val currentSearch = current.remoteSubtitleSearch ?: return@updateReady current
                             if (currentSearch.itemId != itemId) return@updateReady current
@@ -6788,17 +6798,18 @@ internal fun resolveServerEndpointsValidationError(
     localUrl: String,
     remoteUrl: String,
 ): String? {
+    val localizedApp = AppLocaleManager.localizedContext(app)
     val trimmedLocal = localUrl.trim()
     val trimmedRemote = remoteUrl.trim()
     if (trimmedLocal.isEmpty() && trimmedRemote.isEmpty()) {
-        return app.getString(R.string.settings_server_urls_error_both_empty)
+        return localizedApp.getString(R.string.settings_server_urls_error_both_empty)
     }
     if (
         trimmedLocal.isNotEmpty() &&
         trimmedRemote.isNotEmpty() &&
         normalizeEndpointUrlForComparison(trimmedLocal) == normalizeEndpointUrlForComparison(trimmedRemote)
     ) {
-        return app.getString(R.string.settings_server_urls_error_duplicate)
+        return localizedApp.getString(R.string.settings_server_urls_error_duplicate)
     }
     return null
 }
@@ -6825,23 +6836,24 @@ private fun normalizeEndpointUrlForComparison(raw: String): String {
 internal fun formatServerEndpointsError(
     app: Application,
     error: Throwable,
-): String =
-    when (error) {
+): String {
+    val localizedApp = AppLocaleManager.localizedContext(app)
+    return when (error) {
         is ButterfinException.ServerMismatch -> {
             val serverName = error.actualServerName.trim()
             if (serverName.isNotEmpty()) {
-                app.getString(R.string.settings_server_urls_error_mismatch_named, serverName)
+                localizedApp.getString(R.string.settings_server_urls_error_mismatch_named, serverName)
             } else {
-                app.getString(R.string.settings_server_urls_error_mismatch)
+                localizedApp.getString(R.string.settings_server_urls_error_mismatch)
             }
         }
 
         is ButterfinException.InvalidUrl -> {
-            app.getString(R.string.settings_server_urls_error_invalid_url)
+            localizedApp.getString(R.string.settings_server_urls_error_invalid_url)
         }
 
         is ButterfinException.Network -> {
-            app.getString(R.string.settings_server_urls_error_unreachable)
+            localizedApp.getString(R.string.settings_server_urls_error_unreachable)
         }
 
         is ButterfinException.InvalidInput,
@@ -6855,6 +6867,7 @@ internal fun formatServerEndpointsError(
 
         else -> error.displayMessage()
     }
+}
 
 internal fun shouldPollLibraryScan(
     isAppForegrounded: Boolean,

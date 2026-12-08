@@ -37,6 +37,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -96,11 +97,14 @@ import dev.butterfin.app.ui.player.subtitleColorLabel
 import dev.butterfin.app.ui.player.subtitleEdgeLabel
 import dev.butterfin.app.ui.player.subtitlePositionLabel
 import dev.butterfin.app.ui.player.subtitleSizeLabel
+import dev.butterfin.app.ui.shared.APP_LANGUAGE_CHOICES
 import dev.butterfin.app.ui.shared.AUDIO_NORMALIZATION_MODES
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_STEP_MS
 import dev.butterfin.app.ui.shared.AppAboutInfo
+import dev.butterfin.app.ui.shared.AppLanguageChoice
+import dev.butterfin.app.ui.shared.AppLocaleManager
 import dev.butterfin.app.ui.shared.BUTTERFIN_LICENSE
 import dev.butterfin.app.ui.shared.BUTTERFIN_PROJECT_LINKS
 import dev.butterfin.app.ui.shared.ButterfinIcons
@@ -119,6 +123,8 @@ import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.accountPinSubtitle
 import dev.butterfin.app.ui.shared.accountPinTitle
+import dev.butterfin.app.ui.shared.appLanguageLabel
+import dev.butterfin.app.ui.shared.appLocaleDisplaySubtitle
 import dev.butterfin.app.ui.shared.audioNormalizationModeDescription
 import dev.butterfin.app.ui.shared.audioNormalizationModeLabel
 import dev.butterfin.app.ui.shared.audioSyncHintLabel
@@ -139,7 +145,9 @@ import dev.butterfin.app.ui.shared.idleTimeoutLabel
 import dev.butterfin.app.ui.shared.libraryScanStatusText
 import dev.butterfin.app.ui.shared.modeFor
 import dev.butterfin.app.ui.shared.projectLinkLabel
+import dev.butterfin.app.ui.shared.rememberCurrentAppLanguageTag
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import dev.butterfin.app.ui.shared.resolveAppLanguageChoice
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
@@ -216,6 +224,8 @@ private sealed interface TvSettingsOverlay {
 
     data object SubtitleMode : TvSettingsOverlay
 
+    data object AppLanguage : TvSettingsOverlay
+
     data object IdleTimeout : TvSettingsOverlay
 
     data object TimeFormat : TvSettingsOverlay
@@ -242,6 +252,7 @@ private class TvSettingsFocusTargets {
     val subtitleLanguage: FocusRequester = FocusRequester()
     val subtitleMode: FocusRequester = FocusRequester()
     val audioOffset: FocusRequester = FocusRequester()
+    val appLanguage: FocusRequester = FocusRequester()
     val idleTimeout: FocusRequester = FocusRequester()
     val timeFormat: FocusRequester = FocusRequester()
     val dateFormat: FocusRequester = FocusRequester()
@@ -274,10 +285,23 @@ internal fun TvSettingsScreen(
     lastCrashLog: String? = null,
     aboutInfo: AppAboutInfo? = null,
     autoFocusContent: Boolean = true,
+    currentAppLanguageTag: String? = rememberCurrentAppLanguageTag(),
+    onSelectAppLanguage: ((String?) -> Unit)? = null,
 ) {
     val colors = ButterfinTheme.colors
-    var pendingCategory by remember { mutableStateOf(SettingsCategory.Playback) }
-    var selectedCategory by remember { mutableStateOf(SettingsCategory.Playback) }
+    val context = LocalContext.current
+    var localAppLanguageTag by remember(currentAppLanguageTag) { mutableStateOf(currentAppLanguageTag) }
+    val activeAppLanguageTag = if (onSelectAppLanguage != null) currentAppLanguageTag else localAppLanguageTag
+    val handleSelectAppLanguage: (String?) -> Unit = { tag ->
+        if (onSelectAppLanguage != null) {
+            onSelectAppLanguage(tag)
+        } else {
+            localAppLanguageTag = tag
+            AppLocaleManager.setAppLanguage(context, tag)
+        }
+    }
+    var pendingCategory by rememberSaveable { mutableStateOf(SettingsCategory.Playback) }
+    var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.Playback) }
     var pendingFocusDetailCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var isDetailPaneFocused by remember { mutableStateOf(false) }
     var activeOverlay by remember { mutableStateOf<TvSettingsOverlay?>(null) }
@@ -290,10 +314,11 @@ internal fun TvSettingsScreen(
     }
     val hasFocusableDetail = hasFocusableDetailFor(selectedCategory)
     val focusTargets = remember { TvSettingsFocusTargets() }
+    val initialCategory = remember { selectedCategory }
     val categoryRequesters =
-        remember(initialFocus) {
+        remember(initialFocus, initialCategory) {
             SettingsCategory.entries.associateWith { category ->
-                if (category == SettingsCategory.Playback) {
+                if (category == initialCategory) {
                     initialFocus
                 } else {
                     FocusRequester()
@@ -339,6 +364,7 @@ internal fun TvSettingsScreen(
 
             TvSettingsOverlay.IdleTimeout -> idleTimeoutOptions.isNotEmpty()
 
+            TvSettingsOverlay.AppLanguage,
             TvSettingsOverlay.TimeFormat,
             TvSettingsOverlay.DateFormat,
             TvSettingsOverlay.HomeLayout,
@@ -380,6 +406,7 @@ internal fun TvSettingsScreen(
                 TvSettingsOverlay.AudioLanguage -> focusTargets.audioLanguage
                 TvSettingsOverlay.SubtitleLanguage -> focusTargets.subtitleLanguage
                 TvSettingsOverlay.SubtitleMode -> focusTargets.subtitleMode
+                TvSettingsOverlay.AppLanguage -> focusTargets.appLanguage
                 TvSettingsOverlay.IdleTimeout -> focusTargets.idleTimeout
                 TvSettingsOverlay.TimeFormat -> focusTargets.timeFormat
                 TvSettingsOverlay.DateFormat -> focusTargets.dateFormat
@@ -509,6 +536,7 @@ internal fun TvSettingsScreen(
                 homeLayout = homeLayout,
                 lastCrashLog = lastCrashLog,
                 aboutInfo = aboutInfo,
+                currentAppLanguageTag = activeAppLanguageTag,
                 activeCategoryFocus = activeCategoryFocus,
                 detailPaneFocus = detailPaneFocus,
                 focusTargets = focusTargets,
@@ -534,6 +562,8 @@ internal fun TvSettingsScreen(
                 languageSettings = languageSettings,
                 libraries = libraries,
                 homeLayout = homeLayout,
+                currentAppLanguageTag = activeAppLanguageTag,
+                onSelectAppLanguage = handleSelectAppLanguage,
                 dispatch = dispatch,
                 onDismiss = dismissOverlay,
             )
@@ -745,6 +775,7 @@ private fun TvSettingsDetailPane(
     homeLayout: HomeLayoutPreferences,
     lastCrashLog: String?,
     aboutInfo: AppAboutInfo?,
+    currentAppLanguageTag: String?,
     activeCategoryFocus: FocusRequester,
     detailPaneFocus: FocusRequester,
     focusTargets: TvSettingsFocusTargets,
@@ -812,6 +843,7 @@ private fun TvSettingsDetailPane(
                                 idleTimeoutOptions = idleTimeoutOptions,
                                 libraries = libraries,
                                 homeLayout = homeLayout,
+                                currentAppLanguageTag = currentAppLanguageTag,
                                 leftToCategory = leftToCategory,
                                 focusTargets = focusTargets,
                                 onOpenOverlay = onOpenOverlay,
@@ -1197,6 +1229,7 @@ private fun LazyListScope.tvAppearanceCategoryItems(
     idleTimeoutOptions: List<IdleTimeoutOption>,
     libraries: List<LibrarySummary>,
     homeLayout: HomeLayoutPreferences,
+    currentAppLanguageTag: String?,
     leftToCategory: Modifier,
     focusTargets: TvSettingsFocusTargets,
     onOpenOverlay: (TvSettingsOverlay) -> Unit,
@@ -1221,11 +1254,19 @@ private fun LazyListScope.tvAppearanceCategoryItems(
                         text = stringResource(R.string.settings_accent_section),
                         style = MaterialTheme.typography.bodyLarge,
                         color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
                     )
                     Text(
                         text = accentLabel(settings.accent),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 LazyRow(
@@ -1250,6 +1291,17 @@ private fun LazyListScope.tvAppearanceCategoryItems(
                     }
                 }
             }
+        }
+    }
+
+    item(key = "appearance-language", contentType = "settings-group") {
+        TvSettingsGroupCard(title = stringResource(R.string.settings_group_language)) {
+            TvSettingsSelectRow(
+                title = stringResource(R.string.settings_app_language_label),
+                value = appLanguageLabel(currentAppLanguageTag),
+                onClick = { onOpenOverlay(TvSettingsOverlay.AppLanguage) },
+                modifier = leftToCategory.focusRequester(focusTargets.appLanguage),
+            )
         }
     }
 
@@ -1346,6 +1398,9 @@ private fun LazyListScope.tvAccountAndServerCategoryItems(
                             text = stringResource(R.string.settings_server_url_label),
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         ServerEndpointBadge(kind = session.activeEndpointKind)
                     }
@@ -1674,6 +1729,8 @@ private fun TvSettingsOverlayHost(
     languageSettings: LanguageSettingsState,
     libraries: List<LibrarySummary>,
     homeLayout: HomeLayoutPreferences,
+    currentAppLanguageTag: String?,
+    onSelectAppLanguage: (String?) -> Unit,
     dispatch: (AppEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1810,6 +1867,44 @@ private fun TvSettingsOverlayHost(
                     onDismiss = onDismiss,
                 )
             }
+        }
+
+        TvSettingsOverlay.AppLanguage -> {
+            val displayLocale = currentDisplayLocale()
+            val selectedOption = resolveAppLanguageChoice(currentAppLanguageTag)
+            TvOptionPickerOverlay(
+                title = stringResource(R.string.settings_app_language_label),
+                options = APP_LANGUAGE_CHOICES,
+                selectedOption = selectedOption,
+                key = { choice ->
+                    when (choice) {
+                        AppLanguageChoice.SystemDefault -> "system"
+                        is AppLanguageChoice.Supported -> choice.locale.languageTag
+                    }
+                },
+                label = { choice ->
+                    when (choice) {
+                        AppLanguageChoice.SystemDefault -> stringResource(R.string.settings_app_language_system)
+                        is AppLanguageChoice.Supported -> choice.locale.nativeName
+                    }
+                },
+                description = { choice ->
+                    when (choice) {
+                        AppLanguageChoice.SystemDefault -> null
+                        is AppLanguageChoice.Supported -> appLocaleDisplaySubtitle(choice.locale, displayLocale)
+                    }
+                },
+                onSelect = { choice ->
+                    onDismiss()
+                    val selectedTag =
+                        when (choice) {
+                            AppLanguageChoice.SystemDefault -> null
+                            is AppLanguageChoice.Supported -> choice.locale.languageTag
+                        }
+                    onSelectAppLanguage(selectedTag)
+                },
+                onDismiss = onDismiss,
+            )
         }
 
         TvSettingsOverlay.IdleTimeout -> {
@@ -1998,6 +2093,8 @@ private fun TvMetadataField(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = colors.mutedText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = value,

@@ -2,6 +2,8 @@ package dev.butterfin.app
 
 import android.app.ActivityManager
 import android.app.Application
+import android.content.Context
+import android.content.res.Configuration
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -11,6 +13,7 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowHardware
 import coil3.request.allowRgb565
+import dev.butterfin.app.ui.shared.AppLocaleManager
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -42,6 +45,15 @@ internal fun createCoilOkHttpClient(): OkHttpClient {
 class ButterfinApplication :
     Application(),
     SingletonImageLoader.Factory {
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(AppLocaleManager.wrapBaseContext(base))
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        AppLocaleManager.onApplicationConfigurationChanged(this)
+    }
+
     override fun onCreate() {
         super.onCreate()
         CrashLog.install(this)

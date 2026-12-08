@@ -2439,6 +2439,8 @@ private fun OptionsBadgePill(
             color = colors.onAccent,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = if (isTv) 84.dp else 64.dp),
         )
     }
 }

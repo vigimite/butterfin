@@ -362,6 +362,8 @@ internal fun PlayerPickerOverlay(
             text = title,
             style = MaterialTheme.typography.titleMedium,
             color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
 
         if (picker == PlayerPicker.Options) {
@@ -1051,7 +1053,7 @@ internal fun SyncAdjusterOverlay(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TvText(
@@ -1059,12 +1061,15 @@ internal fun SyncAdjusterOverlay(
                     style = MaterialTheme.typography.titleSmall,
                     color = Color.White,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 TvText(
                     text = hint,
                     style = MaterialTheme.typography.labelLarge,
                     color = if (offsetMs == 0) colors.mutedText else colors.accent,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -1262,18 +1267,26 @@ internal fun SyncAdjusterOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleSmall,
                         color = Color.White,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = hint,
                         style = MaterialTheme.typography.labelMedium,
                         color = if (offsetMs == 0) colors.mutedText else colors.accent,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 IconButton(
@@ -1402,6 +1415,7 @@ private fun SyncAdjusterActionButton(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
@@ -1420,6 +1434,7 @@ private fun SyncAdjusterActionButton(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             )
         }
@@ -1527,6 +1542,7 @@ private fun AudioLevelingPickerRow(
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 152.dp),
                     )
                     TvIcon(
                         imageVector = ButterfinIcons.ChevronRight,
@@ -1575,6 +1591,7 @@ private fun AudioLevelingPickerRow(
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 160.dp),
                     )
                     M3Icon(
                         imageVector = ButterfinIcons.ChevronRight,
@@ -1956,47 +1973,60 @@ internal fun StatsForNerdsOverlay(
             text = stringResource(R.string.player_stats_title),
             style = MaterialTheme.typography.titleSmall,
             color = colors.accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         StatsRow(
             label = stringResource(R.string.player_stats_play_method),
             value = playMethodText,
+            isTv = isTv,
         )
         telemetry.directPlayFallbackReason?.let { fallbackReason ->
             StatsRow(
                 label = stringResource(R.string.player_stats_fallback),
                 value = fallbackReason,
+                isTv = isTv,
             )
         }
         StatsRow(
             label = stringResource(R.string.player_stats_container),
             value = containerText,
+            isTv = isTv,
         )
         StatsRow(
             label = stringResource(R.string.player_stats_bitrate),
             value = bitrateText,
+            isTv = isTv,
         )
         StatsRow(
             label = stringResource(R.string.player_stats_video),
             value = videoText,
+            isTv = isTv,
         )
         StatsRow(
             label = stringResource(R.string.player_stats_audio),
             value = audioText,
+            isTv = isTv,
         )
         StatsRow(
             label = stringResource(R.string.player_stats_video_decoder),
             value = telemetry.videoDecoderName ?: unknown,
+            isTv = isTv,
         )
         StatsRow(
             label = stringResource(R.string.player_stats_audio_decoder),
             value = telemetry.audioDecoderName ?: unknown,
+            isTv = isTv,
         )
-        StatsLiveTelemetryRows(timeline = timeline)
+        StatsLiveTelemetryRows(timeline = timeline, isTv = isTv)
     }
 }
 
 @Composable
-private fun StatsLiveTelemetryRows(timeline: PlayerTimelineHolder) {
+private fun StatsLiveTelemetryRows(
+    timeline: PlayerTimelineHolder,
+    isTv: Boolean,
+) {
     val bufferText =
         stringResource(
             R.string.player_stats_buffer_seconds,
@@ -2005,10 +2035,12 @@ private fun StatsLiveTelemetryRows(timeline: PlayerTimelineHolder) {
     StatsRow(
         label = stringResource(R.string.player_stats_buffer),
         value = bufferText,
+        isTv = isTv,
     )
     StatsRow(
         label = stringResource(R.string.player_stats_dropped_frames),
         value = timeline.droppedFrames.toString(),
+        isTv = isTv,
     )
 }
 
@@ -2083,6 +2115,7 @@ internal fun SkipSegmentPill(
                     text = label,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -2110,6 +2143,7 @@ internal fun SkipSegmentPill(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -2147,6 +2181,7 @@ internal fun AutoSkippedSegmentNotice(
             style = if (isTv) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
             color = Color.White,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -2680,6 +2715,7 @@ private fun PickerOptionRowContent(
 private fun StatsRow(
     label: String,
     value: String,
+    isTv: Boolean,
 ) {
     val colors = ButterfinTheme.colors
     Row(
@@ -2692,6 +2728,8 @@ private fun StatsRow(
             style = MaterialTheme.typography.labelSmall,
             color = colors.mutedText,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = if (isTv) 136.dp else 96.dp),
         )
         Spacer(Modifier.width(12.dp))
         Text(

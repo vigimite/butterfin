@@ -33,6 +33,7 @@ import dev.butterfin.app.state.ButterfinViewModel
 import dev.butterfin.app.ui.mobile.MobileRoot
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_BACK_SECONDS
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_FORWARD_SECONDS
+import dev.butterfin.app.ui.shared.AppLocaleManager
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.butterfinColors
 import dev.butterfin.app.ui.tv.IdleTracker
@@ -140,6 +141,10 @@ class MainActivity : ComponentActivity() {
                 pipActionHandler?.invoke(action)
             }
         }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocaleManager.wrapBaseContext(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

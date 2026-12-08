@@ -95,6 +95,7 @@ import dev.butterfin.app.state.audioCodecMimeTypes
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_STEP_MS
+import dev.butterfin.app.ui.shared.AppLocaleManager
 import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_STEP_MS
@@ -3347,6 +3348,7 @@ internal class PlayerController(
         pendingSubtitleReportAfterBind = false
         httpFactory.setDefaultRequestProperties(mapOf(AUTH_HEADER_NAME to plan.authHeader))
 
+        val localizedContext = AppLocaleManager.localizedContext(appContext)
         val subtitles =
             plan.subtitleTracks.mapNotNull { sub ->
                 if (sub.delivery != SubtitleDelivery.EXTERNAL || !sub.directPlaySupported) return@mapNotNull null
@@ -3355,7 +3357,7 @@ internal class PlayerController(
                 val label =
                     sub.title
                         ?: sub.language
-                        ?: appContext.getString(R.string.player_subtitle_fallback, sub.index.toInt())
+                        ?: localizedContext.getString(R.string.player_subtitle_fallback, sub.index.toInt())
                 val selectionFlags =
                     (if (sub.isDefault) C.SELECTION_FLAG_DEFAULT else 0) or
                         (if (sub.isForced) C.SELECTION_FLAG_FORCED else 0)
@@ -4485,6 +4487,7 @@ internal fun buildPlaybackMediaMetadata(
     context: Context,
     plan: PlaybackPlan,
 ): MediaMetadata {
+    val localizedContext = AppLocaleManager.localizedContext(context)
     val baseTitle = plan.title.trim().takeIf { it.isNotEmpty() }
     val builder =
         MediaMetadata
@@ -4515,20 +4518,20 @@ internal fun buildPlaybackMediaMetadata(
             subtitle =
                 planSubtitle.seasonTitle?.trim()?.takeIf { it.isNotEmpty() }
                     ?: planSubtitle.seasonNumber?.let {
-                        context.getString(R.string.season_number_label, it.toInt())
+                        localizedContext.getString(R.string.season_number_label, it.toInt())
                     }
             albumTitle = baseTitle
         }
 
         is ItemSubtitle.Episode -> {
-            val code = formatEpisodeCode(context, planSubtitle.seasonNumber, planSubtitle.episodeNumber)
+            val code = formatEpisodeCode(localizedContext, planSubtitle.seasonNumber, planSubtitle.episodeNumber)
             val episodeTitle = planSubtitle.episodeTitle?.trim()?.takeIf { it.isNotEmpty() }
             if (episodeTitle != null) {
                 title = episodeTitle
                 subtitle =
                     when {
                         baseTitle != null && code != null -> {
-                            context.getString(R.string.episode_subtitle_with_title, baseTitle, code)
+                            localizedContext.getString(R.string.episode_subtitle_with_title, baseTitle, code)
                         }
 
                         baseTitle != null -> {

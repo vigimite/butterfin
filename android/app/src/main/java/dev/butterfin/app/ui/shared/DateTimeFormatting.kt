@@ -46,6 +46,11 @@ internal val DATE_FORMAT_PREFERENCES: List<DateFormatPreference> =
         DateFormatPreference.ISO8601,
     )
 
+internal fun contextPrimaryLocale(context: Context): Locale {
+    val locales = context.resources.configuration.locales
+    return if (!locales.isEmpty) locales[0] else Locale.getDefault()
+}
+
 @Composable
 internal fun currentDisplayLocale(): Locale = LocalLocale.current.platformLocale
 
@@ -54,7 +59,7 @@ internal fun formatClockTime(
     epochMs: Long,
     preference: TimeFormatPreference,
     zoneId: ZoneId = ZoneId.systemDefault(),
-    locale: Locale = Locale.getDefault(),
+    locale: Locale = contextPrimaryLocale(context),
 ): String =
     when (preference) {
         TimeFormatPreference.SYSTEM -> {
@@ -104,7 +109,7 @@ internal fun formatDateTime(
     timeFormat: TimeFormatPreference,
     dateFormat: DateFormatPreference,
     zoneId: ZoneId = ZoneId.systemDefault(),
-    locale: Locale = Locale.getDefault(),
+    locale: Locale = contextPrimaryLocale(context),
 ): String {
     val date = formatCalendarDate(epochMs, dateFormat, zoneId, locale)
     val time = formatClockTime(context, epochMs, timeFormat, zoneId, locale)
@@ -115,7 +120,7 @@ internal fun formatSampleClockTime(
     context: Context,
     preference: TimeFormatPreference,
     zoneId: ZoneId = ZoneId.systemDefault(),
-    locale: Locale = Locale.getDefault(),
+    locale: Locale = contextPrimaryLocale(context),
 ): String {
     val sampleEpochMs =
         FORMAT_SAMPLE_DATE
@@ -162,7 +167,7 @@ internal fun formatCrashLogForDisplay(
     timeFormat: TimeFormatPreference,
     dateFormat: DateFormatPreference,
     zoneId: ZoneId = ZoneId.systemDefault(),
-    locale: Locale = Locale.getDefault(),
+    locale: Locale = contextPrimaryLocale(context),
 ): String {
     if (!rawCrashLog.startsWith(CRASH_LOG_TIME_PREFIX)) return rawCrashLog
     val firstLineEnd = rawCrashLog.indexOf('\n')

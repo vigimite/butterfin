@@ -263,7 +263,10 @@ internal fun <T> MobileSettingsCycleRow(
                 color = colors.accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp),
+                modifier =
+                    Modifier
+                        .widthIn(max = 136.dp)
+                        .padding(horizontal = 4.dp),
             )
             IconButton(
                 onClick = { onSelect(options[selectedIndex + 1]) },
@@ -376,6 +379,7 @@ private fun MobileStepperChipButton(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
         )
     }
@@ -507,6 +511,8 @@ internal fun <T> MobileOptionPickerSheet(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
 
             LazyColumn(
@@ -557,6 +563,8 @@ internal fun <T> MobileOptionPickerSheet(
                                         text = optionDescription,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.mutedText,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }

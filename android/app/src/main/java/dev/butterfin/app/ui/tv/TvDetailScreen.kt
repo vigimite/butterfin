@@ -553,6 +553,7 @@ private fun TvDetailHeroBlock(
                                 fontSize = 12.sp,
                                 maxLines = 1,
                                 softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
@@ -1115,6 +1116,8 @@ private fun TvDetailCastSection(
             text = stringResource(R.string.detail_cast),
             style = MaterialTheme.typography.titleMedium,
             color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 58.dp),
         )
 
@@ -1218,6 +1221,8 @@ private fun TvDetailMediaRail(
             text = heading,
             style = MaterialTheme.typography.titleMedium,
             color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 58.dp),
         )
 

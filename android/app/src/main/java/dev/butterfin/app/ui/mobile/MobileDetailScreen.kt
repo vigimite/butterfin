@@ -469,6 +469,7 @@ private fun MobileDetailHeader(
                                         fontSize = 11.sp,
                                         maxLines = 1,
                                         softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                     )
                                 }
@@ -846,6 +847,8 @@ private fun MobileDetailCastSection(
         Text(
             text = stringResource(R.string.detail_cast),
             style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
 
@@ -920,6 +923,8 @@ private fun MobileDetailMediaRail(
         Text(
             text = heading,
             style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
 

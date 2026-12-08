@@ -11,10 +11,12 @@
     <string name="action_save">Save</string>
     <string name="action_refresh">Refresh</string>
     <string name="action_retry">Retry</string>
+    <!-- Clear text input or filter -->
     <string name="action_clear">Clear</string>
     <string name="action_play">Play</string>
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume %1$s</string>
+    <!-- Resume video playback without a timestamp -->
     <string name="action_resume_plain">Resume</string>
     <string name="action_start_over">Start Over</string>
     <string name="action_remove_continue_watching">Remove from Continue Watching</string>
@@ -33,6 +35,7 @@
     <string name="badge_watched">Watched</string>
     <string name="badge_favorite">Favorite</string>
     <string name="badge_remaining">%1$s left</string>
+    <!-- Short badge on Continue Watching card for Next Up episode -->
     <string name="badge_next_up">Next</string>
 
     <!-- Navigation and shell -->
@@ -42,7 +45,7 @@
     <string name="nav_switch_profile">Switch profile (%1$s)</string>
     <string name="boot_loading">Loading Butterfin…</string>
     <string name="playback_starting">Starting playback…</string>
-    <string name="home_session_header">%1$s · %2$s</string>
+    <string name="home_session_header" translatable="false">%1$s · %2$s</string>
 
     <!-- Sign-in -->
     <string name="sign_in_connect_subtitle">Connect to your Jellyfin server</string>
@@ -122,6 +125,7 @@
     <string name="home_remove_continue_watching_error">Unable to remove from Continue Watching.</string>
 
     <!-- Favorites -->
+    <!-- Filter tab showing all favorite media types -->
     <string name="favorites_tab_all">All</string>
     <string name="favorites_tab_movies">Movies</string>
     <string name="favorites_tab_shows">Shows</string>
@@ -142,8 +146,8 @@
     <string name="library_sort_random">Random</string>
     <string name="library_sort_ascending">Ascending</string>
     <string name="library_sort_descending">Descending</string>
-    <string name="library_sort_button_asc">%1$s ↑</string>
-    <string name="library_sort_button_desc">%1$s ↓</string>
+    <string name="library_sort_button_asc" translatable="false">%1$s ↑</string>
+    <string name="library_sort_button_desc" translatable="false">%1$s ↓</string>
     <string name="library_sort_sheet_title">Sort</string>
     <string name="library_filter_button">Filter</string>
     <string name="library_filter_button_count">Filter (%1$d)</string>
@@ -154,7 +158,8 @@
     <string name="library_filter_section_years">Years</string>
     <string name="library_filter_section_ratings">Parental rating</string>
     <string name="library_filter_section_tags">Tags</string>
-    <string name="library_filter_section_count">%1$s (%2$d)</string>
+    <string name="library_filter_section_count" translatable="false">%1$s (%2$d)</string>
+    <!-- Watch status filter option showing both watched and unwatched items -->
     <string name="library_filter_status_all">All</string>
     <string name="library_filter_status_unwatched">Unwatched</string>
     <string name="library_filter_status_watched">Watched</string>
@@ -163,7 +168,7 @@
     <string name="library_filter_apply">Apply</string>
     <string name="library_filter_reset">Reset</string>
     <string name="library_filter_clear_all">Clear all</string>
-    <string name="library_active_filter_pill">%1$s ×</string>
+    <string name="library_active_filter_pill" translatable="false">%1$s ×</string>
     <string name="library_filter_loading_options">Loading filters…</string>
     <plurals name="library_item_count">
         <item quantity="one">%1$d item</item>
@@ -185,6 +190,7 @@
     <string name="search_trigger_all">Search titles or people…</string>
     <string name="search_trigger_scope">Search %1$s…</string>
     <string name="search_placeholder_all">Search titles or people…</string>
+    <!-- Search scope chip matching both movies and TV shows -->
     <string name="search_scope_all">All</string>
     <string name="search_scope_movies">Movies</string>
     <string name="search_scope_shows">Shows</string>
@@ -224,26 +230,29 @@
     <string name="duration_hours">%1$dh</string>
     <string name="duration_minutes">%1$dm</string>
     <string name="duration_hours_minutes">%1$dh %2$dm</string>
-    <string name="metadata_rating">★ %1$.1f</string>
+    <string name="metadata_rating" translatable="false">★ %1$.1f</string>
     <string name="metadata_critic_rating">%1$d%%</string>
+    <!-- TalkBack description for positive (>=60%) critic rating tomato icon -->
     <string name="metadata_critic_fresh_description">Fresh critic rating</string>
+    <!-- TalkBack description for negative (<60%) critic rating splat icon -->
     <string name="metadata_critic_rotten_description">Rotten critic rating</string>
-    <string name="metadata_separator">" · "</string>
+    <string name="metadata_separator" translatable="false">" · "</string>
     <string name="episode_season_number">S%1$d E%2$d</string>
     <string name="episode_number_only">E%1$d</string>
     <string name="episode_season_only">S%1$d</string>
     <string name="season_number_label">Season %1$d</string>
     <string name="episode_fallback">Episode</string>
-    <string name="episode_subtitle_with_title">%1$s · %2$s</string>
-    <string name="episode_progress_status">%1$s · %2$s</string>
-    <string name="badge_4k">4K</string>
-    <string name="badge_1080p">1080p</string>
-    <string name="badge_720p">720p</string>
-    <string name="badge_resolution_p">%1$dp</string>
-    <string name="badge_channels_7_1">7.1</string>
-    <string name="badge_channels_5_1">5.1</string>
-    <string name="badge_channels_2_0">2.0</string>
+    <string name="episode_subtitle_with_title" translatable="false">%1$s · %2$s</string>
+    <string name="episode_progress_status" translatable="false">%1$s · %2$s</string>
+    <string name="badge_4k" translatable="false">4K</string>
+    <string name="badge_1080p" translatable="false">1080p</string>
+    <string name="badge_720p" translatable="false">720p</string>
+    <string name="badge_resolution_p" translatable="false">%1$dp</string>
+    <string name="badge_channels_7_1" translatable="false">7.1</string>
+    <string name="badge_channels_5_1" translatable="false">5.1</string>
+    <string name="badge_channels_2_0" translatable="false">2.0</string>
     <string name="badge_channels_generic">%1$dch</string>
+    <!-- Short badge indicating subtitles/closed captions are available -->
     <string name="badge_subtitles_cc">CC</string>
 
     <!-- Player -->
@@ -254,7 +263,7 @@
     <string name="player_next_episode">Next episode</string>
     <string name="player_timeline">Playback timeline</string>
     <string name="player_ends_at">Ends at %1$s</string>
-    <string name="player_scrub_preview">%1$s (%2$s%3$s)</string>
+    <string name="player_scrub_preview" translatable="false">%1$s (%2$s%3$s)</string>
     <string name="player_chapters">Chapters</string>
     <string name="player_chapter_fallback">Chapter %1$d</string>
     <string name="player_no_chapters">No chapters available</string>
@@ -280,9 +289,12 @@
     <string name="sync_subtitles_earlier">Subtitles earlier</string>
     <string name="sync_reset">Reset</string>
     <string name="sync_save_default">Save default</string>
+    <!-- Subtitles disabled -->
     <string name="player_subtitles_off">Off</string>
     <string name="player_search_subtitles">Search Subtitles…</string>
+    <!-- Forced subtitle track for foreign dialogue or on-screen signs -->
     <string name="player_subtitle_forced">Forced</string>
+    <!-- Subtitles rendered into the transcoded video stream by the server -->
     <string name="player_subtitle_burn_in">Burn-in</string>
     <string name="player_method_direct_play">Direct Play</string>
     <string name="player_method_transcode_hls">Transcode (HLS)</string>
@@ -293,6 +305,7 @@
     <string name="player_stats_toggle">Media info</string>
     <string name="player_stats_title">Stats for Nerds</string>
     <string name="player_stats_play_method">Play method</string>
+    <!-- Stats for Nerds row showing why Direct Play fell back to transcoding -->
     <string name="player_stats_fallback">Fallback</string>
     <string name="player_stats_container">Container</string>
     <string name="player_stats_bitrate">Bitrate</string>
@@ -300,7 +313,7 @@
     <string name="player_stats_bitrate_cap_only">Cap %1$s</string>
     <string name="player_stats_video">Video</string>
     <string name="player_stats_audio">Audio</string>
-    <string name="player_stats_resolution">%1$d×%2$d</string>
+    <string name="player_stats_resolution" translatable="false">%1$d×%2$d</string>
     <string name="player_stats_fps">%1$s fps</string>
     <string name="player_stats_channels">%1$dch</string>
     <string name="player_stats_video_decoder">Video decoder</string>
@@ -308,7 +321,7 @@
     <string name="player_stats_buffer">Buffer</string>
     <string name="player_stats_buffer_seconds">%1$.1fs</string>
     <string name="player_stats_dropped_frames">Dropped frames</string>
-    <string name="player_stats_unknown">—</string>
+    <string name="player_stats_unknown" translatable="false">—</string>
     <string name="player_skip_intro">Skip Intro</string>
     <string name="player_skip_recap">Skip Recap</string>
     <string name="player_skip_outro">Skip Credits</string>
@@ -331,6 +344,7 @@
     <string name="player_speed_1_5">1.5×</string>
     <string name="player_speed_1_75">1.75×</string>
     <string name="player_speed_2_0">2×</string>
+    <!-- Video aspect ratio scaling mode: fit inside screen, crop/zoom to fill, or stretch to fill -->
     <string name="player_aspect_label">Aspect ratio</string>
     <string name="player_aspect_fit">Fit</string>
     <string name="player_aspect_crop">Crop</string>
@@ -350,6 +364,7 @@
     <string name="remote_subtitles_downloaded">Subtitle downloaded to server.</string>
     <string name="remote_subtitles_badge_hash_match">Hash match</string>
     <string name="remote_subtitles_badge_forced">Forced</string>
+    <!-- Short badge for Hearing Impaired / SDH subtitles -->
     <string name="remote_subtitles_badge_hi">HI</string>
     <plurals name="remote_subtitles_downloads">
         <item quantity="one">%1$s download</item>
@@ -373,11 +388,16 @@
     <string name="settings_group_language_preferences">Language preferences</string>
     <string name="settings_default_audio_offset_label">Default audio offset</string>
     <string name="settings_group_theme">Theme</string>
+    <!-- App UI language setting under Appearance (separate from Jellyfin media audio/subtitle language preferences) -->
+    <string name="settings_group_language">Language</string>
+    <string name="settings_app_language_label">App language</string>
+    <string name="settings_app_language_system">System default</string>
     <string name="settings_group_screen">Screen</string>
     <string name="settings_group_date_time">Date &amp; time</string>
     <string name="settings_group_home_screen">Home Screen</string>
     <string name="settings_home_layout_label">Home Screen Layout</string>
     <string name="settings_home_layout_subtitle">Choose which rows appear on Home and their order.</string>
+    <!-- Summary label when Home Screen Layout matches default order and visibility -->
     <string name="settings_home_layout_summary_default">Default</string>
     <plurals name="settings_home_layout_summary_visible">
         <item quantity="one">%1$d of %2$d visible</item>
@@ -438,10 +458,12 @@
     <string name="settings_segment_outro">Credits</string>
     <string name="settings_segment_preview">Preview</string>
     <string name="settings_segment_commercial">Commercial</string>
+    <!-- Skip segment behavior: prompt with a Skip button, skip automatically, or disable -->
     <string name="settings_segment_mode_ask">Ask</string>
     <string name="settings_segment_mode_auto_skip">Auto-skip</string>
     <string name="settings_segment_mode_off">Off</string>
     <string name="settings_audio_subtitles_section">Audio &amp; subtitles</string>
+    <!-- Dynamic range compression / volume normalization -->
     <string name="settings_audio_leveling_label">Audio leveling</string>
     <string name="settings_audio_leveling_off">Off</string>
     <string name="settings_audio_leveling_dialogue_boost">Dialogue boost</string>
@@ -504,9 +526,9 @@
     <string name="settings_server_recheck_connection">Check connection</string>
     <string name="settings_server_urls_dialog_title">Server addresses</string>
     <string name="settings_server_local_url_label">Local URL</string>
-    <string name="settings_server_local_url_placeholder">http://192.168.1.50:8096</string>
+    <string name="settings_server_local_url_placeholder" translatable="false">http://192.168.1.50:8096</string>
     <string name="settings_server_remote_url_label">Remote URL</string>
-    <string name="settings_server_remote_url_placeholder">https://jellyfin.example.com</string>
+    <string name="settings_server_remote_url_placeholder" translatable="false">https://jellyfin.example.com</string>
     <string name="settings_server_urls_verify_label">Verify connection before saving</string>
     <string name="settings_server_urls_verify_desc">Confirm the URL belongs to this Jellyfin server.</string>
     <string name="settings_server_urls_not_set">Not set</string>
@@ -544,13 +566,13 @@
     <string name="settings_about_core_version_label">Core version</string>
     <string name="settings_about_server_version_label">Server version</string>
     <string name="settings_about_device_label">Device</string>
-    <string name="settings_about_android_label">Android</string>
-    <string name="settings_about_abi_label">ABI</string>
-    <string name="settings_about_hdr_label">HDR</string>
+    <string name="settings_about_android_label" translatable="false">Android</string>
+    <string name="settings_about_abi_label" translatable="false">ABI</string>
+    <string name="settings_about_hdr_label" translatable="false">HDR</string>
     <string name="settings_about_license_label">License</string>
     <string name="settings_about_debug_tag">Debug</string>
     <string name="settings_about_unavailable">Unavailable</string>
-    <string name="settings_about_hdr_sdr">SDR</string>
+    <string name="settings_about_hdr_sdr" translatable="false">SDR</string>
     <string name="settings_about_link_website">Website</string>
     <string name="settings_about_link_source">Source code</string>
     <string name="settings_about_link_privacy">Privacy policy</string>
@@ -560,18 +582,20 @@
     <string name="settings_about_debug_info_clip_label">Butterfin debug info</string>
     <string name="settings_about_open_source_licenses">Open-Source Licenses</string>
     <string name="settings_summary_playback">%1$s · Auto-play: %2$s</string>
-    <string name="settings_summary_audio_subtitles">%1$s / %2$s · %3$s</string>
-    <string name="settings_summary_audio_subtitles_with_leveling">%1$s · %2$s</string>
-    <string name="settings_summary_account">%1$s @ %2$s</string>
-    <string name="settings_summary_about_version">v%1$s</string>
+    <string name="settings_summary_audio_subtitles" translatable="false">%1$s / %2$s · %3$s</string>
+    <string name="settings_summary_audio_subtitles_with_leveling" translatable="false">%1$s · %2$s</string>
+    <string name="settings_summary_account" translatable="false">%1$s @ %2$s</string>
+    <string name="settings_summary_about_version" translatable="false">v%1$s</string>
     <string name="settings_previous_option">Previous %1$s</string>
     <string name="settings_next_option">Next %1$s</string>
+    <!-- UI accent color palette names -->
     <string name="accent_butter">Butter</string>
     <string name="accent_sky">Sky</string>
     <string name="accent_coral">Coral</string>
     <string name="accent_sage">Sage</string>
     <string name="accent_lavender">Lavender</string>
     <string name="accent_amber">Amber</string>
+    <!-- Stream at unmodified source quality without bitrate cap -->
     <string name="quality_auto_original">Original</string>
     <string name="bitrate_mbps">%1$d Mbps</string>
     <string name="bitrate_mbps_decimal">%1$.1f Mbps</string>
