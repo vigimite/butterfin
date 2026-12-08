@@ -1534,11 +1534,20 @@ pub enum CardBadge {
     UnwatchedCount { count: u32 },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct CriticRating {
+    pub score: u32,
+    pub is_fresh: bool,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
 pub struct ItemMetadata {
     pub year: Option<u32>,
     pub runtime_minutes: Option<u32>,
     pub community_rating: Option<f32>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub critic_rating: Option<CriticRating>,
     pub official_rating: Option<String>,
 }
 

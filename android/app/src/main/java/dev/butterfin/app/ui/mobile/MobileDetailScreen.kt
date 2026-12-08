@@ -66,6 +66,7 @@ import dev.butterfin.app.ui.shared.DETAIL_SUBTITLES_BUTTON_TEST_TAG
 import dev.butterfin.app.ui.shared.DetailSpecBadgesRow
 import dev.butterfin.app.ui.shared.FAVORITE_BADGE_TINT
 import dev.butterfin.app.ui.shared.GENRE_PILL_SHAPE
+import dev.butterfin.app.ui.shared.ItemMetadataLine
 import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.MediaStatusOverlay
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
@@ -74,7 +75,6 @@ import dev.butterfin.app.ui.shared.RemoteSubtitlesOverlay
 import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.mediaVersionSpecLine
-import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.playActionLabel
 import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.ItemDetail
@@ -396,14 +396,11 @@ private fun MobileDetailHeader(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    val metaLine = metadataLineText(detail.metadata)
-                    if (!metaLine.isNullOrBlank()) {
-                        Text(
-                            text = metaLine,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.mutedText,
-                        )
-                    }
+                    ItemMetadataLine(
+                        metadata = detail.metadata,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.mutedText,
+                    )
                     DetailSpecBadgesRow(
                         badges = detail.mediaBadges,
                         modifier = Modifier.padding(top = 4.dp),

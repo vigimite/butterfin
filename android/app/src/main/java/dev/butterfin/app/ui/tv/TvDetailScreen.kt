@@ -71,13 +71,13 @@ import dev.butterfin.app.ui.shared.DETAIL_SUBTITLES_BUTTON_TEST_TAG
 import dev.butterfin.app.ui.shared.DetailSpecBadgesRow
 import dev.butterfin.app.ui.shared.FAVORITE_BADGE_TINT
 import dev.butterfin.app.ui.shared.GENRE_PILL_SHAPE
+import dev.butterfin.app.ui.shared.ItemMetadataLine
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.PersonAvatar
 import dev.butterfin.app.ui.shared.RemoteSubtitlesOverlay
 import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.mediaVersionSpecLine
-import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.playActionLabel
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.CardClickAction
@@ -504,16 +504,13 @@ private fun TvDetailHeroBlock(
                 )
             }
 
-            val metaLine = metadataLineText(detail.metadata)
-            if (!metaLine.isNullOrBlank()) {
-                Text(
-                    text = metaLine,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colors.accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            ItemMetadataLine(
+                metadata = detail.metadata,
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
 
             DetailSpecBadgesRow(badges = detail.mediaBadges)
 

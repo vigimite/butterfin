@@ -45,11 +45,11 @@ import dev.butterfin.app.state.SeriesState
 import dev.butterfin.app.state.hasSavedTracks
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.ItemMetadataLine
 import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.episodeLabelText
 import dev.butterfin.app.ui.shared.episodeProgressStatusText
-import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.remainingMinutesBadgeText
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.MediaKind
@@ -207,14 +207,11 @@ internal fun MobileSeriesScreen(
                                         .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                val metaLine = metadataLineText(overview.metadata)
-                                if (!metaLine.isNullOrBlank()) {
-                                    Text(
-                                        text = metaLine,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.mutedText,
-                                    )
-                                }
+                                ItemMetadataLine(
+                                    metadata = overview.metadata,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.mutedText,
+                                )
                                 val synopsis = overview.overview
                                 if (!synopsis.isNullOrBlank()) {
                                     Text(
@@ -388,16 +385,13 @@ private fun MobileEpisodeRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            val metaLine = metadataLineText(episode.metadata)
-            if (!metaLine.isNullOrBlank()) {
-                Text(
-                    text = metaLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.mutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            ItemMetadataLine(
+                metadata = episode.metadata,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.mutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             val overview = episode.overview
             if (!overview.isNullOrBlank()) {
                 Text(

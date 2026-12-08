@@ -4,10 +4,10 @@ use std::collections::{HashMap, HashSet};
 use crate::domain::presentation;
 use crate::domain::{
     AdjacentEpisode, AudioChannelLayout, AudioCodec, AudioTrack, ButterfinError, CardAspect,
-    CardBadge, EpisodeItem, FavoritesFeed, IdleBackdropItem, ImageWidths, ItemDetail, ItemMetadata,
-    ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind,
-    LibraryScanStatus, LibrarySummary, MediaBadges, MediaCard, MediaKind, MediaSegment,
-    MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit, PlayMethod,
+    CardBadge, CriticRating, EpisodeItem, FavoritesFeed, IdleBackdropItem, ImageWidths, ItemDetail,
+    ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions,
+    LibraryKind, LibraryScanStatus, LibrarySummary, MediaBadges, MediaCard, MediaKind,
+    MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit, PlayMethod,
     PlaybackChapter, PlaybackPlan, PublicUser, QuickConnectSession, RemoteSubtitleResult,
     SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec, SubtitleDelivery, SubtitleMode,
     SubtitleSelection, SubtitleTrack, TrickplayTrack, VideoResolutionTier, normalize_language_code,
@@ -1508,11 +1508,23 @@ fn map_subtitle_track(base_url: &str, stream: RawMediaStream) -> SubtitleTrack {
     }
 }
 
+const CRITIC_RATING_FRESH_THRESHOLD: u32 = 60;
+
+fn map_critic_rating(raw: Option<f32>) -> Option<CriticRating> {
+    let value = raw.filter(|r| r.is_finite() && *r > 0.0)?;
+    let score = value.clamp(1.0, 100.0).round() as u32;
+    Some(CriticRating {
+        score,
+        is_fresh: score >= CRITIC_RATING_FRESH_THRESHOLD,
+    })
+}
+
 fn map_item_metadata(item: &RawBaseItem) -> ItemMetadata {
     ItemMetadata {
         year: item.production_year.filter(|&y| y > 0),
         runtime_minutes: presentation::duration_minutes(item.run_time_ticks),
         community_rating: item.community_rating.filter(|r| r.is_finite() && *r > 0.0),
+        critic_rating: map_critic_rating(item.critic_rating),
         official_rating: non_empty_trimmed(item.official_rating.as_deref()),
     }
 }
@@ -1896,6 +1908,7 @@ mod tests {
                 year: None,
                 runtime_minutes: Some(48),
                 community_rating: Some(9.9),
+                critic_rating: None,
                 official_rating: Some("TV-MA".into()),
             }
         );
@@ -1956,6 +1969,7 @@ mod tests {
                 year: Some(2021),
                 runtime_minutes: Some(155),
                 community_rating: Some(8.0),
+                critic_rating: None,
                 official_rating: Some("PG-13".into()),
             }
         );
@@ -2055,6 +2069,7 @@ mod tests {
                 year: Some(2022),
                 runtime_minutes: None,
                 community_rating: Some(8.4),
+                critic_rating: None,
                 official_rating: Some("TV-14".into()),
             }
         );
@@ -2077,6 +2092,7 @@ mod tests {
                 year: None,
                 runtime_minutes: Some(50),
                 community_rating: None,
+                critic_rating: None,
                 official_rating: None,
             }
         );
@@ -2376,6 +2392,7 @@ mod tests {
                 year: Some(2017),
                 runtime_minutes: Some(164),
                 community_rating: Some(8.0),
+                critic_rating: None,
                 official_rating: Some("R".into()),
             }
         );
@@ -3926,6 +3943,7 @@ mod tests {
                 "ProductionYear": 0,
                 "RunTimeTicks": 0,
                 "CommunityRating": 0.0,
+                "CriticRating": 0.0,
                 "OfficialRating": "   "
             })
             .to_string(),
@@ -3933,6 +3951,79 @@ mod tests {
         .unwrap();
         assert_eq!(map_item_titles(&movie_zeroed), ("Untitled".into(), None));
         assert_eq!(map_item_metadata(&movie_zeroed), ItemMetadata::default());
+
+        let fresh_int: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-fresh",
+                "Name": "Fresh",
+                "Type": "Movie",
+                "CriticRating": 60
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_item_metadata(&fresh_int).critic_rating,
+            Some(CriticRating {
+                score: 60,
+                is_fresh: true,
+            })
+        );
+
+        let rotten_float: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-rotten",
+                "Name": "Rotten",
+                "Type": "Movie",
+                "CriticRating": 59.4
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_item_metadata(&rotten_float).critic_rating,
+            Some(CriticRating {
+                score: 59,
+                is_fresh: false,
+            })
+        );
+
+        let clamped_high: RawBaseItem = decode(
+            &json!({
+                "Id": "mov-high",
+                "Name": "Over",
+                "Type": "Movie",
+                "CriticRating": 145.6
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            map_item_metadata(&clamped_high).critic_rating,
+            Some(CriticRating {
+                score: 100,
+                is_fresh: true,
+            })
+        );
+
+        assert_eq!(map_critic_rating(Some(-10.0)), None);
+        assert_eq!(map_critic_rating(Some(f32::NAN)), None);
+        assert_eq!(map_critic_rating(Some(f32::INFINITY)), None);
+        assert_eq!(map_critic_rating(Some(f32::NEG_INFINITY)), None);
+        assert_eq!(
+            map_critic_rating(Some(59.5)),
+            Some(CriticRating {
+                score: 60,
+                is_fresh: true,
+            })
+        );
+        assert_eq!(
+            map_critic_rating(Some(0.2)),
+            Some(CriticRating {
+                score: 1,
+                is_fresh: false,
+            })
+        );
     }
 
     #[test]

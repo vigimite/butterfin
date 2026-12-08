@@ -155,6 +155,8 @@ pub(super) struct RawBaseItem {
     #[serde(default)]
     pub(super) community_rating: Option<f32>,
     #[serde(default)]
+    pub(super) critic_rating: Option<f32>,
+    #[serde(default)]
     pub(super) official_rating: Option<String>,
     #[serde(default)]
     pub(super) series_name: Option<String>,

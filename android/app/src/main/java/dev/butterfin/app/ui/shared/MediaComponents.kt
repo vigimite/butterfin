@@ -17,8 +17,10 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,7 +60,10 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -651,25 +656,118 @@ fun itemSubtitleText(
         }
     }
 
+private const val CRITIC_ICON_INLINE_ID = "critic-rating-icon"
+
+internal fun hasItemMetadata(metadata: ItemMetadata): Boolean =
+    (metadata.year ?: 0u) > 0u ||
+        (metadata.runtimeMinutes ?: 0u) > 0u ||
+        metadata.communityRating?.let { it.isFinite() && it > 0f } == true ||
+        metadata.criticRating?.let { it.score in 1u..100u } == true ||
+        !metadata.officialRating.isNullOrBlank()
+
 @Composable
-fun metadataLineText(metadata: ItemMetadata): String? {
-    val parts =
+fun ItemMetadataLine(
+    metadata: ItemMetadata,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+    fallbackText: String? = null,
+) {
+    val separator = stringResource(R.string.metadata_separator)
+    val critic = metadata.criticRating?.takeIf { it.score in 1u..100u }
+    val beforeCritic =
         buildList {
             metadata.year?.takeIf { it > 0u }?.let { add(it.toString()) }
             metadata.runtimeMinutes?.takeIf { it > 0u }?.let { add(durationMinutesText(it)) }
             metadata.communityRating?.takeIf { it.isFinite() && it > 0f }?.let {
                 add(stringResource(R.string.metadata_rating, it))
             }
-            metadata.officialRating
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { add(it) }
         }
-    return if (parts.isEmpty()) {
-        null
-    } else {
-        parts.joinToString(stringResource(R.string.metadata_separator))
+    val criticScoreText = critic?.let { stringResource(R.string.metadata_critic_rating, it.score.toInt()) }
+    val criticDescription =
+        critic?.let {
+            stringResource(
+                if (it.isFresh) {
+                    R.string.metadata_critic_fresh_description
+                } else {
+                    R.string.metadata_critic_rotten_description
+                },
+            )
+        }
+    val officialRating = metadata.officialRating?.trim()?.takeIf { it.isNotEmpty() }
+
+    if (beforeCritic.isEmpty() && critic == null && officialRating == null) {
+        val fallback = fallbackText?.takeIf { it.isNotBlank() } ?: return
+        Text(
+            text = fallback,
+            style = style,
+            color = color,
+            maxLines = maxLines,
+            overflow = overflow,
+            modifier = modifier,
+        )
+        return
     }
+
+    val annotated =
+        buildAnnotatedString {
+            var hasWritten = false
+            for (part in beforeCritic) {
+                if (hasWritten) append(separator)
+                append(part)
+                hasWritten = true
+            }
+            if (critic != null && criticScoreText != null && criticDescription != null) {
+                if (hasWritten) append(separator)
+                appendInlineContent(CRITIC_ICON_INLINE_ID, alternateText = criticDescription)
+                append('\u00A0')
+                append(criticScoreText)
+                hasWritten = true
+            }
+            if (officialRating != null) {
+                if (hasWritten) append(separator)
+                append(officialRating)
+            }
+        }
+
+    val iconSize = if (style.fontSize.isSp) style.fontSize else 14.sp
+    val inlineContent =
+        if (critic != null) {
+            val isFresh = critic.isFresh
+            remember(isFresh, iconSize) {
+                val icon = if (isFresh) ButterfinIcons.CriticFresh else ButterfinIcons.CriticRotten
+                mapOf(
+                    CRITIC_ICON_INLINE_ID to
+                        InlineTextContent(
+                            Placeholder(
+                                width = iconSize,
+                                height = iconSize,
+                                placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+                            ),
+                        ) {
+                            Image(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        },
+                )
+            }
+        } else {
+            emptyMap()
+        }
+
+    Text(
+        text = annotated,
+        inlineContent = inlineContent,
+        style = style,
+        color = color,
+        maxLines = maxLines,
+        overflow = overflow,
+        modifier = modifier,
+    )
 }
 
 @Composable

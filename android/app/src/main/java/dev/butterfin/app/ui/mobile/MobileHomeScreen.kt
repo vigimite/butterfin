@@ -64,9 +64,9 @@ import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.ItemMetadataLine
 import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.itemSubtitleText
-import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.railTitle
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaCard
@@ -451,9 +451,7 @@ private fun MobileHomeHeroPage(
             MediaKind.OTHER,
             -> stringResource(R.string.home_hero_open_details, card.title)
         }
-    val metadataLine =
-        metadataLineText(card.metadata)?.takeIf { it.isNotBlank() }
-            ?: itemSubtitleText(card.subtitle)
+    val fallbackSubtitle = itemSubtitleText(card.subtitle)
 
     Box(
         modifier =
@@ -526,15 +524,14 @@ private fun MobileHomeHeroPage(
                 maxLines = if (isCompactLandscape) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!metadataLine.isNullOrBlank()) {
-                Text(
-                    text = metadataLine,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            ItemMetadataLine(
+                metadata = card.metadata,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fallbackText = fallbackSubtitle,
+            )
             val overview = card.overview
             if (!isCompactLandscape && !overview.isNullOrBlank()) {
                 Text(

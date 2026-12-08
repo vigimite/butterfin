@@ -225,6 +225,9 @@
     <string name="duration_minutes">%1$dm</string>
     <string name="duration_hours_minutes">%1$dh %2$dm</string>
     <string name="metadata_rating">★ %1$.1f</string>
+    <string name="metadata_critic_rating">%1$d%%</string>
+    <string name="metadata_critic_fresh_description">Fresh critic rating</string>
+    <string name="metadata_critic_rotten_description">Rotten critic rating</string>
     <string name="metadata_separator">" · "</string>
     <string name="episode_season_number">S%1$d E%2$d</string>
     <string name="episode_number_only">E%1$d</string>

@@ -1793,9 +1793,9 @@ fn storage_err(err: rusqlite::Error) -> ButterfinError {
 mod tests {
     use super::*;
     use crate::domain::{
-        CardAspect, CardBadge, CardClickAction, ItemMetadata, ItemSubtitle, LibraryFilters,
-        LibraryKind, LibrarySortBy, LibrarySummary, MediaCard, MediaKind, MediaRail, RailKind,
-        SortOrder, WatchStatusFilter,
+        CardAspect, CardBadge, CardClickAction, CriticRating, ItemMetadata, ItemSubtitle,
+        LibraryFilters, LibraryKind, LibrarySortBy, LibrarySummary, MediaCard, MediaKind,
+        MediaRail, RailKind, SortOrder, WatchStatusFilter,
     };
 
     fn sample_home_feed() -> HomeFeed {
@@ -1828,6 +1828,10 @@ mod tests {
                             year: None,
                             runtime_minutes: Some(42),
                             community_rating: Some(8.4),
+                            critic_rating: Some(CriticRating {
+                                score: 96,
+                                is_fresh: true,
+                            }),
                             official_rating: Some("TV-14".into()),
                         },
                         overview: Some("Cassian searches for his sister.".into()),
@@ -4657,7 +4661,7 @@ mod tests {
         let store = SqliteStore::open(tmp.path().to_str().unwrap()).unwrap();
         let legacy_json = r#"{
             "libraries":[{"id":"lib-mov","name":"Movies","kind":"Movies"}],
-            "rails":[{"id":"latest-lib-mov","kind":{"Latest":{"library_name":"Movies"}},"items":[]}]
+            "rails":[{"id":"latest-lib-mov","kind":{"Latest":{"library_name":"Movies"}},"items":[{"id":"mov-1","title":"Dune","subtitle":null,"metadata":{"year":2021,"runtime_minutes":155,"community_rating":8.0,"official_rating":"PG-13"},"overview":null,"badge":null,"kind":"Movie","aspect":"Poster","click_action":"Play","series_id":null,"series_name":null,"image_url":null,"backdrop_url":null,"progress_fraction":null,"can_resume":false,"is_played":false,"is_favorite":false}]}]
         }"#;
         {
             let state = store.lock().unwrap();
@@ -4678,5 +4682,6 @@ mod tests {
                 library_name: "Movies".into(),
             }
         );
+        assert_eq!(loaded.rails[0].items[0].metadata.critic_rating, None);
     }
 }

@@ -9,8 +9,8 @@ use crate::sqlite::SqliteStore;
 pub use crate::domain::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioChannelLayout, AudioCodec,
     AudioCodecPreference, AudioNormalizationMode, AudioTrack, BitrateOption, ButterfinError,
-    CardAspect, CardBadge, CardClickAction, DateFormatPreference, DiscoveredServer, DisplayProfile,
-    EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, HomeLayoutPreferences,
+    CardAspect, CardBadge, CardClickAction, CriticRating, DateFormatPreference, DiscoveredServer,
+    DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, HomeLayoutPreferences,
     HomeSectionConfig, HomeSectionId, IdleBackdropItem, IdleTimeoutOption, ItemDetail,
     ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions,
     LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibraryScanStatus, LibrarySortBy,

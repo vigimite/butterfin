@@ -8,6 +8,10 @@ import androidx.compose.ui.unit.dp
 import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.MediaKind
 
+private val CRITIC_FRESH_RED = Color(0xFFFA320A)
+private val CRITIC_FRESH_GREEN = Color(0xFF2FB84A)
+private val CRITIC_ROTTEN_GREEN = Color(0xFF4BB543)
+
 object ButterfinIcons {
     val Home: ImageVector by lazy {
         vector("Home") {
@@ -1336,6 +1340,61 @@ object ButterfinIcons {
                 lineTo(19f, 8.41f)
                 lineTo(15.41f, 12f)
                 lineTo(19f, 15.59f)
+                close()
+            }
+        }
+    }
+
+    val CriticFresh: ImageVector by lazy {
+        vector("CriticFresh") {
+            path(fill = SolidColor(CRITIC_FRESH_RED)) {
+                moveTo(12f, 7.5f)
+                curveTo(9.8f, 6.2f, 5.2f, 6.8f, 3.8f, 10.6f)
+                curveTo(2.4f, 14.4f, 4.6f, 20.6f, 9.6f, 21.4f)
+                curveTo(10.8f, 21.6f, 11.5f, 21.2f, 12f, 21.0f)
+                curveTo(12.5f, 21.2f, 13.2f, 21.6f, 14.4f, 21.4f)
+                curveTo(19.4f, 20.6f, 21.6f, 14.4f, 20.2f, 10.6f)
+                curveTo(18.8f, 6.8f, 14.2f, 6.2f, 12f, 7.5f)
+                close()
+            }
+            path(fill = SolidColor(CRITIC_FRESH_GREEN)) {
+                moveTo(12f, 2.8f)
+                lineTo(13.1f, 3.2f)
+                lineTo(12.6f, 6.2f)
+                lineTo(16.2f, 5.2f)
+                lineTo(14.3f, 7.4f)
+                lineTo(17.2f, 8.8f)
+                lineTo(13.3f, 8.6f)
+                lineTo(12f, 10.1f)
+                lineTo(10.7f, 8.6f)
+                lineTo(6.8f, 8.8f)
+                lineTo(9.7f, 7.4f)
+                lineTo(7.8f, 5.2f)
+                lineTo(11.4f, 6.2f)
+                lineTo(10.9f, 3.2f)
+                close()
+            }
+        }
+    }
+
+    val CriticRotten: ImageVector by lazy {
+        vector("CriticRotten") {
+            path(fill = SolidColor(CRITIC_ROTTEN_GREEN)) {
+                moveTo(12.2f, 2.6f)
+                curveTo(13.5f, 2.6f, 13.8f, 5.4f, 14.8f, 6.3f)
+                curveTo(16.1f, 7.4f, 19.2f, 5.3f, 20.2f, 6.6f)
+                curveTo(21.2f, 7.9f, 18.0f, 9.7f, 18.2f, 11.4f)
+                curveTo(18.4f, 13.0f, 21.8f, 13.8f, 21.2f, 15.4f)
+                curveTo(20.6f, 17.0f, 17.6f, 15.4f, 16.4f, 16.6f)
+                curveTo(15.2f, 17.8f, 16.4f, 20.9f, 14.8f, 21.3f)
+                curveTo(13.2f, 21.7f, 12.6f, 18.4f, 11.0f, 18.4f)
+                curveTo(9.4f, 18.4f, 8.2f, 21.4f, 6.7f, 20.6f)
+                curveTo(5.2f, 19.8f, 7.2f, 16.9f, 6.4f, 15.5f)
+                curveTo(5.6f, 14.1f, 2.4f, 14.6f, 2.6f, 12.8f)
+                curveTo(2.8f, 11.0f, 6.2f, 11.4f, 7.0f, 9.8f)
+                curveTo(7.8f, 8.2f, 5.4f, 5.8f, 6.8f, 4.7f)
+                curveTo(8.2f, 3.6f, 9.6f, 6.8f, 10.9f, 6.2f)
+                curveTo(11.8f, 5.8f, 11.0f, 2.6f, 12.2f, 2.6f)
                 close()
             }
         }

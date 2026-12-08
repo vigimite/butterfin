@@ -31,8 +31,7 @@ use dto::{
     RawPublicUser, RawQuickConnectResult, RawRemoteSubtitleInfo, RawScheduledTask, decode,
 };
 
-const HOME_FIELDS: &str = "Overview,CommunityRating,OfficialRating";
-const EPISODE_FIELDS: &str = "Overview,CommunityRating,OfficialRating";
+const OVERVIEW_FIELD: &str = "Overview";
 const PLAYBACK_FIELDS: &str = "Chapters,Trickplay,MediaSources";
 const USER_PROFILE_CACHE_TTL: Duration = Duration::from_secs(2);
 
@@ -1844,7 +1843,7 @@ fn build_home_resume_request(base: &str, uid: &str) -> (String, [(&'static str, 
         [
             ("Limit", "20"),
             ("Recursive", "true"),
-            ("Fields", HOME_FIELDS),
+            ("Fields", OVERVIEW_FIELD),
             ("ImageTypeLimit", "1"),
             ("EnableImageTypes", "Primary,Backdrop,Thumb"),
             ("MediaTypes", "Video"),
@@ -1862,7 +1861,7 @@ fn build_home_next_up_request<'a>(
         [
             ("UserId", uid),
             ("Limit", "20"),
-            ("Fields", HOME_FIELDS),
+            ("Fields", OVERVIEW_FIELD),
             ("ImageTypeLimit", "1"),
             ("EnableImageTypes", "Primary,Backdrop,Thumb"),
             ("EnableResumable", "false"),
@@ -1881,7 +1880,7 @@ fn build_home_latest_request<'a>(
         [
             ("ParentId", parent_id),
             ("Limit", "20"),
-            ("Fields", HOME_FIELDS),
+            ("Fields", OVERVIEW_FIELD),
             ("ImageTypeLimit", "1"),
             ("EnableImageTypes", "Primary,Backdrop,Thumb"),
         ],
@@ -1920,7 +1919,7 @@ fn build_home_favorites_request(
             ("SortBy", "SortName"),
             ("SortOrder", "Ascending"),
             ("Limit", "20"),
-            ("Fields", HOME_FIELDS),
+            ("Fields", OVERVIEW_FIELD),
             ("ImageTypeLimit", "1"),
             ("EnableImageTypes", "Primary,Backdrop,Thumb"),
             ("EnableTotalRecordCount", "false"),
@@ -1940,7 +1939,7 @@ fn build_home_collections_request(
             ("SortBy", "SortName"),
             ("SortOrder", "Ascending"),
             ("Limit", "20"),
-            ("Fields", HOME_FIELDS),
+            ("Fields", OVERVIEW_FIELD),
             ("ImageTypeLimit", "1"),
             ("EnableImageTypes", "Primary,Backdrop,Thumb"),
             ("EnableTotalRecordCount", "false"),
@@ -2974,7 +2973,7 @@ fn build_season_episodes_request<'a>(
         [
             ("SeasonId", season_id),
             ("UserId", uid),
-            ("Fields", EPISODE_FIELDS),
+            ("Fields", OVERVIEW_FIELD),
             ("EnableUserData", "true"),
             ("ImageTypeLimit", "1"),
             ("EnableImageTypes", "Primary,Thumb,Backdrop"),
@@ -4524,8 +4523,8 @@ mod tests {
         assert_eq!(episodes_url, "https://jf.local/Shows/ser-1/Episodes");
         assert!(episodes_query.contains(&("SeasonId", "sea-3")));
         assert!(episodes_query.contains(&("UserId", "usr-1")));
-        assert!(episodes_query.contains(&("Fields", EPISODE_FIELDS)));
-        assert!(!EPISODE_FIELDS.contains("PrimaryImageAspectRatio"));
+        assert!(episodes_query.contains(&("Fields", OVERVIEW_FIELD)));
+        assert!(!OVERVIEW_FIELD.contains("PrimaryImageAspectRatio"));
         assert!(episodes_query.contains(&("EnableUserData", "true")));
         assert!(episodes_query.contains(&("EnableTotalRecordCount", "false")));
 
@@ -5821,25 +5820,24 @@ mod tests {
 
     #[test]
     fn home_requests_keep_overview_and_backdrops_drop_unused_aspect_ratio_and_skip_counts() {
-        assert!(!HOME_FIELDS.contains("PrimaryImageAspectRatio"));
-        assert!(HOME_FIELDS.contains("Overview"));
+        assert_eq!(OVERVIEW_FIELD, "Overview");
 
         let (resume_url, resume_query) = build_home_resume_request("https://jf.local", "usr-1");
         assert_eq!(resume_url, "https://jf.local/Users/usr-1/Items/Resume");
-        assert!(resume_query.contains(&("Fields", HOME_FIELDS)));
+        assert!(resume_query.contains(&("Fields", OVERVIEW_FIELD)));
         assert!(resume_query.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb")));
         assert!(resume_query.contains(&("EnableTotalRecordCount", "false")));
 
         let (next_up_url, next_up_query) = build_home_next_up_request("https://jf.local", "usr-1");
         assert_eq!(next_up_url, "https://jf.local/Shows/NextUp");
-        assert!(next_up_query.contains(&("Fields", HOME_FIELDS)));
+        assert!(next_up_query.contains(&("Fields", OVERVIEW_FIELD)));
         assert!(next_up_query.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb")));
         assert!(next_up_query.contains(&("EnableTotalRecordCount", "false")));
 
         let (latest_url, latest_query) =
             build_home_latest_request("https://jf.local", "usr-1", "lib-1");
         assert_eq!(latest_url, "https://jf.local/Users/usr-1/Items/Latest");
-        assert!(latest_query.contains(&("Fields", HOME_FIELDS)));
+        assert!(latest_query.contains(&("Fields", OVERVIEW_FIELD)));
         assert!(latest_query.contains(&("EnableImageTypes", "Primary,Backdrop,Thumb")));
     }
 

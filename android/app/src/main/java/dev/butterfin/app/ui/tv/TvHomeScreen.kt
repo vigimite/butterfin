@@ -47,8 +47,8 @@ import dev.butterfin.app.state.AnchorBounds
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.ItemMetadataLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
-import dev.butterfin.app.ui.shared.metadataLineText
 import dev.butterfin.app.ui.shared.railTitle
 import kotlinx.coroutines.delay
 import uniffi.butterfin_core.CardAspect
@@ -429,7 +429,6 @@ private fun TvHomeHero(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val subtitle = itemSubtitleText(card.subtitle, includeYear = card.metadata.year == null)
-                val metaLine = metadataLineText(card.metadata)
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
@@ -439,15 +438,13 @@ private fun TvHomeHero(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (!metaLine.isNullOrBlank()) {
-                    Text(
-                        text = metaLine,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.accent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                ItemMetadataLine(
+                    metadata = card.metadata,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 val overview = card.overview
                 if (!overview.isNullOrBlank()) {
                     Spacer(Modifier.height(2.dp))
