@@ -33,7 +33,7 @@ env:
 jobs:
   ci:
     name: Stage 1 CI checks
-    uses: $/.github/workflows/ci.yml
+    uses: ./.github/workflows/ci.yml
     with:
       run-package: false
 
