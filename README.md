@@ -1,7 +1,9 @@
 <p align="center">
   <img src="assets/store/feature-graphic-1024x500.png" alt="Butterfin: Simple, fast Jellyfin for Android TV and Android" width="100%" />
   <br />
-  <sub>Sample artwork from <a href="https://studio.blender.org/films/">Blender Studio</a> (CC-BY).</sub>
+  <a href="https://butterfin.dev">butterfin.dev</a> &middot; <a href="https://butterfin.dev/support/">Support</a> &middot; <a href="https://butterfin.dev/privacy/">Privacy</a>
+  <br />
+  <sub>Sample artwork from <a href="https://studio.blender.org/films/">Blender Studio</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</sub>
 </p>
 
 > Early development. Currently built from source with no prebuilt releases yet.

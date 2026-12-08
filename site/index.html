@@ -4,23 +4,68 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#100D17">
-  <meta name="description" content="Butterfin is a fast, native open-source Jellyfin client for Android TV and Android built with Jetpack Compose, Media3, and a shared Rust core.">
-  <title>Butterfin | Fast Native Jellyfin Client for Android TV and Android</title>
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Simple, fast open-source Jellyfin client for Android TV and Android built with Jetpack Compose, Media3, and a shared Rust core.">
+  <title>Butterfin — Fast Native Jellyfin Client for Android TV &amp; Android</title>
+  <link rel="canonical" href="https://butterfin.dev/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Butterfin">
+  <meta property="og:title" content="Butterfin — Fast Native Jellyfin Client for Android TV &amp; Android">
+  <meta property="og:description" content="Simple, fast open-source Jellyfin client for Android TV and Android built with Jetpack Compose, Media3, and a shared Rust core.">
+  <meta property="og:url" content="https://butterfin.dev/">
+  <meta property="og:image" content="https://butterfin.dev/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Butterfin running on Android TV and an Android phone">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Butterfin — Fast Native Jellyfin Client for Android TV &amp; Android">
+  <meta name="twitter:description" content="Simple, fast open-source Jellyfin client for Android TV and Android built with Jetpack Compose, Media3, and a shared Rust core.">
+  <meta name="twitter:image" content="https://butterfin.dev/assets/og-card.png">
   <link rel="icon" type="image/svg+xml" href="/assets/butterfin-icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="/assets/favicon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "Butterfin",
+      "description": "Simple, fast open-source Jellyfin client for Android TV and Android built with Jetpack Compose, Media3, and a shared Rust core.",
+      "url": "https://butterfin.dev/",
+      "image": "https://butterfin.dev/assets/og-card.png",
+      "applicationCategory": "MultimediaApplication",
+      "operatingSystem": "Android 8.0+, Android TV",
+      "isAccessibleForFree": true,
+      "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+      "downloadUrl": "https://github.com/vigimite/butterfin/releases",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      }
+    }
+  </script>
+  <script>
+    try {
+      var a = localStorage.getItem('butterfin-accent');
+      if (a && /^(lavender|butter|sky|coral|sage|amber)$/.test(a)) {
+        document.documentElement.dataset.accent = a;
+      }
+    } catch (_) {}
+  </script>
   <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/site.js"></script>
 </head>
 <body>
   <a class="skip-link visually-hidden" href="#main-content">Skip to main content</a>
 
   <header class="site-header">
-    <div class="container header-inner">
-      <a class="brand" href="/">
-        <img src="/assets/butterfin-icon.svg" alt="" width="34" height="34">
+    <div class="container header-shell">
+      <a class="brand" href="/" aria-current="page">
+        <img src="/assets/butterfin-icon.svg" alt="" width="30" height="30">
         <span>Butterfin</span>
       </a>
       <nav class="site-nav" aria-label="Primary">
         <ul>
-          <li><a href="/" aria-current="page">Home</a></li>
           <li><a href="/privacy/">Privacy</a></li>
           <li><a href="/support/">Support</a></li>
           <li><a href="https://github.com/vigimite/butterfin">GitHub</a></li>
@@ -31,103 +76,287 @@
 
   <main>
     <section class="hero">
-      <div class="container">
-        <img class="hero-mark" src="/assets/butterfin-icon.svg" alt="" width="68" height="68">
-        <h1 id="main-content" tabindex="-1">Butterfin</h1>
-        <p class="hero-pitch">A fast, native Jellyfin client for Android TV and Android.</p>
+      <div class="hero-backdrop" aria-hidden="true"></div>
+      <div class="container hero-inner">
+        <p class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          Android TV &amp; Android &middot; Open Source
+        </p>
+
+        <h1 id="main-content" tabindex="-1">Simple, fast Jellyfin.</h1>
+
+        <p class="hero-pitch">
+          Native Android TV and mobile app, powered by Rust and Media3.
+        </p>
+
         <div class="hero-actions">
-          <a class="button button-primary" href="https://github.com/vigimite/butterfin/releases">Download APK on GitHub</a>
-          <a class="button button-secondary" href="https://github.com/vigimite/butterfin">View Source (GPL-3.0)</a>
+          <a class="button button-primary" href="https://github.com/vigimite/butterfin/releases">
+            <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M10 3.5v9m0 0-3.5-3.5M10 12.5l3.5-3.5M4 15.5h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            Download APK
+          </a>
         </div>
-        <p class="hero-meta">Android 8.0+ and Android TV &middot; Free, open source, zero telemetry &middot; Google Play listing coming soon</p>
-        <div class="hero-media">
-          <img
-            src="/assets/hero-showcase.webp"
-            alt="Butterfin running on Android TV and an Android phone showing the home screen"
-            width="1840"
-            height="980"
-            fetchpriority="high"
-          >
+
+        <p class="hero-meta">Android 8.0+ &middot; GPL-3.0 &middot; Zero telemetry &middot; Google Play soon</p>
+
+        <div class="hero-stage">
+          <div class="stage-aura" aria-hidden="true"></div>
+          <figure class="device-layer device-tv">
+            <img
+              src="/assets/tv-home.webp"
+              alt="Butterfin Android TV home screen with featured hero artwork and media rows"
+              width="1328"
+              height="770"
+              fetchpriority="high"
+            >
+          </figure>
+          <figure class="device-layer device-phone">
+            <img
+              src="/assets/mobile-home.webp"
+              alt="Butterfin Android phone home screen with hero carousel and shelves"
+              width="494"
+              height="1007"
+            >
+          </figure>
+          <div class="stage-floor" aria-hidden="true"></div>
+        </div>
+
+        <div class="accent-bar" role="group" aria-label="Preview Butterfin accent themes">
+          <button type="button" class="swatch" data-set-accent="lavender" aria-pressed="true">
+            <span class="swatch-dot" style="--swatch: #a78bfa" aria-hidden="true"></span>
+            <span>Lavender</span>
+          </button>
+          <button type="button" class="swatch" data-set-accent="butter" aria-pressed="false">
+            <span class="swatch-dot" style="--swatch: #e8c15a" aria-hidden="true"></span>
+            <span>Butter</span>
+          </button>
+          <button type="button" class="swatch" data-set-accent="sky" aria-pressed="false">
+            <span class="swatch-dot" style="--swatch: #38bdf8" aria-hidden="true"></span>
+            <span>Sky</span>
+          </button>
+          <button type="button" class="swatch" data-set-accent="coral" aria-pressed="false">
+            <span class="swatch-dot" style="--swatch: #f47265" aria-hidden="true"></span>
+            <span>Coral</span>
+          </button>
+          <button type="button" class="swatch" data-set-accent="sage" aria-pressed="false">
+            <span class="swatch-dot" style="--swatch: #6ee7b7" aria-hidden="true"></span>
+            <span>Sage</span>
+          </button>
+          <button type="button" class="swatch" data-set-accent="amber" aria-pressed="false">
+            <span class="swatch-dot" style="--swatch: #f59e0b" aria-hidden="true"></span>
+            <span>Amber</span>
+          </button>
         </div>
       </div>
     </section>
 
-    <section class="section">
+    <section class="section showcase-section">
       <div class="container">
-        <h2>Built to stay fast on living-room hardware</h2>
-        <p class="section-lead">
-          One native app pairing a dedicated 10-foot D-pad interface for Android TV with a touch-first mobile experience, backed by a shared Rust core and Media3 playback.
-        </p>
-        <ul class="feature-grid" role="list">
+        <div class="showcase-head">
+          <h2>Built for couch &amp; pocket.</h2>
+          <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="App previews">
+            <button type="button" role="tab" id="tab-player" aria-selected="true" focusgroupstart>Direct Play</button>
+            <button type="button" role="tab" id="tab-library" aria-selected="false">Library</button>
+            <button type="button" role="tab" id="tab-mobile" aria-selected="false">Mobile</button>
+            <button type="button" role="tab" id="tab-tv" aria-selected="false">TV Home</button>
+          </div>
+        </div>
+
+        <div class="showcase-panels">
+          <div role="tabpanel" aria-labelledby="tab-player" tabindex="0">
+            <div class="stage-view">
+              <div class="stage-canvas">
+                <figure class="stage-media">
+                  <img
+                    src="/assets/tv-player.webp"
+                    alt="Butterfin Android TV video player showing Trickplay scrubbing preview, chapters, and Stats for Nerds"
+                    width="1328"
+                    height="770"
+                    fetchpriority="low"
+                  >
+                </figure>
+              </div>
+              <div class="stage-caption">
+                <div class="stage-copy">
+                  <h3>Direct Play first.</h3>
+                  <p>HDR and audio codec negotiation with Trickplay scrubbing previews.</p>
+                </div>
+                <ul class="spec-chips" role="list">
+                  <li>Media3</li>
+                  <li>HDR10</li>
+                  <li>Trickplay</li>
+                  <li>Auto-Skip Intros</li>
+                  <li>Stats for Nerds</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-library" hidden="until-found">
+            <div class="stage-view">
+              <div class="stage-canvas stage-canvas-duo">
+                <figure class="stage-media stage-phone">
+                  <img
+                    src="/assets/mobile-library.webp"
+                    alt="Butterfin mobile library grid with filter chips and A-Z jump bar"
+                    width="494"
+                    height="1007"
+                    loading="lazy"
+                  >
+                </figure>
+                <figure class="stage-media stage-phone stage-phone-offset">
+                  <img
+                    src="/assets/mobile-detail.webp"
+                    alt="Butterfin mobile movie detail screen with 4K HDR10 badges, subtitle downloads, and version picker"
+                    width="494"
+                    height="1007"
+                    loading="lazy"
+                  >
+                </figure>
+              </div>
+              <div class="stage-caption">
+                <div class="stage-copy">
+                  <h3>Browse without friction.</h3>
+                  <p>Persistent library filters, A&ndash;Z jump bar, and multi-version switching.</p>
+                </div>
+                <ul class="spec-chips" role="list">
+                  <li>A&ndash;Z Jump</li>
+                  <li>4K / 1080p Versions</li>
+                  <li>Subtitle Downloads</li>
+                  <li>Continue Watching</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-mobile" hidden="until-found">
+            <div class="stage-view">
+              <div class="stage-canvas">
+                <figure class="stage-media stage-landscape">
+                  <img
+                    src="/assets/mobile-player.webp"
+                    alt="Butterfin mobile landscape video player with chapters, touch lock, and playback controls"
+                    width="1276"
+                    height="616"
+                    loading="lazy"
+                  >
+                </figure>
+              </div>
+              <div class="stage-caption">
+                <div class="stage-copy">
+                  <h3>Touch-first controls.</h3>
+                  <p>Swipe for seek, brightness, and volume, with PiP and touch lock.</p>
+                </div>
+                <ul class="spec-chips" role="list">
+                  <li>Picture-in-Picture</li>
+                  <li>2&times; Hold</li>
+                  <li>Touch Lock</li>
+                  <li>Chapter Scrubber</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-tv" hidden="until-found">
+            <div class="stage-view">
+              <div class="stage-canvas">
+                <figure class="stage-media">
+                  <img
+                    src="/assets/tv-home.webp"
+                    alt="Butterfin Android TV home screen with featured hero artwork and media rows"
+                    width="1328"
+                    height="770"
+                    loading="lazy"
+                  >
+                </figure>
+              </div>
+              <div class="stage-caption">
+                <div class="stage-copy">
+                  <h3>Made for the remote.</h3>
+                  <p>Crisp D-pad focus and smooth scrolling even on budget TV sticks.</p>
+                </div>
+                <ul class="spec-chips" role="list">
+                  <li>Custom Home Rows</li>
+                  <li>Quick Connect</li>
+                  <li>Frame-Rate Match</li>
+                  <li>Ambient Idle</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="credit">Sample artwork shown in screenshots from <a href="https://studio.blender.org/films/">Blender Studio</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</p>
+      </div>
+    </section>
+
+    <section class="section specs-section">
+      <div class="container">
+        <div class="section-head section-head-compact">
+          <h2>Fast by design.</h2>
+        </div>
+
+        <ul class="spec-grid" role="list">
           <li>
-            <h3>10-Foot TV &amp; Mobile UI</h3>
-            <p>Predictable D-pad navigation, crisp focus states, and smooth scrolling even on modest Android TV sticks, plus touch gestures and Picture-in-Picture on phones.</p>
+            <svg class="spec-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M13 3L4 14h7l-1 7 9-11h-7l1-7Z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <h3>Shared Rust core</h3>
+            <p>Off-main-thread caching, SQLite WAL, and fast cold starts via UniFFI.</p>
           </li>
+
           <li>
-            <h3>Rust Core &amp; Media3 Direct Play</h3>
-            <p>Device HDR and audio codec negotiation favors Direct Play or audio-only remuxing, alongside Trickplay scrubbing previews and opt-in TV frame-rate matching.</p>
+            <svg class="spec-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="12" rx="2" stroke="currentColor" stroke-width="1.75"/>
+              <path d="M8 21h8M12 17v4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+            </svg>
+            <h3>Direct Play &amp; HDR</h3>
+            <p>Media3 codec negotiation, Trickplay previews, and opt-in TV frame-rate matching.</p>
           </li>
+
           <li>
-            <h3>Subtitles &amp; Audio Control</h3>
-            <p>Per-series audio and subtitle track memory, live sync offsets, custom subtitle styling, in-player subtitle search and download, and Dialogue Boost / Night Mode.</p>
+            <svg class="spec-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+            </svg>
+            <h3>Subtitles &amp; audio</h3>
+            <p>Per-series track memory, live sync offsets, subtitle search, and Dialogue Boost.</p>
           </li>
+
           <li>
-            <h3>Private &amp; Multi-Server Ready</h3>
-            <p>Connects solely to your Jellyfin server(s) with automatic LAN/remote failover, multi-account PIN locks, and zero analytics, ads, or third-party tracking.</p>
+            <svg class="spec-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M5 12.5a9.9 9.9 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+            </svg>
+            <h3>LAN &amp; remote failover</h3>
+            <p>Prefers local network automatically when home, with PIN-locked multi-server profiles.</p>
+          </li>
+
+          <li>
+            <svg class="spec-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.75"/>
+              <path d="M12 3.5a8.5 8.5 0 0 1 0 17" fill="currentColor" fill-opacity="0.22"/>
+            </svg>
+            <h3>Six accent themes</h3>
+            <p>Tailored dark palettes, customizable Home shelves, and an ambient TV idle screen.</p>
+          </li>
+
+          <li>
+            <svg class="spec-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 3.5 5 6.5v5.2c0 4.5 3 8.1 7 9.3 4-1.2 7-4.8 7-9.3V6.5l-7-3Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>
+            </svg>
+            <h3>Zero telemetry</h3>
+            <p>Talks only to your Jellyfin server. Requests <code>INTERNET</code> only. GPL-3.0.</p>
           </li>
         </ul>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="container">
-        <h2>Screenshots</h2>
-        <p class="section-lead">Native interfaces tailored to both the couch and your pocket.</p>
-
-        <div class="gallery-tv">
-          <figure class="shot">
-            <img src="/assets/tv-home.webp" alt="Butterfin Android TV home screen with featured hero artwork and media rows" width="1328" height="770" loading="lazy">
-            <figcaption>Android TV Home</figcaption>
-          </figure>
-          <figure class="shot">
-            <img src="/assets/tv-player.webp" alt="Butterfin Android TV video player showing playback timeline and track controls" width="1328" height="770" loading="lazy">
-            <figcaption>Android TV Player</figcaption>
-          </figure>
-        </div>
-
-        <div class="gallery-mobile">
-          <figure class="shot">
-            <img src="/assets/mobile-home.webp" alt="Butterfin mobile home screen with hero carousel and media shelves" width="494" height="1007" loading="lazy">
-            <figcaption>Mobile Home</figcaption>
-          </figure>
-          <figure class="shot">
-            <img src="/assets/mobile-library.webp" alt="Butterfin mobile library grid with filter and sort options" width="494" height="1007" loading="lazy">
-            <figcaption>Mobile Library</figcaption>
-          </figure>
-          <figure class="shot">
-            <img src="/assets/mobile-detail.webp" alt="Butterfin mobile movie detail screen with playback metadata and version picker" width="494" height="1007" loading="lazy">
-            <figcaption>Mobile Detail</figcaption>
-          </figure>
-        </div>
-
-        <div class="gallery-mobile-wide">
-          <figure class="shot">
-            <img src="/assets/mobile-player.webp" alt="Butterfin mobile landscape video player with transport and track controls" width="1276" height="616" loading="lazy">
-            <figcaption>Mobile Player</figcaption>
-          </figure>
-        </div>
-
-        <p class="credit">Sample artwork shown in screenshots from <a href="https://studio.blender.org/films/">Blender Studio</a> (CC-BY).</p>
       </div>
     </section>
   </main>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p>Butterfin &middot; Licensed under <a href="https://github.com/vigimite/butterfin/blob/main/LICENSE">GPL-3.0</a></p>
+      <p>Butterfin &middot; <a href="https://github.com/vigimite/butterfin/blob/main/LICENSE">GPL-3.0</a> &middot; Not affiliated with Jellyfin</p>
       <nav aria-label="Footer">
         <ul>
-          <li><a href="/privacy/">Privacy Policy</a></li>
+          <li><a href="/privacy/">Privacy</a></li>
           <li><a href="/support/">Support</a></li>
           <li><a href="https://github.com/vigimite/butterfin">GitHub</a></li>
         </ul>

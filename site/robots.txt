@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://butterfin.dev/sitemap.xml

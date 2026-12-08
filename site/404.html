@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#100D17">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>Page Not Found | Butterfin</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/butterfin-icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="/assets/favicon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
+  <script>
+    try {
+      var a = localStorage.getItem('butterfin-accent');
+      if (a && /^(lavender|butter|sky|coral|sage|amber)$/.test(a)) {
+        document.documentElement.dataset.accent = a;
+      }
+    } catch (_) {}
+  </script>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/site.js"></script>
+</head>
+<body>
+  <a class="skip-link visually-hidden" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-shell">
+      <a class="brand" href="/">
+        <img src="/assets/butterfin-icon.svg" alt="" width="30" height="30">
+        <span>Butterfin</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <ul>
+          <li><a href="/privacy/">Privacy</a></li>
+          <li><a href="/support/">Support</a></li>
+          <li><a href="https://github.com/vigimite/butterfin">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="prose-hero-glow not-found">
+    <div class="container not-found-inner">
+      <p class="eyebrow">404</p>
+      <h1 id="main-content" tabindex="-1">Page not found.</h1>
+      <p>The page you followed doesn&rsquo;t exist on butterfin.dev.</p>
+      <a class="button button-primary" href="/">Back to Home</a>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>Butterfin &middot; <a href="https://github.com/vigimite/butterfin/blob/main/LICENSE">GPL-3.0</a> &middot; Not affiliated with Jellyfin</p>
+      <nav aria-label="Footer">
+        <ul>
+          <li><a href="/privacy/">Privacy</a></li>
+          <li><a href="/support/">Support</a></li>
+          <li><a href="https://github.com/vigimite/butterfin">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

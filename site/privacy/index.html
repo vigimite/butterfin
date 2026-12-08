@@ -4,23 +4,45 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#100D17">
+  <meta name="referrer" content="no-referrer">
   <meta name="description" content="Butterfin Privacy Policy: zero developer telemetry, zero ads, and direct connections only to your configured Jellyfin servers.">
   <title>Privacy Policy | Butterfin</title>
+  <link rel="canonical" href="https://butterfin.dev/privacy/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Butterfin">
+  <meta property="og:title" content="Privacy Policy | Butterfin">
+  <meta property="og:description" content="Zero developer telemetry, zero ads, and direct connections only to your configured Jellyfin servers.">
+  <meta property="og:url" content="https://butterfin.dev/privacy/">
+  <meta property="og:image" content="https://butterfin.dev/assets/og-card.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Privacy Policy | Butterfin">
+  <meta name="twitter:description" content="Zero developer telemetry, zero ads, and direct connections only to your configured Jellyfin servers.">
+  <meta name="twitter:image" content="https://butterfin.dev/assets/og-card.png">
   <link rel="icon" type="image/svg+xml" href="/assets/butterfin-icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="/assets/favicon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
+  <script>
+    try {
+      var a = localStorage.getItem('butterfin-accent');
+      if (a && /^(lavender|butter|sky|coral|sage|amber)$/.test(a)) {
+        document.documentElement.dataset.accent = a;
+      }
+    } catch (_) {}
+  </script>
   <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/site.js"></script>
 </head>
 <body>
   <a class="skip-link visually-hidden" href="#main-content">Skip to main content</a>
 
   <header class="site-header">
-    <div class="container header-inner">
+    <div class="container header-shell">
       <a class="brand" href="/">
-        <img src="/assets/butterfin-icon.svg" alt="" width="34" height="34">
+        <img src="/assets/butterfin-icon.svg" alt="" width="30" height="30">
         <span>Butterfin</span>
       </a>
       <nav class="site-nav" aria-label="Primary">
         <ul>
-          <li><a href="/">Home</a></li>
           <li><a href="/privacy/" aria-current="page">Privacy</a></li>
           <li><a href="/support/">Support</a></li>
           <li><a href="https://github.com/vigimite/butterfin">GitHub</a></li>
@@ -29,7 +51,7 @@
     </div>
   </header>
 
-  <main>
+  <main class="prose-hero-glow">
     <article class="prose prose-container">
       <h1 id="main-content" tabindex="-1">Privacy Policy</h1>
       <p class="prose-meta">Effective December 2026 &middot; Package ID: <code>dev.butterfin.app</code></p>
@@ -50,7 +72,7 @@
 
       <section>
         <h2>Connections to Your Jellyfin Server</h2>
-        <p>Butterfin is a Bring-Your-Own-Server client. All network requests made by the app go directly to the Jellyfin server URL(s) that you manually enter, including sign-in (username/password or Quick Connect), library browsing, media streaming, playback progress reporting, and optional subtitle search/download requests proxied by your Jellyfin server.</p>
+        <p>Butterfin is an independent open-source Bring-Your-Own-Server client and is not affiliated with or endorsed by Jellyfin. All network requests made by the app go directly to the Jellyfin server URL(s) that you manually enter, including sign-in (username/password or Quick Connect), library browsing, media streaming, playback progress reporting, and optional subtitle search/download requests proxied by your Jellyfin server.</p>
         <p>When you configure an HTTPS server URL, network traffic between Butterfin and your Jellyfin server is encrypted in transit using TLS. Data handled by your Jellyfin server is governed solely by your server administrator's configuration and policies.</p>
       </section>
 
@@ -76,6 +98,12 @@
       </section>
 
       <section>
+        <h2>This Website (butterfin.dev)</h2>
+        <p>This website is a static site hosted on GitHub Pages. It sets no cookies, loads no analytics or third-party scripts or fonts, and performs no tracking. As the hosting provider, GitHub may process standard HTTP request metadata (such as your IP address) in server logs under the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub Privacy Statement</a>.</p>
+        <p>If you choose a preview accent theme on the homepage, your selection is stored locally in your browser via <code>localStorage</code> (<code>butterfin-accent</code>) strictly to remember that UI preference and is never transmitted over the network.</p>
+      </section>
+
+      <section>
         <h2>Contact</h2>
         <p>If you have questions about this privacy policy or want to inspect the source code, visit the <a href="https://github.com/vigimite/butterfin">Butterfin GitHub repository</a>, open a topic on <a href="https://github.com/vigimite/butterfin/issues">GitHub Issues</a>, or email <a href="mailto:support@butterfin.dev">support@butterfin.dev</a>.</p>
       </section>
@@ -84,10 +112,10 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p>Butterfin &middot; Licensed under <a href="https://github.com/vigimite/butterfin/blob/main/LICENSE">GPL-3.0</a></p>
+      <p>Butterfin &middot; <a href="https://github.com/vigimite/butterfin/blob/main/LICENSE">GPL-3.0</a> &middot; Not affiliated with Jellyfin</p>
       <nav aria-label="Footer">
         <ul>
-          <li><a href="/privacy/">Privacy Policy</a></li>
+          <li><a href="/privacy/">Privacy</a></li>
           <li><a href="/support/">Support</a></li>
           <li><a href="https://github.com/vigimite/butterfin">GitHub</a></li>
         </ul>
