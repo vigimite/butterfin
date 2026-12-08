@@ -132,7 +132,7 @@ jobs:
             --language kotlin \
             --no-format \
             --out-dir android/app/src/main/java
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: uniffi-kotlin-bindings
           path: android/app/src/main/java/uniffi
@@ -324,7 +324,7 @@ jobs:
             --out-dir android/app/src/main/java
       - name: Build release APK and AAB
         run: gradle -p android assembleRelease bundleRelease
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: butterfin-pr-apk
           path: android/app/build/outputs/apk/release/app-release.apk
