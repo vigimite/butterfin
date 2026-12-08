@@ -33,7 +33,7 @@ env:
 jobs:
   ci:
     name: Stage 1 CI checks
-    uses: ./.github/workflows/ci.yml
+    uses: $/.github/workflows/ci.yml
     with:
       run-package: false
 
@@ -231,14 +231,20 @@ jobs:
         with:
           name: release-artifacts
           path: release-artifacts
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          tag_name: ${{ needs.verify-release.outputs.tag }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: |
-            release-artifacts/butterfin-${{ needs.verify-release.outputs.version-name }}-universal.apk
-            release-artifacts/SHA256SUMS.txt
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify-release.outputs.tag }}
+          VERSION_NAME: ${{ needs.verify-release.outputs.version-name }}
+        run: |
+          apk="release-artifacts/butterfin-${VERSION_NAME}-universal.apk"
+          sums="release-artifacts/SHA256SUMS.txt"
+          test -f "$apk"
+          test -f "$sums"
+          gh release create "$TAG" "$apk" "$sums" \
+            --title "$TAG" \
+            --generate-notes
 
   publish-play-testing:
     name: Stage 3 publish Google Play testing
