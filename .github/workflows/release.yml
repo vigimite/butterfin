@@ -1,0 +1,289 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to package (for example v0.1.0)
+        required: true
+        type: string
+      play-track:
+        description: Google Play testing track
+        required: true
+        default: internal
+        type: choice
+        options:
+          - internal
+          - alpha
+          - beta
+
+permissions: {}
+
+env:
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  ANDROID_COMPILE_SDK: '37.0'
+  ANDROID_BUILD_TOOLS: '37.0.0'
+  ANDROID_NDK_VERSION: '30.0.16248370'
+  GRADLE_VERSION: '9.9.3'
+
+jobs:
+  ci:
+    name: Stage 1 CI checks
+    uses: ./.github/workflows/ci.yml
+    with:
+      run-package: false
+
+  verify-release:
+    name: Stage 1 verify tag and advisories
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version-name: ${{ steps.meta.outputs.version_name }}
+      version-code: ${{ steps.meta.outputs.version_code }}
+      play-track: ${{ steps.meta.outputs.play_track }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          persist-credentials: false
+      - name: Verify release tag matches Cargo.toml version
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TRACK: ${{ inputs.play-track }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
+            play_track="$INPUT_TRACK"
+          else
+            tag="$REF_NAME"
+            play_track="internal"
+          fi
+          python3 - "$tag" "$play_track" <<'PY'
+          import os, re, sys, tomllib
+
+          tag, play_track = sys.argv[1], sys.argv[2]
+          match = re.fullmatch(r"v([0-9]+)\.([0-9]+)\.([0-9]+)", tag)
+          if not match:
+              sys.exit(f"Release tag must match vMAJOR.MINOR.PATCH, got: {tag}")
+          major, minor, patch = (int(g) for g in match.groups())
+          if minor >= 100 or patch >= 100:
+              sys.exit(f"Minor and patch versions must be < 100 for monotonic versionCode: {tag}")
+          version_name = f"{major}.{minor}.{patch}"
+          version_code = major * 10_000 + minor * 100 + patch
+
+          with open("Cargo.toml", "rb") as f:
+              cargo = tomllib.load(f)
+          cargo_version = cargo["workspace"]["package"]["version"]
+          if cargo_version != version_name:
+              sys.exit(
+                  f"Tag version ({version_name}) does not match Cargo.toml workspace.package.version ({cargo_version})"
+              )
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+              out.write(f"version_name={version_name}\n")
+              out.write(f"version_code={version_code}\n")
+              out.write(f"play_track={play_track}\n")
+          PY
+      - name: Enforce RustSec advisories release gate
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          command-arguments: advisories
+
+  package:
+    name: Stage 2 build and sign release artifacts
+    needs:
+      - ci
+      - verify-release
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.verify-release.outputs.tag }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-ndk
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$sdkmanager" --licenses >/dev/null
+          set -o pipefail
+          "$sdkmanager" \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK_VERSION}"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+          cache-disabled: true
+      - name: Cross-compile Rust core for Android ABIs
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 26 \
+            -o android/app/src/main/jniLibs build --lib -p butterfin-core --release
+      - name: Verify 16 KB ELF alignment
+        run: |
+          readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for abi in arm64-v8a x86_64; do
+            so="android/app/src/main/jniLibs/${abi}/libbutterfin_core.so"
+            test -f "$so"
+            aligns="$("$readelf" -lW "$so" | awk '$1 == "LOAD" { print $NF }')"
+            test -n "$aligns"
+            for align in $aligns; do
+              if [ "$((align))" -lt 16384 ]; then
+                echo "ELF LOAD alignment below 16 KB for $so: $align" >&2
+                exit 1
+              fi
+            done
+          done
+      - name: Generate UniFFI Kotlin bindings
+        run: |
+          cargo run --features uniffi/cli --bin uniffi-bindgen -- generate \
+            --library target/aarch64-linux-android/release/libbutterfin_core.so \
+            --language kotlin \
+            --no-format \
+            --out-dir android/app/src/main/java
+      - name: Decode release keystore and build signed release outputs
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          BUTTERFIN_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          BUTTERFIN_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          BUTTERFIN_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          VERSION_NAME: ${{ needs.verify-release.outputs.version-name }}
+          VERSION_CODE: ${{ needs.verify-release.outputs.version-code }}
+        run: |
+          umask 077
+          keystore_path="$RUNNER_TEMP/butterfin-release.jks"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          export BUTTERFIN_KEYSTORE_PATH="$keystore_path"
+          gradle -p android assembleRelease bundleRelease \
+            -PbutterfinRequireReleaseSigning=true \
+            -PbutterfinVersionName="$VERSION_NAME" \
+            -PbutterfinVersionCode="$VERSION_CODE"
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/butterfin-release.jks"
+      - name: Stage release artifacts and checksums
+        env:
+          VERSION_NAME: ${{ needs.verify-release.outputs.version-name }}
+        run: |
+          mkdir -p release-artifacts
+          cp android/app/build/outputs/bundle/release/app-release.aab \
+            "release-artifacts/butterfin-${VERSION_NAME}.aab"
+          cp android/app/build/outputs/apk/release/app-release.apk \
+            "release-artifacts/butterfin-${VERSION_NAME}-universal.apk"
+          cp android/app/build/outputs/mapping/release/mapping.txt \
+            release-artifacts/mapping.txt
+          if [ -f android/app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip ]; then
+            cp android/app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip \
+              release-artifacts/native-debug-symbols.zip
+          fi
+          (
+            cd release-artifacts
+            sha256sum \
+              "butterfin-${VERSION_NAME}-universal.apk" \
+              "butterfin-${VERSION_NAME}.aab" > SHA256SUMS.txt
+          )
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-artifacts
+          path: release-artifacts
+          retention-days: 30
+          if-no-files-found: error
+
+  publish-github:
+    name: Stage 3 publish GitHub Release
+    needs:
+      - verify-release
+      - package
+    runs-on: ubuntu-latest
+    environment: release-github
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-artifacts
+          path: release-artifacts
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ needs.verify-release.outputs.tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release-artifacts/butterfin-${{ needs.verify-release.outputs.version-name }}-universal.apk
+            release-artifacts/SHA256SUMS.txt
+
+  publish-play-testing:
+    name: Stage 3 publish Google Play testing
+    needs:
+      - verify-release
+      - package
+    runs-on: ubuntu-latest
+    environment: play-testing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-artifacts
+          path: release-artifacts
+      - uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: dev.butterfin.app
+          releaseFiles: release-artifacts/butterfin-${{ needs.verify-release.outputs.version-name }}.aab
+          mappingFile: release-artifacts/mapping.txt
+          track: ${{ needs.verify-release.outputs.play-track }}
+          status: completed
+
+  publish-play-production:
+    name: Stage 3 publish Google Play production
+    needs:
+      - verify-release
+      - package
+      - publish-play-testing
+    runs-on: ubuntu-latest
+    environment: play-production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-artifacts
+          path: release-artifacts
+      - uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: dev.butterfin.app
+          releaseFiles: release-artifacts/butterfin-${{ needs.verify-release.outputs.version-name }}.aab
+          mappingFile: release-artifacts/mapping.txt
+          track: production
+          status: inProgress
+          userFraction: 0.2

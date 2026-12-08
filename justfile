@@ -37,6 +37,19 @@ build profile="release":
         gradle -p android "$task"
     ' _ "{{profile}}"
 
+# Build Rust core, UniFFI Kotlin bindings, and release Android App Bundle (.aab)
+bundle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    nix develop -c bash -euo pipefail -c '
+        cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 26 \
+            -o android/app/src/main/jniLibs build --lib -p butterfin-core --release
+        cargo run --features uniffi/cli --bin uniffi-bindgen -- generate \
+            --library "target/aarch64-linux-android/release/libbutterfin_core.so" \
+            --language kotlin --no-format --out-dir android/app/src/main/java
+        gradle -p android bundleRelease
+    '
+
 # Show or select the active ADB target for `just run` (saved in .adb-target)
 target value="":
     #!/usr/bin/env bash

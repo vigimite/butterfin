@@ -22,6 +22,75 @@ val gitSha =
         ""
     }
 
+val releaseVersionName =
+    providers
+        .gradleProperty("butterfinVersionName")
+        .orNull
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: "0.1.0"
+
+val releaseVersionCode =
+    providers
+        .gradleProperty("butterfinVersionCode")
+        .orNull
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { raw ->
+            raw.toIntOrNull()?.takeIf { it > 0 }
+                ?: error("Invalid butterfinVersionCode: $raw")
+        }
+        ?: 1
+
+val requireReleaseSigning =
+    providers
+        .gradleProperty("butterfinRequireReleaseSigning")
+        .orNull
+        ?.equals("true", ignoreCase = true)
+        ?: false
+
+val releaseKeystorePath =
+    providers
+        .environmentVariable("BUTTERFIN_KEYSTORE_PATH")
+        .orNull
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+val releaseKeystorePassword =
+    providers
+        .environmentVariable("BUTTERFIN_KEYSTORE_PASSWORD")
+        .orNull
+        ?.takeIf { it.isNotEmpty() }
+val releaseKeyAlias =
+    providers
+        .environmentVariable("BUTTERFIN_KEY_ALIAS")
+        .orNull
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+val releaseKeyPassword =
+    providers
+        .environmentVariable("BUTTERFIN_KEY_PASSWORD")
+        .orNull
+        ?.takeIf { it.isNotEmpty() }
+
+val releaseKeystoreFile =
+    releaseKeystorePath?.let { path ->
+        if (releaseKeystorePassword == null || releaseKeyAlias == null || releaseKeyPassword == null) {
+            error(
+                "Incomplete release signing config: set BUTTERFIN_KEYSTORE_PATH, " +
+                    "BUTTERFIN_KEYSTORE_PASSWORD, BUTTERFIN_KEY_ALIAS, and BUTTERFIN_KEY_PASSWORD.",
+            )
+        }
+        file(path).also { keystore ->
+            if (!keystore.isFile) {
+                error("Release keystore not found at: $path")
+            }
+        }
+    } ?: if (requireReleaseSigning) {
+        error("Release signing is required: set BUTTERFIN_KEYSTORE_PATH and related env vars.")
+    } else {
+        null
+    }
+
 android {
     namespace = "dev.butterfin.app"
     compileSdk = 37
@@ -31,8 +100,8 @@ android {
         applicationId = "dev.butterfin.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
 
         ndk {
@@ -40,11 +109,30 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseKeystoreFile != null) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig =
+                if (releaseKeystoreFile != null) {
+                    signingConfigs.getByName("release")
+                } else {
+                    signingConfigs.getByName("debug")
+                }
             isMinifyEnabled = true
             isShrinkResources = true
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
