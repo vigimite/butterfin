@@ -13,7 +13,7 @@ on:
       play-track:
         description: Google Play testing track
         required: true
-        default: internal
+        default: alpha
         type: choice
         options:
           - internal
@@ -67,7 +67,7 @@ jobs:
             play_track="$INPUT_TRACK"
           else
             tag="$REF_NAME"
-            play_track="internal"
+            play_track="alpha"
           fi
           python3 - "$tag" "$play_track" <<'PY'
           import os, re, sys, tomllib
