@@ -27,6 +27,7 @@ import dev.butterfin.app.ui.player.MSG_SET_AUDIO_OFFSET
 import dev.butterfin.app.ui.player.MSG_SET_SUBTITLE_OFFSET
 import dev.butterfin.app.ui.player.OffsetForwardingRenderer
 import dev.butterfin.app.ui.player.PlayerController
+import dev.butterfin.app.ui.player.SingleOwnerTextOutput
 import dev.butterfin.app.ui.player.SyncAdjusterKind
 import dev.butterfin.app.ui.player.SyncOffsetTextRenderer
 import dev.butterfin.app.ui.player.buildPlayerLoadControl
@@ -895,6 +896,159 @@ class PlayerSyncOffsetTest {
         assertTrue(expiredEmitted.last().isEmpty())
         assertEquals(0, expiredRenderer.retainedDecodedBitmapBytes)
         assertEquals(1, expiredRenderer.cueDecodeCount)
+    }
+
+    @Test
+    fun syncOffsetTextRendererOnStreamChangedClearsBufferedWindowAndEmittedCuesWithoutSeek() {
+        val encoder = CueEncoder()
+        val emitted = mutableListOf<List<String>>()
+        val renderer =
+            SyncOffsetTextRenderer(
+                output =
+                    object : TextOutput {
+                        override fun onCues(cueGroup: CueGroup) {
+                            emitted.add(cueGroup.cues.map { it.text?.toString().orEmpty() })
+                        }
+                    },
+                outputLooper = null,
+            )
+        val trackAFormat =
+            Format
+                .Builder()
+                .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
+                .setCueReplacementBehavior(Format.CUE_REPLACEMENT_BEHAVIOR_MERGE)
+                .build()
+        val trackBFormat =
+            Format
+                .Builder()
+                .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
+                .setCueReplacementBehavior(Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE)
+                .build()
+        val trackAStream =
+            FakeCueSampleStream(
+                format = trackAFormat,
+                packets =
+                    listOf(
+                        EncodedCuePacket(
+                            timeUs = 2_000_000L,
+                            bytes =
+                                encoder.encode(
+                                    listOf(Cue.Builder().setText("Track A long line").build()),
+                                    10_000_000L,
+                                ),
+                        ),
+                        EncodedCuePacket(
+                            timeUs = 3_000_000L,
+                            bytes =
+                                encoder.encode(
+                                    listOf(Cue.Builder().setText("Track A second line").build()),
+                                    8_000_000L,
+                                ),
+                        ),
+                    ),
+            )
+        val trackBStream =
+            FakeCueSampleStream(
+                format = trackBFormat,
+                packets =
+                    listOf(
+                        EncodedCuePacket(
+                            timeUs = 6_000_000L,
+                            bytes =
+                                encoder.encode(
+                                    listOf(Cue.Builder().setText("Track B line").build()),
+                                    2_000_000L,
+                                ),
+                        ),
+                    ),
+            )
+        val periodId = MediaSource.MediaPeriodId("period-switch")
+
+        renderer.init(0, PlayerId.UNSET, Clock.DEFAULT)
+        renderer.enable(
+            RendererConfiguration.DEFAULT,
+            arrayOf(trackAFormat),
+            trackAStream,
+            0L,
+            false,
+            true,
+            0L,
+            0L,
+            periodId,
+        )
+        renderer.start()
+
+        renderer.render(3_500_000L, 0L)
+        assertEquals(listOf("Track A long line", "Track A second line"), emitted.last())
+        assertEquals(2, renderer.bufferedPacketCount)
+        assertEquals(2, renderer.decodedPacketCount)
+
+        renderer.replaceStream(
+            arrayOf(trackBFormat),
+            trackBStream,
+            4_000_000L,
+            0L,
+            periodId,
+        )
+        assertEquals(0, renderer.bufferedPacketCount)
+        assertEquals(0, renderer.decodedPacketCount)
+        assertEquals(0, renderer.retainedDecodedBitmapBytes)
+        assertTrue(emitted.last().isEmpty())
+
+        renderer.setCurrentStreamFinal()
+        renderer.render(4_500_000L, 0L)
+        assertTrue(emitted.last().isEmpty())
+
+        renderer.render(6_500_000L, 0L)
+        assertEquals(listOf("Track B line"), emitted.last())
+
+        renderer.render(8_500_000L, 0L)
+        assertTrue(emitted.last().isEmpty())
+    }
+
+    @Test
+    fun singleOwnerTextOutputDropsInactiveSiblingClearsAndTransfersOwnershipCleanly() {
+        val emitted = mutableListOf<List<String>>()
+        val coordinator =
+            SingleOwnerTextOutput(
+                object : TextOutput {
+                    override fun onCues(cueGroup: CueGroup) {
+                        emitted.add(cueGroup.cues.map { it.text?.toString().orEmpty() })
+                    }
+                },
+            )
+        val syncOutput = coordinator.outputFor(Any())
+        val defaultOutput = coordinator.outputFor(Any())
+
+        val syncCue = Cue.Builder().setText("Sync line").build()
+        val defaultCue = Cue.Builder().setText("CC line").build()
+        val handoffCue = Cue.Builder().setText("Sync handoff").build()
+
+        syncOutput.onCues(CueGroup(listOf(syncCue), 1_000L))
+        assertEquals(listOf(listOf("Sync line")), emitted)
+
+        defaultOutput.onCues(CueGroup.EMPTY_TIME_ZERO)
+        assertEquals(listOf(listOf("Sync line")), emitted)
+
+        syncOutput.onCues(CueGroup.EMPTY_TIME_ZERO)
+        assertEquals(listOf(listOf("Sync line"), emptyList()), emitted)
+
+        defaultOutput.onCues(CueGroup(listOf(defaultCue), 2_000L))
+        assertEquals(listOf("CC line"), emitted.last())
+
+        val countAfterDefaultEmit = emitted.size
+        syncOutput.onCues(CueGroup.EMPTY_TIME_ZERO)
+        assertEquals(countAfterDefaultEmit, emitted.size)
+
+        syncOutput.onCues(CueGroup(listOf(handoffCue), 3_000L))
+        assertEquals(listOf("Sync handoff"), emitted.last())
+
+        val countAfterHandoff = emitted.size
+        defaultOutput.onCues(CueGroup.EMPTY_TIME_ZERO)
+        assertEquals(countAfterHandoff, emitted.size)
+
+        syncOutput.onCues(CueGroup.EMPTY_TIME_ZERO)
+        assertTrue(emitted.last().isEmpty())
     }
 
     @Test

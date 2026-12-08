@@ -163,7 +163,7 @@ class SeriesTrackMemoryTest {
             )
         val detach = controller.attach()
         try {
-            controller.applyInitialTracksIfNeeded(tracks)
+            controller.onTracksAvailable(tracks)
             controller.selectAudioTrackWithTracks(englishAudio, tracks)
             controller.selectSubtitleTrack(SubtitleSelection.Off)
             assertTrue(events.filterIsInstance<AppEvent.SaveSeriesTrackPreference>().isEmpty())
@@ -332,7 +332,7 @@ class SeriesTrackMemoryTest {
             )
         val detach = controller.attach()
         try {
-            controller.applyInitialTracksIfNeeded(unsupportedAudioTracks)
+            controller.onTracksAvailable(unsupportedAudioTracks)
             controller.switchToNextEpisode()
             controller.switchToPreviousEpisode()
             controller.playNextFromUpNext()

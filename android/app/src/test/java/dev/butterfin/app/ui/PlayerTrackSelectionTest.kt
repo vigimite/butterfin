@@ -611,7 +611,7 @@ class PlayerTrackSelectionTest {
                         audioTrackGroup(germanGroup, supported = false, selected = false),
                     ),
                 )
-            controller.applyInitialTracksIfNeeded(allUnsupportedTracks)
+            controller.onTracksAvailable(allUnsupportedTracks)
             assertTrue(events.filterIsInstance<AppEvent.ReloadPlayback>().isEmpty())
             assertEquals(2u, controller.hudState.selectedAudioIndex)
 
@@ -862,7 +862,7 @@ class PlayerTrackSelectionTest {
                         audioTrackGroup(germanGroup, supported = true, selected = false),
                     ),
                 )
-            controller.applyInitialTracksIfNeeded(tracks)
+            controller.onTracksAvailable(tracks)
             assertTrue(events.filterIsInstance<AppEvent.ReloadPlayback>().isEmpty())
             val params = controller.player.trackSelectionParameters
             assertFalse(C.TRACK_TYPE_AUDIO in params.disabledTrackTypes)
@@ -1070,7 +1070,7 @@ class PlayerTrackSelectionTest {
                     ),
                 )
 
-            controller.applyInitialTracksIfNeeded(mixedTracks)
+            controller.onTracksAvailable(mixedTracks)
             val firstReload = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
             assertEquals(2u, firstReload.audioStreamIndex)
             assertEquals(180_000L, firstReload.positionMs)
@@ -1080,7 +1080,7 @@ class PlayerTrackSelectionTest {
 
             events.clear()
             controller.applyPlan(initialPlan.copy(playSessionId = "session-repeat-track-2"))
-            controller.applyInitialTracksIfNeeded(mixedTracks)
+            controller.onTracksAvailable(mixedTracks)
             assertTrue(events.filterIsInstance<AppEvent.ReloadPlayback>().isEmpty())
             assertEquals(
                 listOf(0),
@@ -1109,7 +1109,7 @@ class PlayerTrackSelectionTest {
                     selectedSubtitle = SubtitleSelection.Track(4u),
                 ),
             )
-            controller.applyInitialTracksIfNeeded(mixedTracks)
+            controller.onTracksAvailable(mixedTracks)
             val secondTrackReload = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
             assertEquals(3u, secondTrackReload.audioStreamIndex)
             assertEquals(185_000L, secondTrackReload.positionMs)
@@ -1171,7 +1171,7 @@ class PlayerTrackSelectionTest {
                         ),
                     ),
                 )
-            allUnsupportedController.applyInitialTracksIfNeeded(allUnsupportedTracks)
+            allUnsupportedController.onTracksAvailable(allUnsupportedTracks)
             val reload = allUnsupportedEvents.filterIsInstance<AppEvent.ReloadPlayback>().single()
             assertEquals(2u, reload.audioStreamIndex)
             assertEquals(95_000L, reload.positionMs)
@@ -1180,7 +1180,7 @@ class PlayerTrackSelectionTest {
 
             allUnsupportedEvents.clear()
             allUnsupportedController.applyPlan(aacAllUnsupportedPlan.copy(playSessionId = "session-all-unsupported-aac-2"))
-            allUnsupportedController.applyInitialTracksIfNeeded(allUnsupportedTracks)
+            allUnsupportedController.onTracksAvailable(allUnsupportedTracks)
             assertTrue(allUnsupportedEvents.filterIsInstance<AppEvent.ReloadPlayback>().isEmpty())
             assertEquals(
                 listOf(0),
@@ -1344,7 +1344,7 @@ class PlayerTrackSelectionTest {
         val detach = controller.attach()
         try {
             val unsupportedDtsGroup = audioGroup("g-dts", "2", MimeTypes.AUDIO_DTS, "en", 6)
-            controller.applyInitialTracksIfNeeded(
+            controller.onTracksAvailable(
                 Tracks(listOf(audioTrackGroup(unsupportedDtsGroup, supported = false, selected = false))),
             )
             val initialFallback = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
@@ -1401,7 +1401,7 @@ class PlayerTrackSelectionTest {
             assertFalse(retryOnNewSource.forceSafeAudio)
 
             val newAacGroup = audioGroup("g-aac", "2", MimeTypes.AUDIO_AAC, "en", 2)
-            controller.applyInitialTracksIfNeeded(
+            controller.onTracksAvailable(
                 Tracks(listOf(audioTrackGroup(newAacGroup, supported = true, selected = false))),
             )
             assertEquals(
