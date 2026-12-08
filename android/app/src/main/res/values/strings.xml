@@ -290,6 +290,7 @@
     <string name="player_stats_toggle">Media info</string>
     <string name="player_stats_title">Stats for Nerds</string>
     <string name="player_stats_play_method">Play method</string>
+    <string name="player_stats_fallback">Fallback</string>
     <string name="player_stats_container">Container</string>
     <string name="player_stats_bitrate">Bitrate</string>
     <string name="player_stats_bitrate_capped">%1$s (cap %2$s)</string>

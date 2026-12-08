@@ -2024,7 +2024,8 @@ class PlayerScrubTest {
             assertTrue(fallbackReload.forceSafeAudio)
             assertEquals(180_000L, fallbackReload.positionMs)
             assertTrue(controller.hudState.isBuffering)
-            assertEquals("Decoder failed", controller.hudState.playbackError)
+            assertNull(controller.hudState.playbackError)
+            assertEquals(decoderError.errorCodeName, controller.hudState.telemetry.directPlayFallbackReason)
 
             events.clear()
             val transcodePlan =
@@ -2039,6 +2040,7 @@ class PlayerScrubTest {
                 )
             controller.applyPlan(transcodePlan)
             assertNull(controller.hudState.playbackError)
+            assertEquals(decoderError.errorCodeName, controller.hudState.telemetry.directPlayFallbackReason)
 
             controller.handlePlayerError(decoderError)
             assertTrue(events.filterIsInstance<AppEvent.ReloadPlayback>().isEmpty())

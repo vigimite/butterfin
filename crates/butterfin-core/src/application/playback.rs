@@ -67,6 +67,7 @@ where
             item_id,
             hdr: self.hdr,
             audio_codecs: options.audio_codecs,
+            video_codecs: options.video_codecs,
             max_bitrate_bps,
             media_source_id,
             audio_stream_index: options.audio_stream_index,
@@ -177,6 +178,7 @@ where
                             item_id: ItemId::parse(plan.item_id.clone())?,
                             hdr: request.hdr,
                             audio_codecs: request.audio_codecs,
+                            video_codecs: request.video_codecs,
                             max_bitrate_bps: request.max_bitrate_bps,
                             media_source_id: request
                                 .media_source_id

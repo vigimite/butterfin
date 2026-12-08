@@ -1953,6 +1953,12 @@ internal fun StatsForNerdsOverlay(
             label = stringResource(R.string.player_stats_play_method),
             value = playMethodText,
         )
+        telemetry.directPlayFallbackReason?.let { fallbackReason ->
+            StatsRow(
+                label = stringResource(R.string.player_stats_fallback),
+                value = fallbackReason,
+            )
+        }
         StatsRow(
             label = stringResource(R.string.player_stats_container),
             value = containerText,

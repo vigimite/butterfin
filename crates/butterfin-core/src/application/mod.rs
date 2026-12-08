@@ -98,7 +98,8 @@ mod tests {
         ServerInfo, ServerUrl, SortOrder, StartupBehavior, StoredAccountPin, SubtitleBackground,
         SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode,
         SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
-        TimeFormatPreference, WatchStatusFilter, resolve_endpoint_kind, rewrite_url_base,
+        TimeFormatPreference, VideoCodec, VideoCodecPreference, WatchStatusFilter,
+        resolve_endpoint_kind, rewrite_url_base,
     };
 
     fn make_test_session(
@@ -2459,6 +2460,9 @@ mod tests {
                     audio_codecs: AudioCodecPreference::DeviceSupported {
                         codecs: vec![AudioCodec::Aac, AudioCodec::Ac3],
                     },
+                    video_codecs: VideoCodecPreference::DeviceSupported {
+                        codecs: vec![VideoCodec::H264, VideoCodec::Hevc],
+                    },
                     force_burn_in_subtitles: false,
                     force_transcode: false,
                 },
@@ -2481,6 +2485,9 @@ mod tests {
                     subtitle_selection: Some(SubtitleSelection::Track { index: 5 }),
                     audio_codecs: AudioCodecPreference::DeviceSupported {
                         codecs: vec![AudioCodec::Aac],
+                    },
+                    video_codecs: VideoCodecPreference::DeviceSupported {
+                        codecs: vec![VideoCodec::H264],
                     },
                     force_burn_in_subtitles: true,
                     force_transcode: true,
@@ -2521,6 +2528,12 @@ mod tests {
                     codecs: vec![AudioCodec::Aac, AudioCodec::Ac3],
                 }
             );
+            assert_eq!(
+                requests[2].video_codecs,
+                VideoCodecPreference::DeviceSupported {
+                    codecs: vec![VideoCodec::H264, VideoCodec::Hevc],
+                }
+            );
             assert!(!requests[2].force_burn_in_subtitles);
             assert!(!requests[2].force_transcode);
             assert_eq!(requests[3].max_bitrate_bps, Some(4_000_000));
@@ -2534,6 +2547,12 @@ mod tests {
                 requests[3].audio_codecs,
                 AudioCodecPreference::DeviceSupported {
                     codecs: vec![AudioCodec::Aac],
+                }
+            );
+            assert_eq!(
+                requests[3].video_codecs,
+                VideoCodecPreference::DeviceSupported {
+                    codecs: vec![VideoCodec::H264],
                 }
             );
             assert!(requests[3].force_burn_in_subtitles);

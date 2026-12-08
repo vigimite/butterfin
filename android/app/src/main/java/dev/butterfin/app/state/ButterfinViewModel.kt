@@ -18,7 +18,7 @@ import androidx.media3.exoplayer.audio.AudioCapabilities
 import dev.butterfin.app.CrashLog
 import dev.butterfin.app.R
 import dev.butterfin.app.ui.player.hasLocalAudioDecoder
-import dev.butterfin.app.ui.player.queryLocalAudioDecoderMimeTypes
+import dev.butterfin.app.ui.player.queryLocalDecoderMimeTypes
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.AppAboutInfo
@@ -91,6 +91,8 @@ import uniffi.butterfin_core.StartupBehavior
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleStyle
 import uniffi.butterfin_core.TimeFormatPreference
+import uniffi.butterfin_core.VideoCodec
+import uniffi.butterfin_core.VideoCodecPreference
 import uniffi.butterfin_core.WatchStatusFilter
 import uniffi.butterfin_core.bitratePresets
 import uniffi.butterfin_core.coreVersion
@@ -5535,6 +5537,7 @@ class ButterfinViewModel(
                                 app = app,
                                 allowPassthrough = allowPassthrough,
                             )
+                        val videoCodecs = detectSupportedVideoCodecs()
                         core.resolvePlayback(
                             itemId,
                             PlaybackOptions(
@@ -5545,6 +5548,7 @@ class ButterfinViewModel(
                                 audioStreamIndex = null,
                                 subtitleSelection = null,
                                 audioCodecs = audioCodecs,
+                                videoCodecs = videoCodecs,
                                 forceBurnInSubtitles = false,
                                 forceTranscode = false,
                             ),
@@ -5682,6 +5686,7 @@ class ButterfinViewModel(
                                     allowPassthrough = allowPassthrough,
                                 )
                             }
+                        val videoCodecs = detectSupportedVideoCodecs()
                         core.resolvePlayback(
                             event.currentPlan.itemId,
                             PlaybackOptions(
@@ -5692,6 +5697,7 @@ class ButterfinViewModel(
                                 audioStreamIndex = if (isSwitchingMediaSource) null else event.audioStreamIndex,
                                 subtitleSelection = if (isSwitchingMediaSource) null else event.subtitleSelection,
                                 audioCodecs = audioCodecs,
+                                videoCodecs = videoCodecs,
                                 forceBurnInSubtitles = event.forceBurnInSubtitles,
                                 forceTranscode = event.forceTranscode,
                             ),
@@ -5769,6 +5775,7 @@ class ButterfinViewModel(
                                 app = app,
                                 allowPassthrough = allowPassthrough,
                             )
+                        val videoCodecs = detectSupportedVideoCodecs()
                         core.resolvePlayback(
                             event.targetEpisodeId,
                             PlaybackOptions(
@@ -5779,6 +5786,7 @@ class ButterfinViewModel(
                                 audioStreamIndex = null,
                                 subtitleSelection = null,
                                 audioCodecs = audioCodecs,
+                                videoCodecs = videoCodecs,
                                 forceBurnInSubtitles = false,
                                 forceTranscode = false,
                             ),
@@ -6185,16 +6193,18 @@ class ButterfinViewModel(
                             )
                         }
 
-                        val audioCodecs =
+                        val (audioCodecs, videoCodecs) =
                             withContext(Dispatchers.IO) {
-                                if (event.forceSafeAudio) {
-                                    AudioCodecPreference.SafeFallback
-                                } else {
-                                    detectSupportedAudioCodecs(
-                                        app = app,
-                                        allowPassthrough = allowPassthrough,
-                                    )
-                                }
+                                val resolvedAudioCodecs =
+                                    if (event.forceSafeAudio) {
+                                        AudioCodecPreference.SafeFallback
+                                    } else {
+                                        detectSupportedAudioCodecs(
+                                            app = app,
+                                            allowPassthrough = allowPassthrough,
+                                        )
+                                    }
+                                resolvedAudioCodecs to detectSupportedVideoCodecs()
                             }
                         val resolvedPlan =
                             withContext(Dispatchers.IO) {
@@ -6208,6 +6218,7 @@ class ButterfinViewModel(
                                         audioStreamIndex = audioStreamIndex,
                                         subtitleSelection = previousSubtitleSelection,
                                         audioCodecs = audioCodecs,
+                                        videoCodecs = videoCodecs,
                                         forceBurnInSubtitles = false,
                                         forceTranscode = event.forceTranscode,
                                     ),
@@ -6243,6 +6254,7 @@ class ButterfinViewModel(
                                                         audioStreamIndex = audioStreamIndex,
                                                         subtitleSelection = targetSelection,
                                                         audioCodecs = audioCodecs,
+                                                        videoCodecs = videoCodecs,
                                                         forceBurnInSubtitles = !downloadedTrack.directPlaySupported,
                                                         forceTranscode = event.forceTranscode,
                                                     ),
@@ -7696,7 +7708,10 @@ private val SDR_ONLY_HDR_CAPABILITIES =
 
 internal fun detectHdrCapabilities(
     app: Application,
-    query: (Application) -> HdrCapabilities = ::queryDisplayHdrCapabilities,
+    hasDolbyVisionDecoder: () -> Boolean = { MimeTypes.VIDEO_DOLBY_VISION in queryLocalDecoderMimeTypes() },
+    query: (Application) -> HdrCapabilities = { target ->
+        queryDisplayHdrCapabilities(target, hasDolbyVisionDecoder)
+    },
 ): HdrCapabilities =
     try {
         query(app)
@@ -7705,7 +7720,10 @@ internal fun detectHdrCapabilities(
         SDR_ONLY_HDR_CAPABILITIES
     }
 
-private fun queryDisplayHdrCapabilities(app: Application): HdrCapabilities {
+private fun queryDisplayHdrCapabilities(
+    app: Application,
+    hasDolbyVisionDecoder: () -> Boolean,
+): HdrCapabilities {
     val displayManager = app.getSystemService(DisplayManager::class.java)
     val display =
         displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
@@ -7719,15 +7737,52 @@ private fun queryDisplayHdrCapabilities(app: Application): HdrCapabilities {
             display.hdrCapabilities?.supportedHdrTypes ?: IntArray(0)
         }
 
+    return resolveHdrCapabilities(
+        supportedTypes = supportedTypes,
+        hasDolbyVisionDecoder = hasDolbyVisionDecoder,
+    )
+}
+
+internal fun resolveHdrCapabilities(
+    supportedTypes: IntArray,
+    hasDolbyVisionDecoder: () -> Boolean,
+): HdrCapabilities {
+    val hasDolbyVisionDisplay = Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION in supportedTypes
     return HdrCapabilities(
         hdr10 = Display.HdrCapabilities.HDR_TYPE_HDR10 in supportedTypes,
         hdr10Plus =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                 Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS in supportedTypes,
         hlg = Display.HdrCapabilities.HDR_TYPE_HLG in supportedTypes,
-        dolbyVision = Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION in supportedTypes,
+        dolbyVision = hasDolbyVisionDisplay && hasDolbyVisionDecoder(),
     )
 }
+
+internal fun detectSupportedVideoCodecs(query: () -> Set<String> = ::queryLocalDecoderMimeTypes): VideoCodecPreference =
+    try {
+        val decoderMimeTypes = query()
+        val supported =
+            VideoCodec.entries.filter { codec ->
+                videoCodecMimeType(codec) in decoderMimeTypes
+            }
+        if (supported.isEmpty()) {
+            VideoCodecPreference.SafeFallback
+        } else {
+            VideoCodecPreference.DeviceSupported(supported)
+        }
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Failed to detect supported video codecs; using safe fallback", e)
+        VideoCodecPreference.SafeFallback
+    }
+
+@OptIn(UnstableApi::class)
+internal fun videoCodecMimeType(codec: VideoCodec): String =
+    when (codec) {
+        VideoCodec.H264 -> MimeTypes.VIDEO_H264
+        VideoCodec.HEVC -> MimeTypes.VIDEO_H265
+        VideoCodec.VP9 -> MimeTypes.VIDEO_VP9
+        VideoCodec.AV1 -> MimeTypes.VIDEO_AV1
+    }
 
 @OptIn(UnstableApi::class)
 internal fun detectSupportedAudioCodecs(
@@ -7749,7 +7804,7 @@ private fun queryDeviceAudioCodecs(
     app: Application,
     allowPassthrough: Boolean,
 ): AudioCodecPreference {
-    val decoderMimeTypes = queryLocalAudioDecoderMimeTypes()
+    val decoderMimeTypes = queryLocalDecoderMimeTypes()
     val audioAttributes =
         AudioAttributes
             .Builder()
@@ -7772,10 +7827,13 @@ private fun queryDeviceAudioCodecs(
         AudioCodec.entries.filter { codec ->
             audioCodecMimeTypes(codec).any { mime ->
                 hasLocalAudioDecoder(mime, decoderMimeTypes) ||
-                    capabilities?.isPassthroughPlaybackSupported(
-                        Format.Builder().setSampleMimeType(mime).build(),
-                        audioAttributes,
-                    ) == true
+                    (
+                        supportsCompressedPassthrough(codec) &&
+                            capabilities?.isPassthroughPlaybackSupported(
+                                Format.Builder().setSampleMimeType(mime).build(),
+                                audioAttributes,
+                            ) == true
+                    )
             }
         }
     return if (supported.isEmpty()) {
@@ -7784,6 +7842,22 @@ private fun queryDeviceAudioCodecs(
         AudioCodecPreference.DeviceSupported(supported)
     }
 }
+
+private fun supportsCompressedPassthrough(codec: AudioCodec): Boolean =
+    when (codec) {
+        AudioCodec.AC3,
+        AudioCodec.EAC3,
+        AudioCodec.DTS,
+        AudioCodec.TRUE_HD,
+        -> true
+
+        AudioCodec.AAC,
+        AudioCodec.MP3,
+        AudioCodec.OPUS,
+        AudioCodec.FLAC,
+        AudioCodec.VORBIS,
+        -> false
+    }
 
 internal fun audioCodecMimeTypes(codec: AudioCodec): List<String> =
     when (codec) {

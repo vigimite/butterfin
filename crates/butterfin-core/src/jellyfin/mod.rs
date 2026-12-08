@@ -21,7 +21,7 @@ use crate::domain::{
     PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind,
     RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery, SearchScope, SearchTarget,
     SeriesOverview, ServerEndpoints, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
-    WatchStatusFilter,
+    VideoCodec, VideoCodecPreference, WatchStatusFilter,
 };
 
 use client::{HttpClient, append_query, build_auth_header, push_percent_encoded};
@@ -1270,7 +1270,7 @@ struct DeviceProfilePayload {
     max_streaming_bitrate: u32,
     direct_play_profiles: Vec<DirectPlayProfile>,
     codec_profiles: [CodecProfile; 4],
-    transcoding_profiles: &'static [TranscodingProfile],
+    transcoding_profiles: [TranscodingProfile; 1],
     subtitle_profiles: &'static [SubtitleProfile],
 }
 
@@ -1285,7 +1285,7 @@ struct DirectPlayProfile {
     #[serde(rename = "Type")]
     profile_type: ProfileType,
     container: &'static str,
-    video_codec: &'static str,
+    video_codec: String,
     audio_codec: String,
 }
 
@@ -1364,19 +1364,16 @@ const CANONICAL_AUDIO_CODECS: [AudioCodec; 9] = [
 ];
 
 const FALLBACK_AUDIO_CODECS: &str = "aac,mp3";
-const VIDEO_CODECS: [&str; 4] = ["h264", "hevc", "vp9", "av1"];
 
-const TRANSCODING_PROFILES: &[TranscodingProfile] = &[TranscodingProfile {
-    profile_type: ProfileType::Video,
-    container: "ts",
-    protocol: "hls",
-    video_codec: "h264,hevc",
-    audio_codec: "aac,mp3",
-    context: TranscodeContext::Streaming,
-    min_segments: 1,
-    segment_length: 6,
-    break_on_non_key_frames: true,
-}];
+const CANONICAL_VIDEO_CODECS: [VideoCodec; 4] = [
+    VideoCodec::H264,
+    VideoCodec::Hevc,
+    VideoCodec::Vp9,
+    VideoCodec::Av1,
+];
+
+const FALLBACK_VIDEO_CODECS: &str = "h264,hevc";
+const H264_VIDEO_CODEC: &str = "h264";
 
 const SUBTITLE_PROFILES: &[SubtitleProfile] = &[
     SubtitleProfile {
@@ -1534,18 +1531,84 @@ fn format_direct_play_audio_codecs(
     }
 }
 
-fn build_direct_play_profiles(audio_codecs: &AudioCodecPreference) -> Vec<DirectPlayProfile> {
+fn jellyfin_video_codec_name(codec: VideoCodec) -> &'static str {
+    match codec {
+        VideoCodec::H264 => "h264",
+        VideoCodec::Hevc => "hevc",
+        VideoCodec::Vp9 => "vp9",
+        VideoCodec::Av1 => "av1",
+    }
+}
+
+fn format_direct_play_video_codecs(preference: &VideoCodecPreference) -> String {
+    let codecs = match preference {
+        VideoCodecPreference::SafeFallback => return FALLBACK_VIDEO_CODECS.to_string(),
+        VideoCodecPreference::DeviceSupported { codecs } => codecs.as_slice(),
+    };
+    let names: Vec<&'static str> = CANONICAL_VIDEO_CODECS
+        .into_iter()
+        .filter(|codec| codecs.contains(codec))
+        .map(jellyfin_video_codec_name)
+        .collect();
+    if names.is_empty() {
+        FALLBACK_VIDEO_CODECS.to_string()
+    } else {
+        names.join(",")
+    }
+}
+
+fn format_transcode_video_codecs(
+    preference: &VideoCodecPreference,
+    force_transcode: bool,
+) -> &'static str {
+    if force_transcode {
+        return H264_VIDEO_CODEC;
+    }
+    match preference {
+        VideoCodecPreference::SafeFallback => FALLBACK_VIDEO_CODECS,
+        VideoCodecPreference::DeviceSupported { codecs } => {
+            if codecs.is_empty() || codecs.contains(&VideoCodec::Hevc) {
+                FALLBACK_VIDEO_CODECS
+            } else {
+                H264_VIDEO_CODEC
+            }
+        }
+    }
+}
+
+fn build_transcoding_profile(
+    video_codecs: &VideoCodecPreference,
+    force_transcode: bool,
+) -> TranscodingProfile {
+    TranscodingProfile {
+        profile_type: ProfileType::Video,
+        container: "ts",
+        protocol: "hls",
+        video_codec: format_transcode_video_codecs(video_codecs, force_transcode),
+        audio_codec: FALLBACK_AUDIO_CODECS,
+        context: TranscodeContext::Streaming,
+        min_segments: 1,
+        segment_length: 6,
+        break_on_non_key_frames: true,
+    }
+}
+
+fn build_direct_play_profiles(
+    audio_codecs: &AudioCodecPreference,
+    video_codecs: &VideoCodecPreference,
+) -> Vec<DirectPlayProfile> {
+    let video_codec = format_direct_play_video_codecs(video_codecs);
     vec![
         DirectPlayProfile {
             profile_type: ProfileType::Video,
             container: "mp4,m4v,mov",
-            video_codec: "h264,hevc,vp9,av1",
+            video_codec: video_codec.clone(),
             audio_codec: format_direct_play_audio_codecs(audio_codecs, false),
         },
         DirectPlayProfile {
             profile_type: ProfileType::Video,
             container: "mkv,webm",
-            video_codec: "h264,hevc,vp9,av1",
+            video_codec,
             audio_codec: format_direct_play_audio_codecs(audio_codecs, true),
         },
     ]
@@ -1558,16 +1621,21 @@ fn build_android_playback_request<'a>(
     let max_streaming_bitrate = request
         .max_bitrate_bps
         .unwrap_or(DEFAULT_MAX_STREAMING_BITRATE);
+    let effective_hdr = if request.force_transcode {
+        HdrCapabilities::SDR_ONLY
+    } else {
+        request.hdr
+    };
     let range_condition = ProfileCondition {
         condition: ProfileConditionType::EqualsAny,
         property: ProfileConditionProperty::VideoRangeType,
-        value: video_range_types(request.hdr),
+        value: video_range_types(effective_hdr),
         is_required: false,
     };
 
-    let codec_profiles = VIDEO_CODECS.map(|codec| CodecProfile {
+    let codec_profiles = CANONICAL_VIDEO_CODECS.map(|codec| CodecProfile {
         profile_type: ProfileType::Video,
-        codec,
+        codec: jellyfin_video_codec_name(codec),
         conditions: [range_condition.clone()],
     });
 
@@ -1580,7 +1648,7 @@ fn build_android_playback_request<'a>(
     let direct_play_profiles = if request.force_transcode {
         Vec::new()
     } else {
-        build_direct_play_profiles(&request.audio_codecs)
+        build_direct_play_profiles(&request.audio_codecs, &request.video_codecs)
     };
 
     let media_source_id = request
@@ -1604,7 +1672,10 @@ fn build_android_playback_request<'a>(
             max_streaming_bitrate,
             direct_play_profiles,
             codec_profiles,
-            transcoding_profiles: TRANSCODING_PROFILES,
+            transcoding_profiles: [build_transcoding_profile(
+                &request.video_codecs,
+                request.force_transcode,
+            )],
             subtitle_profiles,
         },
     }
@@ -3199,6 +3270,13 @@ mod tests {
     #[test]
     fn video_range_types_formats_supported_hdr_capabilities() {
         assert_eq!(video_range_types(HdrCapabilities::SDR_ONLY), "SDR");
+        let without_dovi = HdrCapabilities {
+            hdr10: true,
+            hdr10_plus: true,
+            hlg: true,
+            dolby_vision: false,
+        };
+        assert_eq!(video_range_types(without_dovi), "SDR|HDR10|HDR10Plus|HLG");
         let full = HdrCapabilities {
             hdr10: true,
             hdr10_plus: true,
@@ -3217,6 +3295,7 @@ mod tests {
             item_id: ItemId::parse("mov-1").unwrap(),
             hdr: HdrCapabilities::SDR_ONLY,
             audio_codecs: AudioCodecPreference::SafeFallback,
+            video_codecs: VideoCodecPreference::SafeFallback,
             max_bitrate_bps: None,
             media_source_id: None,
             audio_stream_index: None,
@@ -3239,6 +3318,14 @@ mod tests {
         assert_eq!(
             value["DeviceProfile"]["DirectPlayProfiles"][0]["Type"],
             "Video"
+        );
+        assert_eq!(
+            value["DeviceProfile"]["DirectPlayProfiles"][0]["VideoCodec"],
+            "h264,hevc"
+        );
+        assert_eq!(
+            value["DeviceProfile"]["DirectPlayProfiles"][1]["VideoCodec"],
+            "h264,hevc"
         );
         assert_eq!(
             value["DeviceProfile"]["DirectPlayProfiles"][0]["AudioCodec"],
@@ -3298,6 +3385,7 @@ mod tests {
             item_id: ItemId::parse("mov-1").unwrap(),
             hdr: HdrCapabilities::SDR_ONLY,
             audio_codecs: AudioCodecPreference::DeviceSupported { codecs: Vec::new() },
+            video_codecs: VideoCodecPreference::DeviceSupported { codecs: Vec::new() },
             max_bitrate_bps: None,
             media_source_id: Some("   ".into()),
             audio_stream_index: None,
@@ -3312,6 +3400,18 @@ mod tests {
         .unwrap();
         assert!(empty_device_value.get("MediaSourceId").is_none());
         assert_eq!(
+            empty_device_value["DeviceProfile"]["DirectPlayProfiles"][0]["VideoCodec"],
+            "h264,hevc"
+        );
+        assert_eq!(
+            empty_device_value["DeviceProfile"]["DirectPlayProfiles"][1]["VideoCodec"],
+            "h264,hevc"
+        );
+        assert_eq!(
+            empty_device_value["DeviceProfile"]["TranscodingProfiles"][0]["VideoCodec"],
+            "h264,hevc"
+        );
+        assert_eq!(
             empty_device_value["DeviceProfile"]["DirectPlayProfiles"][0]["AudioCodec"],
             "aac,mp3"
         );
@@ -3324,6 +3424,7 @@ mod tests {
             item_id: ItemId::parse("mov-1").unwrap(),
             hdr: HdrCapabilities::SDR_ONLY,
             audio_codecs: AudioCodecPreference::SafeFallback,
+            video_codecs: VideoCodecPreference::SafeFallback,
             max_bitrate_bps: None,
             media_source_id: Some(" src-4k ".into()),
             audio_stream_index: None,
@@ -3352,6 +3453,14 @@ mod tests {
                     AudioCodec::Aac,
                 ],
             },
+            video_codecs: VideoCodecPreference::DeviceSupported {
+                codecs: vec![
+                    VideoCodec::Av1,
+                    VideoCodec::Hevc,
+                    VideoCodec::H264,
+                    VideoCodec::Hevc,
+                ],
+            },
             max_bitrate_bps: Some(10_000_000),
             media_source_id: Some(" src-42 ".into()),
             audio_stream_index: Some(2),
@@ -3368,6 +3477,18 @@ mod tests {
             10_000_000
         );
         assert_eq!(
+            override_value["DeviceProfile"]["DirectPlayProfiles"][0]["VideoCodec"],
+            "h264,hevc,av1"
+        );
+        assert_eq!(
+            override_value["DeviceProfile"]["DirectPlayProfiles"][1]["VideoCodec"],
+            "h264,hevc,av1"
+        );
+        assert_eq!(
+            override_value["DeviceProfile"]["TranscodingProfiles"][0]["VideoCodec"],
+            "h264,hevc"
+        );
+        assert_eq!(
             override_value["DeviceProfile"]["DirectPlayProfiles"][0]["AudioCodec"],
             "aac,eac3"
         );
@@ -3379,10 +3500,71 @@ mod tests {
         assert_eq!(override_value["AudioStreamIndex"], 2);
         assert_eq!(override_value["SubtitleStreamIndex"], -1);
 
+        let h264_only_request = PlaybackRequest {
+            item_id: ItemId::parse("mov-1").unwrap(),
+            hdr: HdrCapabilities::SDR_ONLY,
+            audio_codecs: AudioCodecPreference::SafeFallback,
+            video_codecs: VideoCodecPreference::DeviceSupported {
+                codecs: vec![VideoCodec::H264],
+            },
+            max_bitrate_bps: None,
+            media_source_id: None,
+            audio_stream_index: None,
+            subtitle_selection: None,
+            force_burn_in_subtitles: false,
+            force_transcode: false,
+        };
+        let h264_only_value =
+            serde_json::to_value(build_android_playback_request("usr-1", &h264_only_request))
+                .unwrap();
+        assert_eq!(
+            h264_only_value["DeviceProfile"]["DirectPlayProfiles"][0]["VideoCodec"],
+            "h264"
+        );
+        assert_eq!(
+            h264_only_value["DeviceProfile"]["DirectPlayProfiles"][1]["VideoCodec"],
+            "h264"
+        );
+        assert_eq!(
+            h264_only_value["DeviceProfile"]["TranscodingProfiles"][0]["VideoCodec"],
+            "h264"
+        );
+
+        let h264_hevc_request = PlaybackRequest {
+            item_id: ItemId::parse("mov-1").unwrap(),
+            hdr: HdrCapabilities::SDR_ONLY,
+            audio_codecs: AudioCodecPreference::SafeFallback,
+            video_codecs: VideoCodecPreference::DeviceSupported {
+                codecs: vec![VideoCodec::H264, VideoCodec::Hevc],
+            },
+            max_bitrate_bps: None,
+            media_source_id: None,
+            audio_stream_index: None,
+            subtitle_selection: None,
+            force_burn_in_subtitles: false,
+            force_transcode: false,
+        };
+        let h264_hevc_value =
+            serde_json::to_value(build_android_playback_request("usr-1", &h264_hevc_request))
+                .unwrap();
+        assert_eq!(
+            h264_hevc_value["DeviceProfile"]["DirectPlayProfiles"][0]["VideoCodec"],
+            "h264,hevc"
+        );
+        assert_eq!(
+            h264_hevc_value["DeviceProfile"]["DirectPlayProfiles"][1]["VideoCodec"],
+            "h264,hevc"
+        );
+        assert_eq!(
+            h264_hevc_value["DeviceProfile"]["TranscodingProfiles"][0]["VideoCodec"],
+            "h264,hevc"
+        );
+
         let burn_in_request = PlaybackRequest {
             item_id: ItemId::parse("mov-1").unwrap(),
             hdr: HdrCapabilities::SDR_ONLY,
             audio_codecs: AudioCodecPreference::SafeFallback,
+            video_codecs: VideoCodecPreference::SafeFallback,
             max_bitrate_bps: None,
             media_source_id: None,
             audio_stream_index: None,
@@ -3405,8 +3587,16 @@ mod tests {
 
         let force_transcode_request = PlaybackRequest {
             item_id: ItemId::parse("mov-1").unwrap(),
-            hdr: HdrCapabilities::SDR_ONLY,
+            hdr: HdrCapabilities {
+                hdr10: true,
+                hdr10_plus: true,
+                hlg: true,
+                dolby_vision: true,
+            },
             audio_codecs: AudioCodecPreference::SafeFallback,
+            video_codecs: VideoCodecPreference::DeviceSupported {
+                codecs: vec![VideoCodec::H264, VideoCodec::Hevc],
+            },
             max_bitrate_bps: None,
             media_source_id: None,
             audio_stream_index: None,
@@ -3424,6 +3614,36 @@ mod tests {
         assert_eq!(
             force_transcode_value["DeviceProfile"]["DirectPlayProfiles"],
             json!([])
+        );
+        assert_eq!(
+            force_transcode_value["DeviceProfile"]["TranscodingProfiles"][0]["VideoCodec"],
+            "h264"
+        );
+        let force_transcode_codec_profiles =
+            force_transcode_value["DeviceProfile"]["CodecProfiles"]
+                .as_array()
+                .unwrap();
+        assert_eq!(force_transcode_codec_profiles.len(), 4);
+        assert!(
+            force_transcode_codec_profiles
+                .iter()
+                .all(|profile| profile["Conditions"][0]["Value"] == "SDR")
+        );
+
+        let remux_hdr_request = PlaybackRequest {
+            force_transcode: false,
+            ..force_transcode_request
+        };
+        let remux_hdr_value =
+            serde_json::to_value(build_android_playback_request("usr-1", &remux_hdr_request))
+                .unwrap();
+        assert_eq!(
+            remux_hdr_value["DeviceProfile"]["TranscodingProfiles"][0]["VideoCodec"],
+            "h264,hevc"
+        );
+        assert_eq!(
+            remux_hdr_value["DeviceProfile"]["CodecProfiles"][1]["Conditions"][0]["Value"],
+            "SDR|HDR10|HDR10Plus|HLG|DOVI|DOVIWithHDR10|DOVIWithHLG|DOVIWithSDR"
         );
     }
 

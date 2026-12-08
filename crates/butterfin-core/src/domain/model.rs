@@ -1056,7 +1056,6 @@ pub struct HdrCapabilities {
 }
 
 impl HdrCapabilities {
-    #[cfg(test)]
     pub(crate) const SDR_ONLY: Self = Self {
         hdr10: false,
         hdr10_plus: false,
@@ -2060,6 +2059,23 @@ impl AudioCodecPreference {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum VideoCodec {
+    H264,
+    Hevc,
+    Vp9,
+    Av1,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum VideoCodecPreference {
+    #[default]
+    SafeFallback,
+    DeviceSupported {
+        codecs: Vec<VideoCodec>,
+    },
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PlaybackOptions {
     pub resume: bool,
@@ -2069,6 +2085,7 @@ pub struct PlaybackOptions {
     pub audio_stream_index: Option<u32>,
     pub subtitle_selection: Option<SubtitleSelection>,
     pub audio_codecs: AudioCodecPreference,
+    pub video_codecs: VideoCodecPreference,
     pub force_burn_in_subtitles: bool,
     pub force_transcode: bool,
 }
@@ -2078,6 +2095,7 @@ pub(crate) struct PlaybackRequest {
     pub(crate) item_id: ItemId,
     pub(crate) hdr: HdrCapabilities,
     pub(crate) audio_codecs: AudioCodecPreference,
+    pub(crate) video_codecs: VideoCodecPreference,
     pub(crate) max_bitrate_bps: Option<u32>,
     pub(crate) media_source_id: Option<String>,
     pub(crate) audio_stream_index: Option<u32>,

@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import dev.butterfin.app.state.asCoreErrorOrRethrow
 import dev.butterfin.app.state.detectHdrCapabilities
 import dev.butterfin.app.state.detectSupportedAudioCodecs
+import dev.butterfin.app.state.detectSupportedVideoCodecs
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +26,7 @@ import uniffi.butterfin_core.AudioCodecPreference
 import uniffi.butterfin_core.ButterfinException
 import uniffi.butterfin_core.HdrCapabilities
 import uniffi.butterfin_core.InternalException
+import uniffi.butterfin_core.VideoCodecPreference
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -223,5 +225,11 @@ class CrashAndBoundaryGuardTest {
                 throw IllegalStateException("codec service unavailable")
             }
         assertEquals(AudioCodecPreference.SafeFallback, audio)
+
+        val video =
+            detectSupportedVideoCodecs {
+                throw IllegalStateException("codec service unavailable")
+            }
+        assertEquals(VideoCodecPreference.SafeFallback, video)
     }
 }

@@ -210,6 +210,7 @@ fun PlayerScreen(
             plan = plan,
             isReloading = isReloading,
             dispatch = dispatch,
+            reloadError = reloadError,
             seekBackSeconds = seekBackSeconds,
             seekForwardSeconds = seekForwardSeconds,
             segmentSkipPreferences = segmentSkipPreferences,

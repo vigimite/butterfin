@@ -2,6 +2,7 @@
 
 package dev.butterfin.app.ui.player
 
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -678,7 +679,7 @@ internal class AudioNormalizationPipeline(
 }
 
 @Volatile
-private var cachedLocalAudioDecoderMimeTypes: Set<String>? = null
+private var cachedLocalDecoderMimeTypes: Set<String>? = null
 
 internal fun hasLocalAudioDecoder(
     mimeType: String,
@@ -690,21 +691,69 @@ internal fun hasLocalAudioDecoder(
     return normalized == MimeTypes.AUDIO_E_AC3_JOC && MimeTypes.AUDIO_E_AC3 in decoderMimes
 }
 
-internal fun cachedLocalAudioDecoderMimeTypesOrNull(): Set<String>? = cachedLocalAudioDecoderMimeTypes
+internal fun cachedLocalAudioDecoderMimeTypesOrNull(): Set<String>? = cachedLocalDecoderMimeTypes
 
-internal fun queryLocalAudioDecoderMimeTypes(): Set<String> {
-    cachedLocalAudioDecoderMimeTypes?.let { return it }
-    return try {
-        val mimes =
-            buildSet {
-                for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
-                    if (info.isEncoder) continue
-                    for (type in info.supportedTypes) {
-                        add(type.lowercase(Locale.ROOT))
+internal fun isUsableLocalDecoder(
+    codecName: String,
+    isEncoder: Boolean,
+    mimeType: String,
+    requiresSecurePlayback: Boolean,
+    maxAudioInputChannelCount: Int? = null,
+): Boolean {
+    if (isEncoder) return false
+    if (requiresSecurePlayback || codecName.endsWith(".secure", ignoreCase = true)) return false
+    if (
+        mimeType.startsWith("audio/", ignoreCase = true) &&
+        maxAudioInputChannelCount != null &&
+        maxAudioInputChannelCount < STEREO_CHANNEL_COUNT
+    ) {
+        return false
+    }
+    return true
+}
+
+internal fun collectLocalDecoderMimeTypes(codecInfos: Array<MediaCodecInfo>): Set<String> =
+    buildSet {
+        for (info in codecInfos) {
+            if (info.isEncoder || info.name.endsWith(".secure", ignoreCase = true)) continue
+            for (type in info.supportedTypes) {
+                val capabilities =
+                    try {
+                        info.getCapabilitiesForType(type)
+                    } catch (_: IllegalArgumentException) {
+                        continue
                     }
+                val normalized = type.lowercase(Locale.ROOT)
+                val requiresSecure =
+                    capabilities.isFeatureRequired(MediaCodecInfo.CodecCapabilities.FEATURE_SecurePlayback)
+                val maxAudioChannels =
+                    if (normalized.startsWith("audio/")) {
+                        capabilities.audioCapabilities?.maxInputChannelCount
+                    } else {
+                        null
+                    }
+                if (
+                    isUsableLocalDecoder(
+                        codecName = info.name,
+                        isEncoder = info.isEncoder,
+                        mimeType = normalized,
+                        requiresSecurePlayback = requiresSecure,
+                        maxAudioInputChannelCount = maxAudioChannels,
+                    )
+                ) {
+                    add(normalized)
                 }
             }
-        cachedLocalAudioDecoderMimeTypes = mimes
+        }
+    }
+
+internal fun queryLocalDecoderMimeTypes(): Set<String> {
+    cachedLocalDecoderMimeTypes?.let { return it }
+    return try {
+        val mimes = collectLocalDecoderMimeTypes(MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos)
+        if (mimes.isNotEmpty()) {
+            cachedLocalDecoderMimeTypes = mimes
+        }
         mimes
     } catch (_: RuntimeException) {
         emptySet()

@@ -23,7 +23,7 @@ pub use crate::domain::{
     ServerEndpointKind, ServerInfo, SessionSummary, SortOrder, StartupBehavior, SubtitleBackground,
     SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode, SubtitlePosition,
     SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack, TimeFormatPreference,
-    TrickplayTrack, VideoResolutionTier, WatchStatusFilter,
+    TrickplayTrack, VideoCodec, VideoCodecPreference, VideoResolutionTier, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]

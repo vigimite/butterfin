@@ -1132,6 +1132,7 @@ internal class SyncOffsetTextRenderer(
 internal data class PlayerTelemetry(
     val videoDecoderName: String? = null,
     val audioDecoderName: String? = null,
+    val directPlayFallbackReason: String? = null,
 )
 
 @Immutable
@@ -1314,6 +1315,9 @@ internal class PlayerController(
     internal var videoSize: VideoSize by mutableStateOf(initialPlan.mediaInfo.toVideoSize())
         private set
 
+    internal var pendingFallbackErrorMessage: String? by mutableStateOf(null)
+        private set
+
     private var isReloading: Boolean = false
     private var seekBackMs: Long = seekBackSeconds.coerceAtLeast(1) * MS_PER_SECOND
     private var seekForwardMs: Long = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
@@ -1375,6 +1379,7 @@ internal class PlayerController(
             plan.subtitleTracks == activePlan.subtitleTracks &&
             plan.selectedSubtitle == activePlan.selectedSubtitle &&
             hudState.playbackError == null &&
+            pendingFallbackErrorMessage == null &&
             player.playerError == null
         ) {
             return
@@ -1448,6 +1453,13 @@ internal class PlayerController(
         } else if (plan.playMethod == PlayMethod.DIRECT_PLAY) {
             normalizationTriggeredSafeAudioForItem = null
         }
+        val preservedFallbackReason =
+            if (isSameMediaSource && plan.playMethod == PlayMethod.TRANSCODE) {
+                hudState.telemetry.directPlayFallbackReason
+            } else {
+                null
+            }
+        pendingFallbackErrorMessage = null
         lastVideoFrameRateHz = null
         if (!isSameItem && !isEpisodeSwitch) {
             displayRefreshRateController.restore()
@@ -1491,7 +1503,7 @@ internal class PlayerController(
                 selectedSubtitle = plan.selectedSubtitle,
                 playbackSpeed = nextPlaybackSpeed,
                 aspectMode = nextAspectMode,
-                telemetry = PlayerTelemetry(),
+                telemetry = PlayerTelemetry(directPlayFallbackReason = preservedFallbackReason),
                 activeSegment = null,
                 autoSkippedNotice = null,
                 upNextState = null,
@@ -1506,8 +1518,11 @@ internal class PlayerController(
     }
 
     fun togglePlayPause(showHud: Boolean = true) {
+        if (pendingFallbackErrorMessage != null) return
         if (hudState.playbackError != null || player.playerError != null) {
-            retryPlayback()
+            if (!isReloading) {
+                retryPlayback()
+            }
             return
         }
         if (timeline.scrubPreviewMs != null) {
@@ -1936,20 +1951,42 @@ internal class PlayerController(
         }
     }
 
-    internal fun setReloading(reloading: Boolean) {
-        if (isReloading == reloading) return
-        isReloading = reloading
-        if (reloading) {
-            if (remoteSubtitleSearchOpen && hudState.activePicker != null) {
-                hudState = hudState.copy(activePicker = null)
+    internal fun setReloading(
+        reloading: Boolean,
+        reloadError: String? = null,
+    ) {
+        val wasReloading = isReloading
+        if (wasReloading != reloading) {
+            isReloading = reloading
+            if (reloading) {
+                if (remoteSubtitleSearchOpen && hudState.activePicker != null) {
+                    hudState = hudState.copy(activePicker = null)
+                }
+                setActiveSegmentIfChanged(null)
+                clearUpNextIfPresent()
+                return
             }
-            setActiveSegmentIfChanged(null)
-            clearUpNextIfPresent()
-        } else {
-            if (hudState.playbackError != null || player.playerError != null) {
+        }
+        if (!reloading && (wasReloading || reloadError != null)) {
+            val pendingMessage = pendingFallbackErrorMessage
+            if (pendingMessage != null) {
+                pendingFallbackErrorMessage = null
+                if (!closed) {
+                    hudState =
+                        hudState.copy(
+                            isBuffering = false,
+                            playbackError = reloadError ?: pendingMessage,
+                            showHud = true,
+                            activePicker = null,
+                        )
+                    displayRefreshRateController.restore()
+                }
+            } else if (wasReloading && (hudState.playbackError != null || player.playerError != null)) {
                 displayRefreshRateController.restore()
             }
-            evaluateSegments()
+            if (wasReloading) {
+                evaluateSegments()
+            }
         }
     }
 
@@ -2647,6 +2684,7 @@ internal class PlayerController(
     fun finish() {
         if (closed) return
         closed = true
+        pendingFallbackErrorMessage = null
         pendingPlaybackEndedWhileRemoteSearchOpen = false
         pendingSubtitleDownloadReload = false
         releaseMediaSession()
@@ -2799,7 +2837,9 @@ internal class PlayerController(
         val playerListener =
             object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    val buffering = playbackState == Player.STATE_BUFFERING
+                    val buffering =
+                        playbackState == Player.STATE_BUFFERING ||
+                            (playbackState == Player.STATE_IDLE && pendingFallbackErrorMessage != null)
                     if (playbackState == Player.STATE_READY && player.duration > 0L) {
                         timeline.durationMs = player.duration
                     }
@@ -2849,7 +2889,13 @@ internal class PlayerController(
                     if (!playing && !player.playWhenReady) {
                         clearSpeedHoldBoost()
                     }
-                    if (suppressAudioReconfigureReport || timeline.scrubPreviewMs != null) return
+                    if (
+                        suppressAudioReconfigureReport ||
+                        timeline.scrubPreviewMs != null ||
+                        (!playing && pendingFallbackErrorMessage != null)
+                    ) {
+                        return
+                    }
                     if (
                         !playing &&
                         player.playWhenReady &&
@@ -2990,6 +3036,7 @@ internal class PlayerController(
                     notifyPlaybackActive(false)
                     val wasClosed = closed
                     closed = true
+                    pendingFallbackErrorMessage = null
                     syncPlaybackLoopMode()
                     if (!wasClosed) {
                         dispatch(
@@ -3048,6 +3095,7 @@ internal class PlayerController(
         suppressNextUnpausedReport = false
         clearSpeedHoldBoost()
         clearScrubState()
+        val errorMessage = error.localizedMessage ?: error.errorCodeName
         val fallbackToTranscode =
             activePlan.playMethod == PlayMethod.DIRECT_PLAY &&
                 transcodeFallbackAttemptedForItem != activePlan.itemId &&
@@ -3059,24 +3107,18 @@ internal class PlayerController(
                 error,
             )
             transcodeFallbackAttemptedForItem = activePlan.itemId
-        } else {
-            Log.e(
-                TAG,
-                "Playback failed (${error.errorCodeName}) for ${activePlan.itemId} via ${activePlan.playMethod}",
-                error,
-            )
-        }
-        hudState =
-            hudState.copy(
-                isBuffering = fallbackToTranscode,
-                playbackError = error.localizedMessage ?: error.errorCodeName,
-                showHud = true,
-                activeSyncAdjuster = null,
-                activeSegment = null,
-                autoSkippedNotice = null,
-                upNextState = null,
-            )
-        if (fallbackToTranscode) {
+            pendingFallbackErrorMessage = errorMessage
+            hudState =
+                hudState.copy(
+                    isBuffering = true,
+                    playbackError = null,
+                    activePicker = null,
+                    activeSyncAdjuster = null,
+                    activeSegment = null,
+                    autoSkippedNotice = null,
+                    upNextState = null,
+                    telemetry = hudState.telemetry.copy(directPlayFallbackReason = error.errorCodeName),
+                )
             reloadCurrent(
                 maxBitrateBps = activePlan.maxBitrateBps,
                 audioStreamIndex = hudState.selectedAudioIndex,
@@ -3087,6 +3129,23 @@ internal class PlayerController(
                 positionOverrideMs = retryPositionMs(),
             )
         } else {
+            Log.e(
+                TAG,
+                "Playback failed (${error.errorCodeName}) for ${activePlan.itemId} via ${activePlan.playMethod}",
+                error,
+            )
+            pendingFallbackErrorMessage = null
+            hudState =
+                hudState.copy(
+                    isBuffering = false,
+                    playbackError = errorMessage,
+                    showHud = true,
+                    activePicker = null,
+                    activeSyncAdjuster = null,
+                    activeSegment = null,
+                    autoSkippedNotice = null,
+                    upNextState = null,
+                )
             displayRefreshRateController.restore()
         }
     }
@@ -4450,6 +4509,7 @@ internal fun rememberPlayerController(
     plan: PlaybackPlan,
     isReloading: Boolean,
     dispatch: (AppEvent) -> Unit,
+    reloadError: String? = null,
     seekBackSeconds: Int = DEFAULT_SEEK_BACK_SECONDS,
     seekForwardSeconds: Int = DEFAULT_SEEK_FORWARD_SECONDS,
     segmentSkipPreferences: SegmentSkipPreferences = DEFAULT_SEGMENT_SKIP_PREFERENCES,
@@ -4513,8 +4573,8 @@ internal fun rememberPlayerController(
         controller.applyPlan(plan)
     }
 
-    LaunchedEffect(controller, isReloading) {
-        controller.setReloading(isReloading)
+    LaunchedEffect(controller, isReloading, reloadError, controller.pendingFallbackErrorMessage) {
+        controller.setReloading(isReloading, reloadError)
     }
 
     LaunchedEffect(controller, isRemoteSubtitleSearchOpen) {
