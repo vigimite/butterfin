@@ -117,7 +117,7 @@ internal fun TvFavoritesScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                .butterfinAmbientBackground(colors, fillBase = false)
+                .butterfinAmbientBackground(colors)
                 .padding(top = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

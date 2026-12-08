@@ -71,7 +71,7 @@ class ButterfinApplication :
         return ImageLoader
             .Builder(context)
             .allowHardware(true)
-            .allowRgb565(isLowRam)
+            .allowRgb565(true)
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(

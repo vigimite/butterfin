@@ -2332,7 +2332,7 @@ mod tests {
         assert_eq!(
             card.image_url.as_deref(),
             Some(
-                "https://jf.local/Items/ser-7/Images/Primary?maxWidth=320&quality=85&format=webp&tag=sp7"
+                "https://jf.local/Items/ser-7/Images/Primary?maxWidth=260&quality=85&format=webp&tag=sp7"
             )
         );
         assert_eq!(
@@ -2410,7 +2410,7 @@ mod tests {
         assert_eq!(
             detail.poster_url.as_deref(),
             Some(
-                "https://jf.local/Items/mov-42/Images/Primary?maxWidth=320&quality=85&format=webp&tag=p42"
+                "https://jf.local/Items/mov-42/Images/Primary?maxWidth=260&quality=85&format=webp&tag=p42"
             )
         );
         assert_eq!(
@@ -5709,7 +5709,7 @@ mod tests {
         assert_eq!(
             card.image_url.as_deref(),
             Some(
-                "https://jf.local/Items/col-dune/Images/Primary?maxWidth=320&quality=85&format=webp&tag=p-col"
+                "https://jf.local/Items/col-dune/Images/Primary?maxWidth=260&quality=85&format=webp&tag=p-col"
             )
         );
     }
@@ -5812,7 +5812,7 @@ mod tests {
         assert_eq!(
             movie_plan.artwork_url.as_deref(),
             Some(
-                "https://jf.local/Items/mov-7/Images/Primary?maxWidth=320&quality=85&format=webp&tag=mov-tag"
+                "https://jf.local/Items/mov-7/Images/Primary?maxWidth=260&quality=85&format=webp&tag=mov-tag"
             )
         );
 

@@ -1,5 +1,9 @@
 package dev.butterfin.app.ui.shared
 
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,9 +51,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -71,8 +79,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.createBitmap
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -249,27 +259,77 @@ fun butterfinColors(accent: AccentPalette): ButterfinColors =
         }
     }
 
-fun Modifier.butterfinAmbientBackground(
-    colors: ButterfinColors,
-    fillBase: Boolean = true,
-): Modifier =
-    drawWithCache {
-        val brush =
-            Brush.radialGradient(
-                colorStops =
-                    arrayOf(
-                        0.0f to colors.accent.copy(alpha = 0.12f),
-                        0.45f to colors.accent.copy(alpha = 0.04f),
-                        1.0f to Color.Transparent,
+private const val AMBIENT_BITMAP_LONG_EDGE_PX = 64
+private const val AMBIENT_BITMAP_SHORT_EDGE_PX = 36
+private const val AMBIENT_BITMAP_CACHE_MAX_ENTRIES = 12
+
+private data class AmbientBackgroundKey(
+    val backgroundArgb: Int,
+    val accentArgb: Int,
+    val isLandscape: Boolean,
+)
+
+private val ambientBackgroundCache =
+    object : LinkedHashMap<AmbientBackgroundKey, ImageBitmap>(AMBIENT_BITMAP_CACHE_MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<AmbientBackgroundKey, ImageBitmap>?): Boolean =
+            size > AMBIENT_BITMAP_CACHE_MAX_ENTRIES
+    }
+
+private fun cachedAmbientBackgroundBitmap(
+    background: Color,
+    accent: Color,
+    isLandscape: Boolean,
+): ImageBitmap {
+    val key = AmbientBackgroundKey(background.toArgb(), accent.toArgb(), isLandscape)
+    synchronized(ambientBackgroundCache) {
+        ambientBackgroundCache[key]?.let { return it }
+    }
+    val width = if (isLandscape) AMBIENT_BITMAP_LONG_EDGE_PX else AMBIENT_BITMAP_SHORT_EDGE_PX
+    val height = if (isLandscape) AMBIENT_BITMAP_SHORT_EDGE_PX else AMBIENT_BITMAP_LONG_EDGE_PX
+    val bitmap = createBitmap(width, height)
+    val canvas = Canvas(bitmap)
+    canvas.drawColor(key.backgroundArgb)
+    val maxDim = maxOf(width, height).toFloat()
+    val paint =
+        Paint(Paint.DITHER_FLAG).apply {
+            shader =
+                RadialGradient(
+                    width * 0.85f,
+                    height * 0.08f,
+                    maxDim * 0.85f,
+                    intArrayOf(
+                        accent.copy(alpha = 0.12f).toArgb(),
+                        accent.copy(alpha = 0.04f).toArgb(),
+                        Color.Transparent.toArgb(),
                     ),
-                center = Offset(size.width * 0.85f, size.height * 0.08f),
-                radius = size.maxDimension * 0.85f,
+                    floatArrayOf(0.0f, 0.45f, 1.0f),
+                    Shader.TileMode.CLAMP,
+                )
+        }
+    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+    bitmap.setHasAlpha(false)
+    val imageBitmap = bitmap.asImageBitmap()
+    synchronized(ambientBackgroundCache) {
+        ambientBackgroundCache[key] = imageBitmap
+    }
+    return imageBitmap
+}
+
+fun Modifier.butterfinAmbientBackground(colors: ButterfinColors): Modifier =
+    drawWithCache {
+        val isLandscape = size.width >= size.height
+        val bitmap = cachedAmbientBackgroundBitmap(colors.background, colors.accent, isLandscape)
+        val dstSize =
+            IntSize(
+                width = size.width.roundToInt().coerceAtLeast(1),
+                height = size.height.roundToInt().coerceAtLeast(1),
             )
         onDrawBehind {
-            if (fillBase) {
-                drawRect(colors.background)
-            }
-            drawRect(brush = brush)
+            drawImage(
+                image = bitmap,
+                dstSize = dstSize,
+                filterQuality = FilterQuality.Low,
+            )
         }
     }
 

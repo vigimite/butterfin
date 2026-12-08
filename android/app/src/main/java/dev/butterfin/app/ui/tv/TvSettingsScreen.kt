@@ -477,7 +477,7 @@ internal fun TvSettingsScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                .butterfinAmbientBackground(colors, fillBase = false),
+                .butterfinAmbientBackground(colors),
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
             TvSettingsCategoryRail(

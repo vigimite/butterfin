@@ -194,7 +194,7 @@ internal fun TvLibraryScreen(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .butterfinAmbientBackground(colors, fillBase = false),
+                    .butterfinAmbientBackground(colors),
         ) {
             ProvideTvPivotScroll(parentFraction = 0.22f) {
                 LazyVerticalGrid(
@@ -708,7 +708,7 @@ private fun TvBrowseGridScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                .butterfinAmbientBackground(colors, fillBase = false)
+                .butterfinAmbientBackground(colors)
                 .padding(top = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
