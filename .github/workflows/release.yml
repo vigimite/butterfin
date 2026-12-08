@@ -33,7 +33,9 @@ env:
 jobs:
   ci:
     name: Stage 1 CI checks
-    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+    uses: $/.github/workflows/ci.yml
     with:
       run-package: false
 
