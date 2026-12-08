@@ -858,7 +858,9 @@ class ButterfinViewModel(
             try {
                 core.cachedHome()
             } catch (t: Throwable) {
-                cacheError = t.asCoreErrorOrRethrow().displayMessage()
+                val e = t.asCoreErrorOrRethrow()
+                Log.w(TAG, "Failed to read cached home: ${e.displayMessage()}", e)
+                cacheError = e.displayMessage()
                 null
             }
         val libraryPrefs =
@@ -4152,6 +4154,7 @@ class ButterfinViewModel(
                     }
                     Log.w(TAG, "Silent home refresh failed: ${e.displayMessage()}")
                 } else {
+                    Log.w(TAG, "Home refresh failed: ${e.displayMessage()}", e)
                     updateReady { current ->
                         val (synced, _) =
                             if (updated != null) {
@@ -5663,6 +5666,7 @@ class ButterfinViewModel(
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
                 if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
+                Log.w(TAG, "Failed to resolve playback for $itemId: ${e.displayMessage()}", e)
                 updateReady { ready ->
                     ready.copy(
                         isOpeningPlayback = false,
@@ -5819,6 +5823,7 @@ class ButterfinViewModel(
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
                 if (sessionGeneration != expectedGeneration) return@launchSlot
+                Log.w(TAG, "Failed to reload playback for ${event.currentPlan.itemId}: ${e.displayMessage()}", e)
                 updateReady { ready ->
                     val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
                     ready.copy(
@@ -5904,6 +5909,7 @@ class ButterfinViewModel(
                 val e = t.asCoreErrorOrRethrow()
                 if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
                 if (sessionGeneration != expectedGeneration) return@launchSlot
+                Log.w(TAG, "Failed to switch episode to ${event.targetEpisodeId}: ${e.displayMessage()}", e)
                 updateReady { ready ->
                     val top = ready.backStack.lastOrNull() as? AppDestination.Player ?: return@updateReady ready
                     ready.copy(
