@@ -120,8 +120,10 @@ internal fun MobileDetailScreen(
             modifier = Modifier.fillMaxSize(),
             containerColor = colors.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
+            contentWindowInsets = mobileScaffoldWindowInsets(),
             topBar = {
                 TopAppBar(
+                    windowInsets = mobileTopAppBarWindowInsets(),
                     colors =
                         TopAppBarDefaults.topAppBarColors(
                             containerColor = colors.background,

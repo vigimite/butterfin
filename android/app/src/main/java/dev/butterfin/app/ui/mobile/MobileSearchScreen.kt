@@ -77,8 +77,10 @@ internal fun MobileSearchScreen(
                 .butterfinAmbientBackground(colors),
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
+        contentWindowInsets = mobileScaffoldWindowInsets(),
         topBar = {
             TopAppBar(
+                windowInsets = mobileTopAppBarWindowInsets(),
                 colors =
                     TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,

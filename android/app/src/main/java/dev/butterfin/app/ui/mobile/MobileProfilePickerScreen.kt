@@ -98,10 +98,12 @@ internal fun MobileProfilePickerScreen(
                 .butterfinAmbientBackground(colors),
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
+        contentWindowInsets = mobileScaffoldWindowInsets(),
         topBar = {
             if (state.canCancel) {
                 TopAppBar(
                     title = {},
+                    windowInsets = mobileTopAppBarWindowInsets(),
                     navigationIcon = {
                         MobileBackButton(
                             onClick = {

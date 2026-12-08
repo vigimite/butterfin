@@ -19,6 +19,7 @@ import android.util.Rational
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Immutable
@@ -39,6 +40,7 @@ import dev.butterfin.app.ui.shared.butterfinColors
 import dev.butterfin.app.ui.tv.IdleTracker
 import dev.butterfin.app.ui.tv.TvRoot
 import kotlin.math.roundToInt
+import android.graphics.Color as AndroidColor
 
 private const val TAG = "MainActivity"
 private const val ACTION_PIP_CONTROL = "dev.butterfin.app.action.PIP_CONTROL"
@@ -159,7 +161,10 @@ class MainActivity : ComponentActivity() {
             registerPipActionReceiver()
         }
         if (!isTv) {
-            enableEdgeToEdge()
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            )
         } else {
             idleTracker = IdleTracker()
         }

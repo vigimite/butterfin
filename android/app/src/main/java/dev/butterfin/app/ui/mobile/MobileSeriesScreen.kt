@@ -139,8 +139,10 @@ internal fun MobileSeriesScreen(
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
+        contentWindowInsets = mobileScaffoldWindowInsets(),
         topBar = {
             TopAppBar(
+                windowInsets = mobileTopAppBarWindowInsets(),
                 navigationIcon = {
                     MobileBackButton(onClick = { dispatch(AppEvent.NavigateBack) })
                 },

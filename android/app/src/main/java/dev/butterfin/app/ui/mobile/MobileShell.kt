@@ -11,15 +11,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -33,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -93,6 +100,16 @@ internal const val MOBILE_HOME_TOP_BAR_OVERLAY_TEST_TAG = "mobile-home-top-bar-o
 internal const val MOBILE_HOME_TOP_BAR_SCROLLED_TEST_TAG = "mobile-home-top-bar-scrolled"
 
 @Composable
+internal fun mobileScaffoldWindowInsets(): WindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun mobileTopAppBarWindowInsets(): WindowInsets =
+    TopAppBarDefaults.windowInsets.union(
+        WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+    )
+
+@Composable
 fun MobileRoot(
     state: AppUiState,
     dispatch: (AppEvent) -> Unit,
@@ -103,7 +120,10 @@ fun MobileRoot(
 ) {
     when (state) {
         is AppUiState.Booting -> {
-            Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                contentWindowInsets = mobileScaffoldWindowInsets(),
+            ) { innerPadding ->
                 Box(
                     modifier =
                         Modifier
@@ -397,6 +417,7 @@ private fun MobileTabbedScaffold(
                 ),
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
+        contentWindowInsets = mobileScaffoldWindowInsets(),
         topBar = {
             when (activeNav) {
                 NavDestination.Home -> {
@@ -414,6 +435,7 @@ private fun MobileTabbedScaffold(
                 NavDestination.Settings,
                 -> {
                     TopAppBar(
+                        windowInsets = mobileTopAppBarWindowInsets(),
                         colors =
                             TopAppBarDefaults.topAppBarColors(
                                 containerColor = Color.Transparent,
@@ -508,7 +530,13 @@ private fun MobileTabbedScaffold(
             val favoritesLabel = stringResource(R.string.nav_favorites)
             val librariesLabel = stringResource(R.string.nav_libraries)
             val settingsLabel = stringResource(R.string.settings_title)
-            NavigationBar(containerColor = colors.railSurface) {
+            NavigationBar(
+                containerColor = colors.railSurface,
+                windowInsets =
+                    NavigationBarDefaults.windowInsets.union(
+                        WindowInsets.displayCutout.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                    ),
+            ) {
                 NavigationBarItem(
                     selected = activeNav is NavDestination.Home,
                     onClick = { dispatch(AppEvent.SelectNav(NavDestination.Home)) },
@@ -758,7 +786,7 @@ private fun MobileHomeFloatingTopBar(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                    .windowInsetsPadding(mobileTopAppBarWindowInsets())
                     .height(MOBILE_HOME_TOP_BAR_HEIGHT)
                     .padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
