@@ -60,10 +60,11 @@ internal val PIN_KEYPAD_KEYS: List<PinKey> =
 internal fun applyPinKey(
     currentDigits: String,
     key: PinKey,
+    maxLength: Int = PIN_LENGTH,
 ): String =
     when (key) {
         is PinKey.Digit -> {
-            if (currentDigits.length < PIN_LENGTH) {
+            if (currentDigits.length < maxLength) {
                 currentDigits + key.value
             } else {
                 currentDigits

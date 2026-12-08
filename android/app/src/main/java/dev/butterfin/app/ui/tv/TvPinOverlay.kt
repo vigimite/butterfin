@@ -39,8 +39,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -417,13 +419,17 @@ internal fun TvPinOverlay(
 }
 
 @Composable
-private fun TvPinKeyContent(key: PinKey) {
+internal fun TvPinKeyContent(
+    key: PinKey,
+    digitStyle: TextStyle = MaterialTheme.typography.titleLarge,
+    backspaceIconSize: Dp = 20.dp,
+) {
     val colors = ButterfinTheme.colors
     when (key) {
         is PinKey.Digit -> {
             Text(
                 text = key.value.toString(),
-                style = MaterialTheme.typography.titleLarge,
+                style = digitStyle,
                 color = Color.White,
                 maxLines = 1,
             )
@@ -443,7 +449,7 @@ private fun TvPinKeyContent(key: PinKey) {
                 imageVector = ButterfinIcons.Backspace,
                 contentDescription = stringResource(R.string.pin_key_backspace),
                 tint = Color.White,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(backspaceIconSize),
             )
         }
     }

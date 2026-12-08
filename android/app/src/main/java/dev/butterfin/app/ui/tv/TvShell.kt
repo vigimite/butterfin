@@ -614,6 +614,7 @@ private fun TvBrowseShell(
                             homeLayout = ready.homeLayout,
                             accountPin = ready.accountPin,
                             serverEndpointsEditor = ready.serverEndpointsEditor,
+                            quickConnectAuthorize = ready.quickConnectAuthorize,
                             lastCrashLog = ready.lastCrashLog,
                             aboutInfo = ready.aboutInfo,
                             autoFocusContent = autoFocusContent,

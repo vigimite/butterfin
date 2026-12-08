@@ -31,6 +31,11 @@ import uniffi.butterfin_core.StartupBehavior
 internal const val SERVER_ENDPOINT_BADGE_TEST_TAG = "server-endpoint-badge"
 internal const val SERVER_LOCAL_URL_FIELD_TEST_TAG = "server-local-url-field"
 internal const val SERVER_REMOTE_URL_FIELD_TEST_TAG = "server-remote-url-field"
+internal const val QUICK_CONNECT_CODE_LENGTH = 6
+internal const val QUICK_CONNECT_CODE_FIELD_TEST_TAG = "quick-connect-code-field"
+internal const val QUICK_CONNECT_AUTHORIZE_BUTTON_TEST_TAG = "quick-connect-authorize-button"
+internal const val QUICK_CONNECT_AUTHORIZED_CARD_TEST_TAG = "quick-connect-authorized-card"
+internal const val TV_QUICK_CONNECT_CODE_SLOTS_TEST_TAG = "tv-quick-connect-code-slots"
 private val ENDPOINT_BADGE_SHAPE = RoundedCornerShape(999.dp)
 
 internal enum class SettingsCategory {
@@ -38,7 +43,32 @@ internal enum class SettingsCategory {
     AudioAndSubtitles,
     Appearance,
     AccountAndServer,
+    QuickConnect,
     About,
+}
+
+internal fun extractQuickConnectDigits(input: String): String = input.filter { it in '0'..'9' }
+
+internal fun filterQuickConnectCodeInput(input: String): String {
+    val result = StringBuilder(input.length)
+    var digitCount = 0
+    for (ch in input) {
+        when {
+            ch in '0'..'9' -> {
+                if (digitCount < QUICK_CONNECT_CODE_LENGTH) {
+                    result.append(ch)
+                    digitCount++
+                }
+            }
+
+            ch == ' ' || ch == '-' -> {
+                if (result.isNotEmpty() && result[result.lastIndex] !in " -" && digitCount < QUICK_CONNECT_CODE_LENGTH) {
+                    result.append(ch)
+                }
+            }
+        }
+    }
+    return result.toString()
 }
 
 @Composable
@@ -119,6 +149,7 @@ internal fun settingsCategoryLabel(category: SettingsCategory): String =
             SettingsCategory.AudioAndSubtitles -> R.string.settings_audio_subtitles_section
             SettingsCategory.Appearance -> R.string.settings_category_appearance
             SettingsCategory.AccountAndServer -> R.string.settings_category_account_server
+            SettingsCategory.QuickConnect -> R.string.sign_in_quick_connect
             SettingsCategory.About -> R.string.settings_about_section
         },
     )
@@ -129,6 +160,7 @@ internal fun settingsCategoryIcon(category: SettingsCategory): ImageVector =
         SettingsCategory.AudioAndSubtitles -> ButterfinIcons.Subtitles
         SettingsCategory.Appearance -> ButterfinIcons.Palette
         SettingsCategory.AccountAndServer -> ButterfinIcons.Person
+        SettingsCategory.QuickConnect -> ButterfinIcons.Devices
         SettingsCategory.About -> ButterfinIcons.Info
     }
 

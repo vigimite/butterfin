@@ -788,6 +788,21 @@ const ISO_639_2_TO_1: &[(&str, &str)] = &[
     ("zul", "zu"),
 ];
 
+const QUICK_CONNECT_CODE_LENGTH: usize = 6;
+
+pub(crate) fn normalize_quick_connect_code(raw: &str) -> Option<String> {
+    let compact: String = raw
+        .chars()
+        .filter(|ch| !ch.is_whitespace() && *ch != '-')
+        .collect();
+    if compact.len() != QUICK_CONNECT_CODE_LENGTH
+        || !compact.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(compact)
+}
+
 pub(crate) fn normalize_language_code(raw: Option<&str>) -> Option<String> {
     let trimmed = raw?.trim().to_ascii_lowercase();
     let primary = trimmed.split(['-', '_']).next().unwrap_or("");
@@ -1275,6 +1290,13 @@ pub enum QuickConnectStatus {
     Pending,
     Authorized,
     Expired,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum QuickConnectAuthorizeOutcome {
+    Authorized,
+    InvalidOrExpiredCode,
+    DisabledOnServer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
@@ -3336,5 +3358,31 @@ mod tests {
         let encoded = serde_json::to_string(&current).unwrap();
         let decoded: RailKind = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, current);
+    }
+
+    #[test]
+    fn normalizes_quick_connect_codes_and_rejects_malformed_values() {
+        assert_eq!(
+            normalize_quick_connect_code("123456"),
+            Some("123456".into())
+        );
+        assert_eq!(
+            normalize_quick_connect_code(" 123 456 "),
+            Some("123456".into())
+        );
+        assert_eq!(
+            normalize_quick_connect_code("123-456\t"),
+            Some("123456".into())
+        );
+        assert_eq!(
+            normalize_quick_connect_code("00-11 22"),
+            Some("001122".into())
+        );
+        assert_eq!(normalize_quick_connect_code(""), None);
+        assert_eq!(normalize_quick_connect_code("   ---  "), None);
+        assert_eq!(normalize_quick_connect_code("12345"), None);
+        assert_eq!(normalize_quick_connect_code("1234567"), None);
+        assert_eq!(normalize_quick_connect_code("123abc"), None);
+        assert_eq!(normalize_quick_connect_code("123!56"), None);
     }
 }

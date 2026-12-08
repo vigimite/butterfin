@@ -553,6 +553,17 @@
     <string name="settings_about_debug_info_clip_label">Butterfin-Debug-Infos</string>
     <string name="settings_about_open_source_licenses">Open-Source-Lizenzen</string>
     <string name="settings_summary_playback">%1$s · Autoplay: %2$s</string>
+    <string name="settings_summary_quick_connect">Ein anderes Gerät zur Anmeldung autorisieren</string>
+    <string name="settings_quick_connect_subtitle">Gib den 6-stelligen Code des anderen Geräts ein, um es als %1$s anzumelden.</string>
+    <string name="settings_quick_connect_code_label">Quick-Connect-Code</string>
+    <string name="settings_quick_connect_code_slots_description">%1$d von 6 Ziffern eingegeben</string>
+    <string name="settings_quick_connect_authorize_action">Autorisieren</string>
+    <string name="settings_quick_connect_authorizing">Wird autorisiert…</string>
+    <string name="settings_quick_connect_authorized_title">Gerät autorisiert</string>
+    <string name="settings_quick_connect_authorized_desc">Das andere Gerät ist jetzt als %1$s angemeldet.</string>
+    <string name="settings_quick_connect_authorize_another">Weiteres autorisieren</string>
+    <string name="settings_quick_connect_error_invalid">Dieser Code ist ungültig oder abgelaufen. Prüfe den Code und versuche es erneut.</string>
+    <string name="settings_quick_connect_error_disabled">Quick Connect ist auf diesem Jellyfin-Server deaktiviert.</string>
     <string name="settings_previous_option">Vorherige Option: %1$s</string>
     <string name="settings_next_option">Nächste Option: %1$s</string>
     <!-- UI accent color palette names -->

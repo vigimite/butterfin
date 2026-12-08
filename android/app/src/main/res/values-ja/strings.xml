@@ -530,6 +530,17 @@
     <string name="settings_about_debug_info_clip_label">Butterfin デバッグ情報</string>
     <string name="settings_about_open_source_licenses">オープンソースライセンス</string>
     <string name="settings_summary_playback">%1$s · 自動再生: %2$s</string>
+    <string name="settings_summary_quick_connect">別のデバイスのサインインを承認</string>
+    <string name="settings_quick_connect_subtitle">別のデバイスに表示されている6桁のコードを入力して、%1$s としてサインインします。</string>
+    <string name="settings_quick_connect_code_label">Quick Connectコード</string>
+    <string name="settings_quick_connect_code_slots_description">6桁中%1$d桁を入力済み</string>
+    <string name="settings_quick_connect_authorize_action">承認</string>
+    <string name="settings_quick_connect_authorizing">承認中…</string>
+    <string name="settings_quick_connect_authorized_title">デバイスを承認しました</string>
+    <string name="settings_quick_connect_authorized_desc">別のデバイスが %1$s としてサインインしました。</string>
+    <string name="settings_quick_connect_authorize_another">別のデバイスを承認</string>
+    <string name="settings_quick_connect_error_invalid">コードが無効か期限切れです。確認してもう一度お試しください。</string>
+    <string name="settings_quick_connect_error_disabled">このJellyfinサーバーではQuick Connectが無効になっています。</string>
     <string name="settings_previous_option">%1$s: 前の選択肢</string>
     <string name="settings_next_option">%1$s: 次の選択肢</string>
     <string name="accent_butter">バター</string>

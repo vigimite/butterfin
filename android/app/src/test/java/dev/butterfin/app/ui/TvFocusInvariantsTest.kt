@@ -4791,7 +4791,7 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(4) {
+        repeat(5) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
@@ -8504,7 +8504,7 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(4) {
+        repeat(5) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
@@ -8855,12 +8855,17 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
+        val quickConnectCategory = composeRule.activity.getString(R.string.sign_in_quick_connect)
+        composeRule.onNodeWithText(quickConnectCategory).assertIsFocused().assertIsSelected()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
         composeRule.onNodeWithText(aboutCategory).assertIsFocused().assertIsSelected()
         composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
         composeRule.waitForIdle()
         composeRule.onNodeWithText(applicationGroupLabel).assertIsDisplayed()
 
-        repeat(4) {
+        repeat(5) {
             sendKey(KeyEvent.KEYCODE_DPAD_UP)
             composeRule.waitForIdle()
         }

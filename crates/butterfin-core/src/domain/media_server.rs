@@ -6,8 +6,8 @@ use crate::domain::{
     GenreQuery, HomeFeed, HomeLayoutPreferences, IdleBackdropItem, ImageWidths, ItemDetail, ItemId,
     LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage,
     LibraryQuery, LibraryScanStatus, MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest,
-    PublicUser, QuickConnectSession, QuickConnectStatus, RemoteSubtitleQuery, RemoteSubtitleResult,
-    SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
+    PublicUser, QuickConnectAuthorizeOutcome, QuickConnectSession, QuickConnectStatus,
+    RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
 };
 
 pub(crate) trait MediaServer: Send + Sync {
@@ -52,6 +52,13 @@ pub(crate) trait MediaServer: Send + Sync {
         identity: &DeviceIdentity,
         secret: &str,
     ) -> impl Future<Output = Result<ActiveSession, ButterfinError>> + Send;
+
+    fn authorize_quick_connect(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        code: &str,
+    ) -> impl Future<Output = Result<QuickConnectAuthorizeOutcome, ButterfinError>> + Send;
 
     fn authenticate(
         &self,

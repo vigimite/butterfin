@@ -539,6 +539,17 @@
     <string name="settings_about_debug_info_clip_label">Información de depuración de Butterfin</string>
     <string name="settings_about_open_source_licenses">Licencias de código abierto</string>
     <string name="settings_summary_playback">%1$s · Reproducción automática: %2$s</string>
+    <string name="settings_summary_quick_connect">Autorizar otro dispositivo para iniciar sesión</string>
+    <string name="settings_quick_connect_subtitle">Introduce el código de 6 dígitos que aparece en el otro dispositivo para iniciar sesión como %1$s.</string>
+    <string name="settings_quick_connect_code_label">Código de Quick Connect</string>
+    <string name="settings_quick_connect_code_slots_description">%1$d de 6 dígitos introducidos</string>
+    <string name="settings_quick_connect_authorize_action">Autorizar</string>
+    <string name="settings_quick_connect_authorizing">Autorizando…</string>
+    <string name="settings_quick_connect_authorized_title">Dispositivo autorizado</string>
+    <string name="settings_quick_connect_authorized_desc">El otro dispositivo ha iniciado sesión como %1$s.</string>
+    <string name="settings_quick_connect_authorize_another">Autorizar otro</string>
+    <string name="settings_quick_connect_error_invalid">El código no es válido o ha expirado. Compruébalo e inténtalo de nuevo.</string>
+    <string name="settings_quick_connect_error_disabled">Quick Connect está desactivado en este servidor Jellyfin.</string>
     <string name="settings_previous_option">Opción anterior: %1$s</string>
     <string name="settings_next_option">Opción siguiente: %1$s</string>
     <string name="accent_butter">Mantequilla</string>

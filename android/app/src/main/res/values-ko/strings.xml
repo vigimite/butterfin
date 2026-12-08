@@ -530,6 +530,17 @@
     <string name="settings_about_debug_info_clip_label">Butterfin 디버그 정보</string>
     <string name="settings_about_open_source_licenses">오픈소스 라이선스</string>
     <string name="settings_summary_playback">%1$s · 자동 재생: %2$s</string>
+    <string name="settings_summary_quick_connect">다른 기기의 로그인 승인</string>
+    <string name="settings_quick_connect_subtitle">다른 기기에 표시된 6자리 코드를 입력하여 %1$s 계정으로 로그인하세요.</string>
+    <string name="settings_quick_connect_code_label">Quick Connect 코드</string>
+    <string name="settings_quick_connect_code_slots_description">6자리 중 %1$d자리 입력됨</string>
+    <string name="settings_quick_connect_authorize_action">승인</string>
+    <string name="settings_quick_connect_authorizing">승인 중…</string>
+    <string name="settings_quick_connect_authorized_title">기기가 승인되었습니다</string>
+    <string name="settings_quick_connect_authorized_desc">다른 기기가 %1$s 계정으로 로그인되었습니다.</string>
+    <string name="settings_quick_connect_authorize_another">다른 기기 승인</string>
+    <string name="settings_quick_connect_error_invalid">코드가 유효하지 않거나 만료되었습니다. 코드를 확인하고 다시 시도하세요.</string>
+    <string name="settings_quick_connect_error_disabled">이 Jellyfin 서버에서는 Quick Connect가 비활성화되어 있습니다.</string>
     <string name="settings_previous_option">%1$s 이전 옵션</string>
     <string name="settings_next_option">%1$s 다음 옵션</string>
     <string name="accent_butter">버터</string>

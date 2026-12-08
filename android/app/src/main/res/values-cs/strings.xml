@@ -542,6 +542,17 @@
     <string name="settings_about_debug_info_clip_label">Ladicí informace aplikace Butterfin</string>
     <string name="settings_about_open_source_licenses">Licence open-source</string>
     <string name="settings_summary_playback">%1$s · Autopřehrávání: %2$s</string>
+    <string name="settings_summary_quick_connect">Autorizovat přihlášení jiného zařízení</string>
+    <string name="settings_quick_connect_subtitle">Zadejte 6místný kód zobrazený na druhém zařízení a přihlaste ho jako %1$s.</string>
+    <string name="settings_quick_connect_code_label">Kód Quick Connect</string>
+    <string name="settings_quick_connect_code_slots_description">Zadáno %1$d ze 6 číslic</string>
+    <string name="settings_quick_connect_authorize_action">Autorizovat</string>
+    <string name="settings_quick_connect_authorizing">Autorizace…</string>
+    <string name="settings_quick_connect_authorized_title">Zařízení autorizováno</string>
+    <string name="settings_quick_connect_authorized_desc">Druhé zařízení je nyní přihlášeno jako %1$s.</string>
+    <string name="settings_quick_connect_authorize_another">Autorizovat další</string>
+    <string name="settings_quick_connect_error_invalid">Tento kód je neplatný nebo jeho platnost vypršela. Zkontrolujte kód a zkuste to znovu.</string>
+    <string name="settings_quick_connect_error_disabled">Quick Connect je na tomto serveru Jellyfin zakázán.</string>
     <string name="settings_previous_option">Předchozí možnost (%1$s)</string>
     <string name="settings_next_option">Další možnost (%1$s)</string>
     <string name="accent_butter">Máslová</string>

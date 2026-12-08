@@ -8,8 +8,9 @@ use crate::application::{
 use crate::domain::pin::{self, StoredAccountPin};
 use crate::domain::{
     ActiveSession, ButterfinError, DeviceIdentity, DiscoveredServer, LocalStore, MediaServer,
-    QuickConnectSession, QuickConnectStatus, SavedAccount, SavedServer, ServerConnectionInfo,
-    ServerInfo, ServerUrl, SessionSummary,
+    QuickConnectAuthorizeOutcome, QuickConnectSession, QuickConnectStatus, SavedAccount,
+    SavedServer, ServerConnectionInfo, ServerInfo, ServerUrl, SessionSummary,
+    normalize_quick_connect_code,
 };
 
 const DEFAULT_PIN_BACKOFF_BASE: Duration = Duration::from_secs(1);
@@ -399,6 +400,63 @@ where
         self.clear_pin_attempts(&session.account_id)?;
         let saved = self.store.session()?.unwrap_or(session);
         Ok(saved.summary())
+    }
+
+    pub(crate) async fn authorize_quick_connect(
+        &self,
+        code: &str,
+    ) -> Result<QuickConnectAuthorizeOutcome, ButterfinError> {
+        let session = self.store.require_session()?;
+        let Some(normalized) = normalize_quick_connect_code(code) else {
+            return Ok(QuickConnectAuthorizeOutcome::InvalidOrExpiredCode);
+        };
+        let fallback_url = session.server_url.clone();
+        match execute_with_failover(
+            self.media_server.as_ref(),
+            self.store.as_ref(),
+            session,
+            self.local_probe_timeout,
+            |active_session| {
+                let media_server = self.media_server.as_ref();
+                let identity = &self.identity;
+                let normalized_code = normalized.as_str();
+                async move {
+                    media_server
+                        .authorize_quick_connect(&active_session, identity, normalized_code)
+                        .await
+                }
+            },
+        )
+        .await
+        {
+            Ok((outcome, _)) => Ok(outcome),
+            Err(auth_err @ ButterfinError::Auth { .. }) => {
+                let active_url = self
+                    .store
+                    .session()?
+                    .map(|current| current.server_url)
+                    .unwrap_or(fallback_url);
+                if matches!(
+                    self.media_server.quick_connect_enabled(&active_url).await,
+                    Ok(false)
+                ) {
+                    Ok(QuickConnectAuthorizeOutcome::DisabledOnServer)
+                } else {
+                    Err(auth_err)
+                }
+            }
+            Err(
+                err @ (ButterfinError::Http { .. }
+                | ButterfinError::InvalidUrl { .. }
+                | ButterfinError::InvalidInput { .. }
+                | ButterfinError::PermissionDenied { .. }
+                | ButterfinError::NotSignedIn
+                | ButterfinError::Network { .. }
+                | ButterfinError::Decode { .. }
+                | ButterfinError::Storage { .. }
+                | ButterfinError::ServerMismatch { .. }),
+            ) => Err(err),
+        }
     }
 
     pub(crate) async fn sign_in(

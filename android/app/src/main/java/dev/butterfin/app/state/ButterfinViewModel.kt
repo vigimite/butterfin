@@ -79,6 +79,7 @@ import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackOptions
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.PublicUser
+import uniffi.butterfin_core.QuickConnectAuthorizeOutcome
 import uniffi.butterfin_core.QuickConnectSession
 import uniffi.butterfin_core.QuickConnectStatus
 import uniffi.butterfin_core.RailKind
@@ -188,6 +189,7 @@ private enum class LoadSlot {
     ACCOUNT_PIN,
     SERVER_ENDPOINTS,
     RECHECK_ENDPOINT,
+    QUICK_CONNECT_AUTHORIZE,
     ;
 
     fun isReadyFetchSlot(): Boolean =
@@ -212,6 +214,7 @@ private enum class LoadSlot {
             ACCOUNT_PIN,
             SERVER_ENDPOINTS,
             RECHECK_ENDPOINT,
+            QUICK_CONNECT_AUTHORIZE,
             -> true
 
             PROFILE_ACTION,
@@ -379,6 +382,14 @@ class ButterfinViewModel(
 
             AppEvent.CancelQuickConnect -> {
                 cancelQuickConnect()
+            }
+
+            is AppEvent.AuthorizeQuickConnect -> {
+                authorizeQuickConnect(event.code)
+            }
+
+            AppEvent.ResetQuickConnectAuthorize -> {
+                resetQuickConnectAuthorize()
             }
 
             is AppEvent.SignIn -> {
@@ -3518,6 +3529,7 @@ class ButterfinViewModel(
         cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         cancelSlot(LoadSlot.ACCOUNT_PIN)
         cancelSlot(LoadSlot.SERVER_ENDPOINTS)
+        cancelSlot(LoadSlot.QUICK_CONNECT_AUTHORIZE)
         if (nav != NavDestination.Settings) {
             pauseLibraryScanPolling()
         }
@@ -3529,6 +3541,7 @@ class ButterfinViewModel(
                             backStack = listOf(AppDestination.Home),
                             accountPin = null,
                             serverEndpointsEditor = null,
+                            quickConnectAuthorize = QuickConnectAuthorizeState(),
                             contextMenu = null,
                             remoteSubtitleSearch = null,
                             transientError = null,
@@ -3547,6 +3560,7 @@ class ButterfinViewModel(
                             backStack = listOf(AppDestination.Favorites),
                             accountPin = null,
                             serverEndpointsEditor = null,
+                            quickConnectAuthorize = QuickConnectAuthorizeState(),
                             contextMenu = null,
                             remoteSubtitleSearch = null,
                             transientError = null,
@@ -3568,6 +3582,7 @@ class ButterfinViewModel(
                                 backStack = listOf(AppDestination.Settings),
                                 accountPin = null,
                                 serverEndpointsEditor = null,
+                                quickConnectAuthorize = QuickConnectAuthorizeState(),
                                 contextMenu = null,
                                 remoteSubtitleSearch = null,
                                 transientError = null,
@@ -3592,6 +3607,7 @@ class ButterfinViewModel(
                         .copy(
                             accountPin = null,
                             serverEndpointsEditor = null,
+                            quickConnectAuthorize = QuickConnectAuthorizeState(),
                             remoteSubtitleSearch = null,
                         ).openLibrary(
                             libraryId = nav.libraryId,
@@ -3665,6 +3681,68 @@ class ButterfinViewModel(
         }
         if (currentReady()?.currentDestination == AppDestination.Settings) {
             loadLibraryScanAvailability()
+        }
+    }
+
+    private fun authorizeQuickConnect(code: String) {
+        val core = client ?: return
+        val ready = currentReady() ?: return
+        if (ready.quickConnectAuthorize.isSubmitting) return
+        val expectedGeneration = sessionGeneration
+        val accountId = ready.session.accountId
+        updateReady {
+            it.copy(
+                quickConnectAuthorize = QuickConnectAuthorizeState(isSubmitting = true),
+            )
+        }
+        launchSlot(LoadSlot.QUICK_CONNECT_AUTHORIZE) {
+            try {
+                val outcome =
+                    withContext(Dispatchers.IO) {
+                        core.authorizeQuickConnect(code)
+                    }
+                if (!currentCoroutineContext().isActive ||
+                    sessionGeneration != expectedGeneration ||
+                    currentReady()?.session?.accountId != accountId
+                ) {
+                    return@launchSlot
+                }
+                syncActiveSessionSummaryIfDual()
+                val nextState =
+                    resolveQuickConnectAuthorizeState(
+                        outcome = outcome,
+                        invalidCodeMessage = localizedString(R.string.settings_quick_connect_error_invalid),
+                        disabledMessage = localizedString(R.string.settings_quick_connect_error_disabled),
+                    )
+                updateReady { current ->
+                    current.copy(quickConnectAuthorize = nextState)
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
+                if (!currentCoroutineContext().isActive ||
+                    sessionGeneration != expectedGeneration ||
+                    currentReady()?.session?.accountId != accountId
+                ) {
+                    return@launchSlot
+                }
+                updateReady { current ->
+                    current.copy(
+                        quickConnectAuthorize = QuickConnectAuthorizeState(error = e.displayMessage()),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun resetQuickConnectAuthorize() {
+        cancelSlot(LoadSlot.QUICK_CONNECT_AUTHORIZE)
+        updateReady { current ->
+            if (current.quickConnectAuthorize == QuickConnectAuthorizeState()) {
+                current
+            } else {
+                current.copy(quickConnectAuthorize = QuickConnectAuthorizeState())
+            }
         }
     }
 
@@ -7086,6 +7164,7 @@ internal fun ReadyState.normalizedForSuspend(): ReadyState {
         !isOpeningPlayback &&
         accountPin == null &&
         serverEndpointsEditor == null &&
+        quickConnectAuthorize == QuickConnectAuthorizeState() &&
         contextMenu == null &&
         remoteSubtitleSearch == null &&
         nextHome === home &&
@@ -7106,6 +7185,7 @@ internal fun ReadyState.normalizedForSuspend(): ReadyState {
         isOpeningPlayback = false,
         accountPin = null,
         serverEndpointsEditor = null,
+        quickConnectAuthorize = QuickConnectAuthorizeState(),
         contextMenu = null,
         remoteSubtitleSearch = null,
         home = nextHome,
@@ -7883,4 +7963,15 @@ internal fun audioCodecMimeTypes(codec: AudioCodec): List<String> =
         AudioCodec.VORBIS -> listOf(MimeTypes.AUDIO_VORBIS)
         AudioCodec.DTS -> listOf(MimeTypes.AUDIO_DTS)
         AudioCodec.TRUE_HD -> listOf(MimeTypes.AUDIO_TRUEHD)
+    }
+
+internal fun resolveQuickConnectAuthorizeState(
+    outcome: QuickConnectAuthorizeOutcome,
+    invalidCodeMessage: String,
+    disabledMessage: String,
+): QuickConnectAuthorizeState =
+    when (outcome) {
+        QuickConnectAuthorizeOutcome.AUTHORIZED -> QuickConnectAuthorizeState(isAuthorized = true)
+        QuickConnectAuthorizeOutcome.INVALID_OR_EXPIRED_CODE -> QuickConnectAuthorizeState(error = invalidCodeMessage)
+        QuickConnectAuthorizeOutcome.DISABLED_ON_SERVER -> QuickConnectAuthorizeState(error = disabledMessage)
     }

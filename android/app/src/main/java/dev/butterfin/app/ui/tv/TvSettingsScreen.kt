@@ -66,6 +66,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
@@ -85,6 +86,7 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_HOME_LAYOUT_PREFERENCES
 import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryScanState
+import dev.butterfin.app.state.QuickConnectAuthorizeState
 import dev.butterfin.app.state.ServerEndpointsEditorState
 import dev.butterfin.app.state.hasDualEndpoints
 import dev.butterfin.app.state.homeSectionKey
@@ -111,6 +113,14 @@ import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.DATE_FORMAT_PREFERENCES
 import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
+import dev.butterfin.app.ui.shared.PIN_KEYPAD_COLUMNS
+import dev.butterfin.app.ui.shared.PIN_KEYPAD_KEYS
+import dev.butterfin.app.ui.shared.PIN_KEYPAD_ROWS
+import dev.butterfin.app.ui.shared.PIN_ZERO_KEY_INDEX
+import dev.butterfin.app.ui.shared.PinKey
+import dev.butterfin.app.ui.shared.QUICK_CONNECT_AUTHORIZED_CARD_TEST_TAG
+import dev.butterfin.app.ui.shared.QUICK_CONNECT_AUTHORIZE_BUTTON_TEST_TAG
+import dev.butterfin.app.ui.shared.QUICK_CONNECT_CODE_LENGTH
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
 import dev.butterfin.app.ui.shared.SERVER_LOCAL_URL_FIELD_TEST_TAG
@@ -119,12 +129,14 @@ import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.ServerEndpointBadge
 import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.TIME_FORMAT_PREFERENCES
+import dev.butterfin.app.ui.shared.TV_QUICK_CONNECT_CODE_SLOTS_TEST_TAG
 import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.accountPinSubtitle
 import dev.butterfin.app.ui.shared.accountPinTitle
 import dev.butterfin.app.ui.shared.appLanguageLabel
 import dev.butterfin.app.ui.shared.appLocaleDisplaySubtitle
+import dev.butterfin.app.ui.shared.applyPinKey
 import dev.butterfin.app.ui.shared.audioNormalizationModeDescription
 import dev.butterfin.app.ui.shared.audioNormalizationModeLabel
 import dev.butterfin.app.ui.shared.audioSyncHintLabel
@@ -188,6 +200,8 @@ private val SERVER_ENDPOINTS_DIALOG_SHAPE = RoundedCornerShape(14.dp)
 private val HOME_LAYOUT_DIALOG_SHAPE = RoundedCornerShape(14.dp)
 private val HOME_LAYOUT_ROW_SHAPE = RoundedCornerShape(10.dp)
 private val HOME_LAYOUT_ICON_BUTTON_SHAPE = RoundedCornerShape(8.dp)
+private val TV_QUICK_CONNECT_SLOT_SHAPE = RoundedCornerShape(10.dp)
+private val TV_QUICK_CONNECT_KEY_SHAPE = RoundedCornerShape(10.dp)
 private val ACCENT_SWATCH_DEFAULT_BORDER =
     Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)), shape = CircleShape)
 private val ACCENT_SWATCH_SELECTED_BORDER =
@@ -282,6 +296,7 @@ internal fun TvSettingsScreen(
     homeLayout: HomeLayoutPreferences = DEFAULT_HOME_LAYOUT_PREFERENCES,
     accountPin: AccountPinState? = null,
     serverEndpointsEditor: ServerEndpointsEditorState? = null,
+    quickConnectAuthorize: QuickConnectAuthorizeState = QuickConnectAuthorizeState(),
     lastCrashLog: String? = null,
     aboutInfo: AppAboutInfo? = null,
     autoFocusContent: Boolean = true,
@@ -302,6 +317,7 @@ internal fun TvSettingsScreen(
     }
     var pendingCategory by rememberSaveable { mutableStateOf(SettingsCategory.Playback) }
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.Playback) }
+    var previousSelectedCategory by remember { mutableStateOf(selectedCategory) }
     var pendingFocusDetailCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var isDetailPaneFocused by remember { mutableStateOf(false) }
     var activeOverlay by remember { mutableStateOf<TvSettingsOverlay?>(null) }
@@ -332,6 +348,17 @@ internal fun TvSettingsScreen(
             delay(TV_SETTINGS_CATEGORY_DEBOUNCE_MS)
             selectedCategory = pendingCategory
         }
+    }
+
+    LaunchedEffect(selectedCategory) {
+        if (
+            previousSelectedCategory == SettingsCategory.QuickConnect &&
+            selectedCategory != SettingsCategory.QuickConnect &&
+            quickConnectAuthorize != QuickConnectAuthorizeState()
+        ) {
+            dispatch(AppEvent.ResetQuickConnectAuthorize)
+        }
+        previousSelectedCategory = selectedCategory
     }
 
     LaunchedEffect(selectedCategory, pendingFocusDetailCategory, detailPaneFocus) {
@@ -534,6 +561,8 @@ internal fun TvSettingsScreen(
                 libraryScan = libraryScan,
                 libraries = libraries,
                 homeLayout = homeLayout,
+                quickConnectAuthorize = quickConnectAuthorize,
+                isDetailPaneFocused = isDetailPaneFocused,
                 lastCrashLog = lastCrashLog,
                 aboutInfo = aboutInfo,
                 currentAppLanguageTag = activeAppLanguageTag,
@@ -773,6 +802,8 @@ private fun TvSettingsDetailPane(
     libraryScan: LibraryScanState,
     libraries: List<LibrarySummary>,
     homeLayout: HomeLayoutPreferences,
+    quickConnectAuthorize: QuickConnectAuthorizeState,
+    isDetailPaneFocused: Boolean,
     lastCrashLog: String?,
     aboutInfo: AppAboutInfo?,
     currentAppLanguageTag: String?,
@@ -860,6 +891,16 @@ private fun TvSettingsDetailPane(
                                 leftToCategory = leftToCategory,
                                 focusTargets = focusTargets,
                                 onOpenOverlay = onOpenOverlay,
+                                dispatch = dispatch,
+                            )
+                        }
+
+                        SettingsCategory.QuickConnect -> {
+                            tvQuickConnectCategoryItems(
+                                session = session,
+                                quickConnectAuthorize = quickConnectAuthorize,
+                                isDetailPaneFocused = isDetailPaneFocused,
+                                activeCategoryFocus = activeCategoryFocus,
                                 dispatch = dispatch,
                             )
                         }
@@ -1538,6 +1579,425 @@ private fun LazyListScope.tvAccountAndServerCategoryItems(
                     title = stringResource(R.string.settings_server_recheck_connection),
                     onClick = { dispatch(AppEvent.RecheckServerEndpoint) },
                     modifier = leftToCategory,
+                )
+            }
+        }
+    }
+}
+
+private fun LazyListScope.tvQuickConnectCategoryItems(
+    session: SessionSummary,
+    quickConnectAuthorize: QuickConnectAuthorizeState,
+    isDetailPaneFocused: Boolean,
+    activeCategoryFocus: FocusRequester,
+    dispatch: (AppEvent) -> Unit,
+) {
+    item(key = "quick-connect-authorize", contentType = "settings-group") {
+        TvQuickConnectAuthorizeCard(
+            session = session,
+            state = quickConnectAuthorize,
+            isDetailPaneFocused = isDetailPaneFocused,
+            activeCategoryFocus = activeCategoryFocus,
+            dispatch = dispatch,
+        )
+    }
+}
+
+@Composable
+private fun TvQuickConnectAuthorizeCard(
+    session: SessionSummary,
+    state: QuickConnectAuthorizeState,
+    isDetailPaneFocused: Boolean,
+    activeCategoryFocus: FocusRequester,
+    dispatch: (AppEvent) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    var digits by remember { mutableStateOf("") }
+    val keyRequesters = remember { List(PIN_KEYPAD_KEYS.size) { FocusRequester() } }
+    val authorizeButtonFocus = remember { FocusRequester() }
+    val authorizeAnotherFocus = remember { FocusRequester() }
+    var lastAuthorized by remember { mutableStateOf(state.isAuthorized) }
+    var pendingFocusTransitionToAuthorized by remember { mutableStateOf<Boolean?>(null) }
+
+    if (state.isAuthorized != lastAuthorized) {
+        lastAuthorized = state.isAuthorized
+        if (!state.isAuthorized) {
+            digits = ""
+        }
+        if (isDetailPaneFocused) {
+            pendingFocusTransitionToAuthorized = state.isAuthorized
+        }
+    }
+
+    LaunchedEffect(pendingFocusTransitionToAuthorized) {
+        val targetAuthorized = pendingFocusTransitionToAuthorized ?: return@LaunchedEffect
+        pendingFocusTransitionToAuthorized = null
+        if (targetAuthorized) {
+            requestFocusWithRetry(authorizeAnotherFocus)
+        } else {
+            requestFocusWithRetry(keyRequesters[0])
+        }
+    }
+
+    val handleKey: (PinKey) -> Unit = { key ->
+        if (!state.isSubmitting && !state.isAuthorized) {
+            val next = applyPinKey(digits, key, maxLength = QUICK_CONNECT_CODE_LENGTH)
+            if (next != digits) {
+                digits = next
+                if (state.error != null) {
+                    dispatch(AppEvent.ResetQuickConnectAuthorize)
+                }
+            }
+        }
+    }
+
+    val canSubmit = !state.isSubmitting && digits.length == QUICK_CONNECT_CODE_LENGTH
+    val keypadAlpha = if (state.isSubmitting) 0.55f else 1f
+    val keyShape = ClickableSurfaceDefaults.shape(shape = TV_QUICK_CONNECT_KEY_SHAPE)
+    val keyColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = colors.cardPlaceholder.copy(alpha = 0.72f),
+            contentColor = Color.White,
+            focusedContainerColor = colors.accent.copy(alpha = 0.28f),
+            focusedContentColor = Color.White,
+        )
+    val keyScale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
+    val restingKeyBorder =
+        remember(colors.subtleBorder) {
+            Border(
+                BorderStroke(1.dp, colors.subtleBorder.copy(alpha = 0.65f)),
+                shape = TV_QUICK_CONNECT_KEY_SHAPE,
+            )
+        }
+    val focusedKeyBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = TV_QUICK_CONNECT_KEY_SHAPE)
+        }
+    val keyBorder =
+        ClickableSurfaceDefaults.border(
+            border = restingKeyBorder,
+            focusedBorder = focusedKeyBorder,
+        )
+    val keyGlow = ClickableSurfaceDefaults.glow()
+
+    val keyFocusModifiers =
+        remember(keyRequesters, activeCategoryFocus, authorizeButtonFocus) {
+            List(PIN_KEYPAD_KEYS.size) { index ->
+                val row = index / PIN_KEYPAD_COLUMNS
+                val col = index % PIN_KEYPAD_COLUMNS
+                Modifier
+                    .focusRequester(keyRequesters[index])
+                    .focusProperties {
+                        up =
+                            if (row > 0) {
+                                keyRequesters[(row - 1) * PIN_KEYPAD_COLUMNS + col]
+                            } else {
+                                FocusRequester.Cancel
+                            }
+                        down =
+                            if (row < PIN_KEYPAD_ROWS - 1) {
+                                keyRequesters[(row + 1) * PIN_KEYPAD_COLUMNS + col]
+                            } else {
+                                authorizeButtonFocus
+                            }
+                        left =
+                            if (col > 0) {
+                                keyRequesters[row * PIN_KEYPAD_COLUMNS + (col - 1)]
+                            } else {
+                                activeCategoryFocus
+                            }
+                        right =
+                            if (col < PIN_KEYPAD_COLUMNS - 1) {
+                                keyRequesters[row * PIN_KEYPAD_COLUMNS + (col + 1)]
+                            } else {
+                                FocusRequester.Cancel
+                            }
+                    }
+            }
+        }
+
+    TvSettingsGroupCard(title = stringResource(R.string.settings_summary_quick_connect)) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (state.isAuthorized || state.isSubmitting) {
+                            return@onPreviewKeyEvent false
+                        }
+                        val mapped =
+                            mapHardwarePinKey(keyEvent.nativeKeyEvent.keyCode)
+                                ?: return@onPreviewKeyEvent false
+                        when (keyEvent.type) {
+                            KeyEventType.KeyDown -> {
+                                if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                                    handleKey(mapped)
+                                }
+                                true
+                            }
+
+                            KeyEventType.KeyUp -> {
+                                true
+                            }
+
+                            else -> {
+                                false
+                            }
+                        }
+                    }.padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                UserAvatar(
+                    avatarUrl = session.avatarUrl,
+                    username = session.username,
+                    size = 40.dp,
+                    highlighted = true,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = session.username,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_quick_connect_subtitle, session.username),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.mutedText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (state.isAuthorized) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(QUICK_CONNECT_AUTHORIZED_CARD_TEST_TAG)
+                            .padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(50.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Check,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_quick_connect_authorized_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_quick_connect_authorized_desc, session.username),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.mutedText,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    TvActionButton(
+                        label = stringResource(R.string.settings_quick_connect_authorize_another),
+                        onClick = {
+                            digits = ""
+                            dispatch(AppEvent.ResetQuickConnectAuthorize)
+                        },
+                        primary = true,
+                        modifier =
+                            Modifier
+                                .focusRequester(authorizeAnotherFocus)
+                                .focusProperties {
+                                    left = activeCategoryFocus
+                                    up = FocusRequester.Cancel
+                                    down = FocusRequester.Cancel
+                                    right = FocusRequester.Cancel
+                                },
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TvQuickConnectCodeSlots(
+                        digits = digits,
+                        hasError = state.error != null,
+                    )
+
+                    Box(
+                        modifier = Modifier.heightIn(min = 20.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        when {
+                            state.isSubmitting -> {
+                                Text(
+                                    text = stringResource(R.string.settings_quick_connect_authorizing),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.accent,
+                                    maxLines = 1,
+                                )
+                            }
+
+                            state.error != null -> {
+                                Text(
+                                    text = state.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.width(312.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (row in 0 until PIN_KEYPAD_ROWS) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                for (col in 0 until PIN_KEYPAD_COLUMNS) {
+                                    val index = row * PIN_KEYPAD_COLUMNS + col
+                                    val key = PIN_KEYPAD_KEYS[index]
+                                    Surface(
+                                        onClick = { handleKey(key) },
+                                        shape = keyShape,
+                                        colors = keyColors,
+                                        scale = keyScale,
+                                        border = keyBorder,
+                                        glow = keyGlow,
+                                        modifier =
+                                            Modifier
+                                                .weight(1f)
+                                                .height(44.dp)
+                                                .then(keyFocusModifiers[index]),
+                                    ) {
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .graphicsLayer { alpha = keypadAlpha },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            TvPinKeyContent(
+                                                key = key,
+                                                digitStyle = MaterialTheme.typography.titleMedium,
+                                                backspaceIconSize = 18.dp,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(2.dp))
+
+                    TvActionButton(
+                        label =
+                            stringResource(
+                                if (state.isSubmitting) {
+                                    R.string.settings_quick_connect_authorizing
+                                } else {
+                                    R.string.settings_quick_connect_authorize_action
+                                },
+                            ),
+                        onClick = {
+                            if (canSubmit) {
+                                dispatch(AppEvent.AuthorizeQuickConnect(digits))
+                            }
+                        },
+                        primary = true,
+                        contentAlpha = if (canSubmit) 1f else 0.45f,
+                        modifier =
+                            Modifier
+                                .testTag(QUICK_CONNECT_AUTHORIZE_BUTTON_TEST_TAG)
+                                .focusRequester(authorizeButtonFocus)
+                                .focusProperties {
+                                    up = keyRequesters[PIN_ZERO_KEY_INDEX]
+                                    down = FocusRequester.Cancel
+                                    left = activeCategoryFocus
+                                    right = FocusRequester.Cancel
+                                },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvQuickConnectCodeSlots(
+    digits: String,
+    hasError: Boolean,
+) {
+    val colors = ButterfinTheme.colors
+    val errorColor = MaterialTheme.colorScheme.error
+    val description = stringResource(R.string.settings_quick_connect_code_slots_description, digits.length)
+    Row(
+        modifier =
+            Modifier
+                .testTag(TV_QUICK_CONNECT_CODE_SLOTS_TEST_TAG)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = description
+                },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (index in 0 until QUICK_CONNECT_CODE_LENGTH) {
+            if (index == 3) {
+                Spacer(Modifier.width(6.dp))
+            }
+            val digitChar = digits.getOrNull(index)
+            val isNext = index == digits.length
+            val borderColor =
+                when {
+                    hasError -> errorColor
+                    isNext -> colors.accent
+                    digitChar != null -> colors.accent.copy(alpha = 0.55f)
+                    else -> colors.subtleBorder.copy(alpha = 0.6f)
+                }
+            val borderWidth = if (isNext && !hasError) 2.dp else 1.dp
+            Box(
+                modifier =
+                    Modifier
+                        .size(width = 42.dp, height = 48.dp)
+                        .clip(TV_QUICK_CONNECT_SLOT_SHAPE)
+                        .background(colors.cardPlaceholder.copy(alpha = 0.72f))
+                        .border(borderWidth, borderColor, TV_QUICK_CONNECT_SLOT_SHAPE),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = digitChar?.toString().orEmpty(),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    maxLines = 1,
                 )
             }
         }

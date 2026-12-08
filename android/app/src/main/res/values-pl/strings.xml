@@ -543,6 +543,17 @@
     <string name="settings_about_debug_info_clip_label">Dane diagnostyczne Butterfin</string>
     <string name="settings_about_open_source_licenses">Licencje open source</string>
     <string name="settings_summary_playback">%1$s · Autoodtwarzanie: %2$s</string>
+    <string name="settings_summary_quick_connect">Autoryzuj logowanie innego urządzenia</string>
+    <string name="settings_quick_connect_subtitle">Wpisz 6-cyfrowy kod wyświetlony na drugim urządzeniu, aby zalogować je jako %1$s.</string>
+    <string name="settings_quick_connect_code_label">Kod Quick Connect</string>
+    <string name="settings_quick_connect_code_slots_description">Wpisano %1$d z 6 cyfr</string>
+    <string name="settings_quick_connect_authorize_action">Autoryzuj</string>
+    <string name="settings_quick_connect_authorizing">Autoryzowanie…</string>
+    <string name="settings_quick_connect_authorized_title">Urządzenie zautoryzowane</string>
+    <string name="settings_quick_connect_authorized_desc">Drugie urządzenie jest teraz zalogowane jako %1$s.</string>
+    <string name="settings_quick_connect_authorize_another">Autoryzuj kolejne</string>
+    <string name="settings_quick_connect_error_invalid">Ten kod jest nieprawidłowy lub wygasł. Sprawdź kod i spróbuj ponownie.</string>
+    <string name="settings_quick_connect_error_disabled">Quick Connect jest wyłączony na tym serwerze Jellyfin.</string>
     <string name="settings_previous_option">Poprzednia opcja: %1$s</string>
     <string name="settings_next_option">Następna opcja: %1$s</string>
     <string name="accent_butter">Maślany</string>

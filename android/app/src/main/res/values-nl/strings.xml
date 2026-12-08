@@ -534,6 +534,17 @@
     <string name="settings_about_debug_info_clip_label">Debug-info van Butterfin</string>
     <string name="settings_about_open_source_licenses">Opensourcelicenties</string>
     <string name="settings_summary_playback">%1$s · Auto-afspelen: %2$s</string>
+    <string name="settings_summary_quick_connect">Een ander apparaat autoriseren om in te loggen</string>
+    <string name="settings_quick_connect_subtitle">Voer de 6-cijferige code in die op het andere apparaat wordt getoond om in te loggen als %1$s.</string>
+    <string name="settings_quick_connect_code_label">Quick Connect-code</string>
+    <string name="settings_quick_connect_code_slots_description">%1$d van de 6 cijfers ingevoerd</string>
+    <string name="settings_quick_connect_authorize_action">Autoriseren</string>
+    <string name="settings_quick_connect_authorizing">Autoriseren…</string>
+    <string name="settings_quick_connect_authorized_title">Apparaat geautoriseerd</string>
+    <string name="settings_quick_connect_authorized_desc">Het andere apparaat is nu ingelogd als %1$s.</string>
+    <string name="settings_quick_connect_authorize_another">Nog een autoriseren</string>
+    <string name="settings_quick_connect_error_invalid">Deze code is ongeldig of verlopen. Controleer de code en probeer het opnieuw.</string>
+    <string name="settings_quick_connect_error_disabled">Quick Connect is uitgeschakeld op deze Jellyfin-server.</string>
     <string name="settings_previous_option">Vorige %1$s</string>
     <string name="settings_next_option">Volgende %1$s</string>
     <string name="accent_butter">Botergeel</string>

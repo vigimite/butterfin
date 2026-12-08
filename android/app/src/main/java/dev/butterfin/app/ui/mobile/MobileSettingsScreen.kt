@@ -35,6 +35,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,6 +63,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -71,6 +74,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -82,6 +86,7 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_HOME_LAYOUT_PREFERENCES
 import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryScanState
+import dev.butterfin.app.state.QuickConnectAuthorizeState
 import dev.butterfin.app.state.ServerEndpointsEditorState
 import dev.butterfin.app.state.hasDualEndpoints
 import dev.butterfin.app.state.homeSectionKey
@@ -109,6 +114,10 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.DATE_FORMAT_PREFERENCES
 import dev.butterfin.app.ui.shared.DebugDiagnosticsLabels
 import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
+import dev.butterfin.app.ui.shared.QUICK_CONNECT_AUTHORIZED_CARD_TEST_TAG
+import dev.butterfin.app.ui.shared.QUICK_CONNECT_AUTHORIZE_BUTTON_TEST_TAG
+import dev.butterfin.app.ui.shared.QUICK_CONNECT_CODE_FIELD_TEST_TAG
+import dev.butterfin.app.ui.shared.QUICK_CONNECT_CODE_LENGTH
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_KINDS
 import dev.butterfin.app.ui.shared.SEGMENT_SKIP_MODES
 import dev.butterfin.app.ui.shared.SERVER_LOCAL_URL_FIELD_TEST_TAG
@@ -132,6 +141,8 @@ import dev.butterfin.app.ui.shared.butterfinColors
 import dev.butterfin.app.ui.shared.currentDisplayLocale
 import dev.butterfin.app.ui.shared.dateFormatOptionLabel
 import dev.butterfin.app.ui.shared.dateFormatShortLabel
+import dev.butterfin.app.ui.shared.extractQuickConnectDigits
+import dev.butterfin.app.ui.shared.filterQuickConnectCodeInput
 import dev.butterfin.app.ui.shared.formatAndroidVersion
 import dev.butterfin.app.ui.shared.formatAppVersion
 import dev.butterfin.app.ui.shared.formatCrashLogForDisplay
@@ -148,6 +159,7 @@ import dev.butterfin.app.ui.shared.libraryScanStatusText
 import dev.butterfin.app.ui.shared.modeFor
 import dev.butterfin.app.ui.shared.projectLinkLabel
 import dev.butterfin.app.ui.shared.rememberCurrentAppLanguageTag
+import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.resolveAppLanguageChoice
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
@@ -237,6 +249,7 @@ internal fun MobileSettingsScreen(
     homeLayout: HomeLayoutPreferences = DEFAULT_HOME_LAYOUT_PREFERENCES,
     accountPin: AccountPinState? = null,
     serverEndpointsEditor: ServerEndpointsEditorState? = null,
+    quickConnectAuthorize: QuickConnectAuthorizeState = QuickConnectAuthorizeState(),
     lastCrashLog: String? = null,
     aboutInfo: AppAboutInfo? = null,
     currentAppLanguageTag: String? = rememberCurrentAppLanguageTag(),
@@ -268,9 +281,17 @@ internal fun MobileSettingsScreen(
         activeSheet = sheet
     }
 
-    BackHandler(enabled = activeCategory != null) {
+    val closeCategory = {
+        if (
+            activeCategory == SettingsCategory.QuickConnect &&
+            quickConnectAuthorize != QuickConnectAuthorizeState()
+        ) {
+            dispatch(AppEvent.ResetQuickConnectAuthorize)
+        }
         activeCategory = null
     }
+
+    BackHandler(enabled = activeCategory != null, onBack = closeCategory)
 
     val currentCategory = activeCategory
     if (currentCategory == null) {
@@ -296,10 +317,11 @@ internal fun MobileSettingsScreen(
             libraryScan = libraryScan,
             libraries = libraries,
             homeLayout = homeLayout,
+            quickConnectAuthorize = quickConnectAuthorize,
             lastCrashLog = lastCrashLog,
             aboutInfo = aboutInfo,
             currentAppLanguageTag = activeAppLanguageTag,
-            onBack = { activeCategory = null },
+            onBack = closeCategory,
             onOpenSheet = openSheet,
             onOpenLicenses = { showLicensesDialog = true },
             dispatch = dispatch,
@@ -450,6 +472,7 @@ private fun MobileSettingsCategoryHub(
             session.username,
             session.serverName,
         )
+    val quickConnectSummary = stringResource(R.string.settings_summary_quick_connect)
     val aboutSummary =
         if (aboutInfo != null) {
             stringResource(R.string.settings_summary_about_version, aboutInfo.appVersionName)
@@ -473,6 +496,7 @@ private fun MobileSettingsCategoryHub(
                     SettingsCategory.AudioAndSubtitles -> audioSubtitlesSummary
                     SettingsCategory.Appearance -> appearanceSummary
                     SettingsCategory.AccountAndServer -> accountSummary
+                    SettingsCategory.QuickConnect -> quickConnectSummary
                     SettingsCategory.About -> aboutSummary
                 }
             Surface(
@@ -548,6 +572,7 @@ private fun MobileSettingsCategorySubScreen(
     libraryScan: LibraryScanState,
     libraries: List<LibrarySummary>,
     homeLayout: HomeLayoutPreferences,
+    quickConnectAuthorize: QuickConnectAuthorizeState,
     lastCrashLog: String?,
     aboutInfo: AppAboutInfo?,
     currentAppLanguageTag: String?,
@@ -582,7 +607,8 @@ private fun MobileSettingsCategorySubScreen(
             modifier =
                 Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .imePadding(),
             contentPadding = MOBILE_SUBSCREEN_PADDING,
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
@@ -624,6 +650,14 @@ private fun MobileSettingsCategorySubScreen(
                         libraryScan = libraryScan,
                         libraries = libraries,
                         onOpenSheet = onOpenSheet,
+                        dispatch = dispatch,
+                    )
+                }
+
+                SettingsCategory.QuickConnect -> {
+                    mobileQuickConnectCategoryItems(
+                        session = session,
+                        quickConnectAuthorize = quickConnectAuthorize,
                         dispatch = dispatch,
                     )
                 }
@@ -1191,6 +1225,210 @@ private fun LazyListScope.mobileAccountAndServerCategoryItems(
                     title = stringResource(R.string.settings_server_recheck_connection),
                     onClick = { dispatch(AppEvent.RecheckServerEndpoint) },
                 )
+            }
+        }
+    }
+}
+
+private fun LazyListScope.mobileQuickConnectCategoryItems(
+    session: SessionSummary,
+    quickConnectAuthorize: QuickConnectAuthorizeState,
+    dispatch: (AppEvent) -> Unit,
+) {
+    item(key = "quick-connect-authorize", contentType = "settings-group") {
+        MobileQuickConnectAuthorizeCard(
+            session = session,
+            state = quickConnectAuthorize,
+            dispatch = dispatch,
+        )
+    }
+}
+
+@Composable
+private fun MobileQuickConnectAuthorizeCard(
+    session: SessionSummary,
+    state: QuickConnectAuthorizeState,
+    dispatch: (AppEvent) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    var codeInput by rememberSaveable { mutableStateOf("") }
+    val codeFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(state.isAuthorized) {
+        if (!state.isAuthorized) {
+            codeFocusRequester.requestFocusSafely()
+        }
+    }
+
+    val digits = extractQuickConnectDigits(codeInput)
+    val canSubmit = !state.isSubmitting && digits.length == QUICK_CONNECT_CODE_LENGTH
+    val submit = {
+        if (canSubmit) {
+            dispatch(AppEvent.AuthorizeQuickConnect(codeInput))
+        }
+    }
+
+    MobileSettingsGroupCard(title = stringResource(R.string.settings_summary_quick_connect)) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                UserAvatar(
+                    avatarUrl = session.avatarUrl,
+                    username = session.username,
+                    size = 44.dp,
+                    highlighted = true,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = session.username,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = session.serverName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (state.isAuthorized) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(QUICK_CONNECT_AUTHORIZED_CARD_TEST_TAG)
+                            .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Check,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_quick_connect_authorized_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_quick_connect_authorized_desc, session.username),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.mutedText,
+                        textAlign = TextAlign.Center,
+                    )
+                    Button(
+                        onClick = {
+                            codeInput = ""
+                            dispatch(AppEvent.ResetQuickConnectAuthorize)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.settings_quick_connect_authorize_another))
+                    }
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.settings_quick_connect_subtitle, session.username),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.mutedText,
+                )
+
+                OutlinedTextField(
+                    value = codeInput,
+                    onValueChange = { updated ->
+                        val filtered = filterQuickConnectCodeInput(updated)
+                        if (filtered != codeInput) {
+                            codeInput = filtered
+                            if (state.error != null) {
+                                dispatch(AppEvent.ResetQuickConnectAuthorize)
+                            }
+                        }
+                    },
+                    label = { Text(stringResource(R.string.settings_quick_connect_code_label)) },
+                    placeholder = { Text(stringResource(R.string.settings_quick_connect_code_placeholder)) },
+                    singleLine = true,
+                    enabled = !state.isSubmitting,
+                    isError = state.error != null,
+                    keyboardOptions =
+                        KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done,
+                        ),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .focusRequester(codeFocusRequester)
+                            .testTag(QUICK_CONNECT_CODE_FIELD_TEST_TAG),
+                )
+
+                if (state.error != null) {
+                    Text(
+                        text = state.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                Button(
+                    onClick = submit,
+                    enabled = canSubmit,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(QUICK_CONNECT_AUTHORIZE_BUTTON_TEST_TAG),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (state.isSubmitting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                        Text(
+                            text =
+                                stringResource(
+                                    if (state.isSubmitting) {
+                                        R.string.settings_quick_connect_authorizing
+                                    } else {
+                                        R.string.settings_quick_connect_authorize_action
+                                    },
+                                ),
+                        )
+                    }
+                }
             }
         }
     }

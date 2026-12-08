@@ -17,13 +17,14 @@ pub use crate::domain::{
     LibrarySummary, LibraryViewPreferences, MatchFrameRateMode, MediaBadges, MediaCard, MediaKind,
     MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit,
     PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, PublicUser,
-    QuickConnectSession, QuickConnectStatus, RailKind, RemoteSubtitleResult, SavedAccount,
-    SavedServer, SearchScope, SeasonSummary, SegmentSkipMode, SegmentSkipPreferences,
-    SeriesOverview, SeriesSubtitlePreference, SeriesTrackPreference, ServerConnectionInfo,
-    ServerEndpointKind, ServerInfo, SessionSummary, SortOrder, StartupBehavior, SubtitleBackground,
-    SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode, SubtitlePosition,
-    SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack, TimeFormatPreference,
-    TrickplayTrack, VideoCodec, VideoCodecPreference, VideoResolutionTier, WatchStatusFilter,
+    QuickConnectAuthorizeOutcome, QuickConnectSession, QuickConnectStatus, RailKind,
+    RemoteSubtitleResult, SavedAccount, SavedServer, SearchScope, SeasonSummary, SegmentSkipMode,
+    SegmentSkipPreferences, SeriesOverview, SeriesSubtitlePreference, SeriesTrackPreference,
+    ServerConnectionInfo, ServerEndpointKind, ServerInfo, SessionSummary, SortOrder,
+    StartupBehavior, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery,
+    SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
+    SubtitleTrack, TimeFormatPreference, TrickplayTrack, VideoCodec, VideoCodecPreference,
+    VideoResolutionTier, WatchStatusFilter,
 };
 
 #[derive(uniffi::Object)]
@@ -212,6 +213,13 @@ impl ButterfinClient {
             .await?;
         self.clear_caches()?;
         Ok(summary)
+    }
+
+    pub async fn authorize_quick_connect(
+        &self,
+        code: String,
+    ) -> Result<QuickConnectAuthorizeOutcome, ButterfinError> {
+        self.auth.authorize_quick_connect(&code).await
     }
 
     pub async fn sign_in(

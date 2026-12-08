@@ -610,6 +610,13 @@ data class ServerEndpointsEditorState(
     val error: String? = null,
 )
 
+@Immutable
+data class QuickConnectAuthorizeState(
+    val isSubmitting: Boolean = false,
+    val isAuthorized: Boolean = false,
+    val error: String? = null,
+)
+
 internal fun SessionSummary.hasDualEndpoints(): Boolean = !localUrl.isNullOrBlank() && !remoteUrl.isNullOrBlank() && localUrl != remoteUrl
 
 internal fun canDismissServerEndpointsEditor(editor: ServerEndpointsEditorState?): Boolean = editor != null && !editor.isSaving
@@ -923,6 +930,7 @@ data class ReadyState(
     val libraryScan: LibraryScanState = LibraryScanState(),
     val accountPin: AccountPinState? = null,
     val serverEndpointsEditor: ServerEndpointsEditorState? = null,
+    val quickConnectAuthorize: QuickConnectAuthorizeState = QuickConnectAuthorizeState(),
     val bitrateOptions: List<BitrateOption> = emptyList(),
     val seekIntervalOptions: List<UInt> = emptyList(),
     val idleTimeoutOptions: List<IdleTimeoutOption> = emptyList(),
@@ -1323,6 +1331,12 @@ sealed interface AppEvent {
     data object StartQuickConnect : AppEvent
 
     data object CancelQuickConnect : AppEvent
+
+    data class AuthorizeQuickConnect(
+        val code: String,
+    ) : AppEvent
+
+    data object ResetQuickConnectAuthorize : AppEvent
 
     data class SignIn(
         val serverUrl: String,

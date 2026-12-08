@@ -18,10 +18,11 @@ use crate::domain::{
     ItemDetail, ItemId, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind,
     LibraryPage, LibraryQuery, LibraryScanStatus, LibrarySortBy, LibrarySummary, MediaCard,
     MediaRail, MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
-    PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind,
-    RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery, SearchScope, SearchTarget,
-    SeriesOverview, ServerEndpoints, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
-    VideoCodec, VideoCodecPreference, WatchStatusFilter,
+    PlaybackRequest, PublicUser, QuickConnectAuthorizeOutcome, QuickConnectSession,
+    QuickConnectStatus, RailKind, RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery,
+    SearchScope, SearchTarget, SeriesOverview, ServerEndpoints, ServerInfo, ServerUrl, SortOrder,
+    SubtitleSelection, VideoCodec, VideoCodecPreference, WatchStatusFilter,
+    normalize_quick_connect_code,
 };
 
 use client::{HttpClient, append_query, build_auth_header, push_percent_encoded};
@@ -336,6 +337,25 @@ impl MediaServer for JellyfinServer {
             decode(&auth_res)?,
             public_info,
         ))
+    }
+
+    async fn authorize_quick_connect(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        code: &str,
+    ) -> Result<QuickConnectAuthorizeOutcome, ButterfinError> {
+        let Some(normalized) = normalize_quick_connect_code(code) else {
+            return Ok(QuickConnectAuthorizeOutcome::InvalidOrExpiredCode);
+        };
+        let url = build_quick_connect_authorize_url(
+            session.server_url.as_str(),
+            &normalized,
+            &session.user_id,
+        );
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let response = self.client.post_text(&url, &auth).await;
+        parse_quick_connect_authorize_response(response)
     }
 
     async fn authenticate(
@@ -1123,6 +1143,46 @@ fn parse_quick_connect_poll_response(
             status: 400 | 404, ..
         }) => Ok(QuickConnectStatus::Expired),
         Err(err) => Err(err),
+    }
+}
+
+fn build_quick_connect_authorize_url(base: &str, code: &str, user_id: &str) -> String {
+    append_query(
+        &format!("{base}/QuickConnect/Authorize"),
+        &[("code", code), ("userId", user_id)],
+    )
+}
+
+fn parse_quick_connect_authorize_response(
+    response: Result<String, ButterfinError>,
+) -> Result<QuickConnectAuthorizeOutcome, ButterfinError> {
+    match response {
+        Ok(body) => {
+            let trimmed = body.trim();
+            if trimmed.is_empty() || decode::<bool>(trimmed)? {
+                Ok(QuickConnectAuthorizeOutcome::Authorized)
+            } else {
+                Ok(QuickConnectAuthorizeOutcome::InvalidOrExpiredCode)
+            }
+        }
+        Err(ButterfinError::Http {
+            status: 400 | 404, ..
+        }) => Ok(QuickConnectAuthorizeOutcome::InvalidOrExpiredCode),
+        Err(ButterfinError::Http { status: 403, .. }) => {
+            Ok(QuickConnectAuthorizeOutcome::DisabledOnServer)
+        }
+        Err(
+            err @ (ButterfinError::Http { .. }
+            | ButterfinError::InvalidUrl { .. }
+            | ButterfinError::InvalidInput { .. }
+            | ButterfinError::Auth { .. }
+            | ButterfinError::PermissionDenied { .. }
+            | ButterfinError::NotSignedIn
+            | ButterfinError::Network { .. }
+            | ButterfinError::Decode { .. }
+            | ButterfinError::Storage { .. }
+            | ButterfinError::ServerMismatch { .. }),
+        ) => Err(err),
     }
 }
 
@@ -4831,6 +4891,74 @@ mod tests {
         ));
         assert!(matches!(
             parse_quick_connect_poll_response(Ok("not-json".into())),
+            Err(ButterfinError::Decode { .. })
+        ));
+    }
+
+    #[test]
+    fn quick_connect_authorize_url_encoding_and_response_mapping() {
+        assert_eq!(
+            build_quick_connect_authorize_url("https://jf.local", "123 456", "u+1/2"),
+            "https://jf.local/QuickConnect/Authorize?code=123%20456&userId=u%2B1%2F2"
+        );
+        assert_eq!(
+            parse_quick_connect_authorize_response(Ok("true".into())),
+            Ok(QuickConnectAuthorizeOutcome::Authorized)
+        );
+        assert_eq!(
+            parse_quick_connect_authorize_response(Ok(String::new())),
+            Ok(QuickConnectAuthorizeOutcome::Authorized)
+        );
+        assert_eq!(
+            parse_quick_connect_authorize_response(Ok("   ".into())),
+            Ok(QuickConnectAuthorizeOutcome::Authorized)
+        );
+        assert_eq!(
+            parse_quick_connect_authorize_response(Ok("false".into())),
+            Ok(QuickConnectAuthorizeOutcome::InvalidOrExpiredCode)
+        );
+        assert_eq!(
+            parse_quick_connect_authorize_response(Err(ButterfinError::Http {
+                status: 400,
+                reason: "Bad Request".into(),
+            })),
+            Ok(QuickConnectAuthorizeOutcome::InvalidOrExpiredCode)
+        );
+        assert_eq!(
+            parse_quick_connect_authorize_response(Err(ButterfinError::Http {
+                status: 404,
+                reason: "Not Found".into(),
+            })),
+            Ok(QuickConnectAuthorizeOutcome::InvalidOrExpiredCode)
+        );
+        assert_eq!(
+            parse_quick_connect_authorize_response(Err(ButterfinError::Http {
+                status: 403,
+                reason: "Quick Connect is disabled".into(),
+            })),
+            Ok(QuickConnectAuthorizeOutcome::DisabledOnServer)
+        );
+        assert!(matches!(
+            parse_quick_connect_authorize_response(Err(ButterfinError::Auth {
+                reason: "authentication failed (HTTP 401)".into(),
+            })),
+            Err(ButterfinError::Auth { .. })
+        ));
+        assert!(matches!(
+            parse_quick_connect_authorize_response(Err(ButterfinError::Http {
+                status: 500,
+                reason: "Server Error".into(),
+            })),
+            Err(ButterfinError::Http { status: 500, .. })
+        ));
+        assert!(matches!(
+            parse_quick_connect_authorize_response(Err(ButterfinError::Network {
+                reason: "timeout".into(),
+            })),
+            Err(ButterfinError::Network { .. })
+        ));
+        assert!(matches!(
+            parse_quick_connect_authorize_response(Ok("not-bool".into())),
             Err(ButterfinError::Decode { .. })
         ));
     }

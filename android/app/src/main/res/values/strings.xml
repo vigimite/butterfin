@@ -585,7 +585,19 @@
     <string name="settings_summary_audio_subtitles" translatable="false">%1$s / %2$s · %3$s</string>
     <string name="settings_summary_audio_subtitles_with_leveling" translatable="false">%1$s · %2$s</string>
     <string name="settings_summary_account" translatable="false">%1$s @ %2$s</string>
+    <string name="settings_summary_quick_connect">Authorize another device to sign in</string>
     <string name="settings_summary_about_version" translatable="false">v%1$s</string>
+    <string name="settings_quick_connect_subtitle">Enter the 6-digit code shown on the other device to sign it in as %1$s.</string>
+    <string name="settings_quick_connect_code_label">Quick Connect code</string>
+    <string name="settings_quick_connect_code_placeholder" translatable="false">123 456</string>
+    <string name="settings_quick_connect_code_slots_description">%1$d of 6 digits entered</string>
+    <string name="settings_quick_connect_authorize_action">Authorize</string>
+    <string name="settings_quick_connect_authorizing">Authorizing…</string>
+    <string name="settings_quick_connect_authorized_title">Device authorized</string>
+    <string name="settings_quick_connect_authorized_desc">The other device is now signed in as %1$s.</string>
+    <string name="settings_quick_connect_authorize_another">Authorize another</string>
+    <string name="settings_quick_connect_error_invalid">That code is invalid or has expired. Check the code and try again.</string>
+    <string name="settings_quick_connect_error_disabled">Quick Connect is disabled on this Jellyfin server.</string>
     <string name="settings_previous_option">Previous %1$s</string>
     <string name="settings_next_option">Next %1$s</string>
     <!-- UI accent color palette names -->

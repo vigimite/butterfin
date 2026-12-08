@@ -91,14 +91,14 @@ mod tests {
         LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences, LocalStore,
         MatchFrameRateMode, MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer,
         MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
-        PlaybackRequest, PublicUser, QuickConnectSession, QuickConnectStatus, RailKind,
-        RemoteSubtitleQuery, RemoteSubtitleResult, SavedAccount, SavedServer, SearchQuery,
-        SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
-        SeriesSubtitlePreference, SeriesTrackPreference, ServerEndpointKind, ServerEndpoints,
-        ServerInfo, ServerUrl, SortOrder, StartupBehavior, StoredAccountPin, SubtitleBackground,
-        SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode,
-        SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
-        TimeFormatPreference, VideoCodec, VideoCodecPreference, WatchStatusFilter,
+        PlaybackRequest, PublicUser, QuickConnectAuthorizeOutcome, QuickConnectSession,
+        QuickConnectStatus, RailKind, RemoteSubtitleQuery, RemoteSubtitleResult, SavedAccount,
+        SavedServer, SearchQuery, SearchScope, SegmentSkipMode, SegmentSkipPreferences,
+        SeriesOverview, SeriesSubtitlePreference, SeriesTrackPreference, ServerEndpointKind,
+        ServerEndpoints, ServerInfo, ServerUrl, SortOrder, StartupBehavior, StoredAccountPin,
+        SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge,
+        SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
+        SubtitleTrack, TimeFormatPreference, VideoCodec, VideoCodecPreference, WatchStatusFilter,
         resolve_endpoint_kind, rewrite_url_base,
     };
 
@@ -750,6 +750,11 @@ mod tests {
         quick_connect_enabled: Mutex<Option<Result<bool, ButterfinError>>>,
         public_users: Mutex<Option<Result<Vec<PublicUser>, ButterfinError>>>,
         quick_connect_status: Mutex<Option<QuickConnectStatus>>,
+        quick_connect_authorize_calls: Mutex<Vec<(String, String, String)>>,
+        quick_connect_authorize_results:
+            Mutex<HashMap<String, Result<QuickConnectAuthorizeOutcome, ButterfinError>>>,
+        quick_connect_authorize_default:
+            Mutex<Option<Result<QuickConnectAuthorizeOutcome, ButterfinError>>>,
         home_feed: Mutex<Option<HomeFeed>>,
         home_widths: Mutex<Vec<ImageWidths>>,
         home_layouts: Mutex<Vec<HomeLayoutPreferences>>,
@@ -903,6 +908,33 @@ mod tests {
                 None,
                 "tok-qc",
             ))
+        }
+
+        async fn authorize_quick_connect(
+            &self,
+            session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            code: &str,
+        ) -> Result<QuickConnectAuthorizeOutcome, ButterfinError> {
+            self.quick_connect_authorize_calls.lock().unwrap().push((
+                session.server_url.as_str().to_string(),
+                session.user_id.clone(),
+                code.to_string(),
+            ));
+            if let Some(result) = self
+                .quick_connect_authorize_results
+                .lock()
+                .unwrap()
+                .get(session.server_url.as_str())
+                .cloned()
+            {
+                return result;
+            }
+            self.quick_connect_authorize_default
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or(Ok(QuickConnectAuthorizeOutcome::Authorized))
         }
 
         async fn authenticate(
@@ -1901,6 +1933,129 @@ mod tests {
         assert_eq!(summary.user_id, "usr-qc");
         assert_eq!(summary.username, "qc-sec-123");
         assert_eq!(auth.session().unwrap(), Some(summary));
+    }
+
+    #[tokio::test]
+    async fn auth_service_authorizes_quick_connect_with_normalization_and_failover() {
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
+
+        assert!(matches!(
+            auth.authorize_quick_connect("123456").await,
+            Err(ButterfinError::NotSignedIn)
+        ));
+
+        auth.sign_in("https://home.local", "alice", "secret")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            auth.authorize_quick_connect("   ").await.unwrap(),
+            QuickConnectAuthorizeOutcome::InvalidOrExpiredCode
+        );
+        assert_eq!(
+            auth.authorize_quick_connect("12345").await.unwrap(),
+            QuickConnectAuthorizeOutcome::InvalidOrExpiredCode
+        );
+        assert_eq!(
+            auth.authorize_quick_connect("12ab56").await.unwrap(),
+            QuickConnectAuthorizeOutcome::InvalidOrExpiredCode
+        );
+        assert!(
+            server
+                .quick_connect_authorize_calls
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
+
+        assert_eq!(
+            auth.authorize_quick_connect(" 123-456 ").await.unwrap(),
+            QuickConnectAuthorizeOutcome::Authorized
+        );
+        assert_eq!(
+            *server.quick_connect_authorize_calls.lock().unwrap(),
+            vec![("https://home.local".into(), "usr-1".into(), "123456".into())]
+        );
+
+        *server.quick_connect_authorize_default.lock().unwrap() =
+            Some(Ok(QuickConnectAuthorizeOutcome::DisabledOnServer));
+        assert_eq!(
+            auth.authorize_quick_connect("654 321").await.unwrap(),
+            QuickConnectAuthorizeOutcome::DisabledOnServer
+        );
+
+        *server.quick_connect_authorize_default.lock().unwrap() = Some(Err(ButterfinError::Auth {
+            reason: "authentication failed (HTTP 401)".into(),
+        }));
+        *server.quick_connect_enabled.lock().unwrap() = Some(Ok(false));
+        assert_eq!(
+            auth.authorize_quick_connect("111222").await.unwrap(),
+            QuickConnectAuthorizeOutcome::DisabledOnServer
+        );
+
+        *server.quick_connect_enabled.lock().unwrap() = Some(Ok(true));
+        assert!(matches!(
+            auth.authorize_quick_connect("111222").await,
+            Err(ButterfinError::Auth { .. })
+        ));
+
+        *server.quick_connect_authorize_default.lock().unwrap() = None;
+        auth.update_server_endpoints(
+            "srv-1",
+            Some("http://192.168.1.50:8096"),
+            Some("https://media.example.com"),
+            false,
+        )
+        .await
+        .unwrap();
+        let active_before = auth.session().unwrap().unwrap();
+        assert_eq!(active_before.server_url, "http://192.168.1.50:8096");
+
+        server
+            .quick_connect_authorize_results
+            .lock()
+            .unwrap()
+            .insert(
+                "http://192.168.1.50:8096".into(),
+                Err(ButterfinError::Network {
+                    reason: "unreachable".into(),
+                }),
+            );
+        server
+            .quick_connect_authorize_results
+            .lock()
+            .unwrap()
+            .insert(
+                "https://media.example.com".into(),
+                Ok(QuickConnectAuthorizeOutcome::Authorized),
+            );
+        server.quick_connect_authorize_calls.lock().unwrap().clear();
+
+        assert_eq!(
+            auth.authorize_quick_connect("987 654").await.unwrap(),
+            QuickConnectAuthorizeOutcome::Authorized
+        );
+        assert_eq!(
+            *server.quick_connect_authorize_calls.lock().unwrap(),
+            vec![
+                (
+                    "http://192.168.1.50:8096".into(),
+                    "usr-1".into(),
+                    "987654".into()
+                ),
+                (
+                    "https://media.example.com".into(),
+                    "usr-1".into(),
+                    "987654".into()
+                ),
+            ]
+        );
+        assert_eq!(
+            auth.session().unwrap().unwrap().server_url,
+            "https://media.example.com"
+        );
     }
 
     #[tokio::test]
