@@ -1727,22 +1727,13 @@ internal class PlayerController(
 
     fun retryPlayback() {
         if (closed) return
-        val preferTranscode =
-            transcodeFallbackAttemptedForItem == activePlan.itemId ||
-                activePlan.playMethod == PlayMethod.TRANSCODE
-        val audioFallbackKey = "${activePlan.itemId}:${hudState.selectedAudioIndex ?: "any"}"
-        val preferSafeAudio = safeAudioFallbackAttemptedForKey == audioFallbackKey || preferTranscode
-        val selectedSub = hudState.selectedSubtitle as? SubtitleSelection.Track
-        val preferBurnIn =
-            selectedSub != null &&
-                subtitleFallbackAttemptedForKey == subtitleFallbackKey(activePlan, selectedSub.index)
+        val preferTranscode = activePlan.playMethod == PlayMethod.TRANSCODE
         reloadCurrent(
             maxBitrateBps = activePlan.maxBitrateBps,
             audioStreamIndex = hudState.selectedAudioIndex,
             subtitleSelection = hudState.selectedSubtitle,
             persistBitrate = false,
-            forceSafeAudio = preferSafeAudio,
-            forceBurnInSubtitles = preferBurnIn,
+            forceSafeAudio = preferTranscode,
             forceTranscode = preferTranscode,
             positionOverrideMs = retryPositionMs(),
         )
@@ -1789,19 +1780,25 @@ internal class PlayerController(
             )
             return
         }
-        if (mode == AudioNormalizationMode.OFF && shouldReloadForPassthroughRecovery()) {
-            notifyAudioFormatSupportChangedOnPlaybackLooper()
-            normalizationTriggeredSafeAudioForItem = null
-            safeAudioFallbackAttemptedForKey = null
-            reloadCurrent(
-                maxBitrateBps = activePlan.maxBitrateBps,
-                audioStreamIndex = hudState.selectedAudioIndex,
-                subtitleSelection = hudState.selectedSubtitle,
-                persistBitrate = false,
-                forceSafeAudio = false,
-                positionOverrideMs = retryPositionMs(),
-            )
-            return
+        if (mode == AudioNormalizationMode.OFF) {
+            val shouldRecover = shouldReloadForPassthroughRecovery()
+            if (normalizationTriggeredSafeAudioForItem == activePlan.itemId) {
+                normalizationTriggeredSafeAudioForItem = null
+                safeAudioFallbackAttemptedForKey = null
+            }
+            if (shouldRecover) {
+                notifyAudioFormatSupportChangedOnPlaybackLooper()
+                safeAudioFallbackAttemptedForKey = null
+                reloadCurrent(
+                    maxBitrateBps = activePlan.maxBitrateBps,
+                    audioStreamIndex = hudState.selectedAudioIndex,
+                    subtitleSelection = hudState.selectedSubtitle,
+                    persistBitrate = false,
+                    forceSafeAudio = false,
+                    positionOverrideMs = retryPositionMs(),
+                )
+                return
+            }
         }
         if (!reconfigureAudioSinkAtCurrentPosition()) {
             notifyAudioFormatSupportChangedOnPlaybackLooper()
@@ -2583,7 +2580,6 @@ internal class PlayerController(
         val audioFallbackKey = "${activePlan.itemId}:${hudState.selectedAudioIndex ?: "any"}"
         val preferSafeAudio =
             safeAudioFallbackAttemptedForKey == audioFallbackKey ||
-                normalizationTriggeredSafeAudioForItem == activePlan.itemId ||
                 preferTranscode
         pendingSubtitleDownloadReload = true
         dispatch(
@@ -3799,6 +3795,28 @@ internal class PlayerController(
         forceTranscode: Boolean = false,
         positionOverrideMs: Long? = null,
     ) {
+        val sameSource = (mediaSourceId ?: activePlan.mediaSourceId) == activePlan.mediaSourceId
+        val targetAudioKey = "${activePlan.itemId}:${audioStreamIndex ?: "any"}"
+        val matchedSafeAudioFallback = sameSource && safeAudioFallbackAttemptedForKey == targetAudioKey
+        val safeAudioRequiresTranscode =
+            matchedSafeAudioFallback &&
+                normalizationTriggeredSafeAudioForItem != activePlan.itemId &&
+                audioStreamIndex?.let { index ->
+                    activePlan.audioTracks
+                        .firstOrNull { it.index == index }
+                        ?.codecKind
+                        .isSafeFallbackCodec()
+                } == true
+        val stickyTranscode =
+            sameSource && (
+                transcodeFallbackAttemptedForItem == activePlan.itemId ||
+                    safeAudioRequiresTranscode
+            )
+        val stickySafeAudio = stickyTranscode || matchedSafeAudioFallback
+        val stickyBurnInSubtitles =
+            sameSource &&
+                subtitleSelection is SubtitleSelection.Track &&
+                subtitleFallbackAttemptedForKey == subtitleFallbackKey(activePlan, subtitleSelection.index)
         resumeAfterScrub = false
         suppressNextUnpausedReport = false
         clearScrubState()
@@ -3811,9 +3829,9 @@ internal class PlayerController(
                 subtitleSelection = subtitleSelection,
                 persistBitrate = persistBitrate,
                 mediaSourceId = mediaSourceId,
-                forceSafeAudio = forceSafeAudio,
-                forceBurnInSubtitles = forceBurnInSubtitles,
-                forceTranscode = forceTranscode,
+                forceSafeAudio = forceSafeAudio || stickySafeAudio,
+                forceBurnInSubtitles = forceBurnInSubtitles || stickyBurnInSubtitles,
+                forceTranscode = forceTranscode || stickyTranscode,
                 previousAudioStreamIndex = hudState.selectedAudioIndex,
                 previousSubtitleSelection = hudState.selectedSubtitle,
             ),

@@ -93,7 +93,12 @@ import androidx.tv.material3.Icon as TvIcon
 import androidx.tv.material3.Text as TvText
 
 private val TV_SHEET_SHAPE = RoundedCornerShape(16.dp)
-private val MOBILE_SHEET_SHAPE = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+private val MOBILE_SHEET_CORNER_RADIUS = 20.dp
+private val MOBILE_SHEET_SHAPE =
+    RoundedCornerShape(
+        topStart = MOBILE_SHEET_CORNER_RADIUS,
+        topEnd = MOBILE_SHEET_CORNER_RADIUS,
+    )
 private val ROW_SHAPE = RoundedCornerShape(10.dp)
 private val PILL_SHAPE = RoundedCornerShape(999.dp)
 private val BADGE_SHAPE = RoundedCornerShape(6.dp)
@@ -409,8 +414,10 @@ internal fun RemoteSubtitlesOverlay(
                         .testTag(REMOTE_SUBTITLES_OVERLAY_TEST_TAG)
                         .clip(MOBILE_SHEET_SHAPE)
                         .background(colors.railSurface)
-                        .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), MOBILE_SHEET_SHAPE)
-                        .pointerInput(Unit) {
+                        .topRoundedSheetBorder(
+                            color = colors.subtleBorder.copy(alpha = 0.65f),
+                            cornerRadius = MOBILE_SHEET_CORNER_RADIUS,
+                        ).pointerInput(Unit) {
                             detectTapGestures {}
                         }.windowInsetsPadding(
                             WindowInsets.displayCutout.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),

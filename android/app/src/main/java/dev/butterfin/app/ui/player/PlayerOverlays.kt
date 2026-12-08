@@ -96,6 +96,7 @@ import dev.butterfin.app.ui.shared.nextMode
 import dev.butterfin.app.ui.shared.previousMode
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.subtitleSyncHintLabel
+import dev.butterfin.app.ui.shared.topRoundedSheetBorder
 import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
@@ -119,7 +120,12 @@ import androidx.tv.material3.Text as TvText
 private const val MS_PER_SECOND_DOUBLE = 1_000.0
 private const val FPS_INTEGER_TOLERANCE = 0.02f
 private val TV_PICKER_SHEET_SHAPE = RoundedCornerShape(14.dp)
-private val MOBILE_PICKER_SHEET_SHAPE = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+private val MOBILE_PICKER_SHEET_CORNER_RADIUS = 20.dp
+private val MOBILE_PICKER_SHEET_SHAPE =
+    RoundedCornerShape(
+        topStart = MOBILE_PICKER_SHEET_CORNER_RADIUS,
+        topEnd = MOBILE_PICKER_SHEET_CORNER_RADIUS,
+    )
 private val PICKER_ROW_SHAPE = RoundedCornerShape(10.dp)
 private val CHAPTER_THUMB_SHAPE = RoundedCornerShape(6.dp)
 private val TV_CHAPTER_THUMB_WIDTH = 72.dp
@@ -447,8 +453,10 @@ internal fun PlayerPickerOverlay(
                         .heightIn(max = 380.dp)
                         .clip(MOBILE_PICKER_SHEET_SHAPE)
                         .background(colors.railSurface)
-                        .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), MOBILE_PICKER_SHEET_SHAPE)
-                        .clickable(
+                        .topRoundedSheetBorder(
+                            color = colors.subtleBorder.copy(alpha = 0.65f),
+                            cornerRadius = MOBILE_PICKER_SHEET_CORNER_RADIUS,
+                        ).clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = {},

@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -74,10 +73,16 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.buildContextMenuActions
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.itemSubtitleText
+import dev.butterfin.app.ui.shared.topRoundedSheetBorder
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.SearchScope
 
-private val MOBILE_MENU_SHEET_SHAPE = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+private val MOBILE_MENU_SHEET_CORNER_RADIUS = 18.dp
+private val MOBILE_MENU_SHEET_SHAPE =
+    RoundedCornerShape(
+        topStart = MOBILE_MENU_SHEET_CORNER_RADIUS,
+        topEnd = MOBILE_MENU_SHEET_CORNER_RADIUS,
+    )
 private val MOBILE_MENU_ROW_SHAPE = RoundedCornerShape(10.dp)
 private val MOBILE_LIBRARY_SWITCHER_SHAPE = RoundedCornerShape(8.dp)
 private const val HOME_TOP_BAR_TRANSITION_MS = 220
@@ -287,8 +292,10 @@ private fun MobileContextMenuOverlay(
                     .fillMaxWidth()
                     .clip(MOBILE_MENU_SHEET_SHAPE)
                     .background(colors.railSurface)
-                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), MOBILE_MENU_SHEET_SHAPE)
-                    .clickable(
+                    .topRoundedSheetBorder(
+                        color = colors.subtleBorder.copy(alpha = 0.65f),
+                        cornerRadius = MOBILE_MENU_SHEET_CORNER_RADIUS,
+                    ).clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},

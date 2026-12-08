@@ -42,8 +42,11 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -2021,3 +2024,53 @@ fun LibraryPaginationEffect(
             }
     }
 }
+
+internal fun Modifier.topRoundedSheetBorder(
+    color: Color,
+    cornerRadius: Dp,
+    strokeWidth: Dp = 1.dp,
+): Modifier =
+    drawWithCache {
+        val strokePx = strokeWidth.toPx()
+        val halfStroke = strokePx * 0.5f
+        val maxRadius = minOf(size.width * 0.5f, size.height)
+        if (strokePx <= 0f || maxRadius < halfStroke) {
+            onDrawWithContent { drawContent() }
+        } else {
+            val radius = cornerRadius.toPx().coerceIn(halfStroke, maxRadius)
+            val path =
+                Path().apply {
+                    moveTo(halfStroke, radius)
+                    arcTo(
+                        rect =
+                            Rect(
+                                left = halfStroke,
+                                top = halfStroke,
+                                right = radius * 2f - halfStroke,
+                                bottom = radius * 2f - halfStroke,
+                            ),
+                        startAngleDegrees = 180f,
+                        sweepAngleDegrees = 90f,
+                        forceMoveTo = false,
+                    )
+                    lineTo(size.width - radius, halfStroke)
+                    arcTo(
+                        rect =
+                            Rect(
+                                left = size.width - radius * 2f + halfStroke,
+                                top = halfStroke,
+                                right = size.width - halfStroke,
+                                bottom = radius * 2f - halfStroke,
+                            ),
+                        startAngleDegrees = 270f,
+                        sweepAngleDegrees = 90f,
+                        forceMoveTo = false,
+                    )
+                }
+            val stroke = Stroke(width = strokePx)
+            onDrawWithContent {
+                drawContent()
+                drawPath(path = path, color = color, style = stroke)
+            }
+        }
+    }

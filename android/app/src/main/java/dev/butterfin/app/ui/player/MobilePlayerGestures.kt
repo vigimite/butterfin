@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -61,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinIcons
@@ -131,7 +133,7 @@ internal data class StackedSeekState(
 )
 
 @Immutable
-private data class VerticalAdjustmentFeedback(
+internal data class VerticalAdjustmentFeedback(
     val zone: VerticalDragZone,
     val fraction: Float,
 )
@@ -998,12 +1000,14 @@ private fun DoubleTapSeekPill(
 }
 
 @Composable
-private fun VerticalAdjustmentPill(
+internal fun VerticalAdjustmentPill(
     feedback: VerticalAdjustmentFeedback,
     modifier: Modifier = Modifier,
 ) {
     val colors = ButterfinTheme.colors
     val percent = (feedback.fraction.coerceIn(0f, 1f) * 100f).roundToInt()
+    val baseLabelStyle = MaterialTheme.typography.labelMedium
+    val percentStyle = remember(baseLabelStyle) { baseLabelStyle.copy(fontFeatureSettings = "tnum") }
     val icon =
         when (feedback.zone) {
             VerticalDragZone.Brightness -> ButterfinIcons.Brightness
@@ -1049,12 +1053,23 @@ private fun VerticalAdjustmentPill(
                         .background(colors.accent),
             )
         }
-        Text(
-            text = stringResource(R.string.player_percent, percent),
-            style = MaterialTheme.typography.labelMedium,
-            color = Color.White,
-            maxLines = 1,
-        )
+        Box(contentAlignment = Alignment.CenterEnd) {
+            Text(
+                text = stringResource(R.string.player_percent, 100),
+                style = percentStyle,
+                maxLines = 1,
+                modifier =
+                    Modifier
+                        .clearAndSetSemantics {}
+                        .drawWithContent {},
+            )
+            Text(
+                text = stringResource(R.string.player_percent, percent),
+                style = percentStyle,
+                color = Color.White,
+                maxLines = 1,
+            )
+        }
     }
 }
 

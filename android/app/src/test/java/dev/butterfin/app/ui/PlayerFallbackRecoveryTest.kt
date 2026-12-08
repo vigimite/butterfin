@@ -12,11 +12,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -32,6 +35,9 @@ import dev.butterfin.app.ui.player.PLAYER_STATS_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.PlayerPicker
 import dev.butterfin.app.ui.player.PlayerScreenContent
+import dev.butterfin.app.ui.player.VerticalAdjustmentFeedback
+import dev.butterfin.app.ui.player.VerticalAdjustmentPill
+import dev.butterfin.app.ui.player.VerticalDragZone
 import dev.butterfin.app.ui.player.collectLocalDecoderMimeTypes
 import dev.butterfin.app.ui.player.isUsableLocalDecoder
 import dev.butterfin.app.ui.player.rememberPlayerController
@@ -49,10 +55,14 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.MediaCodecInfoBuilder
 import uniffi.butterfin_core.HdrCapabilities
 import uniffi.butterfin_core.MediaStreamInfo
+import uniffi.butterfin_core.MediaVersionOption
 import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.SubtitleCodec
+import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
+import uniffi.butterfin_core.SubtitleTrack
 import uniffi.butterfin_core.VideoCodec
 import uniffi.butterfin_core.VideoCodecPreference
 import java.time.Duration
@@ -625,6 +635,154 @@ class PlayerFallbackRecoveryTest {
                 ),
             )
         assertEquals(setOf(MimeTypes.VIDEO_H264, MimeTypes.AUDIO_AAC), collected)
+    }
+
+    @Test
+    fun subtitleSwitchAfterDirectPlayFallbackPreservesForceTranscodeAndSafeAudio() {
+        val events = mutableListOf<AppEvent>()
+        val engSub =
+            SubtitleTrack(
+                index = 3u,
+                title = "English",
+                language = "eng",
+                normalizedLanguage = "en",
+                codec = "SUBRIP",
+                codecKind = SubtitleCodec.SRT,
+                mimeType = null,
+                url = null,
+                isDefault = false,
+                isForced = false,
+                isText = true,
+                directPlaySupported = true,
+                delivery = SubtitleDelivery.EMBEDDED,
+            )
+        val directPlan =
+            fallbackTestPlan().copy(
+                subtitleTracks = listOf(engSub),
+                mediaVersions =
+                    listOf(
+                        MediaVersionOption(
+                            id = "src-fallback",
+                            name = "4K HDR",
+                            resolution = null,
+                            videoRange = "HDR10",
+                            videoCodec = "HEVC",
+                            container = "MKV",
+                            bitrateBps = 12_000_000u,
+                        ),
+                        MediaVersionOption(
+                            id = "src-alt",
+                            name = "1080p SDR",
+                            resolution = null,
+                            videoRange = null,
+                            videoCodec = "H264",
+                            container = "MKV",
+                            bitrateBps = 5_000_000u,
+                        ),
+                    ),
+            )
+        val transcodePlan =
+            directPlan.copy(
+                playSessionId = "session-transcode",
+                streamUrl = "http://127.0.0.1:1/master.m3u8",
+                playMethod = PlayMethod.TRANSCODE,
+                isHls = true,
+            )
+
+        var activePlan by mutableStateOf(directPlan)
+        lateinit var controllerRef: PlayerController
+
+        composeRule.setContent {
+            ButterfinTheme {
+                controllerRef =
+                    rememberPlayerController(
+                        plan = activePlan,
+                        isReloading = false,
+                        dispatch = { events.add(it) },
+                        isTv = false,
+                    )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            controllerRef.handlePlayerError(
+                PlaybackException(
+                    "MediaCodecAudioRenderer error",
+                    null,
+                    PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                ),
+            )
+        }
+        composeRule.waitForIdle()
+        val fallbackReload = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
+        assertTrue(fallbackReload.forceTranscode)
+        assertTrue(fallbackReload.forceSafeAudio)
+
+        events.clear()
+        composeRule.runOnIdle {
+            activePlan = transcodePlan
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            controllerRef.selectSubtitleTrack(SubtitleSelection.Track(index = 3u))
+        }
+        composeRule.waitForIdle()
+        val subtitleReload = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
+        assertEquals(SubtitleSelection.Track(index = 3u), subtitleReload.subtitleSelection)
+        assertTrue(subtitleReload.forceTranscode)
+        assertTrue(subtitleReload.forceSafeAudio)
+        assertFalse(subtitleReload.forceBurnInSubtitles)
+
+        events.clear()
+        composeRule.runOnIdle {
+            controllerRef.selectMediaVersion(directPlan.mediaVersions[1])
+        }
+        composeRule.waitForIdle()
+        val versionReload = events.filterIsInstance<AppEvent.ReloadPlayback>().single()
+        assertEquals("src-alt", versionReload.mediaSourceId)
+        assertFalse(versionReload.forceTranscode)
+        assertFalse(versionReload.forceSafeAudio)
+    }
+
+    @Test
+    fun verticalAdjustmentPillKeepsStableWidthAcrossOneTwoAndThreeDigitPercentages() {
+        var fraction by mutableStateOf(0.05f)
+        val pillTag = "vertical-adjustment-pill"
+
+        composeRule.setContent {
+            ButterfinTheme {
+                VerticalAdjustmentPill(
+                    feedback =
+                        VerticalAdjustmentFeedback(
+                            zone = VerticalDragZone.Volume,
+                            fraction = fraction,
+                        ),
+                    modifier = Modifier.testTag(pillTag),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("5%").assertIsDisplayed()
+        val singleDigitWidth = composeRule.onNodeWithTag(pillTag).getUnclippedBoundsInRoot().width
+
+        composeRule.runOnIdle {
+            fraction = 0.50f
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("50%").assertIsDisplayed()
+        val twoDigitWidth = composeRule.onNodeWithTag(pillTag).getUnclippedBoundsInRoot().width
+
+        composeRule.runOnIdle {
+            fraction = 1.0f
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("100%").assertIsDisplayed()
+        val threeDigitWidth = composeRule.onNodeWithTag(pillTag).getUnclippedBoundsInRoot().width
+
+        assertEquals(singleDigitWidth, twoDigitWidth)
+        assertEquals(twoDigitWidth, threeDigitWidth)
     }
 
     private fun prepareReadyPlayingMedia(
