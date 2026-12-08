@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 404" width="880" height="404" role="img" aria-label="Android Phone — Pixel 7">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif; }
+    .title { fill: #FAFAFA; font-size: 15.5px; font-weight: 700; }
+    .sub { fill: #A1A1AA; font-size: 11.5px; }
+    .ptitle { fill: #F4F4F5; font-size: 12.5px; font-weight: 600; }
+    .pmeta { fill: #71717A; font-size: 10.5px; }
+    .lbl { fill: #A1A1AA; font-size: 11.5px; }
+    .lbl-bf { fill: #F4F4F5; font-size: 11.5px; font-weight: 600; }
+    .val { fill: #A1A1AA; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .val-bf { fill: #E8C15A; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .ref { fill: #A1A1AA; font-size: 9.5px; }
+  </style>
+  <rect x="0.5" y="0.5" width="879" height="403" rx="14" fill="#0E0E10" stroke="#27272A" />
+  <text x="22" y="30" class="title">Android Phone — Pixel 7</text>
+  <text x="22" y="48" class="sub">Android 17 · arm64-v8a · 7.5 GB RAM · 90 Hz (11.1 ms budget) · ART speed</text>
+  <circle cx="678" cy="26" r="4.5" fill="#E8C15A" />
+  <text x="688" y="30" class="sub">Butterfin</text>
+  <circle cx="754" cy="26" r="4.5" fill="#52525B" />
+  <text x="764" y="30" class="sub">Other clients</text>
+  <rect x="20" y="66" width="412" height="150" rx="10" fill="#18181B" stroke="#27272A" />
+  <text x="34" y="90" class="ptitle">Cold Startup</text>
+  <text x="418" y="90" text-anchor="end" class="pmeta">lower is better</text>
+  <text x="34" y="122" class="lbl-bf">Butterfin</text>
+  <rect x="108" y="110" width="198" height="16" rx="4" fill="#232328" />
+  <rect x="108" y="110" width="44.6" height="16" rx="4" fill="#E8C15A" />
+  <text x="316" y="122" class="val-bf">207 ms</text>
+  <text x="34" y="150" class="lbl">Jellyfin</text>
+  <rect x="108" y="138" width="198" height="16" rx="4" fill="#232328" />
+  <rect x="108" y="138" width="49.7" height="16" rx="4" fill="#52525B" />
+  <text x="316" y="150" class="val">231 ms</text>
+  <text x="34" y="178" class="lbl">Streamyfin</text>
+  <rect x="108" y="166" width="198" height="16" rx="4" fill="#232328" />
+  <rect x="108" y="166" width="182.7" height="16" rx="4" fill="#52525B" />
+  <text x="316" y="178" class="val">849 ms</text>
+  <rect x="448" y="66" width="412" height="150" rx="10" fill="#18181B" stroke="#27272A" />
+  <text x="462" y="90" class="ptitle">Scroll Frame Time (p50)</text>
+  <text x="846" y="90" text-anchor="end" class="pmeta">SurfaceFlinger · lower</text>
+  <text x="462" y="122" class="lbl-bf">Butterfin</text>
+  <rect x="536" y="110" width="198" height="16" rx="4" fill="#232328" />
+  <rect x="536" y="110" width="62.1" height="16" rx="4" fill="#E8C15A" />
+  <text x="744" y="122" class="val-bf">5.7 ms</text>
+  <text x="462" y="150" class="lbl">Streamyfin</text>
+  <rect x="536" y="138" width="198" height="16" rx="4" fill="#232328" />
+  <rect x="536" y="138" width="131.2" height="16" rx="4" fill="#52525B" />
+  <text x="744" y="150" class="val">11.9 ms</text>
+  <text x="462" y="178" class="lbl">Jellyfin</text>
+  <rect x="536" y="166" width="198" height="16" rx="4" fill="#232328" />
+  <rect x="536" y="166" width="176.8" height="16" rx="4" fill="#52525B" />
+  <text x="744" y="178" class="val">16.1 ms</text>
+  <line x1="658.2" y1="104" x2="658.2" y2="190" stroke="#A1A1AA" stroke-opacity="0.7" stroke-width="1" stroke-dasharray="3 3" />
+  <text x="658.2" y="205" text-anchor="middle" class="ref">11.1 ms (90 Hz)</text>
+  <rect x="20" y="232" width="412" height="150" rx="10" fill="#18181B" stroke="#27272A" />
+  <text x="34" y="256" class="ptitle">Memory (PSS)</text>
+  <text x="418" y="256" text-anchor="end" class="pmeta">idle / playback · lower</text>
+  <text x="34" y="288" class="lbl-bf">Butterfin</text>
+  <rect x="108" y="276" width="198" height="16" rx="4" fill="#232328" />
+  <rect x="108" y="276" width="44.8" height="16" rx="4" fill="#E8C15A" fill-opacity="0.38" />
+  <rect x="108" y="276" width="23.4" height="16" rx="4" fill="#E8C15A" />
+  <text x="316" y="288" class="val-bf">128 / 244 MiB</text>
+  <text x="34" y="316" class="lbl">Jellyfin²</text>
+  <rect x="108" y="304" width="198" height="16" rx="4" fill="#232328" />
+  <rect x="108" y="304" width="77.8" height="16" rx="4" fill="#52525B" fill-opacity="0.38" />
+  <rect x="108" y="304" width="49.4" height="16" rx="4" fill="#52525B" />
+  <text x="316" y="316" class="val">270 / 424 MiB</text>
+  <text x="34" y="344" class="lbl">Streamyfin</text>
+  <rect x="108" y="332" width="198" height="16" rx="4" fill="#232328" />
+  <rect x="108" y="332" width="184.6" height="16" rx="4" fill="#52525B" fill-opacity="0.38" />
+  <rect x="108" y="332" width="104.4" height="16" rx="4" fill="#52525B" />
+  <text x="316" y="344" class="val">570 / 1,007 MiB</text>
+  <rect x="448" y="232" width="412" height="150" rx="10" fill="#18181B" stroke="#27272A" />
+  <text x="462" y="256" class="ptitle">Playback CPU</text>
+  <text x="846" y="256" text-anchor="end" class="pmeta">% of 1 core · lower</text>
+  <text x="462" y="288" class="lbl">Jellyfin</text>
+  <rect x="536" y="276" width="198" height="16" rx="4" fill="#232328" />
+  <rect x="536" y="276" width="79.4" height="16" rx="4" fill="#52525B" />
+  <text x="744" y="288" class="val">44% (0.8% idle)</text>
+  <text x="462" y="316" class="lbl-bf">Butterfin</text>
+  <rect x="536" y="304" width="198" height="16" rx="4" fill="#232328" />
+  <rect x="536" y="304" width="93.2" height="16" rx="4" fill="#E8C15A" />
+  <text x="744" y="316" class="val-bf">52% (0.0% idle)</text>
+  <text x="462" y="344" class="lbl">Streamyfin</text>
+  <rect x="536" y="332" width="198" height="16" rx="4" fill="#232328" />
+  <rect x="536" y="332" width="174.6" height="16" rx="4" fill="#52525B" />
+  <text x="744" y="344" class="val">97% (13.8% idle)</text>
+</svg>

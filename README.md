@@ -1,12 +1,14 @@
 <p align="center">
   <img src="assets/store/feature-graphic-1024x500.png" alt="Butterfin: Simple, fast Jellyfin for Android TV and Android" width="100%" />
   <br />
-  <a href="https://butterfin.dev">butterfin.dev</a> &middot; <a href="https://butterfin.dev/support/">Support</a> &middot; <a href="https://butterfin.dev/privacy/">Privacy</a>
+  <br />
+  <a href="https://butterfin.dev"><img src="https://img.shields.io/badge/website-butterfin.dev-E8C15A?style=flat-square&labelColor=18181B" alt="butterfin.dev" /></a>
+  <img src="https://img.shields.io/badge/platform-Android%208%2B%20%7C%20Android%20TV-3F3F46?style=flat-square&labelColor=18181B" alt="Android 8+ & Android TV" />
+  <img src="https://img.shields.io/badge/stack-Compose%20%2B%20Media3%20%2B%20Rust-3F3F46?style=flat-square&labelColor=18181B" alt="Compose + Media3 + Rust" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-3F3F46?style=flat-square&labelColor=18181B" alt="GPL-3.0" /></a>
   <br />
   <sub>Sample artwork from <a href="https://studio.blender.org/films/">Blender Studio</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</sub>
 </p>
-
-> Early development. Currently built from source with no prebuilt releases yet.
 
 ## Why Butterfin
 
@@ -14,20 +16,84 @@ Most Jellyfin clients feel sluggish on low-power Android TV sticks or get crowde
 
 ## Features
 
-- **Native Android TV and mobile app** with a dedicated 10-foot remote UI and a touch-first phone UI, tuned to stay smooth on low-power Android TV sticks.
-- **Customizable Home screen** with unified Continue Watching and Next Up, plus reordering or hiding Home rows.
-- **Library filtering and A-Z jump** with persistent per-library sorting, filters (status, genres, years, ratings, tags), and an A-Z jump bar.
-- **Direct Play and HDR** with automatic transcoding fallback, bitrate caps, and Stats for Nerds.
-- **Multi-version selection** to switch between media versions (such as 4K HDR vs. 1080p) on the detail screen or during playback.
-- **Picture-in-Picture and mobile controls**, including playback speed, aspect ratio modes, touch lock, and swipe/double-tap gestures for seek, brightness, volume, and 2× hold.
-- **Trickplay, chapters, and auto-skip** with scrubbing thumbnail previews, chapter markers, configurable intro/recap/credits skipping, and Up Next auto-play.
-- **Android TV frame-rate matching** with opt-in HDMI refresh-rate switching to match video frame rate.
-- **Dialogue Boost and Night Mode** audio leveling for clearer voices and quiet late-night viewing.
-- **Per-series track memory** that remembers your chosen audio and subtitle tracks across episodes of a show.
-- **Live audio and subtitle sync** to adjust timing on the fly, with a saveable default audio offset.
-- **Subtitles and downloads**, with customizable subtitle styling, live preview, and remote subtitle search and download from the detail screen or player.
-- **Automatic local and remote failover** when both a LAN and remote URL are saved for the same server.
-- **Personalization and admin tools**, including 6 accent themes, an ambient TV idle screen, configurable time/date formats, and library rescans for server admins.
+- **Android TV & mobile:** dedicated 10-foot remote UI and touch-first phone UI.
+- **Browse:** customizable Home rows, unified Continue Watching / Next Up, per-library sort & filters, and A–Z jump.
+- **Playback:** Direct Play & HDR with transcode fallback, bitrate caps, multi-version switching, and Stats for Nerds.
+- **Player controls:** Trickplay previews, chapters, intro/recap/credits auto-skip, Up Next, TV frame-rate matching, and mobile PiP & gestures.
+- **Audio & subtitles:** Dialogue Boost, Night Mode, live audio/subtitle sync, per-series track memory, custom styling, and in-app subtitle downloads.
+- **Accounts & failover:** multi-user profiles with PIN lock and automatic LAN / remote URL failover.
+- **Customization:** 6 accent themes, ambient TV idle screen, configurable time/date formats, and admin library rescans.
+
+## Comparison
+
+<details>
+<summary><strong>Feature comparison</strong></summary>
+
+| Feature | **Butterfin** | [Jellyfin Android](https://github.com/jellyfin/jellyfin-android) | [Jellyfin TV](https://github.com/jellyfin/jellyfin-androidtv) | [Wholphin](https://github.com/damontecres/Wholphin) | [Streamyfin](https://github.com/streamyfin/streamyfin) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Form factor** | Phone & TV | Phone | TV | TV | Phone & TV |
+| **Stack** | **Compose + Rust** | WebView + ExoPlayer | Kotlin + Media3 | Compose + Media3/MPV | React Native |
+| **Trickplay & Skip Intro** | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Multi-user & PIN lock** | ✅ | No PIN | ✅ | ✅ | Plugin |
+| **LAN / remote failover** | ✅ | — | — | — | ✅ |
+| **Live audio / sub offset** | ✅ | Subs | — | — | Subs |
+| **Dialogue Boost / Night Mode** | **Both** | — | Night Mode | — | Dialogue Boost |
+| **TV frame-rate matching** | ✅ | — | ✅ | ✅ | ✅ *(TV)* |
+| **Picture-in-Picture** | ✅ | ✅ | — | — | ✅ |
+| **In-app subtitle download** | ✅ | Web UI | — | ✅ | ✅ |
+| **Offline downloads** | — | ✅ | — | — | ✅ |
+| **Chromecast** | — | ✅ | — | — | ✅ |
+| **Live TV & DVR** | — | ✅ | ✅ | ✅ | ✅ |
+| **Music** | — | ✅ | ✅ | ✅ | ✅ |
+| **Seerr integration** | — | — | — | ✅ | ✅ |
+
+</details>
+
+<details>
+<summary><strong>Benchmarks (Chromecast with Google TV &amp; Pixel 7)</strong></summary>
+
+<p>
+  <img src="assets/benchmarks/tv-chromecast.svg" alt="Android TV Chromecast benchmarks" width="100%" />
+</p>
+<p>
+  <img src="assets/benchmarks/phone-pixel7.svg" alt="Android Phone Pixel 7 benchmarks" width="100%" />
+</p>
+
+<details>
+<summary>Raw numbers</summary>
+
+#### Android TV — Chromecast with Google TV
+<sub>Android 14 · `armeabi-v7a` · 1.9 GB RAM · 1080p @ 60 Hz · all packages ART `speed`-compiled</sub>
+
+| Metric | **Butterfin** `0.1.0` | **Jellyfin TV** `0.20.1` | **Wholphin** `1.1.2` |
+| :--- | ---: | ---: | ---: |
+| **APK size** | 28.3 MiB<sup>1</sup> | **15.0 MiB** | 46.1 MiB |
+| **Cold startup** | **531 ms** | 876 ms | 704 ms |
+| **RAM (Idle / Scroll / Playback)** | **77 / 88 / 164 MiB** | 91 / 168 / 270 MiB | 186 / 263 / 289 MiB |
+| **CPU (Idle / Scroll / Playback)** | 1.0% / **106%** / **44%** | 2.2% / 161% / 47% | **0.6%** / 144% / 45% |
+| **Scroll cadence** | ~57 fps | ~13 fps | **~59 fps** |
+| **HWUI jank (p50 / p95 / p99)** | 16.6% (36 / **69** / **97 ms**) | 89.4% (150 / 350 / 650 ms) | **12.5%** (**31** / 85 / 109 ms) |
+| **SurfaceFlinger (p50 / p95 / p99)** | 41 / 60 / **84 ms** | 102 / 225 / 329 ms | **38 / 55** / 92 ms |
+
+#### Android Phone — Pixel 7
+<sub>Android 17 · `arm64-v8a` · 7.5 GB RAM · 90 Hz · all packages ART `speed`-compiled</sub>
+
+| Metric | **Butterfin** `0.1.0` | **Jellyfin Android** `2.7.3` | **Streamyfin** `0.55.1` |
+| :--- | ---: | ---: | ---: |
+| **APK size** | 28.3 MiB<sup>1</sup> | **12.8 MiB** | 159.8 MiB |
+| **Cold startup** | **207 ms** | 231 ms | 849 ms |
+| **RAM (Idle / Scroll / Playback)** | **128 / 222 / 244 MiB** | 270 / 317 / 424 MiB<sup>2</sup> | 570 / 609 / 1,007 MiB |
+| **CPU (Idle / Scroll / Playback)** | **0.0%** / 110% / 52% | 0.8% / 82%<sup>2</sup> / **44%** | 13.8% / 129% / 97% |
+| **HWUI jank (p50 / p95 / p99)** | **0.1% (6 / 12 / 13 ms)** | 0.3% (16 / 17 / 20 ms) | 0.4% (12 / 13 / 15 ms) |
+| **SurfaceFlinger (p50 / p95 / p99)** | **5.7 / 11.1 / 12.8 ms** | 16.1 / 17.1 / 20.4 ms | 11.9 / 13.2 / 15.1 ms |
+
+</details>
+
+- Same Jellyfin server, library, and Direct Play file across all clients (RAM is Total PSS; CPU % is normalized to 1 core).
+- <sup>1</sup> Universal 3-ABI APK (~12 MiB `arm64-v8a`, ~9.5 MiB `armeabi-v7a`).
+- <sup>2</sup> Excludes Jellyfin Android's separate WebView renderer process.
+
+</details>
 
 ## Development
 
@@ -50,3 +116,5 @@ just check          # run formatting, tests, clippy, ktlint, and Android lint
 ## License
 
 GPL-3.0. See [LICENSE](LICENSE).
+
+[butterfin.dev](https://butterfin.dev) &middot; [Support](https://butterfin.dev/support/) &middot; [Privacy](https://butterfin.dev/privacy/)
