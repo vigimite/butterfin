@@ -37,7 +37,7 @@ jobs:
       contents: read
     uses: $/.github/workflows/ci.yml
     with:
-      run-package: false
+      skip-package: true
 
   verify-release:
     name: Stage 1 verify tag and advisories
