@@ -104,12 +104,19 @@ import uniffi.butterfin_core.bitratePresets
 import uniffi.butterfin_core.coreVersion
 import uniffi.butterfin_core.idleTimeoutPresets
 import uniffi.butterfin_core.seekIntervalPresets
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.SocketException
+import java.security.GeneralSecurityException
+import java.security.KeyStore
+import java.security.KeyStoreException
+import java.security.cert.CertificateEncodingException
+import java.security.cert.X509Certificate
 import java.util.Locale
 
 private const val TAG = "ButterfinViewModel"
+private const val ANDROID_CA_STORE = "AndroidCAStore"
 private const val LIBRARY_PAGE_SIZE: UInt = 120u
 private const val GENRE_ITEMS_LIMIT: UInt = 120u
 private const val SEARCH_LIMIT: UInt = 40u
@@ -989,6 +996,7 @@ class ButterfinViewModel(
                 deviceName = Build.MODEL ?: "Android",
                 profile = profile,
                 hdr = hdr,
+                extraRootCertsDer = loadPlatformTrustedRootCertsDer(),
             )
         return hdr to created
     }
@@ -8475,3 +8483,56 @@ internal fun resolveQuickConnectAuthorizeState(
         QuickConnectAuthorizeOutcome.INVALID_OR_EXPIRED_CODE -> QuickConnectAuthorizeState(error = invalidCodeMessage)
         QuickConnectAuthorizeOutcome.DISABLED_ON_SERVER -> QuickConnectAuthorizeState(error = disabledMessage)
     }
+
+private fun loadAndroidCaKeyStore(): KeyStore =
+    KeyStore.getInstance(ANDROID_CA_STORE).apply {
+        load(null)
+    }
+
+internal fun loadPlatformTrustedRootCertsDer(keyStoreProvider: () -> KeyStore = ::loadAndroidCaKeyStore): List<ByteArray> {
+    val keyStore =
+        try {
+            keyStoreProvider()
+        } catch (e: GeneralSecurityException) {
+            Log.w(TAG, "Failed to load platform trusted root certificates", e)
+            return emptyList()
+        } catch (e: IOException) {
+            Log.w(TAG, "Failed to load platform trusted root certificates", e)
+            return emptyList()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Failed to load platform trusted root certificates", e)
+            return emptyList()
+        }
+    val aliases =
+        try {
+            keyStore.aliases() ?: return emptyList()
+        } catch (e: KeyStoreException) {
+            Log.w(TAG, "Failed to enumerate platform trusted root certificates", e)
+            return emptyList()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Failed to enumerate platform trusted root certificates", e)
+            return emptyList()
+        }
+    val certs = mutableListOf<ByteArray>()
+    try {
+        while (aliases.hasMoreElements()) {
+            val alias = aliases.nextElement() ?: continue
+            val encoded =
+                try {
+                    (keyStore.getCertificate(alias) as? X509Certificate)?.encoded?.takeIf { it.isNotEmpty() }
+                } catch (_: KeyStoreException) {
+                    null
+                } catch (_: CertificateEncodingException) {
+                    null
+                } catch (_: RuntimeException) {
+                    null
+                }
+            if (encoded != null) {
+                certs.add(encoded)
+            }
+        }
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Failed while iterating platform trusted root certificates", e)
+    }
+    return certs
+}

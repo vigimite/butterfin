@@ -44,11 +44,12 @@ impl ButterfinClient {
         device_name: String,
         profile: DisplayProfile,
         hdr: HdrCapabilities,
+        extra_root_certs_der: Vec<Vec<u8>>,
     ) -> Result<Self, ButterfinError> {
         let store = Arc::new(SqliteStore::open(&data_dir)?);
         let device_id = store.device_id()?;
         let identity = DeviceIdentity::new(device_id, device_name);
-        let media_server = Arc::new(JellyfinServer::new()?);
+        let media_server = Arc::new(JellyfinServer::new(&extra_root_certs_der)?);
 
         let auth = AuthService::new(
             Arc::clone(&media_server),
@@ -616,6 +617,7 @@ mod tests {
                 hlg: false,
                 dolby_vision: false,
             },
+            vec![vec![0xde, 0xad, 0xbe, 0xef]],
         )
         .unwrap();
         assert_eq!(client.active_session().unwrap(), None);

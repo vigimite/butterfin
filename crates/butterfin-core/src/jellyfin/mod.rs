@@ -71,9 +71,9 @@ pub(crate) struct JellyfinServer {
 }
 
 impl JellyfinServer {
-    pub(crate) fn new() -> Result<Self, ButterfinError> {
+    pub(crate) fn new(extra_root_certs_der: &[Vec<u8>]) -> Result<Self, ButterfinError> {
         Ok(Self {
-            client: HttpClient::new()?,
+            client: HttpClient::new(extra_root_certs_der)?,
             user_profile_cache: std::sync::Mutex::new(UserProfileCacheState::default()),
         })
     }
