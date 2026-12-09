@@ -115,13 +115,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.verify-release.outputs.tag }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
-          tool: cargo-ndk
+          tool: cargo-ndk,git-cliff
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -212,6 +213,125 @@ jobs:
               "butterfin-${VERSION_NAME}-universal.apk" \
               "butterfin-${VERSION_NAME}.aab" > SHA256SUMS.txt
           )
+      - name: Prepare release notes
+        env:
+          TAG: ${{ needs.verify-release.outputs.tag }}
+          VERSION_NAME: ${{ needs.verify-release.outputs.version-name }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess
+
+          tag = os.environ["TAG"]
+          version = os.environ["VERSION_NAME"]
+          repo = os.environ["GH_REPO"]
+
+          def extract_changelog_section(text: str, version_name: str) -> str:
+              heading = re.compile(
+                  rf"^##\s+\[?v?{re.escape(version_name)}\]?(?:\([^)]*\))?(?:\s|$)"
+              )
+              collecting = False
+              collected = []
+              for line in text.splitlines():
+                  if not collecting:
+                      if heading.match(line):
+                          collecting = True
+                      continue
+                  if line.startswith("## "):
+                      break
+                  collected.append(line)
+              return "\n".join(collected).strip()
+
+          body = ""
+          changelog = pathlib.Path("CHANGELOG.md")
+          if changelog.is_file():
+              body = extract_changelog_section(changelog.read_text(encoding="utf-8"), version)
+
+          if not body:
+              generated = subprocess.check_output(
+                  ["git-cliff", "--current", "--strip", "all"],
+                  text=True,
+              )
+              body = "\n".join(
+                  line for line in generated.splitlines() if not line.startswith("## ")
+              ).strip()
+
+          if not body:
+              body = "### Maintenance\n\n- Maintenance and dependency updates"
+
+          tags = [
+              t.strip()
+              for t in subprocess.check_output(
+                  ["git", "tag", "--merged", tag, "--sort=-v:refname"],
+                  text=True,
+              ).splitlines()
+              if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", t.strip())
+              and t.strip() not in {tag, "v0.1.0"}
+          ]
+          prev_tag = tags[0] if tags else ""
+
+          github_notes = body
+          if prev_tag and "/compare/" not in github_notes:
+              github_notes = (
+                  f"{github_notes}\n\n"
+                  f"**Full Changelog**: https://github.com/{repo}/compare/{prev_tag}...{tag}"
+              )
+
+          def clean_markdown(line: str) -> str:
+              line = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", line)
+              line = re.sub(r"`([^`]+)`", r"\1", line)
+              line = re.sub(r"\*\*([^*]+)\*\*", r"\1", line)
+              line = re.sub(r"(?<!\w)__([^_]+)__(?!\w)", r"\1", line)
+              line = re.sub(r"\*([^*]+)\*", r"\1", line)
+              line = re.sub(r"(?<!\w)_([^_]+)_(?!\w)", r"\1", line)
+              return re.sub(r"\s+", " ", line).strip()
+
+          bullets = []
+          for raw in body.splitlines():
+              stripped = raw.strip()
+              if not stripped or stripped.startswith("#"):
+                  continue
+              if stripped.startswith(("- ", "* ")):
+                  text = clean_markdown(stripped[2:])
+                  if text:
+                      bullets.append(f"• {text}")
+              else:
+                  text = clean_markdown(stripped)
+                  if text:
+                      bullets.append(text)
+
+          if not bullets:
+              bullets = ["• Maintenance and dependency updates"]
+
+          limit = 500
+          more_line = "• Full changelog on GitHub"
+          full = "\n".join(bullets)
+          if len(full) <= limit:
+              play_notes = full
+          else:
+              selected = []
+              for bullet in bullets:
+                  candidate = "\n".join(selected + [bullet, more_line])
+                  if len(candidate) <= limit:
+                      selected.append(bullet)
+                  else:
+                      break
+              if selected:
+                  selected.append(more_line)
+                  play_notes = "\n".join(selected)
+              else:
+                  budget = limit - len(more_line) - 2
+                  clipped = bullets[0][:budget].rsplit(" ", 1)[0].rstrip(".,;:")
+                  play_notes = f"{clipped or bullets[0][:budget]}…\n{more_line}"
+
+          assert 0 < len(play_notes) <= limit, f"Play notes length out of range: {len(play_notes)}"
+
+          out_dir = pathlib.Path("release-artifacts")
+          whatsnew_dir = out_dir / "whatsnew"
+          whatsnew_dir.mkdir(parents=True, exist_ok=True)
+          (out_dir / "release-notes.md").write_text(f"{github_notes}\n", encoding="utf-8")
+          (whatsnew_dir / "whatsnew-en-US").write_text(play_notes, encoding="utf-8")
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-artifacts
@@ -242,11 +362,13 @@ jobs:
         run: |
           apk="release-artifacts/butterfin-${VERSION_NAME}-universal.apk"
           sums="release-artifacts/SHA256SUMS.txt"
+          notes="release-artifacts/release-notes.md"
           test -f "$apk"
           test -f "$sums"
+          test -f "$notes"
           gh release create "$TAG" "$apk" "$sums" \
             --title "$TAG" \
-            --generate-notes
+            --notes-file "$notes"
 
   publish-play-testing:
     name: Stage 3 publish Google Play testing
@@ -270,6 +392,7 @@ jobs:
           mappingFile: release-artifacts/mapping.txt
           track: ${{ needs.verify-release.outputs.play-track }}
           status: completed
+          whatsNewDirectory: release-artifacts/whatsnew
 
   publish-play-production:
     name: Stage 3 publish Google Play production
@@ -295,3 +418,4 @@ jobs:
           track: production
           status: inProgress
           userFraction: 0.2
+          whatsNewDirectory: release-artifacts/whatsnew
