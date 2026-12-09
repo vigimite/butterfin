@@ -1,0 +1,12 @@
+Ldev/butterfin/app/*;
+HSPLdev/butterfin/app/*;->**(**)**
+Ldev/butterfin/app/state/**;
+HSPLdev/butterfin/app/state/**;->**(**)**
+Ldev/butterfin/app/ui/shared/**;
+HSPLdev/butterfin/app/ui/shared/**;->**(**)**
+HPLdev/butterfin/app/ui/tv/**;->**(**)**
+HPLdev/butterfin/app/ui/mobile/**;->**(**)**
+HPLdev/butterfin/app/ui/player/**;->**(**)**
+PLuniffi/butterfin_core/ButterfinClient*;->**(**)**
+PLuniffi/butterfin_core/FfiConverter*;->**(**)**
+PLuniffi/butterfin_core/UniffiLib*;->**(**)**
