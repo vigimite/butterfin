@@ -733,6 +733,7 @@ mod tests {
     #[derive(Default)]
     struct FakeServer {
         discovered: Mutex<Vec<DiscoveredServer>>,
+        discovered_targets: Mutex<Vec<Vec<std::net::Ipv4Addr>>>,
         ping_error: Mutex<Option<ButterfinError>>,
         ping_overrides: Mutex<HashMap<String, Result<ServerInfo, ButterfinError>>>,
         probe_overrides: Mutex<HashMap<String, Result<ServerInfo, ButterfinError>>>,
@@ -795,7 +796,14 @@ mod tests {
     }
 
     impl MediaServer for FakeServer {
-        async fn discover_servers(&self) -> Vec<DiscoveredServer> {
+        async fn discover_servers(
+            &self,
+            broadcast_targets: &[std::net::Ipv4Addr],
+        ) -> Vec<DiscoveredServer> {
+            self.discovered_targets
+                .lock()
+                .unwrap()
+                .push(broadcast_targets.to_vec());
             self.discovered.lock().unwrap().clone()
         }
 
@@ -1866,8 +1874,52 @@ mod tests {
         let store = Arc::new(FakeStore::default());
         let auth = AuthService::new(Arc::clone(&server), Arc::clone(&store), test_identity());
 
-        assert_eq!(auth.discover_servers().await.len(), 1);
-        assert!(auth.connect_server("not-a-url").await.is_err());
+        assert_eq!(auth.discover_servers(&[]).await.len(), 1);
+        assert_eq!(
+            server.discovered_targets.lock().unwrap().last(),
+            Some(&vec![std::net::Ipv4Addr::BROADCAST])
+        );
+        assert_eq!(
+            auth.discover_servers(&[
+                " 192.168.33.255 ".into(),
+                "0.0.0.0".into(),
+                "127.0.0.1".into(),
+                "224.0.0.251".into(),
+                "not-an-ip".into(),
+                "192.168.33.255".into(),
+                "255.255.255.255".into(),
+                "10.0.0.255".into(),
+            ])
+            .await
+            .len(),
+            1
+        );
+        assert_eq!(
+            server.discovered_targets.lock().unwrap().last(),
+            Some(&vec![
+                std::net::Ipv4Addr::BROADCAST,
+                std::net::Ipv4Addr::new(192, 168, 33, 255),
+                std::net::Ipv4Addr::new(10, 0, 0, 255),
+            ])
+        );
+        assert!(auth.connect_server("not a url").await.is_err());
+        assert!(auth.connect_server("ftp://jf.local").await.is_err());
+
+        {
+            let mut probes = server.probe_overrides.lock().unwrap();
+            probes.insert(
+                "http://192.168.1.66:8096".into(),
+                Err(ButterfinError::Network {
+                    reason: "connection refused".into(),
+                }),
+            );
+        }
+        let bare_fallback = auth.connect_server("192.168.1.66:8096").await.unwrap();
+        assert_eq!(bare_fallback.server_url, "https://192.168.1.66:8096");
+        server.probe_overrides.lock().unwrap().clear();
+
+        let bare_local = auth.connect_server("192.168.1.66").await.unwrap();
+        assert_eq!(bare_local.server_url, "http://192.168.1.66:8096");
 
         let connected = auth.connect_server(" https://jf.local/ ").await.unwrap();
         assert_eq!(connected.server_url, "https://jf.local");

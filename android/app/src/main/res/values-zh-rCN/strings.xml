@@ -339,7 +339,6 @@
     <string name="settings_title">设置</string>
     <string name="settings_category_playback">播放</string>
     <string name="settings_category_appearance">外观</string>
-    <string name="settings_category_account_server">账号与服务器</string>
     <string name="settings_group_streaming">串流</string>
     <string name="settings_group_streaming_display">串流与显示</string>
     <string name="settings_group_controls">控制</string>
@@ -363,7 +362,6 @@
     <string name="settings_home_layout_move_down">下移 %1$s</string>
     <string name="settings_home_layout_toggle_visibility">在首页显示 %1$s</string>
     <string name="settings_home_layout_reset">恢复默认</string>
-    <string name="settings_group_active_session">当前会话</string>
     <string name="settings_group_profile_pin">个人资料 PIN 码</string>
     <string name="settings_group_library_maintenance">媒体库维护</string>
     <string name="settings_group_application">应用</string>
@@ -472,7 +470,6 @@
     <string name="settings_server_url_label">服务器地址</string>
     <string name="settings_endpoint_local">本地</string>
     <string name="settings_endpoint_remote">远程</string>
-    <string name="settings_group_server_connection">服务器连接</string>
     <string name="settings_server_urls_label">服务器地址</string>
     <string name="settings_server_urls_both_configured">本地与远程</string>
     <string name="settings_server_urls_local_only">仅本地</string>
@@ -553,4 +550,29 @@
     <string name="bitrate_mbps">%1$d Mbps</string>
     <string name="bitrate_mbps_decimal">%1$.1f Mbps</string>
     <string name="bitrate_kbps">%1$d kbps</string>
+    <string name="action_remove">移除</string>
+    <string name="sign_in_server_url_placeholder">jellyfin.example.com 或 192.168.1.50:8096</string>
+    <string name="sign_in_saved_servers_tv_hint">长按确认键移除</string>
+    <string name="sign_in_remove_server">移除 %1$s</string>
+    <string name="sign_in_local_servers_already_saved">发现的本地服务器已在已保存服务器列表中。</string>
+    <string name="sign_in_local_network_permission_required">请允许本地网络访问权限，以发现并连接 Wi-Fi 或局域网上的服务器。</string>
+    <string name="sign_in_allow_local_network">允许本地网络</string>
+    <string name="server_action_remove">移除服务器</string>
+    <string name="server_remove_confirm_title">移除 %1$s？</string>
+    <string name="server_remove_confirm_message">这将移除此服务器以及此设备上保存的所有相关配置文件。</string>
+    <string name="server_remove_active_confirm_message">这将移除当前服务器、退出登录，并移除此设备上保存的所有相关配置文件。</string>
+    <string name="settings_category_account">账号</string>
+    <string name="settings_category_servers">服务器</string>
+    <string name="settings_group_active_profile">当前配置文件</string>
+    <string name="settings_group_current_server">当前服务器</string>
+    <string name="settings_group_saved_servers">已保存的服务器</string>
+    <string name="settings_add_server">添加服务器</string>
+    <string name="settings_server_active_badge">当前</string>
+    <string name="settings_server_edit_addresses">编辑地址</string>
+    <string name="settings_local_network_permission_label">本地网络访问</string>
+    <string name="settings_local_network_permission_desc">在 Android 17 及更高版本上发现和连接本地网络服务器需要此权限。</string>
+    <string name="settings_local_network_permission_action">允许</string>
+    <plurals name="settings_summary_servers">
+        <item quantity="other">%1$s · %2$d 台服务器</item>
+    </plurals>
 </resources>

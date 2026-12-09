@@ -1,9 +1,11 @@
 package dev.butterfin.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -12,8 +14,10 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import android.util.Rational
 import android.view.KeyEvent
@@ -22,6 +26,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +35,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dev.butterfin.app.state.ButterfinViewModel
 import dev.butterfin.app.ui.mobile.MobileRoot
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_BACK_SECONDS
@@ -39,10 +46,12 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.butterfinColors
 import dev.butterfin.app.ui.tv.IdleTracker
 import dev.butterfin.app.ui.tv.TvRoot
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import android.graphics.Color as AndroidColor
 
 private const val TAG = "MainActivity"
+private const val ANDROID_LOCAL_NETWORK_API_LEVEL = 37
 private const val ACTION_PIP_CONTROL = "dev.butterfin.app.action.PIP_CONTROL"
 private const val EXTRA_PIP_ACTION = "dev.butterfin.app.extra.PIP_ACTION"
 private const val PIP_MIN_ASPECT_NUM = 100
@@ -130,6 +139,10 @@ class MainActivity : ComponentActivity() {
     private var pipReceiverRegistered = false
     private var pipActionHandler: ((PipAction) -> Unit)? = null
     private var pipDismissHandler: (() -> Unit)? = null
+    private val localNetworkPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            viewModel?.onLocalNetworkPermissionResult(granted)
+        }
 
     private val pipActionReceiver =
         object : BroadcastReceiver() {
@@ -154,6 +167,14 @@ class MainActivity : ComponentActivity() {
         isTv = isTelevisionUiMode(resources.configuration.uiMode)
         val vm = ViewModelProvider(this)[ButterfinViewModel::class.java]
         viewModel = vm
+        vm.syncLocalNetworkPermission(hasLocalNetworkPermission())
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                vm.localNetworkPermissionRequests.collect { openSettingsIfBlocked ->
+                    requestLocalNetworkPermission(openSettingsIfBlocked)
+                }
+            }
+        }
         vm.bootstrap(isTv)
         supportsPip = !isTv && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
         isInPipMode = !isTv && isInPictureInPictureMode
@@ -197,7 +218,49 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        viewModel?.syncLocalNetworkPermission(hasLocalNetworkPermission())
         viewModel?.onAppForegrounded()
+    }
+
+    private fun hasLocalNetworkPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < ANDROID_LOCAL_NETWORK_API_LEVEL) return true
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_LOCAL_NETWORK,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestLocalNetworkPermission(openSettingsIfBlocked: Boolean) {
+        if (Build.VERSION.SDK_INT < ANDROID_LOCAL_NETWORK_API_LEVEL || hasLocalNetworkPermission()) {
+            viewModel?.onLocalNetworkPermissionResult(granted = true)
+            return
+        }
+        if (
+            openSettingsIfBlocked &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        ) {
+            openAppPermissionSettings()
+            return
+        }
+        localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+    }
+
+    private fun openAppPermissionSettings() {
+        val detailsIntent =
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            )
+        try {
+            startActivity(detailsIntent)
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (e: ActivityNotFoundException) {
+                Log.w(TAG, "Unable to open system settings for local network permission", e)
+                viewModel?.onLocalNetworkPermissionResult(granted = false)
+            }
+        }
     }
 
     override fun onResume() {

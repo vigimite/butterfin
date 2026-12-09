@@ -200,8 +200,8 @@ class TvFocusClippingFixesTest {
     @Test
     fun busyLibraryScanSettingsRowsKeepAlignedBoundsAndFocusTraversal() {
         val events = mutableListOf<AppEvent>()
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
-        val setPinLabel = composeRule.activity.getString(R.string.settings_set_profile_pin)
+        val serversCategory = composeRule.activity.getString(R.string.settings_category_servers)
+        val serverUrlsLabel = composeRule.activity.getString(R.string.settings_server_urls_label)
         val rescanAllLabel = composeRule.activity.getString(R.string.settings_rescan_all_libraries)
         val rescanALibraryLabel = composeRule.activity.getString(R.string.settings_rescan_a_library)
         val libraries =
@@ -244,30 +244,30 @@ class TvFocusClippingFixesTest {
         }
         composeRule.waitForIdle()
 
-        repeat(3) {
+        repeat(4) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
-        composeRule.onNodeWithText(accountCategory).assertIsFocused()
+        composeRule.onNodeWithText(serversCategory).assertIsFocused()
         composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
         composeRule.waitForIdle()
 
         val rescanAllNode = composeRule.onNodeWithText(rescanAllLabel)
         val rescanALibraryNode = composeRule.onNodeWithText(rescanALibraryLabel)
-        val setPinNode = composeRule.onNodeWithText(setPinLabel)
+        val serverUrlsNode = composeRule.onNodeWithText(serverUrlsLabel)
 
         rescanAllNode.requestFocus()
         composeRule.waitForIdle()
         rescanAllNode.assertIsDisplayed().assertIsFocused()
         rescanALibraryNode.assertIsDisplayed()
-        setPinNode.assertIsDisplayed()
+        serverUrlsNode.assertIsDisplayed()
 
         val rescanAllFocusedBounds = rescanAllNode.getUnclippedBoundsInRoot()
         val rescanALibraryUnfocusedBounds = rescanALibraryNode.getUnclippedBoundsInRoot()
-        val setPinBounds = setPinNode.getUnclippedBoundsInRoot()
+        val serverUrlsBounds = serverUrlsNode.getUnclippedBoundsInRoot()
 
-        assertEquals(setPinBounds.left.value, rescanAllFocusedBounds.left.value, 0.5f)
-        assertEquals(setPinBounds.right.value, rescanAllFocusedBounds.right.value, 0.5f)
+        assertEquals(serverUrlsBounds.left.value, rescanAllFocusedBounds.left.value, 0.5f)
+        assertEquals(serverUrlsBounds.right.value, rescanAllFocusedBounds.right.value, 0.5f)
         assertEquals(rescanALibraryUnfocusedBounds.left.value, rescanAllFocusedBounds.left.value, 0.5f)
         assertEquals(rescanALibraryUnfocusedBounds.right.value, rescanAllFocusedBounds.right.value, 0.5f)
 
@@ -293,7 +293,7 @@ class TvFocusClippingFixesTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(accountCategory).assertIsFocused()
+        composeRule.onNodeWithText(serversCategory).assertIsFocused()
     }
 
     @Test

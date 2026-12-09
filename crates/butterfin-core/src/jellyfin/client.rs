@@ -1,3 +1,4 @@
+use std::error::Error;
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue};
@@ -20,7 +21,7 @@ impl HttpClient {
             .map(|der| reqwest::tls::Certificate::from_der(der.as_ref()))
             .collect::<reqwest::Result<Vec<_>>>()
             .map_err(|e| ButterfinError::Network {
-                reason: e.to_string(),
+                reason: format_error_chain(&e),
             })?;
 
         let http = reqwest::Client::builder()
@@ -31,7 +32,7 @@ impl HttpClient {
             .user_agent(concat!("Butterfin/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| ButterfinError::Network {
-                reason: e.to_string(),
+                reason: format_error_chain(&e),
             })?;
 
         Ok(Self { http })
@@ -201,15 +202,31 @@ fn parse_auth_header(auth_header: &str) -> Result<HeaderValue, ButterfinError> {
 
 async fn send_and_read(req: reqwest::RequestBuilder) -> Result<String, ButterfinError> {
     let response = req.send().await.map_err(|e| ButterfinError::Network {
-        reason: e.to_string(),
+        reason: format_error_chain(&e),
     })?;
 
     let status = response.status();
     let body = response.text().await.map_err(|e| ButterfinError::Network {
-        reason: e.to_string(),
+        reason: format_error_chain(&e),
     })?;
 
     classify_http_response(status, body)
+}
+
+fn format_error_chain(err: &dyn Error) -> String {
+    let mut message = err.to_string();
+    let mut current = err.source();
+    while let Some(source) = current {
+        let part = source.to_string();
+        if !part.is_empty() && !message.contains(&part) {
+            if !message.is_empty() {
+                message.push_str(": ");
+            }
+            message.push_str(&part);
+        }
+        current = source.source();
+    }
+    message
 }
 
 fn classify_http_response(
@@ -276,6 +293,46 @@ mod tests {
                 status: 403,
                 reason: "restricted".into(),
             })
+        );
+    }
+
+    #[test]
+    fn formats_nested_error_sources_without_duplication() {
+        #[derive(Debug)]
+        struct TestError {
+            message: &'static str,
+            source: Option<Box<TestError>>,
+        }
+
+        impl std::fmt::Display for TestError {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.message)
+            }
+        }
+
+        impl Error for TestError {
+            fn source(&self) -> Option<&(dyn Error + 'static)> {
+                self.source.as_deref().map(|err| err as &dyn Error)
+            }
+        }
+
+        let nested = TestError {
+            message: "error sending request for url (http://192.168.1.66:8096/System/Info/Public)",
+            source: Some(Box::new(TestError {
+                message: "client error (Connect)",
+                source: Some(Box::new(TestError {
+                    message: "Operation not permitted (os error 1)",
+                    source: Some(Box::new(TestError {
+                        message: "Operation not permitted (os error 1)",
+                        source: None,
+                    })),
+                })),
+            })),
+        };
+
+        assert_eq!(
+            format_error_chain(&nested),
+            "error sending request for url (http://192.168.1.66:8096/System/Info/Public): client error (Connect): Operation not permitted (os error 1)"
         );
     }
 }

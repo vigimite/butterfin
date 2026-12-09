@@ -345,7 +345,6 @@
     <string name="settings_title">Paramètres</string>
     <string name="settings_category_playback">Lecture</string>
     <string name="settings_category_appearance">Apparence</string>
-    <string name="settings_category_account_server">Compte et serveur</string>
     <string name="settings_group_streaming">Streaming</string>
     <string name="settings_group_streaming_display">Streaming et affichage</string>
     <string name="settings_group_controls">Commandes</string>
@@ -371,7 +370,6 @@
     <string name="settings_home_layout_move_down">Descendre %1$s</string>
     <string name="settings_home_layout_toggle_visibility">Afficher %1$s sur l\'accueil</string>
     <string name="settings_home_layout_reset">Rétablir par défaut</string>
-    <string name="settings_group_active_session">Session active</string>
     <string name="settings_group_profile_pin">Code PIN du profil</string>
     <string name="settings_group_library_maintenance">Maintenance des médiathèques</string>
     <string name="settings_group_application">Application</string>
@@ -480,7 +478,6 @@
     <string name="settings_server_url_label">URL du serveur</string>
     <string name="settings_endpoint_local">Local</string>
     <string name="settings_endpoint_remote">Distant</string>
-    <string name="settings_group_server_connection">Connexion au serveur</string>
     <string name="settings_server_urls_label">Adresses du serveur</string>
     <string name="settings_server_urls_both_configured">Locale et distante</string>
     <string name="settings_server_urls_local_only">Locale uniquement</string>
@@ -561,4 +558,31 @@
     <string name="bitrate_mbps">%1$d&#160;Mbit/s</string>
     <string name="bitrate_mbps_decimal">%1$.1f&#160;Mbit/s</string>
     <string name="bitrate_kbps">%1$d&#160;kbit/s</string>
+    <string name="action_remove">Supprimer</string>
+    <string name="sign_in_server_url_placeholder">jellyfin.example.com ou 192.168.1.50:8096</string>
+    <string name="sign_in_saved_servers_tv_hint">Maintenez OK pour supprimer</string>
+    <string name="sign_in_remove_server">Supprimer %1$s</string>
+    <string name="sign_in_local_servers_already_saved">Les serveurs locaux détectés sont déjà dans les serveurs enregistrés.</string>
+    <string name="sign_in_local_network_permission_required">Autorisez l’accès au réseau local pour détecter et vous connecter aux serveurs sur votre Wi-Fi ou LAN.</string>
+    <string name="sign_in_allow_local_network">Autoriser le réseau local</string>
+    <string name="server_action_remove">Supprimer le serveur</string>
+    <string name="server_remove_confirm_title">Supprimer %1$s ?</string>
+    <string name="server_remove_confirm_message">Cela supprime le serveur ainsi que tous ses profils enregistrés sur cet appareil.</string>
+    <string name="server_remove_active_confirm_message">Cela supprime le serveur actif, vous déconnecte et supprime tous ses profils enregistrés sur cet appareil.</string>
+    <string name="settings_category_account">Compte</string>
+    <string name="settings_category_servers">Serveurs</string>
+    <string name="settings_group_active_profile">Profil actif</string>
+    <string name="settings_group_current_server">Serveur actuel</string>
+    <string name="settings_group_saved_servers">Serveurs enregistrés</string>
+    <string name="settings_add_server">Ajouter un serveur</string>
+    <string name="settings_server_active_badge">Actif</string>
+    <string name="settings_server_edit_addresses">Modifier les adresses</string>
+    <string name="settings_local_network_permission_label">Accès au réseau local</string>
+    <string name="settings_local_network_permission_desc">Requis sous Android 17+ pour détecter et se connecter aux serveurs de votre réseau local.</string>
+    <string name="settings_local_network_permission_action">Autoriser</string>
+    <plurals name="settings_summary_servers">
+        <item quantity="one">%1$s · %2$d serveur</item>
+        <item quantity="many">%1$s · %2$d serveurs</item>
+        <item quantity="other">%1$s · %2$d serveurs</item>
+    </plurals>
 </resources>

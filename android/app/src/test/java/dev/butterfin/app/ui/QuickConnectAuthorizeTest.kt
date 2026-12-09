@@ -139,15 +139,18 @@ class QuickConnectAuthorizeTest {
         }
         composeRule.waitForIdle()
 
-        val accountLabel = composeRule.activity.getString(R.string.settings_category_account_server)
+        val accountLabel = composeRule.activity.getString(R.string.settings_category_account)
+        val serversLabel = composeRule.activity.getString(R.string.settings_category_servers)
         val quickConnectLabel = composeRule.activity.getString(R.string.sign_in_quick_connect)
         val aboutLabel = composeRule.activity.getString(R.string.settings_about_section)
         val summaryLabel = composeRule.activity.getString(R.string.settings_summary_quick_connect)
 
         val accountBounds = composeRule.onNodeWithText(accountLabel).getUnclippedBoundsInRoot()
+        val serversBounds = composeRule.onNodeWithText(serversLabel).getUnclippedBoundsInRoot()
         val qcBounds = composeRule.onNodeWithText(quickConnectLabel).getUnclippedBoundsInRoot()
         val aboutBounds = composeRule.onNodeWithText(aboutLabel).getUnclippedBoundsInRoot()
-        assertTrue(accountBounds.top < qcBounds.top)
+        assertTrue(accountBounds.top < serversBounds.top)
+        assertTrue(serversBounds.top < qcBounds.top)
         assertTrue(qcBounds.top < aboutBounds.top)
         composeRule.onNodeWithText(summaryLabel).assertIsDisplayed()
 
@@ -239,17 +242,20 @@ class QuickConnectAuthorizeTest {
         }
         composeRule.waitForIdle()
 
-        val accountLabel = composeRule.activity.getString(R.string.settings_category_account_server)
+        val accountLabel = composeRule.activity.getString(R.string.settings_category_account)
+        val serversLabel = composeRule.activity.getString(R.string.settings_category_servers)
         val quickConnectLabel = composeRule.activity.getString(R.string.sign_in_quick_connect)
         val aboutLabel = composeRule.activity.getString(R.string.settings_about_section)
 
         val accountBounds = composeRule.onNodeWithText(accountLabel).getUnclippedBoundsInRoot()
+        val serversBounds = composeRule.onNodeWithText(serversLabel).getUnclippedBoundsInRoot()
         val qcBounds = composeRule.onNodeWithText(quickConnectLabel).getUnclippedBoundsInRoot()
         val aboutBounds = composeRule.onNodeWithText(aboutLabel).getUnclippedBoundsInRoot()
-        assertTrue(accountBounds.top < qcBounds.top)
+        assertTrue(accountBounds.top < serversBounds.top)
+        assertTrue(serversBounds.top < qcBounds.top)
         assertTrue(qcBounds.top < aboutBounds.top)
 
-        repeat(4) {
+        repeat(5) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         }
         composeRule.onNodeWithText(quickConnectLabel).assertIsFocused()

@@ -339,7 +339,6 @@
     <string name="settings_title">設定</string>
     <string name="settings_category_playback">再生</string>
     <string name="settings_category_appearance">外観</string>
-    <string name="settings_category_account_server">アカウントとサーバー</string>
     <string name="settings_group_streaming">ストリーミング</string>
     <string name="settings_group_streaming_display">ストリーミングと表示</string>
     <string name="settings_group_controls">操作</string>
@@ -363,7 +362,6 @@
     <string name="settings_home_layout_move_down">%1$sを下に移動</string>
     <string name="settings_home_layout_toggle_visibility">%1$sをホーム画面に表示</string>
     <string name="settings_home_layout_reset">デフォルトに戻す</string>
-    <string name="settings_group_active_session">現在のセッション</string>
     <string name="settings_group_profile_pin">プロフィールPIN</string>
     <string name="settings_group_library_maintenance">ライブラリの管理</string>
     <string name="settings_group_application">アプリ</string>
@@ -472,7 +470,6 @@
     <string name="settings_server_url_label">サーバーURL</string>
     <string name="settings_endpoint_local">ローカル</string>
     <string name="settings_endpoint_remote">リモート</string>
-    <string name="settings_group_server_connection">サーバー接続</string>
     <string name="settings_server_urls_label">サーバーアドレス</string>
     <string name="settings_server_urls_both_configured">ローカルとリモート</string>
     <string name="settings_server_urls_local_only">ローカルのみ</string>
@@ -553,4 +550,29 @@
     <string name="bitrate_mbps">%1$d Mbps</string>
     <string name="bitrate_mbps_decimal">%1$.1f Mbps</string>
     <string name="bitrate_kbps">%1$d kbps</string>
+    <string name="action_remove">削除</string>
+    <string name="sign_in_server_url_placeholder">jellyfin.example.com または 192.168.1.50:8096</string>
+    <string name="sign_in_saved_servers_tv_hint">決定キー長押しで削除</string>
+    <string name="sign_in_remove_server">%1$sを削除</string>
+    <string name="sign_in_local_servers_already_saved">見つかったローカルサーバーはすでに保存済みです。</string>
+    <string name="sign_in_local_network_permission_required">Wi-FiやLAN上のサーバーを検出・接続するにはローカルネットワークへのアクセスを許可してください。</string>
+    <string name="sign_in_allow_local_network">ローカルネットワークを許可</string>
+    <string name="server_action_remove">サーバーを削除</string>
+    <string name="server_remove_confirm_title">%1$sを削除しますか？</string>
+    <string name="server_remove_confirm_message">このデバイス上のサーバーと保存されたすべてのプロフィールが削除されます。</string>
+    <string name="server_remove_active_confirm_message">使用中のサーバーを削除してサインアウトし、このデバイス上の保存されたすべてのプロフィールを削除します。</string>
+    <string name="settings_category_account">アカウント</string>
+    <string name="settings_category_servers">サーバー</string>
+    <string name="settings_group_active_profile">現在のプロフィール</string>
+    <string name="settings_group_current_server">現在のサーバー</string>
+    <string name="settings_group_saved_servers">保存済みサーバー</string>
+    <string name="settings_add_server">サーバーを追加</string>
+    <string name="settings_server_active_badge">使用中</string>
+    <string name="settings_server_edit_addresses">アドレスを編集</string>
+    <string name="settings_local_network_permission_label">ローカルネットワークアクセス</string>
+    <string name="settings_local_network_permission_desc">Android 17以降でローカルネットワーク上のサーバーを検出・接続するために必要です。</string>
+    <string name="settings_local_network_permission_action">許可</string>
+    <plurals name="settings_summary_servers">
+        <item quantity="other">%1$s · %2$d台のサーバー</item>
+    </plurals>
 </resources>

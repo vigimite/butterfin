@@ -24,6 +24,7 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AccountPinFlow
 import dev.butterfin.app.state.AccountPinStep
 import dev.butterfin.app.state.hasDualEndpoints
+import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.ServerEndpointKind
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.StartupBehavior
@@ -42,7 +43,8 @@ internal enum class SettingsCategory {
     Playback,
     AudioAndSubtitles,
     Appearance,
-    AccountAndServer,
+    Account,
+    Servers,
     QuickConnect,
     About,
 }
@@ -99,6 +101,16 @@ internal fun serverEndpointsConfigSummary(session: SessionSummary): String =
     )
 
 @Composable
+internal fun savedServerEndpointsSummary(server: SavedServer): String =
+    stringResource(
+        when {
+            server.hasDualEndpoints() -> R.string.settings_server_urls_both_configured
+            !server.localUrl.isNullOrBlank() -> R.string.settings_server_urls_local_only
+            else -> R.string.settings_server_urls_remote_only
+        },
+    )
+
+@Composable
 internal fun ServerEndpointBadge(
     kind: ServerEndpointKind,
     modifier: Modifier = Modifier,
@@ -148,7 +160,8 @@ internal fun settingsCategoryLabel(category: SettingsCategory): String =
             SettingsCategory.Playback -> R.string.settings_category_playback
             SettingsCategory.AudioAndSubtitles -> R.string.settings_audio_subtitles_section
             SettingsCategory.Appearance -> R.string.settings_category_appearance
-            SettingsCategory.AccountAndServer -> R.string.settings_category_account_server
+            SettingsCategory.Account -> R.string.settings_category_account
+            SettingsCategory.Servers -> R.string.settings_category_servers
             SettingsCategory.QuickConnect -> R.string.sign_in_quick_connect
             SettingsCategory.About -> R.string.settings_about_section
         },
@@ -159,7 +172,8 @@ internal fun settingsCategoryIcon(category: SettingsCategory): ImageVector =
         SettingsCategory.Playback -> ButterfinIcons.Play
         SettingsCategory.AudioAndSubtitles -> ButterfinIcons.Subtitles
         SettingsCategory.Appearance -> ButterfinIcons.Palette
-        SettingsCategory.AccountAndServer -> ButterfinIcons.Person
+        SettingsCategory.Account -> ButterfinIcons.Person
+        SettingsCategory.Servers -> ButterfinIcons.Server
         SettingsCategory.QuickConnect -> ButterfinIcons.Devices
         SettingsCategory.About -> ButterfinIcons.Info
     }

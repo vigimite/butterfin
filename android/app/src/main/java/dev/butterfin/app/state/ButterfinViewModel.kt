@@ -32,12 +32,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -101,6 +104,9 @@ import uniffi.butterfin_core.bitratePresets
 import uniffi.butterfin_core.coreVersion
 import uniffi.butterfin_core.idleTimeoutPresets
 import uniffi.butterfin_core.seekIntervalPresets
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.SocketException
 import java.util.Locale
 
 private const val TAG = "ButterfinViewModel"
@@ -148,6 +154,7 @@ private data class BootstrapSnapshot(
     val settings: AppSettings = DEFAULT_APP_SETTINGS,
     val coldStartState: AppUiState? = null,
     val activeSession: SessionSummary? = null,
+    val savedServers: List<SavedServer> = emptyList(),
     val cachedHome: HomeFeed? = null,
     val cacheError: String? = null,
     val libraryPrefs: Map<String, LibraryViewPreferences> = emptyMap(),
@@ -160,6 +167,7 @@ private data class ReadySessionCacheSnapshot(
     val cacheError: String?,
     val libraryPrefs: Map<String, LibraryViewPreferences>,
     val homeLayout: HomeLayoutPreferences,
+    val savedServers: List<SavedServer>,
 )
 
 private enum class LoadSlot {
@@ -274,6 +282,12 @@ class ButterfinViewModel(
     private val pendingPlayedUpdates = mutableSetOf<String>()
     private val pendingFavoriteUpdates = mutableSetOf<String>()
     private val pendingResumeClears = mutableSetOf<String>()
+    private var localNetworkPermissionStatus = LocalNetworkPermissionStatus.Granted
+    private var autoPromptedLocalNetwork = false
+    private var pendingLocalConnectUrl: String? = null
+
+    private val _localNetworkPermissionRequests = Channel<Boolean>(Channel.CONFLATED)
+    val localNetworkPermissionRequests: Flow<Boolean> = _localNetworkPermissionRequests.receiveAsFlow()
 
     private val _state = MutableStateFlow<AppUiState>(AppUiState.Booting())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
@@ -320,8 +334,8 @@ class ButterfinViewModel(
                 dismissAccountPinFlow()
             }
 
-            AppEvent.EditServerEndpoints -> {
-                openServerEndpointsEditor()
+            is AppEvent.EditServerEndpoints -> {
+                openServerEndpointsEditor(event.serverId)
             }
 
             AppEvent.DismissServerEndpointsEditor -> {
@@ -340,8 +354,20 @@ class ButterfinViewModel(
                 recheckServerEndpoint()
             }
 
+            is AppEvent.RemoveServer -> {
+                removeServer(event.serverId)
+            }
+
+            AppEvent.RequestLocalNetworkPermission -> {
+                requestLocalNetworkPermission()
+            }
+
             AppEvent.OpenAddAccount -> {
-                openAddAccount()
+                openAddAccount(prefillServerUrl = true)
+            }
+
+            AppEvent.OpenAddServer -> {
+                openAddAccount(prefillServerUrl = false)
             }
 
             AppEvent.CancelAddAccount -> {
@@ -349,7 +375,7 @@ class ButterfinViewModel(
             }
 
             AppEvent.DiscoverServers -> {
-                discoverServers()
+                discoverServers(userInitiated = true)
             }
 
             is AppEvent.ConnectServer -> {
@@ -665,6 +691,114 @@ class ButterfinViewModel(
         }
     }
 
+    fun syncLocalNetworkPermission(granted: Boolean) {
+        val previous = localNetworkPermissionStatus
+        val next =
+            when {
+                granted -> LocalNetworkPermissionStatus.Granted
+                previous == LocalNetworkPermissionStatus.Denied -> LocalNetworkPermissionStatus.Denied
+                else -> LocalNetworkPermissionStatus.Required
+            }
+        localNetworkPermissionStatus = next
+        if (next == LocalNetworkPermissionStatus.Granted) {
+            autoPromptedLocalNetwork = false
+            _localNetworkPermissionRequests.tryReceive()
+        }
+        applyLocalNetworkPermissionStatus(next)
+        if (next == LocalNetworkPermissionStatus.Granted && previous != LocalNetworkPermissionStatus.Granted) {
+            val pendingUrl = pendingLocalConnectUrl
+            pendingLocalConnectUrl = null
+            if (pendingUrl != null && _state.value is AppUiState.SignIn) {
+                connectServer(pendingUrl)
+            } else {
+                val signIn = _state.value as? AppUiState.SignIn
+                if (signIn != null && signIn.connection == null && !signIn.isDiscovering) {
+                    discoverServers(userInitiated = false)
+                }
+            }
+        }
+    }
+
+    fun onLocalNetworkPermissionResult(granted: Boolean) {
+        val next =
+            if (granted) {
+                LocalNetworkPermissionStatus.Granted
+            } else {
+                LocalNetworkPermissionStatus.Denied
+            }
+        localNetworkPermissionStatus = next
+        applyLocalNetworkPermissionStatus(next)
+        val pendingUrl = pendingLocalConnectUrl
+        pendingLocalConnectUrl = null
+        if (granted) {
+            if (pendingUrl != null && _state.value is AppUiState.SignIn) {
+                connectServer(pendingUrl)
+            } else {
+                when (val current = _state.value) {
+                    is AppUiState.SignIn -> {
+                        if (current.connection == null && !current.isDiscovering) {
+                            discoverServers(userInitiated = false)
+                        }
+                    }
+
+                    is AppUiState.Ready -> {
+                        if (current.ready.session.hasDualEndpoints()) {
+                            recheckServerEndpoint()
+                        }
+                    }
+
+                    is AppUiState.Booting,
+                    is AppUiState.ProfilePicker,
+                    -> Unit
+                }
+            }
+        } else if (pendingUrl != null && _state.value is AppUiState.SignIn) {
+            val localizedApp = AppLocaleManager.localizedContext(getApplication())
+            updateSignIn {
+                it.copy(
+                    serverUrl = pendingUrl,
+                    isConnecting = false,
+                    error = localizedApp.getString(R.string.sign_in_local_network_permission_required),
+                )
+            }
+        }
+    }
+
+    private fun requestLocalNetworkPermission() {
+        if (localNetworkPermissionStatus == LocalNetworkPermissionStatus.Granted) {
+            val signIn = _state.value as? AppUiState.SignIn
+            if (signIn != null && signIn.connection == null && !signIn.isDiscovering) {
+                discoverServers(userInitiated = true)
+            }
+            return
+        }
+        autoPromptedLocalNetwork = true
+        _localNetworkPermissionRequests.trySend(
+            localNetworkPermissionStatus == LocalNetworkPermissionStatus.Denied,
+        )
+    }
+
+    private fun applyLocalNetworkPermissionStatus(status: LocalNetworkPermissionStatus) {
+        when (val current = _state.value) {
+            is AppUiState.SignIn -> {
+                if (current.localNetworkPermission != status) {
+                    _state.value = current.copy(localNetworkPermission = status)
+                }
+            }
+
+            is AppUiState.Ready -> {
+                if (current.ready.localNetworkPermission != status) {
+                    _state.value = AppUiState.Ready(current.ready.copy(localNetworkPermission = status))
+                }
+            }
+
+            is AppUiState.Booting,
+            is AppUiState.ProfilePicker,
+            -> Unit
+        }
+        suspendedReadyState = suspendedReadyState?.copy(localNetworkPermission = status)
+    }
+
     fun onAppForegrounded() {
         if (isAppForegrounded) return
         isAppForegrounded = true
@@ -758,6 +892,7 @@ class ButterfinViewModel(
                         client = core,
                         settings = loadedSettings,
                         activeSession = session,
+                        savedServers = servers,
                         cachedHome = cacheSnapshot.cachedHome,
                         cacheError = cacheSnapshot.cacheError,
                         libraryPrefs = cacheSnapshot.libraryPrefs,
@@ -769,6 +904,7 @@ class ButterfinViewModel(
             if (clientError != null) {
                 _state.value =
                     AppUiState.SignIn(
+                        localNetworkPermission = localNetworkPermissionStatus,
                         error = clientError.displayMessage(),
                         settings = _state.value.settings,
                     )
@@ -783,6 +919,7 @@ class ButterfinViewModel(
                 signInOrigin = SignInOrigin.ColdStart
                 _state.value =
                     AppUiState.SignIn(
+                        localNetworkPermission = localNetworkPermissionStatus,
                         error = accountsError.displayMessage(),
                         settings = snapshot.settings,
                     )
@@ -796,7 +933,10 @@ class ButterfinViewModel(
                 refreshHomeOnResume = false
                 if (coldStartState is AppUiState.SignIn) {
                     signInOrigin = SignInOrigin.ColdStart
-                    _state.value = coldStartState
+                    _state.value =
+                        coldStartState.copy(
+                            localNetworkPermission = localNetworkPermissionStatus,
+                        )
                     discoverServers()
                 } else {
                     _state.value = coldStartState
@@ -812,6 +952,7 @@ class ButterfinViewModel(
                     buildReadyState(
                         session = activeSession,
                         activeSettings = snapshot.settings,
+                        savedServers = snapshot.savedServers,
                         cachedHome = snapshot.cachedHome,
                         cacheError = snapshot.cacheError,
                         savedLibraryPrefs = snapshot.libraryPrefs,
@@ -879,17 +1020,27 @@ class ButterfinViewModel(
                 Log.w(TAG, "Failed to load persisted home layout preferences: ${e.displayMessage()}")
                 DEFAULT_HOME_LAYOUT_PREFERENCES
             }
+        val savedServers =
+            try {
+                core.savedServers()
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                Log.w(TAG, "Failed to load saved servers: ${e.displayMessage()}")
+                emptyList()
+            }
         return ReadySessionCacheSnapshot(
             cachedHome = cachedHome,
             cacheError = cacheError,
             libraryPrefs = libraryPrefs,
             homeLayout = homeLayout,
+            savedServers = savedServers,
         )
     }
 
     private fun buildReadyState(
         session: SessionSummary,
         activeSettings: AppSettings,
+        savedServers: List<SavedServer>,
         cachedHome: HomeFeed?,
         cacheError: String?,
         savedLibraryPrefs: Map<String, LibraryViewPreferences>,
@@ -899,6 +1050,8 @@ class ButterfinViewModel(
         return ReadyState(
             session = session,
             settings = activeSettings,
+            savedServers = savedServers,
+            localNetworkPermission = localNetworkPermissionStatus,
             bitrateOptions = cachedPresets?.bitrateOptions.orEmpty(),
             seekIntervalOptions = cachedPresets?.seekIntervalOptions.orEmpty(),
             idleTimeoutOptions = cachedPresets?.idleTimeoutOptions.orEmpty(),
@@ -972,6 +1125,7 @@ class ButterfinViewModel(
         suspendedReadyState = null
         refreshHomeOnResume = false
         activeQuickConnectPoll = null
+        pendingLocalConnectUrl = null
         signInOrigin = SignInOrigin.ColdStart
         pendingPlayedUpdates.clear()
         pendingFavoriteUpdates.clear()
@@ -1955,15 +2109,37 @@ class ButterfinViewModel(
         updateReady { it.copy(transientError = error.displayMessage()) }
     }
 
-    private fun discoverServers() {
+    private fun discoverServers(userInitiated: Boolean = false) {
         if (_state.value !is AppUiState.SignIn) return
+        if (localNetworkPermissionStatus != LocalNetworkPermissionStatus.Granted) {
+            updateSignIn {
+                it.copy(
+                    isDiscovering = false,
+                    localNetworkPermission = localNetworkPermissionStatus,
+                )
+            }
+            if (userInitiated || !autoPromptedLocalNetwork) {
+                autoPromptedLocalNetwork = true
+                _localNetworkPermissionRequests.trySend(
+                    localNetworkPermissionStatus == LocalNetworkPermissionStatus.Denied,
+                )
+            }
+            return
+        }
         val expectedGeneration = sessionGeneration
-        updateSignIn { it.copy(isDiscovering = true) }
+        updateSignIn {
+            it.copy(
+                isDiscovering = true,
+                localNetworkPermission = LocalNetworkPermissionStatus.Granted,
+            )
+        }
         launchSlot(LoadSlot.DISCOVER_SERVERS) {
             val found =
                 try {
                     val core = ensureClient()
-                    withContext(Dispatchers.IO) { core.discoverServers() }
+                    withContext(Dispatchers.IO) {
+                        core.discoverServers(collectLocalIpv4BroadcastAddresses())
+                    }
                 } catch (t: Throwable) {
                     val e = t.asCoreErrorOrRethrow()
                     Log.w(TAG, "Failed to discover servers: ${e.displayMessage()}")
@@ -1984,8 +2160,27 @@ class ButterfinViewModel(
 
     private fun connectServer(serverUrl: String) {
         val current = _state.value as? AppUiState.SignIn ?: return
-        if (current.isConnecting || current.isSubmitting) return
+        if (current.isConnecting || current.isSubmitting || current.removingServerId != null) return
         cancelQuickConnectSlot()
+        if (
+            localNetworkPermissionStatus != LocalNetworkPermissionStatus.Granted &&
+            isLikelyLocalServerInput(serverUrl)
+        ) {
+            pendingLocalConnectUrl = serverUrl
+            updateSignIn {
+                it.copy(
+                    serverUrl = serverUrl,
+                    error = null,
+                    localNetworkPermission = localNetworkPermissionStatus,
+                )
+            }
+            autoPromptedLocalNetwork = true
+            _localNetworkPermissionRequests.trySend(
+                localNetworkPermissionStatus == LocalNetworkPermissionStatus.Denied,
+            )
+            return
+        }
+        pendingLocalConnectUrl = null
         val previousServerUrl = current.serverUrl
         val previousUsername = current.username
         val expectedGeneration = sessionGeneration
@@ -2052,6 +2247,7 @@ class ButterfinViewModel(
     }
 
     private fun changeServer() {
+        pendingLocalConnectUrl = null
         cancelSlot(LoadSlot.CONNECT_SERVER)
         cancelQuickConnectSlot()
         cancelSlot(LoadSlot.SIGN_IN)
@@ -2430,7 +2626,11 @@ class ButterfinViewModel(
         cancelQuickConnectSlot()
         val expectedGeneration = sessionGeneration
         val initialSettings = _state.value.settings
-        val base = current ?: AppUiState.SignIn(settings = initialSettings)
+        val base =
+            current ?: AppUiState.SignIn(
+                localNetworkPermission = localNetworkPermissionStatus,
+                settings = initialSettings,
+            )
         val updatedAuthMode =
             (base.authMode as? SignInAuthMode.Password)
                 ?.copy(username = username)
@@ -2521,6 +2721,7 @@ class ButterfinViewModel(
                 buildReadyState(
                     session = session,
                     activeSettings = activeSettings,
+                    savedServers = cacheSnapshot.savedServers,
                     cachedHome = cacheSnapshot.cachedHome,
                     cacheError = cacheSnapshot.cacheError,
                     savedLibraryPrefs = cacheSnapshot.libraryPrefs,
@@ -2537,6 +2738,8 @@ class ButterfinViewModel(
         if (_state.value is AppUiState.ProfilePicker || isSigningOut) return
         val core = client ?: return
         val previousReady = currentReady()
+        if (previousReady?.removingServerId != null) return
+        pendingLocalConnectUrl = null
         val preservedSettings = _state.value.settings
         val expectedGeneration = sessionGeneration
         launchSlot(LoadSlot.PROFILE_ACTION) {
@@ -2552,6 +2755,7 @@ class ButterfinViewModel(
                         AppUiState.SignIn(
                             serverUrl = previousReady?.session?.serverUrl ?: DEFAULT_SERVER_URL,
                             savedServers = servers,
+                            localNetworkPermission = localNetworkPermissionStatus,
                             canCancelToProfiles = false,
                             settings = preservedSettings,
                         )
@@ -2788,6 +2992,7 @@ class ButterfinViewModel(
                 serverUrl = serverUrl,
                 username = username,
                 savedServers = initialSavedServers,
+                localNetworkPermission = localNetworkPermissionStatus,
                 isConnecting = true,
                 canCancelToProfiles = true,
                 settings = preservedSettings,
@@ -2826,6 +3031,7 @@ class ButterfinViewModel(
                         serverUrl = connectionInfo.serverUrl,
                         username = username,
                         savedServers = servers,
+                        localNetworkPermission = localNetworkPermissionStatus,
                         connection = connectionInfo,
                         authMode =
                             SignInAuthMode.Password(
@@ -2843,6 +3049,7 @@ class ButterfinViewModel(
                         serverUrl = serverUrl,
                         username = username,
                         savedServers = servers,
+                        localNetworkPermission = localNetworkPermissionStatus,
                         isConnecting = false,
                         canCancelToProfiles = true,
                         error = errorMessage,
@@ -3090,6 +3297,7 @@ class ButterfinViewModel(
                     _state.value =
                         AppUiState.SignIn(
                             savedServers = servers,
+                            localNetworkPermission = localNetworkPermissionStatus,
                             canCancelToProfiles = false,
                             settings = preservedSettings,
                         )
@@ -3113,8 +3321,9 @@ class ButterfinViewModel(
         }
     }
 
-    private fun openAddAccount() {
+    private fun openAddAccount(prefillServerUrl: Boolean = true) {
         if (isSigningOut) return
+        pendingLocalConnectUrl = null
         when (val current = _state.value) {
             is AppUiState.ProfilePicker -> {
                 if (current.isBusy || current.pinPrompt?.isVerifying == true) return
@@ -3122,8 +3331,14 @@ class ButterfinViewModel(
                 signInOrigin = SignInOrigin.ProfilePicker
                 _state.value =
                     AppUiState.SignIn(
-                        serverUrl = current.servers.firstOrNull()?.serverUrl ?: DEFAULT_SERVER_URL,
+                        serverUrl =
+                            if (prefillServerUrl) {
+                                current.servers.firstOrNull()?.serverUrl ?: DEFAULT_SERVER_URL
+                            } else {
+                                DEFAULT_SERVER_URL
+                            },
                         savedServers = current.servers,
+                        localNetworkPermission = localNetworkPermissionStatus,
                         canCancelToProfiles = true,
                         settings = current.settings,
                     )
@@ -3133,6 +3348,7 @@ class ButterfinViewModel(
             is AppUiState.Ready -> {
                 val core = client ?: return
                 val ready = current.ready
+                if (ready.removingServerId != null) return
                 val expectedGeneration = sessionGeneration
                 launchSlot(LoadSlot.PROFILE_ACTION) {
                     val servers =
@@ -3152,8 +3368,14 @@ class ButterfinViewModel(
                     signInOrigin = SignInOrigin.Ready
                     _state.value =
                         AppUiState.SignIn(
-                            serverUrl = latestReady.session.serverUrl,
+                            serverUrl =
+                                if (prefillServerUrl) {
+                                    latestReady.session.serverUrl
+                                } else {
+                                    DEFAULT_SERVER_URL
+                                },
                             savedServers = servers,
+                            localNetworkPermission = localNetworkPermissionStatus,
                             canCancelToProfiles = true,
                             settings = latestReady.settings,
                         )
@@ -3170,6 +3392,7 @@ class ButterfinViewModel(
     private fun cancelAddAccount() {
         val current = _state.value as? AppUiState.SignIn ?: return
         if (!canCancelSignInToProfiles(current)) return
+        pendingLocalConnectUrl = null
         cancelSlot(LoadSlot.DISCOVER_SERVERS)
         cancelSlot(LoadSlot.CONNECT_SERVER)
         cancelQuickConnectSlot()
@@ -3202,8 +3425,10 @@ class ButterfinViewModel(
     ) {
         val nextReady =
             restored
-                .copy(settings = activeSettings)
-                .reconcileLanguageSettings(
+                .copy(
+                    settings = activeSettings,
+                    localNetworkPermission = localNetworkPermissionStatus,
+                ).reconcileLanguageSettings(
                     confirmedPrefs = confirmedLanguagePrefs,
                     hasPendingUpdates = pendingLanguageUpdates > 0,
                 )
@@ -3302,6 +3527,7 @@ class ButterfinViewModel(
                     _state.value =
                         AppUiState.SignIn(
                             savedServers = servers,
+                            localNetworkPermission = localNetworkPermissionStatus,
                             canCancelToProfiles = false,
                             settings = preservedSettings,
                         )
@@ -3350,6 +3576,7 @@ class ButterfinViewModel(
             AppUiState.SignIn(
                 serverUrl = expiredSession.serverUrl,
                 username = expiredSession.username,
+                localNetworkPermission = localNetworkPermissionStatus,
                 isConnecting = true,
                 canCancelToProfiles = false,
                 error = expiredMessage,
@@ -3408,6 +3635,7 @@ class ButterfinViewModel(
                     serverUrl = connectionInfo?.serverUrl ?: expiredSession.serverUrl,
                     username = expiredSession.username,
                     savedServers = servers,
+                    localNetworkPermission = localNetworkPermissionStatus,
                     connection = connectionInfo,
                     authMode = initialAuthMode,
                     isConnecting = false,
@@ -3503,6 +3731,7 @@ class ButterfinViewModel(
                             serverUrl = previous.serverUrl,
                             username = previous.username,
                             savedServers = servers,
+                            localNetworkPermission = localNetworkPermissionStatus,
                             canCancelToProfiles = false,
                             settings = preservedSettings,
                         )
@@ -3748,19 +3977,30 @@ class ButterfinViewModel(
         }
     }
 
-    private fun openServerEndpointsEditor() {
+    private fun openServerEndpointsEditor(serverId: String?) {
         val ready = currentReady() ?: return
-        if (ready.serverEndpointsEditor?.isSaving == true) return
-        val session = ready.session
+        if (ready.serverEndpointsEditor?.isSaving == true || ready.removingServerId != null) return
+        val targetServer =
+            if (serverId == null || serverId == ready.session.serverId) {
+                val session = ready.session
+                ServerEndpointsEditorState(
+                    serverId = session.serverId,
+                    serverName = session.serverName,
+                    localUrl = session.localUrl.orEmpty(),
+                    remoteUrl = session.remoteUrl.orEmpty(),
+                )
+            } else {
+                val saved = ready.savedServers.firstOrNull { it.serverId == serverId } ?: return
+                ServerEndpointsEditorState(
+                    serverId = saved.serverId,
+                    serverName = saved.serverName,
+                    localUrl = saved.localUrl.orEmpty(),
+                    remoteUrl = saved.remoteUrl.orEmpty(),
+                )
+            }
         updateReady {
             it.copy(
-                serverEndpointsEditor =
-                    ServerEndpointsEditorState(
-                        serverId = session.serverId,
-                        serverName = session.serverName,
-                        localUrl = session.localUrl.orEmpty(),
-                        remoteUrl = session.remoteUrl.orEmpty(),
-                    ),
+                serverEndpointsEditor = targetServer,
                 transientError = null,
             )
         }
@@ -3827,7 +4067,7 @@ class ButterfinViewModel(
 
         launchSlot(LoadSlot.SERVER_ENDPOINTS) {
             try {
-                val updatedSession =
+                val (updatedSession, updatedServers) =
                     withContext(Dispatchers.IO) {
                         core.updateServerEndpoints(
                             serverId = editor.serverId,
@@ -3835,7 +4075,7 @@ class ButterfinViewModel(
                             remoteUrl = trimmedRemote.ifEmpty { null },
                             verifyConnectivity = verifyConnectivity,
                         )
-                        core.activeSession()
+                        core.activeSession() to core.savedServers()
                     }
                 if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
                     return@launchSlot
@@ -3849,7 +4089,10 @@ class ButterfinViewModel(
                             current to false
                         }
                     endpointFlipped = flipped
-                    synced.copy(serverEndpointsEditor = null)
+                    synced.copy(
+                        savedServers = updatedServers,
+                        serverEndpointsEditor = null,
+                    )
                 }
                 if (endpointFlipped) {
                     refreshAfterEndpointFlip()
@@ -3870,6 +4113,194 @@ class ButterfinViewModel(
                     )
                 }
             }
+        }
+    }
+
+    private fun removeServer(serverId: String) {
+        if (isSigningOut) return
+        when (val current = _state.value) {
+            is AppUiState.SignIn -> {
+                if (current.isConnecting || current.isSubmitting || current.removingServerId != null) return
+                pendingLocalConnectUrl = null
+                val expectedGeneration = sessionGeneration
+                updateSignIn {
+                    it.copy(
+                        removingServerId = serverId,
+                        error = null,
+                    )
+                }
+                launchSlot(LoadSlot.PROFILE_ACTION) {
+                    try {
+                        val core = ensureClient()
+                        val (accounts, servers) =
+                            libraryPrefsMutex.withLock {
+                                languagePrefsMutex.withLock {
+                                    seriesTrackPrefsMutex.withLock {
+                                        homeLayoutMutex.withLock {
+                                            withContext(Dispatchers.IO) {
+                                                core.removeServer(serverId)
+                                                core.savedAccounts() to core.savedServers()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                            return@launchSlot
+                        }
+                        if (suspendedReadyState?.session?.serverId == serverId) {
+                            suspendedReadyState = null
+                        } else {
+                            suspendedReadyState = suspendedReadyState?.copy(savedServers = servers)
+                        }
+                        val canCancel =
+                            when (signInOrigin) {
+                                SignInOrigin.Ready -> suspendedReadyState != null || accounts.isNotEmpty()
+                                SignInOrigin.ProfilePicker -> accounts.isNotEmpty()
+                                SignInOrigin.ColdStart -> false
+                            }
+                        if (!canCancel) {
+                            signInOrigin = SignInOrigin.ColdStart
+                        }
+                        updateSignIn { signIn ->
+                            val clearedUrl =
+                                if (signIn.savedServers.any {
+                                        it.serverId == serverId &&
+                                            it.serverUrl.equals(signIn.serverUrl, ignoreCase = true)
+                                    }
+                                ) {
+                                    DEFAULT_SERVER_URL
+                                } else {
+                                    signIn.serverUrl
+                                }
+                            signIn.copy(
+                                serverUrl = clearedUrl,
+                                savedServers = servers,
+                                removingServerId = null,
+                                canCancelToProfiles = canCancel,
+                                error = null,
+                            )
+                        }
+                    } catch (t: Throwable) {
+                        val e = t.asCoreErrorOrRethrow()
+                        if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                            return@launchSlot
+                        }
+                        updateSignIn {
+                            it.copy(
+                                removingServerId = null,
+                                error = e.displayMessage(),
+                            )
+                        }
+                    }
+                }
+            }
+
+            is AppUiState.Ready -> {
+                val core = client ?: return
+                val ready = current.ready
+                if (ready.removingServerId != null || ready.serverEndpointsEditor?.isSaving == true) return
+                val removingActiveServer = ready.session.serverId == serverId
+                val preservedSettings = ready.settings
+                if (removingActiveServer) {
+                    isSigningOut = true
+                }
+                val expectedGeneration =
+                    if (removingActiveServer) {
+                        invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
+                    } else {
+                        sessionGeneration
+                    }
+                updateReady {
+                    it.copy(
+                        removingServerId = serverId,
+                        serverEndpointsEditor =
+                            it.serverEndpointsEditor?.takeUnless { editor -> editor.serverId == serverId },
+                        transientError = null,
+                    )
+                }
+                launchSlot(LoadSlot.PROFILE_ACTION) {
+                    try {
+                        val remaining =
+                            libraryPrefsMutex.withLock {
+                                languagePrefsMutex.withLock {
+                                    seriesTrackPrefsMutex.withLock {
+                                        homeLayoutMutex.withLock {
+                                            if (!currentCoroutineContext().isActive ||
+                                                sessionGeneration != expectedGeneration
+                                            ) {
+                                                return@withLock null
+                                            }
+                                            val loaded =
+                                                withContext(Dispatchers.IO) {
+                                                    core.removeServer(serverId)
+                                                    core.savedAccounts() to core.savedServers()
+                                                }
+                                            if (removingActiveServer) {
+                                                cancelLanguagePrefsWrites()
+                                                cancelLibraryPrefsWrites()
+                                                cancelSeriesTrackPrefsWrites()
+                                                cancelHomeLayoutWrites()
+                                            }
+                                            loaded
+                                        }
+                                    }
+                                }
+                            } ?: return@launchSlot
+                        if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                            return@launchSlot
+                        }
+                        val (accounts, servers) = remaining
+                        if (!removingActiveServer) {
+                            updateReady { state ->
+                                state.copy(
+                                    savedServers = servers,
+                                    removingServerId = null,
+                                    transientError = null,
+                                )
+                            }
+                        } else if (accounts.isNotEmpty()) {
+                            _state.value =
+                                AppUiState.ProfilePicker(
+                                    accounts = accounts,
+                                    servers = servers,
+                                    canCancel = false,
+                                    settings = preservedSettings,
+                                )
+                        } else {
+                            signInOrigin = SignInOrigin.ColdStart
+                            _state.value =
+                                AppUiState.SignIn(
+                                    serverUrl = DEFAULT_SERVER_URL,
+                                    savedServers = servers,
+                                    localNetworkPermission = localNetworkPermissionStatus,
+                                    canCancelToProfiles = false,
+                                    settings = preservedSettings,
+                                )
+                            discoverServers()
+                        }
+                    } catch (t: Throwable) {
+                        val e = t.asCoreErrorOrRethrow()
+                        if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                            return@launchSlot
+                        }
+                        updateReady {
+                            it.copy(
+                                removingServerId = null,
+                                transientError = e.displayMessage(),
+                            )
+                        }
+                    } finally {
+                        if (removingActiveServer) {
+                            isSigningOut = false
+                        }
+                    }
+                }
+            }
+
+            is AppUiState.Booting,
+            is AppUiState.ProfilePicker,
+            -> Unit
         }
     }
 
@@ -6795,6 +7226,7 @@ class ButterfinViewModel(
 
     override fun onCleared() {
         isSigningOut = false
+        _localNetworkPermissionRequests.close()
         invalidateSessionState()
         audioOffsetPersistJob?.cancel()
         audioOffsetPersistJob = null
@@ -6835,6 +7267,42 @@ class ButterfinViewModel(
     }
 }
 
+private fun collectLocalIpv4BroadcastAddresses(): List<String> {
+    val interfaces =
+        try {
+            NetworkInterface.getNetworkInterfaces() ?: return emptyList()
+        } catch (e: SocketException) {
+            Log.w(TAG, "Failed to enumerate network interfaces for server discovery", e)
+            return emptyList()
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Blocked from enumerating network interfaces for server discovery", e)
+            return emptyList()
+        }
+    val broadcasts = LinkedHashSet<String>()
+    while (interfaces.hasMoreElements()) {
+        val iface = interfaces.nextElement()
+        val addresses =
+            try {
+                if (iface.isUp && !iface.isLoopback && !iface.isPointToPoint) {
+                    iface.interfaceAddresses.orEmpty()
+                } else {
+                    emptyList()
+                }
+            } catch (_: SocketException) {
+                emptyList()
+            } catch (_: SecurityException) {
+                emptyList()
+            }
+        for (ifaceAddr in addresses) {
+            val host = (ifaceAddr.broadcast as? Inet4Address)?.hostAddress
+            if (!host.isNullOrBlank()) {
+                broadcasts.add(host)
+            }
+        }
+    }
+    return broadcasts.toList()
+}
+
 internal fun Throwable.asCoreErrorOrRethrow(): Throwable =
     when (this) {
         is CancellationException -> {
@@ -6858,7 +7326,31 @@ internal fun Throwable.asCoreErrorOrRethrow(): Throwable =
         }
     }
 
-internal fun Throwable.displayMessage(): String = message?.takeIf { it.isNotBlank() } ?: toString()
+internal fun Throwable.displayMessage(): String =
+    when (this) {
+        is ButterfinException.InvalidUrl -> reason.ifBlank { toString() }
+
+        is ButterfinException.InvalidInput -> reason.ifBlank { toString() }
+
+        is ButterfinException.Auth -> reason.ifBlank { toString() }
+
+        is ButterfinException.PermissionDenied -> reason.ifBlank { toString() }
+
+        is ButterfinException.Network -> reason.ifBlank { toString() }
+
+        is ButterfinException.Decode -> reason.ifBlank { toString() }
+
+        is ButterfinException.Storage -> reason.ifBlank { toString() }
+
+        is ButterfinException.Http ->
+            if (reason.isNotBlank()) "HTTP $status: $reason" else "HTTP $status"
+
+        is ButterfinException.NotSignedIn -> "Not signed in"
+
+        is ButterfinException.ServerMismatch -> "Server mismatch"
+
+        else -> message?.takeIf { it.isNotBlank() } ?: toString()
+    }
 
 private fun ButterfinException.isTransientQuickConnectError(): Boolean =
     when (this) {
@@ -7169,6 +7661,7 @@ internal fun ReadyState.normalizedForSuspend(): ReadyState {
     if (
         !isOpeningPlayback &&
         accountPin == null &&
+        removingServerId == null &&
         serverEndpointsEditor == null &&
         quickConnectAuthorize == QuickConnectAuthorizeState() &&
         contextMenu == null &&
@@ -7190,6 +7683,7 @@ internal fun ReadyState.normalizedForSuspend(): ReadyState {
     return copy(
         isOpeningPlayback = false,
         accountPin = null,
+        removingServerId = null,
         serverEndpointsEditor = null,
         quickConnectAuthorize = QuickConnectAuthorizeState(),
         contextMenu = null,

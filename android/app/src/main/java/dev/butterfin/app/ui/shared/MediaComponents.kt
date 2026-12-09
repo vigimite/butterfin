@@ -74,6 +74,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -1945,6 +1946,22 @@ fun userMonogram(name: String): String {
     return if (builder.isEmpty()) "?" else builder.toString()
 }
 
+internal val URL_KEYBOARD_OPTIONS_NEXT =
+    KeyboardOptions(
+        capitalization = KeyboardCapitalization.None,
+        autoCorrectEnabled = false,
+        keyboardType = KeyboardType.Uri,
+        imeAction = ImeAction.Next,
+    )
+
+internal val URL_KEYBOARD_OPTIONS_DONE =
+    KeyboardOptions(
+        capitalization = KeyboardCapitalization.None,
+        autoCorrectEnabled = false,
+        keyboardType = KeyboardType.Uri,
+        imeAction = ImeAction.Done,
+    )
+
 @Composable
 fun ServerUrlFormFields(
     initialUrl: String,
@@ -1969,13 +1986,10 @@ fun ServerUrlFormFields(
             value = serverUrl,
             onValueChange = { serverUrl = it },
             label = { Text(stringResource(R.string.sign_in_server_url_label)) },
+            placeholder = { Text(stringResource(R.string.sign_in_server_url_placeholder)) },
             singleLine = true,
             enabled = !isConnecting,
-            keyboardOptions =
-                KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Done,
-                ),
+            keyboardOptions = URL_KEYBOARD_OPTIONS_DONE,
             keyboardActions = KeyboardActions(onDone = { submit() }),
             modifier = Modifier.fillMaxWidth(),
         )

@@ -357,7 +357,6 @@
     <string name="settings_title">Einstellungen</string>
     <string name="settings_category_playback">Wiedergabe</string>
     <string name="settings_category_appearance">Darstellung</string>
-    <string name="settings_category_account_server">Konto &amp; Server</string>
     <string name="settings_group_streaming">Streaming</string>
     <string name="settings_group_streaming_display">Streaming &amp; Anzeige</string>
     <string name="settings_group_controls">Steuerung</string>
@@ -384,7 +383,6 @@
     <string name="settings_home_layout_move_down">%1$s nach unten verschieben</string>
     <string name="settings_home_layout_toggle_visibility">%1$s auf der Startseite anzeigen</string>
     <string name="settings_home_layout_reset">Auf Standard zurücksetzen</string>
-    <string name="settings_group_active_session">Aktive Sitzung</string>
     <string name="settings_group_profile_pin">Profil-PIN</string>
     <string name="settings_group_library_maintenance">Mediathek-Wartung</string>
     <string name="settings_group_application">App</string>
@@ -495,7 +493,6 @@
     <string name="settings_server_url_label">Server-URL</string>
     <string name="settings_endpoint_local">Lokal</string>
     <string name="settings_endpoint_remote">Extern</string>
-    <string name="settings_group_server_connection">Serververbindung</string>
     <string name="settings_server_urls_label">Serveradressen</string>
     <string name="settings_server_urls_both_configured">Lokal &amp; Extern</string>
     <string name="settings_server_urls_local_only">Nur lokal</string>
@@ -578,4 +575,30 @@
     <string name="bitrate_mbps">%1$d&#160;Mbit/s</string>
     <string name="bitrate_mbps_decimal">%1$.1f&#160;Mbit/s</string>
     <string name="bitrate_kbps">%1$d&#160;kbit/s</string>
+    <string name="action_remove">Entfernen</string>
+    <string name="sign_in_server_url_placeholder">jellyfin.example.com oder 192.168.1.50:8096</string>
+    <string name="sign_in_saved_servers_tv_hint">Zum Entfernen OK gedrückt halten</string>
+    <string name="sign_in_remove_server">%1$s entfernen</string>
+    <string name="sign_in_local_servers_already_saved">Gefundene lokale Server sind bereits gespeichert.</string>
+    <string name="sign_in_local_network_permission_required">Erlaube den Zugriff auf das lokale Netzwerk, um Server im WLAN oder LAN zu finden und zu verbinden.</string>
+    <string name="sign_in_allow_local_network">Lokales Netzwerk erlauben</string>
+    <string name="server_action_remove">Server entfernen</string>
+    <string name="server_remove_confirm_title">%1$s entfernen?</string>
+    <string name="server_remove_confirm_message">Dadurch werden der Server und alle zugehörigen gespeicherten Profile auf diesem Gerät entfernt.</string>
+    <string name="server_remove_active_confirm_message">Dadurch werden der aktive Server entfernt, deine Sitzung abgemeldet und alle zugehörigen gespeicherten Profile auf diesem Gerät entfernt.</string>
+    <string name="settings_category_account">Konto</string>
+    <string name="settings_category_servers">Server</string>
+    <string name="settings_group_active_profile">Aktives Profil</string>
+    <string name="settings_group_current_server">Aktueller Server</string>
+    <string name="settings_group_saved_servers">Gespeicherte Server</string>
+    <string name="settings_add_server">Server hinzufügen</string>
+    <string name="settings_server_active_badge">Aktiv</string>
+    <string name="settings_server_edit_addresses">Adressen bearbeiten</string>
+    <string name="settings_local_network_permission_label">Zugriff auf lokales Netzwerk</string>
+    <string name="settings_local_network_permission_desc">Unter Android 17+ erforderlich, um Server im lokalen Netzwerk zu finden und zu verbinden.</string>
+    <string name="settings_local_network_permission_action">Erlauben</string>
+    <plurals name="settings_summary_servers">
+        <item quantity="one">%1$s · %2$d Server</item>
+        <item quantity="other">%1$s · %2$d Server</item>
+    </plurals>
 </resources>

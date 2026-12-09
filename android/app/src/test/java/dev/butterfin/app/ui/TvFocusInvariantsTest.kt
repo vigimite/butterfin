@@ -120,6 +120,7 @@ import dev.butterfin.app.state.ItemContextMenu
 import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryScanState
 import dev.butterfin.app.state.LibraryState
+import dev.butterfin.app.state.LocalNetworkPermissionStatus
 import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.state.ProfilePinPrompt
 import dev.butterfin.app.state.ReadyState
@@ -197,6 +198,7 @@ import dev.butterfin.app.ui.tv.TV_PROFILE_CONTEXT_MENU_TEST_TAG
 import dev.butterfin.app.ui.tv.TV_PROFILE_LOCK_BADGE_TAG_PREFIX
 import dev.butterfin.app.ui.tv.TV_SERVER_ENDPOINTS_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.tv.TV_SETTINGS_CATEGORY_DEBOUNCE_MS
+import dev.butterfin.app.ui.tv.TV_SIGN_IN_SERVER_MENU_TEST_TAG
 import dev.butterfin.app.ui.tv.TvBackdropScrim
 import dev.butterfin.app.ui.tv.TvCardCaptionMode
 import dev.butterfin.app.ui.tv.TvCollectionScreen
@@ -4791,7 +4793,7 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(5) {
+        repeat(6) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
@@ -5294,8 +5296,8 @@ class TvFocusInvariantsTest {
         val shows = LibrarySummary(id = "lib-shows", name = "Shows", kind = LibraryKind.TV_SHOWS)
         var libraryScan by mutableStateOf(LibraryScanState(canScan = false))
         var libraries by mutableStateOf(listOf(movies, shows))
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
-        val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
+        val serversCategory = composeRule.activity.getString(R.string.settings_category_servers)
+        val serverUrlsLabel = composeRule.activity.getString(R.string.settings_server_urls_label)
         val rescanAllLabel = composeRule.activity.getString(R.string.settings_rescan_all_libraries)
         val rescanALibraryLabel = composeRule.activity.getString(R.string.settings_rescan_a_library)
         val rescanMoviesLabel = composeRule.activity.getString(R.string.settings_rescan_library, "Movies")
@@ -5347,15 +5349,15 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(3) {
+        repeat(4) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
-        composeRule.onNodeWithText(accountCategory).assertIsFocused()
+        composeRule.onNodeWithText(serversCategory).assertIsFocused()
         composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText(signOutLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(serverUrlsLabel).assertIsDisplayed()
         composeRule.onNodeWithText(rescanAllLabel).assertDoesNotExist()
         composeRule.onNodeWithText(rescanALibraryLabel).assertDoesNotExist()
 
@@ -5373,7 +5375,7 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(accountCategory).assertIsFocused()
+        composeRule.onNodeWithText(serversCategory).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
@@ -5429,7 +5431,7 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(accountCategory).assertIsFocused()
+        composeRule.onNodeWithText(serversCategory).assertIsFocused()
 
         rescanALibraryNode.requestFocus()
         composeRule.waitForIdle()
@@ -8504,7 +8506,7 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(5) {
+        repeat(6) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
@@ -8747,13 +8749,15 @@ class TvFocusInvariantsTest {
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
         val appearanceCategory = composeRule.activity.getString(R.string.settings_category_appearance)
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account)
+        val serversCategory = composeRule.activity.getString(R.string.settings_category_servers)
         val aboutCategory = composeRule.activity.getString(R.string.settings_about_section)
         val maxQualityLabel = composeRule.activity.getString(R.string.settings_max_bitrate_section)
         val originalLabel = composeRule.activity.getString(R.string.quality_auto_original)
         val mbps10Label = composeRule.activity.getString(R.string.bitrate_mbps, 10)
         val accentSectionLabel = composeRule.activity.getString(R.string.settings_accent_section)
         val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
+        val serverUrlsLabel = composeRule.activity.getString(R.string.settings_server_urls_label)
         val applicationGroupLabel = composeRule.activity.getString(R.string.settings_group_application)
         val subtitleAppearanceLabel = composeRule.activity.getString(R.string.settings_subtitles_section)
         val audioLevelingLabel = composeRule.activity.getString(R.string.settings_audio_leveling_label)
@@ -8855,6 +8859,13 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
+        composeRule.onNodeWithText(serversCategory).assertIsFocused().assertIsSelected()
+        composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(serverUrlsLabel).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
         val quickConnectCategory = composeRule.activity.getString(R.string.sign_in_quick_connect)
         composeRule.onNodeWithText(quickConnectCategory).assertIsFocused().assertIsSelected()
 
@@ -8865,7 +8876,7 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText(applicationGroupLabel).assertIsDisplayed()
 
-        repeat(5) {
+        repeat(6) {
             sendKey(KeyEvent.KEYCODE_DPAD_UP)
             composeRule.waitForIdle()
         }
@@ -9042,7 +9053,8 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText("Original · Auto-play: On").assertIsDisplayed()
         composeRule.onNodeWithText("Default").assertIsDisplayed()
         composeRule.onNodeWithText("Lavender").assertIsDisplayed()
-        composeRule.onNodeWithText("alice @ Jellyfin").assertIsDisplayed()
+        composeRule.onNodeWithText("alice").assertIsDisplayed()
+        composeRule.onNodeWithText("Jellyfin").assertIsDisplayed()
         composeRule.onNodeWithText("v0.1.0").assertIsDisplayed()
 
         composeRule.runOnIdle {
@@ -9936,7 +9948,7 @@ class TvFocusInvariantsTest {
     fun tvSettingsAccountAndServerStartupBehaviorPickerAndProfileActions() {
         val events = mutableListOf<AppEvent>()
         var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account)
         val switchProfileLabel = composeRule.activity.getString(R.string.settings_switch_profile)
         val addAccountLabel = composeRule.activity.getString(R.string.settings_add_account)
         val startupBehaviorLabel = composeRule.activity.getString(R.string.settings_startup_behavior_label)
@@ -10068,7 +10080,7 @@ class TvFocusInvariantsTest {
     fun mobileSettingsAccountAndServerStartupBehaviorAndProfileActions() {
         val events = mutableListOf<AppEvent>()
         var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account)
         val switchProfileLabel = composeRule.activity.getString(R.string.settings_switch_profile)
         val addAccountLabel = composeRule.activity.getString(R.string.settings_add_account)
         val startupBehaviorLabel = composeRule.activity.getString(R.string.settings_startup_behavior_label)
@@ -10108,7 +10120,8 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("alice @ Jellyfin").assertIsDisplayed()
+        composeRule.onNodeWithText("alice").assertIsDisplayed()
+        composeRule.onNodeWithText("Jellyfin").assertIsDisplayed()
         composeRule.onNodeWithText(accountCategory).performClick()
         composeRule.waitForIdle()
 
@@ -11962,7 +11975,7 @@ class TvFocusInvariantsTest {
             ),
         )
         var accountPin by mutableStateOf<AccountPinState?>(null)
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account)
         val setPinLabel = composeRule.activity.getString(R.string.settings_set_profile_pin)
         val changePinLabel = composeRule.activity.getString(R.string.settings_change_pin)
         val removePinLabel = composeRule.activity.getString(R.string.settings_remove_pin)
@@ -12288,7 +12301,7 @@ class TvFocusInvariantsTest {
     @Test
     fun mobileSettingsAccountAndServerProfilePinActions() {
         val events = mutableListOf<AppEvent>()
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account)
         val setPinLabel = composeRule.activity.getString(R.string.settings_set_profile_pin)
         val changePinLabel = composeRule.activity.getString(R.string.settings_change_pin)
         val removePinLabel = composeRule.activity.getString(R.string.settings_remove_pin)
@@ -12843,7 +12856,7 @@ class TvFocusInvariantsTest {
     fun tvSettingsCategoryFocusDebouncesDetailAndCommitsImmediatelyOnRightOrCenter() {
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
         val appearanceCategory = composeRule.activity.getString(R.string.settings_category_appearance)
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account)
         val maxQualityLabel = composeRule.activity.getString(R.string.settings_max_bitrate_section)
         val accentSectionLabel = composeRule.activity.getString(R.string.settings_accent_section)
         val switchProfileLabel = composeRule.activity.getString(R.string.settings_switch_profile)
@@ -13135,7 +13148,7 @@ class TvFocusInvariantsTest {
         )
         var editor by mutableStateOf<ServerEndpointsEditorState?>(null)
 
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val serversCategory = composeRule.activity.getString(R.string.settings_category_servers)
         val localBadge = composeRule.activity.getString(R.string.settings_endpoint_local)
         val remoteBadge = composeRule.activity.getString(R.string.settings_endpoint_remote)
         val serverUrlsLabel = composeRule.activity.getString(R.string.settings_server_urls_label)
@@ -13169,7 +13182,7 @@ class TvFocusInvariantsTest {
                         dispatch = { event ->
                             events.add(event)
                             when (event) {
-                                AppEvent.EditServerEndpoints -> {
+                                is AppEvent.EditServerEndpoints -> {
                                     editor =
                                         ServerEndpointsEditorState(
                                             serverId = session.serverId,
@@ -13204,11 +13217,11 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        repeat(3) {
+        repeat(4) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }
-        composeRule.onNodeWithText(accountCategory).assertIsFocused()
+        composeRule.onNodeWithText(serversCategory).assertIsFocused()
         composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
         composeRule.waitForIdle()
 
@@ -13217,10 +13230,6 @@ class TvFocusInvariantsTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        repeat(5) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
         composeRule.onNodeWithText(serverUrlsLabel).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
@@ -13315,7 +13324,7 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
 
-        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("account-session")
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("servers-current")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(SERVER_ENDPOINT_BADGE_TEST_TAG).assertIsDisplayed().assertTextEquals(remoteBadge)
 
@@ -13352,7 +13361,7 @@ class TvFocusInvariantsTest {
         )
         var editor by mutableStateOf<ServerEndpointsEditorState?>(null)
 
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account_server)
+        val serversCategory = composeRule.activity.getString(R.string.settings_category_servers)
         val localBadge = composeRule.activity.getString(R.string.settings_endpoint_local)
         val remoteBadge = composeRule.activity.getString(R.string.settings_endpoint_remote)
         val serverUrlsLabel = composeRule.activity.getString(R.string.settings_server_urls_label)
@@ -13371,7 +13380,7 @@ class TvFocusInvariantsTest {
                     dispatch = { event ->
                         events.add(event)
                         when (event) {
-                            AppEvent.EditServerEndpoints -> {
+                            is AppEvent.EditServerEndpoints -> {
                                 editor =
                                     ServerEndpointsEditorState(
                                         serverId = session.serverId,
@@ -13399,11 +13408,11 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText(accountCategory).performClick()
+        composeRule.onNodeWithText(serversCategory).performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(SERVER_ENDPOINT_BADGE_TEST_TAG).assertIsDisplayed().assertTextEquals(remoteBadge)
-        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("account-server-connection")
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("servers-current")
         composeRule.waitForIdle()
         composeRule.onNodeWithText(recheckLabel).performClick()
         composeRule.waitForIdle()
@@ -13445,7 +13454,7 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(MOBILE_SERVER_ENDPOINTS_SHEET_TEST_TAG).assertDoesNotExist()
-        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("account-session")
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("servers-current")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(SERVER_ENDPOINT_BADGE_TEST_TAG).assertIsDisplayed().assertTextEquals(localBadge)
         assertTrue(events.contains(AppEvent.RecheckServerEndpoint))
@@ -13458,6 +13467,244 @@ class TvFocusInvariantsTest {
                 ),
             ),
         )
+    }
+
+    @Test
+    fun mobileSignInAndSettingsManageSavedServersAndLocalNetworkPermission() {
+        val events = mutableListOf<AppEvent>()
+        val homeServer =
+            SavedServer(
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "http://192.168.1.50:8096",
+                localUrl = "http://192.168.1.50:8096",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
+            )
+        val remoteServer =
+            SavedServer(
+                serverId = "srv-2",
+                serverName = "Friend Server",
+                serverUrl = "https://friend.example.com",
+                localUrl = null,
+                remoteUrl = "https://friend.example.com",
+                activeEndpointKind = ServerEndpointKind.REMOTE,
+            )
+        var uiState by mutableStateOf<AppUiState>(
+            AppUiState.SignIn(
+                savedServers = listOf(homeServer, remoteServer),
+                localNetworkPermission = LocalNetworkPermissionStatus.Denied,
+            ),
+        )
+
+        val allowLocalLabel = composeRule.activity.getString(R.string.sign_in_allow_local_network)
+        val removeFriendDesc = composeRule.activity.getString(R.string.sign_in_remove_server, "Friend Server")
+        val removeLabel = composeRule.activity.getString(R.string.action_remove)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                MobileRoot(
+                    state = uiState,
+                    dispatch = { event -> events.add(event) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(allowLocalLabel).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(removeFriendDesc).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(removeLabel).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.RequestLocalNetworkPermission,
+                AppEvent.RemoveServer("srv-2"),
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun tvSettingsServersCategoryManagesSavedServersAndSignInRemovesSavedServer() {
+        val events = mutableListOf<AppEvent>()
+        val homeServer =
+            SavedServer(
+                serverId = "srv-1",
+                serverName = "Home Jellyfin",
+                serverUrl = "http://192.168.1.50:8096",
+                localUrl = "http://192.168.1.50:8096",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
+            )
+        val friendServer =
+            SavedServer(
+                serverId = "srv-2",
+                serverName = "Friend Server",
+                serverUrl = "https://friend.example.com",
+                localUrl = null,
+                remoteUrl = "https://friend.example.com",
+                activeEndpointKind = ServerEndpointKind.REMOTE,
+            )
+        val session =
+            SessionSummary(
+                accountId = "srv-1:usr-1",
+                serverId = "srv-1",
+                serverUrl = "http://192.168.1.50:8096",
+                localUrl = "http://192.168.1.50:8096",
+                remoteUrl = null,
+                activeEndpointKind = ServerEndpointKind.LOCAL,
+                serverName = "Home Jellyfin",
+                userId = "usr-1",
+                username = "alice",
+                avatarUrl = null,
+                hasPin = false,
+            )
+        val serversCategory = composeRule.activity.getString(R.string.settings_category_servers)
+        val editAddressesLabel = composeRule.activity.getString(R.string.settings_server_edit_addresses)
+        val removeServerLabel = composeRule.activity.getString(R.string.server_action_remove)
+        val removeLabel = composeRule.activity.getString(R.string.action_remove)
+        val addServerLabel = composeRule.activity.getString(R.string.settings_add_server)
+
+        composeRule.setContent {
+            ButterfinTheme {
+                val railFocus = remember { FocusRequester() }
+                val initialFocus = remember { FocusRequester() }
+                Row {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .focusRequester(railFocus)
+                                .focusable()
+                                .semantics { contentDescription = "Rail" },
+                    )
+                    TvSettingsScreen(
+                        session = session,
+                        settings = DEFAULT_APP_SETTINGS,
+                        bitrateOptions = listOf(BitrateOption(null)),
+                        seekIntervalOptions = listOf(10u),
+                        savedServers = listOf(homeServer, friendServer),
+                        localNetworkPermission = LocalNetworkPermissionStatus.Denied,
+                        dispatch = { events.add(it) },
+                        railFocus = railFocus,
+                        initialFocus = initialFocus,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        repeat(4) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText(serversCategory).assertIsFocused()
+        composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Friend Server").requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(editAddressesLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Friend Server").requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(removeServerLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(removeLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(addServerLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.EditServerEndpoints("srv-2"),
+                AppEvent.RemoveServer("srv-2"),
+                AppEvent.OpenAddServer,
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun tvSignInLongPressSavedServerRemovesServerAfterConfirmation() {
+        val events = mutableListOf<AppEvent>()
+        val saved =
+            SavedServer(
+                serverId = "srv-2",
+                serverName = "Friend Server",
+                serverUrl = "https://friend.example.com",
+                localUrl = null,
+                remoteUrl = "https://friend.example.com",
+                activeEndpointKind = ServerEndpointKind.REMOTE,
+            )
+        val allowLocalLabel = composeRule.activity.getString(R.string.sign_in_allow_local_network)
+        val connectLabel = composeRule.activity.getString(R.string.sign_in_connect)
+        val removeServerLabel = composeRule.activity.getString(R.string.server_action_remove)
+        val removeLabel = composeRule.activity.getString(R.string.action_remove)
+        var signInState by mutableStateOf(
+            AppUiState.SignIn(
+                savedServers = listOf(saved),
+                localNetworkPermission = LocalNetworkPermissionStatus.Denied,
+            ),
+        )
+
+        composeRule.setContent {
+            ButterfinTheme {
+                TvRoot(
+                    state = signInState,
+                    dispatch = { event ->
+                        events.add(event)
+                        if (event is AppEvent.RemoveServer) {
+                            signInState = signInState.copy(removingServerId = event.serverId)
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(allowLocalLabel).assertIsDisplayed()
+        composeRule.onNodeWithText("Friend Server").performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_SIGN_IN_SERVER_MENU_TEST_TAG).assertIsDisplayed()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(removeServerLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(removeLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            signInState = signInState.copy(savedServers = emptyList(), removingServerId = null)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(connectLabel).assertIsFocused()
+        assertEquals(listOf<AppEvent>(AppEvent.RemoveServer("srv-2")), events)
     }
 }
 

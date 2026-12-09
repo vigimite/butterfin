@@ -24,10 +24,11 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,8 +65,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +85,7 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_HOME_LAYOUT_PREFERENCES
 import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryScanState
+import dev.butterfin.app.state.LocalNetworkPermissionStatus
 import dev.butterfin.app.state.QuickConnectAuthorizeState
 import dev.butterfin.app.state.ServerEndpointsEditorState
 import dev.butterfin.app.state.hasDualEndpoints
@@ -130,6 +130,8 @@ import dev.butterfin.app.ui.shared.ServerEndpointBadge
 import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.TIME_FORMAT_PREFERENCES
 import dev.butterfin.app.ui.shared.TV_QUICK_CONNECT_CODE_SLOTS_TEST_TAG
+import dev.butterfin.app.ui.shared.URL_KEYBOARD_OPTIONS_DONE
+import dev.butterfin.app.ui.shared.URL_KEYBOARD_OPTIONS_NEXT
 import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.accountPinSubtitle
@@ -161,6 +163,7 @@ import dev.butterfin.app.ui.shared.rememberCurrentAppLanguageTag
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.resolveAppLanguageChoice
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
+import dev.butterfin.app.ui.shared.savedServerEndpointsSummary
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
 import dev.butterfin.app.ui.shared.serverEndpointsConfigSummary
@@ -181,6 +184,7 @@ import uniffi.butterfin_core.HomeLayoutPreferences
 import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MatchFrameRateMode
+import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.StartupBehavior
 import uniffi.butterfin_core.SubtitleBackground
@@ -252,6 +256,10 @@ private sealed interface TvSettingsOverlay {
 
     data object RescanLibrary : TvSettingsOverlay
 
+    data class ManageServer(
+        val serverId: String,
+    ) : TvSettingsOverlay
+
     data object Licenses : TvSettingsOverlay
 }
 
@@ -278,6 +286,9 @@ private class TvSettingsFocusTargets {
     val rescanLibrary: FocusRequester = FocusRequester()
     val serverUrls: FocusRequester = FocusRequester()
     val openSourceLicenses: FocusRequester = FocusRequester()
+    val savedServerRows: MutableMap<String, FocusRequester> = mutableMapOf()
+
+    fun savedServerRow(serverId: String): FocusRequester = savedServerRows.getOrPut(serverId) { FocusRequester() }
 }
 
 @Composable
@@ -295,6 +306,9 @@ internal fun TvSettingsScreen(
     libraries: List<LibrarySummary> = emptyList(),
     homeLayout: HomeLayoutPreferences = DEFAULT_HOME_LAYOUT_PREFERENCES,
     accountPin: AccountPinState? = null,
+    savedServers: List<SavedServer> = emptyList(),
+    removingServerId: String? = null,
+    localNetworkPermission: LocalNetworkPermissionStatus = LocalNetworkPermissionStatus.Granted,
     serverEndpointsEditor: ServerEndpointsEditorState? = null,
     quickConnectAuthorize: QuickConnectAuthorizeState = QuickConnectAuthorizeState(),
     lastCrashLog: String? = null,
@@ -315,6 +329,21 @@ internal fun TvSettingsScreen(
             AppLocaleManager.setAppLanguage(context, tag)
         }
     }
+    val displayedServers =
+        remember(savedServers, session) {
+            savedServers.ifEmpty {
+                listOf(
+                    SavedServer(
+                        serverId = session.serverId,
+                        serverName = session.serverName,
+                        serverUrl = session.serverUrl,
+                        localUrl = session.localUrl,
+                        remoteUrl = session.remoteUrl,
+                        activeEndpointKind = session.activeEndpointKind,
+                    ),
+                )
+            }
+        }
     var pendingCategory by rememberSaveable { mutableStateOf(SettingsCategory.Playback) }
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.Playback) }
     var previousSelectedCategory by remember { mutableStateOf(selectedCategory) }
@@ -322,7 +351,8 @@ internal fun TvSettingsScreen(
     var isDetailPaneFocused by remember { mutableStateOf(false) }
     var activeOverlay by remember { mutableStateOf<TvSettingsOverlay?>(null) }
     var lastPinFlow by remember { mutableStateOf<AccountPinFlow?>(null) }
-    var hadServerEndpointsEditor by remember { mutableStateOf(false) }
+    var lastEditedServerEndpointsId by remember { mutableStateOf<String?>(null) }
+    var wasRemovingServer by remember { mutableStateOf(false) }
 
     val detailPaneFocus = remember(selectedCategory) { FocusRequester() }
     val hasFocusableDetailFor: (SettingsCategory) -> Boolean = { category ->
@@ -342,6 +372,11 @@ internal fun TvSettingsScreen(
             }
         }
     val activeCategoryFocus = categoryRequesters.getValue(pendingCategory)
+
+    LaunchedEffect(displayedServers) {
+        val validIds = displayedServers.mapTo(HashSet()) { it.serverId }
+        focusTargets.savedServerRows.keys.retainAll(validIds)
+    }
 
     LaunchedEffect(pendingCategory, selectedCategory) {
         if (pendingCategory != selectedCategory) {
@@ -371,7 +406,7 @@ internal fun TvSettingsScreen(
         }
     }
     val hasVisibleOverlay =
-        when (activeOverlay) {
+        when (val overlay = activeOverlay) {
             null -> false
 
             TvSettingsOverlay.Bitrate -> bitrateOptions.isNotEmpty()
@@ -401,6 +436,9 @@ internal fun TvSettingsScreen(
 
             TvSettingsOverlay.RescanLibrary -> libraryScan.canScan && libraries.size > 1
 
+            is TvSettingsOverlay.ManageServer ->
+                displayedServers.any { it.serverId == overlay.serverId }
+
             TvSettingsOverlay.Licenses -> true
         }
 
@@ -424,23 +462,42 @@ internal fun TvSettingsScreen(
 
     val dismissOverlay = {
         val targetFocus =
-            when (activeOverlay) {
+            when (val overlay = activeOverlay) {
                 TvSettingsOverlay.Bitrate -> focusTargets.bitrate
+
                 TvSettingsOverlay.MatchFrameRate -> focusTargets.matchFrameRate
+
                 TvSettingsOverlay.SeekBack -> focusTargets.seekBack
+
                 TvSettingsOverlay.SeekForward -> focusTargets.seekForward
+
                 TvSettingsOverlay.AudioLeveling -> focusTargets.audioLeveling
+
                 TvSettingsOverlay.AudioLanguage -> focusTargets.audioLanguage
+
                 TvSettingsOverlay.SubtitleLanguage -> focusTargets.subtitleLanguage
+
                 TvSettingsOverlay.SubtitleMode -> focusTargets.subtitleMode
+
                 TvSettingsOverlay.AppLanguage -> focusTargets.appLanguage
+
                 TvSettingsOverlay.IdleTimeout -> focusTargets.idleTimeout
+
                 TvSettingsOverlay.TimeFormat -> focusTargets.timeFormat
+
                 TvSettingsOverlay.DateFormat -> focusTargets.dateFormat
+
                 TvSettingsOverlay.HomeLayout -> focusTargets.homeLayout
+
                 TvSettingsOverlay.StartupBehavior -> focusTargets.startupBehavior
+
                 TvSettingsOverlay.RescanLibrary -> focusTargets.rescanLibrary
+
+                is TvSettingsOverlay.ManageServer ->
+                    focusTargets.savedServerRows[overlay.serverId] ?: focusTargets.serverUrls
+
                 TvSettingsOverlay.Licenses -> focusTargets.openSourceLicenses
+
                 null -> null
             }
         val restored = targetFocus?.requestFocusSafely() == true
@@ -472,13 +529,41 @@ internal fun TvSettingsScreen(
         }
     }
 
-    LaunchedEffect(serverEndpointsEditor != null) {
-        if (serverEndpointsEditor != null) {
-            hadServerEndpointsEditor = true
-        } else if (hadServerEndpointsEditor) {
-            hadServerEndpointsEditor = false
-            if (!requestFocusWithRetry(focusTargets.serverUrls)) {
-                activeCategoryFocus.requestFocusSafely()
+    LaunchedEffect(serverEndpointsEditor?.serverId) {
+        val editingServerId = serverEndpointsEditor?.serverId
+        if (editingServerId != null) {
+            lastEditedServerEndpointsId = editingServerId
+        } else {
+            val closedServerId = lastEditedServerEndpointsId
+            if (closedServerId != null) {
+                lastEditedServerEndpointsId = null
+                val preferredFocus =
+                    if (closedServerId != session.serverId) {
+                        focusTargets.savedServerRows[closedServerId] ?: focusTargets.serverUrls
+                    } else {
+                        focusTargets.serverUrls
+                    }
+                if (!requestFocusWithRetry(preferredFocus) && !requestFocusWithRetry(focusTargets.serverUrls)) {
+                    activeCategoryFocus.requestFocusSafely()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(removingServerId) {
+        if (removingServerId != null) {
+            wasRemovingServer = true
+        } else if (wasRemovingServer) {
+            wasRemovingServer = false
+            if (
+                selectedCategory == SettingsCategory.Servers &&
+                !hasVisibleOverlay &&
+                accountPin == null &&
+                serverEndpointsEditor == null
+            ) {
+                if (!requestFocusWithRetry(focusTargets.serverUrls)) {
+                    activeCategoryFocus.requestFocusSafely()
+                }
             }
         }
     }
@@ -561,6 +646,9 @@ internal fun TvSettingsScreen(
                 libraryScan = libraryScan,
                 libraries = libraries,
                 homeLayout = homeLayout,
+                savedServers = displayedServers,
+                removingServerId = removingServerId,
+                localNetworkPermission = localNetworkPermission,
                 quickConnectAuthorize = quickConnectAuthorize,
                 isDetailPaneFocused = isDetailPaneFocused,
                 lastCrashLog = lastCrashLog,
@@ -584,6 +672,7 @@ internal fun TvSettingsScreen(
         if (hasVisibleOverlay) {
             TvSettingsOverlayHost(
                 activeOverlay = activeOverlay,
+                session = session,
                 settings = settings,
                 bitrateOptions = bitrateOptions,
                 seekIntervalOptions = seekIntervalOptions,
@@ -591,10 +680,12 @@ internal fun TvSettingsScreen(
                 languageSettings = languageSettings,
                 libraries = libraries,
                 homeLayout = homeLayout,
+                savedServers = displayedServers,
                 currentAppLanguageTag = activeAppLanguageTag,
                 onSelectAppLanguage = handleSelectAppLanguage,
                 dispatch = dispatch,
                 onDismiss = dismissOverlay,
+                onCloseWithoutFocusRestore = { activeOverlay = null },
             )
         }
 
@@ -703,7 +794,9 @@ private fun TvSettingsCategoryRail(
         Column(
             modifier =
                 Modifier
+                    .weight(1f)
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .focusRestorer(activeCategoryFocus)
                     .focusGroup(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -802,6 +895,9 @@ private fun TvSettingsDetailPane(
     libraryScan: LibraryScanState,
     libraries: List<LibrarySummary>,
     homeLayout: HomeLayoutPreferences,
+    savedServers: List<SavedServer>,
+    removingServerId: String?,
+    localNetworkPermission: LocalNetworkPermissionStatus,
     quickConnectAuthorize: QuickConnectAuthorizeState,
     isDetailPaneFocused: Boolean,
     lastCrashLog: String?,
@@ -882,12 +978,25 @@ private fun TvSettingsDetailPane(
                             )
                         }
 
-                        SettingsCategory.AccountAndServer -> {
-                            tvAccountAndServerCategoryItems(
+                        SettingsCategory.Account -> {
+                            tvAccountCategoryItems(
                                 session = session,
                                 settings = settings,
+                                leftToCategory = leftToCategory,
+                                focusTargets = focusTargets,
+                                onOpenOverlay = onOpenOverlay,
+                                dispatch = dispatch,
+                            )
+                        }
+
+                        SettingsCategory.Servers -> {
+                            tvServersCategoryItems(
+                                session = session,
                                 libraryScan = libraryScan,
                                 libraries = libraries,
+                                savedServers = savedServers,
+                                removingServerId = removingServerId,
+                                localNetworkPermission = localNetworkPermission,
                                 leftToCategory = leftToCategory,
                                 focusTargets = focusTargets,
                                 onOpenOverlay = onOpenOverlay,
@@ -1390,18 +1499,16 @@ private fun LazyListScope.tvAppearanceCategoryItems(
     }
 }
 
-private fun LazyListScope.tvAccountAndServerCategoryItems(
+private fun LazyListScope.tvAccountCategoryItems(
     session: SessionSummary,
     settings: AppSettings,
-    libraryScan: LibraryScanState,
-    libraries: List<LibrarySummary>,
     leftToCategory: Modifier,
     focusTargets: TvSettingsFocusTargets,
     onOpenOverlay: (TvSettingsOverlay) -> Unit,
     dispatch: (AppEvent) -> Unit,
 ) {
-    item(key = "account-session", contentType = "settings-group") {
-        TvSettingsGroupCard(title = stringResource(R.string.settings_group_active_session)) {
+    item(key = "account-profile", contentType = "settings-group") {
+        TvSettingsGroupCard(title = stringResource(R.string.settings_group_active_profile)) {
             Row(
                 modifier =
                     Modifier
@@ -1426,33 +1533,6 @@ private fun LazyListScope.tvAccountAndServerCategoryItems(
                     value = session.serverName,
                     modifier = Modifier.weight(1f),
                 )
-                Column(
-                    modifier = Modifier.weight(1.3f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    val colors = ButterfinTheme.colors
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_server_url_label),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.mutedText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        ServerEndpointBadge(kind = session.activeEndpointKind)
-                    }
-                    Text(
-                        text = session.serverUrl,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
             TvSettingsRowDivider()
             TvSettingsActionRow(
@@ -1508,9 +1588,117 @@ private fun LazyListScope.tvAccountAndServerCategoryItems(
             }
         }
     }
+}
+
+private fun LazyListScope.tvServersCategoryItems(
+    session: SessionSummary,
+    libraryScan: LibraryScanState,
+    libraries: List<LibrarySummary>,
+    savedServers: List<SavedServer>,
+    removingServerId: String?,
+    localNetworkPermission: LocalNetworkPermissionStatus,
+    leftToCategory: Modifier,
+    focusTargets: TvSettingsFocusTargets,
+    onOpenOverlay: (TvSettingsOverlay) -> Unit,
+    dispatch: (AppEvent) -> Unit,
+) {
+    val isRemovingAny = removingServerId != null
+
+    item(key = "servers-current", contentType = "settings-group") {
+        val notSetLabel = stringResource(R.string.settings_server_urls_not_set)
+        TvSettingsGroupCard(title = stringResource(R.string.settings_group_current_server)) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvMetadataField(
+                    label = stringResource(R.string.settings_server_label),
+                    value = session.serverName,
+                    modifier = Modifier.weight(1f),
+                )
+                Column(
+                    modifier = Modifier.weight(1.4f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val colors = ButterfinTheme.colors
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_server_url_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        ServerEndpointBadge(kind = session.activeEndpointKind)
+                    }
+                    Text(
+                        text = session.serverUrl,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                TvMetadataField(
+                    label = stringResource(R.string.settings_server_local_url_label),
+                    value = session.localUrl ?: notSetLabel,
+                    modifier = Modifier.weight(1f),
+                )
+                TvMetadataField(
+                    label = stringResource(R.string.settings_server_remote_url_label),
+                    value = session.remoteUrl ?: notSetLabel,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            TvSettingsRowDivider()
+            TvSettingsSelectRow(
+                title = stringResource(R.string.settings_server_urls_label),
+                value = serverEndpointsConfigSummary(session),
+                enabled = !isRemovingAny,
+                onClick = { dispatch(AppEvent.EditServerEndpoints(session.serverId)) },
+                modifier = leftToCategory.focusRequester(focusTargets.serverUrls),
+            )
+            if (session.hasDualEndpoints()) {
+                TvSettingsRowDivider()
+                TvSettingsActionRow(
+                    title = stringResource(R.string.settings_server_recheck_connection),
+                    enabled = !isRemovingAny,
+                    onClick = { dispatch(AppEvent.RecheckServerEndpoint) },
+                    modifier = leftToCategory,
+                )
+            }
+            if (localNetworkPermission != LocalNetworkPermissionStatus.Granted) {
+                TvSettingsRowDivider()
+                TvSettingsSelectRow(
+                    title = stringResource(R.string.settings_local_network_permission_label),
+                    subtitle = stringResource(R.string.settings_local_network_permission_desc),
+                    value = stringResource(R.string.settings_local_network_permission_action),
+                    enabled = !isRemovingAny,
+                    onClick = { dispatch(AppEvent.RequestLocalNetworkPermission) },
+                    modifier = leftToCategory,
+                )
+            }
+        }
+    }
 
     if (libraryScan.canScan) {
-        item(key = "account-library-maintenance", contentType = "settings-group") {
+        item(key = "servers-library-maintenance", contentType = "settings-group") {
             val colors = ButterfinTheme.colors
             val statusText = libraryScanStatusText(libraryScan)
             val scanBusy = libraryScan.isBusy
@@ -1545,42 +1733,37 @@ private fun LazyListScope.tvAccountAndServerCategoryItems(
         }
     }
 
-    item(key = "account-server-connection", contentType = "settings-group") {
-        val notSetLabel = stringResource(R.string.settings_server_urls_not_set)
-        TvSettingsGroupCard(title = stringResource(R.string.settings_group_server_connection)) {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                TvMetadataField(
-                    label = stringResource(R.string.settings_server_local_url_label),
-                    value = session.localUrl ?: notSetLabel,
-                    modifier = Modifier.weight(1f),
-                )
-                TvMetadataField(
-                    label = stringResource(R.string.settings_server_remote_url_label),
-                    value = session.remoteUrl ?: notSetLabel,
-                    modifier = Modifier.weight(1f),
+    item(key = "servers-saved", contentType = "settings-group") {
+        TvSettingsGroupCard(title = stringResource(R.string.settings_group_saved_servers)) {
+            savedServers.forEachIndexed { index, server ->
+                if (index > 0) {
+                    TvSettingsRowDivider()
+                }
+                val isActive = server.serverId == session.serverId
+                TvSettingsSelectRow(
+                    title = server.serverName,
+                    subtitle = server.serverUrl,
+                    value =
+                        if (isActive) {
+                            stringResource(R.string.settings_server_active_badge)
+                        } else {
+                            savedServerEndpointsSummary(server)
+                        },
+                    enabled = !isRemovingAny,
+                    onClick = { onOpenOverlay(TvSettingsOverlay.ManageServer(server.serverId)) },
+                    modifier = leftToCategory.focusRequester(focusTargets.savedServerRow(server.serverId)),
                 )
             }
-            TvSettingsRowDivider()
-            TvSettingsSelectRow(
-                title = stringResource(R.string.settings_server_urls_label),
-                value = serverEndpointsConfigSummary(session),
-                onClick = { dispatch(AppEvent.EditServerEndpoints) },
-                modifier = leftToCategory.focusRequester(focusTargets.serverUrls),
-            )
-            if (session.hasDualEndpoints()) {
+            if (savedServers.isNotEmpty()) {
                 TvSettingsRowDivider()
-                TvSettingsActionRow(
-                    title = stringResource(R.string.settings_server_recheck_connection),
-                    onClick = { dispatch(AppEvent.RecheckServerEndpoint) },
-                    modifier = leftToCategory,
-                )
             }
+            TvSettingsActionRow(
+                title = stringResource(R.string.settings_add_server),
+                accented = true,
+                enabled = !isRemovingAny,
+                onClick = { dispatch(AppEvent.OpenAddServer) },
+                modifier = leftToCategory,
+            )
         }
     }
 }
@@ -2182,6 +2365,7 @@ private fun LazyListScope.tvAboutCategoryItems(
 @Composable
 private fun TvSettingsOverlayHost(
     activeOverlay: TvSettingsOverlay?,
+    session: SessionSummary,
     settings: AppSettings,
     bitrateOptions: List<BitrateOption>,
     seekIntervalOptions: List<UInt>,
@@ -2189,10 +2373,12 @@ private fun TvSettingsOverlayHost(
     languageSettings: LanguageSettingsState,
     libraries: List<LibrarySummary>,
     homeLayout: HomeLayoutPreferences,
+    savedServers: List<SavedServer>,
     currentAppLanguageTag: String?,
     onSelectAppLanguage: (String?) -> Unit,
     dispatch: (AppEvent) -> Unit,
     onDismiss: () -> Unit,
+    onCloseWithoutFocusRestore: () -> Unit,
 ) {
     when (activeOverlay) {
         null -> Unit
@@ -2454,8 +2640,254 @@ private fun TvSettingsOverlayHost(
             )
         }
 
+        is TvSettingsOverlay.ManageServer -> {
+            val server = savedServers.firstOrNull { it.serverId == activeOverlay.serverId }
+            if (server != null) {
+                TvManageServerOverlay(
+                    server = server,
+                    isActiveServer = server.serverId == session.serverId,
+                    onEditAddresses = {
+                        onCloseWithoutFocusRestore()
+                        dispatch(AppEvent.EditServerEndpoints(server.serverId))
+                    },
+                    onRemove = {
+                        onDismiss()
+                        dispatch(AppEvent.RemoveServer(server.serverId))
+                    },
+                    onDismiss = onDismiss,
+                )
+            }
+        }
+
         TvSettingsOverlay.Licenses -> {
             TvOpenSourceLicensesOverlay(onDismiss = onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun TvManageServerOverlay(
+    server: SavedServer,
+    isActiveServer: Boolean,
+    onEditAddresses: () -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    var confirmingRemove by remember(server.serverId) { mutableStateOf(false) }
+    val firstOptionFocus = remember(server.serverId, confirmingRemove) { FocusRequester() }
+    val rowShape = ClickableSurfaceDefaults.shape(shape = LICENSES_ROW_SHAPE)
+    val rowColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+        )
+    val destructiveRowColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.error,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = MaterialTheme.colorScheme.error,
+        )
+    val rowScale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
+    val focusedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = LICENSES_ROW_SHAPE)
+        }
+    val rowBorder = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder)
+    val rowGlow = ClickableSurfaceDefaults.glow()
+
+    BackHandler {
+        if (confirmingRemove) {
+            confirmingRemove = false
+        } else {
+            onDismiss()
+        }
+    }
+
+    LaunchedEffect(server.serverId, confirmingRemove) {
+        withFrameNanos {}
+        firstOptionFocus.requestFocusSafely()
+    }
+
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .width(400.dp)
+                    .clip(LICENSES_DIALOG_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.96f))
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), LICENSES_DIALOG_SHAPE)
+                    .focusGroup()
+                    .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!confirmingRemove) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = server.serverName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = server.serverUrl,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Surface(
+                    onClick = onEditAddresses,
+                    shape = rowShape,
+                    colors = rowColors,
+                    scale = rowScale,
+                    border = rowBorder,
+                    glow = rowGlow,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .focusRequester(firstOptionFocus)
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                up = FocusRequester.Cancel
+                            },
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_server_edit_addresses),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+
+                Surface(
+                    onClick = { confirmingRemove = true },
+                    shape = rowShape,
+                    colors = destructiveRowColors,
+                    scale = rowScale,
+                    border = rowBorder,
+                    glow = rowGlow,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            },
+                ) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.server_action_remove),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.server_remove_confirm_title, server.serverName),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+                Text(
+                    text =
+                        stringResource(
+                            if (isActiveServer) {
+                                R.string.server_remove_active_confirm_message
+                            } else {
+                                R.string.server_remove_confirm_message
+                            },
+                        ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.mutedText,
+                )
+
+                Surface(
+                    onClick = { confirmingRemove = false },
+                    shape = rowShape,
+                    colors = rowColors,
+                    scale = rowScale,
+                    border = rowBorder,
+                    glow = rowGlow,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .focusRequester(firstOptionFocus)
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                up = FocusRequester.Cancel
+                            },
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+
+                Surface(
+                    onClick = onRemove,
+                    shape = rowShape,
+                    colors = destructiveRowColors,
+                    scale = rowScale,
+                    border = rowBorder,
+                    glow = rowGlow,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            },
+                ) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.action_remove),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -2833,11 +3265,7 @@ private fun TvServerEndpointsOverlay(
                 placeholder = { M3Text(stringResource(R.string.settings_server_local_url_placeholder)) },
                 singleLine = true,
                 enabled = !editor.isSaving,
-                keyboardOptions =
-                    KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Next,
-                    ),
+                keyboardOptions = URL_KEYBOARD_OPTIONS_NEXT,
                 keyboardActions = KeyboardActions(onNext = { remoteFocus.requestFocusSafely() }),
                 modifier =
                     Modifier
@@ -2874,11 +3302,7 @@ private fun TvServerEndpointsOverlay(
                 placeholder = { M3Text(stringResource(R.string.settings_server_remote_url_placeholder)) },
                 singleLine = true,
                 enabled = !editor.isSaving,
-                keyboardOptions =
-                    KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Done,
-                    ),
+                keyboardOptions = URL_KEYBOARD_OPTIONS_DONE,
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 modifier =
                     Modifier

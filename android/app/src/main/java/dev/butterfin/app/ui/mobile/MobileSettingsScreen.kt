@@ -68,6 +68,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -86,6 +87,7 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_HOME_LAYOUT_PREFERENCES
 import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.LibraryScanState
+import dev.butterfin.app.state.LocalNetworkPermissionStatus
 import dev.butterfin.app.state.QuickConnectAuthorizeState
 import dev.butterfin.app.state.ServerEndpointsEditorState
 import dev.butterfin.app.state.hasDualEndpoints
@@ -126,6 +128,8 @@ import dev.butterfin.app.ui.shared.SUBTITLE_MODES
 import dev.butterfin.app.ui.shared.ServerEndpointBadge
 import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.TIME_FORMAT_PREFERENCES
+import dev.butterfin.app.ui.shared.URL_KEYBOARD_OPTIONS_DONE
+import dev.butterfin.app.ui.shared.URL_KEYBOARD_OPTIONS_NEXT
 import dev.butterfin.app.ui.shared.UserAvatar
 import dev.butterfin.app.ui.shared.accentLabel
 import dev.butterfin.app.ui.shared.accountPinSubtitle
@@ -162,6 +166,7 @@ import dev.butterfin.app.ui.shared.rememberCurrentAppLanguageTag
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.resolveAppLanguageChoice
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
+import dev.butterfin.app.ui.shared.savedServerEndpointsSummary
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
 import dev.butterfin.app.ui.shared.serverEndpointsConfigSummary
@@ -184,6 +189,7 @@ import uniffi.butterfin_core.HomeLayoutPreferences
 import uniffi.butterfin_core.LanguageOption
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaSegmentKind
+import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.StartupBehavior
 import uniffi.butterfin_core.SubtitleBackground
@@ -233,6 +239,10 @@ private sealed interface MobileSettingsSheet {
     data object StartupBehavior : MobileSettingsSheet
 
     data object RescanLibrary : MobileSettingsSheet
+
+    data class ManageServer(
+        val serverId: String,
+    ) : MobileSettingsSheet
 }
 
 @Composable
@@ -248,6 +258,9 @@ internal fun MobileSettingsScreen(
     libraries: List<LibrarySummary> = emptyList(),
     homeLayout: HomeLayoutPreferences = DEFAULT_HOME_LAYOUT_PREFERENCES,
     accountPin: AccountPinState? = null,
+    savedServers: List<SavedServer> = emptyList(),
+    removingServerId: String? = null,
+    localNetworkPermission: LocalNetworkPermissionStatus = LocalNetworkPermissionStatus.Granted,
     serverEndpointsEditor: ServerEndpointsEditorState? = null,
     quickConnectAuthorize: QuickConnectAuthorizeState = QuickConnectAuthorizeState(),
     lastCrashLog: String? = null,
@@ -266,9 +279,36 @@ internal fun MobileSettingsScreen(
             AppLocaleManager.setAppLanguage(context, tag)
         }
     }
+    val displayedServers =
+        remember(savedServers, session) {
+            savedServers.ifEmpty {
+                listOf(
+                    SavedServer(
+                        serverId = session.serverId,
+                        serverName = session.serverName,
+                        serverUrl = session.serverUrl,
+                        localUrl = session.localUrl,
+                        remoteUrl = session.remoteUrl,
+                        activeEndpointKind = session.activeEndpointKind,
+                    ),
+                )
+            }
+        }
     var activeCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
     var activeSheet by remember { mutableStateOf<MobileSettingsSheet?>(null) }
+    var pendingRemoveServer by remember { mutableStateOf<SavedServer?>(null) }
     var showLicensesDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(displayedServers) {
+        val managing = activeSheet as? MobileSettingsSheet.ManageServer
+        if (managing != null && displayedServers.none { it.serverId == managing.serverId }) {
+            activeSheet = null
+        }
+        val removing = pendingRemoveServer
+        if (removing != null && displayedServers.none { it.serverId == removing.serverId }) {
+            pendingRemoveServer = null
+        }
+    }
 
     val openSheet: (MobileSettingsSheet) -> Unit = { sheet ->
         if (
@@ -298,6 +338,7 @@ internal fun MobileSettingsScreen(
         MobileSettingsCategoryHub(
             session = session,
             settings = settings,
+            savedServerCount = displayedServers.size,
             languageSettings = languageSettings,
             libraries = libraries,
             homeLayout = homeLayout,
@@ -317,6 +358,9 @@ internal fun MobileSettingsScreen(
             libraryScan = libraryScan,
             libraries = libraries,
             homeLayout = homeLayout,
+            savedServers = displayedServers,
+            removingServerId = removingServerId,
+            localNetworkPermission = localNetworkPermission,
             quickConnectAuthorize = quickConnectAuthorize,
             lastCrashLog = lastCrashLog,
             aboutInfo = aboutInfo,
@@ -337,11 +381,60 @@ internal fun MobileSettingsScreen(
         languageSettings = languageSettings,
         libraries = libraries,
         homeLayout = homeLayout,
+        savedServers = displayedServers,
         currentAppLanguageTag = activeAppLanguageTag,
         onSelectAppLanguage = handleSelectAppLanguage,
+        onRequestRemoveServer = { server ->
+            activeSheet = null
+            pendingRemoveServer = server
+        },
         dispatch = dispatch,
         onDismiss = { activeSheet = null },
     )
+
+    val confirmRemoveServer = pendingRemoveServer
+    if (confirmRemoveServer != null) {
+        val isActiveServer = confirmRemoveServer.serverId == session.serverId
+        val colors = ButterfinTheme.colors
+        AlertDialog(
+            onDismissRequest = { pendingRemoveServer = null },
+            containerColor = colors.railSurface,
+            titleContentColor = Color.White,
+            textContentColor = colors.mutedText,
+            title = {
+                Text(stringResource(R.string.server_remove_confirm_title, confirmRemoveServer.serverName))
+            },
+            text = {
+                Text(
+                    stringResource(
+                        if (isActiveServer) {
+                            R.string.server_remove_active_confirm_message
+                        } else {
+                            R.string.server_remove_confirm_message
+                        },
+                    ),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveServer = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRemoveServer = null
+                        dispatch(AppEvent.RemoveServer(confirmRemoveServer.serverId))
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_remove),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+        )
+    }
 
     if (showLicensesDialog) {
         MobileOpenSourceLicensesDialog(
@@ -396,6 +489,7 @@ internal fun MobileSettingsScreen(
 private fun MobileSettingsCategoryHub(
     session: SessionSummary,
     settings: AppSettings,
+    savedServerCount: Int,
     languageSettings: LanguageSettingsState,
     libraries: List<LibrarySummary>,
     homeLayout: HomeLayoutPreferences,
@@ -466,12 +560,18 @@ private fun MobileSettingsCategoryHub(
     val appearanceSummary =
         listOfNotNull(accentSummary, languageSummary, timeSummary, dateSummary, homeLayoutCustomSummary)
             .joinToString(metadataSeparator)
-    val accountSummary =
-        stringResource(
-            R.string.settings_summary_account,
-            session.username,
-            session.serverName,
-        )
+    val accountSummary = session.username
+    val serversSummary =
+        if (savedServerCount > 1) {
+            pluralStringResource(
+                R.plurals.settings_summary_servers,
+                savedServerCount,
+                session.serverName,
+                savedServerCount,
+            )
+        } else {
+            session.serverName
+        }
     val quickConnectSummary = stringResource(R.string.settings_summary_quick_connect)
     val aboutSummary =
         if (aboutInfo != null) {
@@ -495,7 +595,8 @@ private fun MobileSettingsCategoryHub(
                     SettingsCategory.Playback -> playbackSummary
                     SettingsCategory.AudioAndSubtitles -> audioSubtitlesSummary
                     SettingsCategory.Appearance -> appearanceSummary
-                    SettingsCategory.AccountAndServer -> accountSummary
+                    SettingsCategory.Account -> accountSummary
+                    SettingsCategory.Servers -> serversSummary
                     SettingsCategory.QuickConnect -> quickConnectSummary
                     SettingsCategory.About -> aboutSummary
                 }
@@ -572,6 +673,9 @@ private fun MobileSettingsCategorySubScreen(
     libraryScan: LibraryScanState,
     libraries: List<LibrarySummary>,
     homeLayout: HomeLayoutPreferences,
+    savedServers: List<SavedServer>,
+    removingServerId: String?,
+    localNetworkPermission: LocalNetworkPermissionStatus,
     quickConnectAuthorize: QuickConnectAuthorizeState,
     lastCrashLog: String?,
     aboutInfo: AppAboutInfo?,
@@ -643,12 +747,23 @@ private fun MobileSettingsCategorySubScreen(
                     )
                 }
 
-                SettingsCategory.AccountAndServer -> {
-                    mobileAccountAndServerCategoryItems(
+                SettingsCategory.Account -> {
+                    mobileAccountCategoryItems(
                         session = session,
                         settings = settings,
+                        onOpenSheet = onOpenSheet,
+                        dispatch = dispatch,
+                    )
+                }
+
+                SettingsCategory.Servers -> {
+                    mobileServersCategoryItems(
+                        session = session,
                         libraryScan = libraryScan,
                         libraries = libraries,
+                        savedServers = savedServers,
+                        removingServerId = removingServerId,
+                        localNetworkPermission = localNetworkPermission,
                         onOpenSheet = onOpenSheet,
                         dispatch = dispatch,
                     )
@@ -1049,68 +1164,38 @@ private fun LazyListScope.mobileAppearanceCategoryItems(
     }
 }
 
-private fun LazyListScope.mobileAccountAndServerCategoryItems(
+private fun LazyListScope.mobileAccountCategoryItems(
     session: SessionSummary,
     settings: AppSettings,
-    libraryScan: LibraryScanState,
-    libraries: List<LibrarySummary>,
     onOpenSheet: (MobileSettingsSheet) -> Unit,
     dispatch: (AppEvent) -> Unit,
 ) {
-    item(key = "account-session", contentType = "settings-group") {
-        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_active_session)) {
-            Column(
+    item(key = "account-profile", contentType = "settings-group") {
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_active_profile)) {
+            Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    UserAvatar(
-                        avatarUrl = session.avatarUrl,
-                        username = session.username,
-                        size = 44.dp,
-                        highlighted = true,
-                    )
-                    MobileMetadataField(
-                        label = stringResource(R.string.settings_username_label),
-                        value = session.username,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                UserAvatar(
+                    avatarUrl = session.avatarUrl,
+                    username = session.username,
+                    size = 44.dp,
+                    highlighted = true,
+                )
+                MobileMetadataField(
+                    label = stringResource(R.string.settings_username_label),
+                    value = session.username,
+                    modifier = Modifier.weight(1f),
+                )
                 MobileMetadataField(
                     label = stringResource(R.string.settings_server_label),
                     value = session.serverName,
+                    modifier = Modifier.weight(1f),
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    val colors = ButterfinTheme.colors
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_server_url_label),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.mutedText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        ServerEndpointBadge(kind = session.activeEndpointKind)
-                    }
-                    Text(
-                        text = session.serverUrl,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
             MobileSettingsRowDivider()
             MobileSettingsActionRow(
@@ -1159,9 +1244,97 @@ private fun LazyListScope.mobileAccountAndServerCategoryItems(
             }
         }
     }
+}
+
+private fun LazyListScope.mobileServersCategoryItems(
+    session: SessionSummary,
+    libraryScan: LibraryScanState,
+    libraries: List<LibrarySummary>,
+    savedServers: List<SavedServer>,
+    removingServerId: String?,
+    localNetworkPermission: LocalNetworkPermissionStatus,
+    onOpenSheet: (MobileSettingsSheet) -> Unit,
+    dispatch: (AppEvent) -> Unit,
+) {
+    val isRemovingAny = removingServerId != null
+
+    item(key = "servers-current", contentType = "settings-group") {
+        val notSetLabel = stringResource(R.string.settings_server_urls_not_set)
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_current_server)) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                MobileMetadataField(
+                    label = stringResource(R.string.settings_server_label),
+                    value = session.serverName,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val colors = ButterfinTheme.colors
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_server_url_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        ServerEndpointBadge(kind = session.activeEndpointKind)
+                    }
+                    Text(
+                        text = session.serverUrl,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                MobileMetadataField(
+                    label = stringResource(R.string.settings_server_local_url_label),
+                    value = session.localUrl ?: notSetLabel,
+                )
+                MobileMetadataField(
+                    label = stringResource(R.string.settings_server_remote_url_label),
+                    value = session.remoteUrl ?: notSetLabel,
+                )
+            }
+            MobileSettingsRowDivider()
+            MobileSettingsSelectRow(
+                title = stringResource(R.string.settings_server_urls_label),
+                value = serverEndpointsConfigSummary(session),
+                enabled = !isRemovingAny,
+                onClick = { dispatch(AppEvent.EditServerEndpoints(session.serverId)) },
+            )
+            if (session.hasDualEndpoints()) {
+                MobileSettingsRowDivider()
+                MobileSettingsActionRow(
+                    title = stringResource(R.string.settings_server_recheck_connection),
+                    enabled = !isRemovingAny,
+                    onClick = { dispatch(AppEvent.RecheckServerEndpoint) },
+                )
+            }
+            if (localNetworkPermission != LocalNetworkPermissionStatus.Granted) {
+                MobileSettingsRowDivider()
+                MobileSettingsSelectRow(
+                    title = stringResource(R.string.settings_local_network_permission_label),
+                    subtitle = stringResource(R.string.settings_local_network_permission_desc),
+                    value = stringResource(R.string.settings_local_network_permission_action),
+                    enabled = !isRemovingAny,
+                    onClick = { dispatch(AppEvent.RequestLocalNetworkPermission) },
+                )
+            }
+        }
+    }
 
     if (libraryScan.canScan) {
-        item(key = "account-library-maintenance", contentType = "settings-group") {
+        item(key = "servers-library-maintenance", contentType = "settings-group") {
             val colors = ButterfinTheme.colors
             val statusText = libraryScanStatusText(libraryScan)
             val scanBusy = libraryScan.isBusy
@@ -1194,38 +1367,35 @@ private fun LazyListScope.mobileAccountAndServerCategoryItems(
         }
     }
 
-    item(key = "account-server-connection", contentType = "settings-group") {
-        val notSetLabel = stringResource(R.string.settings_server_urls_not_set)
-        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_server_connection)) {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                MobileMetadataField(
-                    label = stringResource(R.string.settings_server_local_url_label),
-                    value = session.localUrl ?: notSetLabel,
-                )
-                MobileMetadataField(
-                    label = stringResource(R.string.settings_server_remote_url_label),
-                    value = session.remoteUrl ?: notSetLabel,
+    item(key = "servers-saved", contentType = "settings-group") {
+        MobileSettingsGroupCard(title = stringResource(R.string.settings_group_saved_servers)) {
+            savedServers.forEachIndexed { index, server ->
+                if (index > 0) {
+                    MobileSettingsRowDivider()
+                }
+                val isActive = server.serverId == session.serverId
+                MobileSettingsSelectRow(
+                    title = server.serverName,
+                    subtitle = server.serverUrl,
+                    value =
+                        if (isActive) {
+                            stringResource(R.string.settings_server_active_badge)
+                        } else {
+                            savedServerEndpointsSummary(server)
+                        },
+                    enabled = !isRemovingAny,
+                    onClick = { onOpenSheet(MobileSettingsSheet.ManageServer(server.serverId)) },
                 )
             }
-            MobileSettingsRowDivider()
-            MobileSettingsSelectRow(
-                title = stringResource(R.string.settings_server_urls_label),
-                value = serverEndpointsConfigSummary(session),
-                onClick = { dispatch(AppEvent.EditServerEndpoints) },
-            )
-            if (session.hasDualEndpoints()) {
+            if (savedServers.isNotEmpty()) {
                 MobileSettingsRowDivider()
-                MobileSettingsActionRow(
-                    title = stringResource(R.string.settings_server_recheck_connection),
-                    onClick = { dispatch(AppEvent.RecheckServerEndpoint) },
-                )
             }
+            MobileSettingsActionRow(
+                title = stringResource(R.string.settings_add_server),
+                accented = true,
+                enabled = !isRemovingAny,
+                onClick = { dispatch(AppEvent.OpenAddServer) },
+            )
         }
     }
 }
@@ -1641,8 +1811,10 @@ private fun MobileSettingsSheetHost(
     languageSettings: LanguageSettingsState,
     libraries: List<LibrarySummary>,
     homeLayout: HomeLayoutPreferences,
+    savedServers: List<SavedServer>,
     currentAppLanguageTag: String?,
     onSelectAppLanguage: (String?) -> Unit,
+    onRequestRemoveServer: (SavedServer) -> Unit,
     dispatch: (AppEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1892,6 +2064,79 @@ private fun MobileSettingsSheetHost(
                     onDismiss()
                 },
                 onDismiss = onDismiss,
+            )
+        }
+
+        is MobileSettingsSheet.ManageServer -> {
+            val server = savedServers.firstOrNull { it.serverId == activeSheet.serverId }
+            if (server != null) {
+                MobileManageServerSheet(
+                    server = server,
+                    onEditAddresses = {
+                        onDismiss()
+                        dispatch(AppEvent.EditServerEndpoints(server.serverId))
+                    },
+                    onRemove = { onRequestRemoveServer(server) },
+                    onDismiss = onDismiss,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MobileManageServerSheet(
+    server: SavedServer,
+    onEditAddresses: () -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.railSurface,
+        contentColor = Color.White,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = server.serverName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = server.serverUrl,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            MobileSettingsActionRow(
+                title = stringResource(R.string.settings_server_edit_addresses),
+                onClick = onEditAddresses,
+            )
+            MobileSettingsActionRow(
+                title = stringResource(R.string.server_action_remove),
+                destructive = true,
+                trailingIcon = ButterfinIcons.Delete,
+                onClick = onRemove,
             )
         }
     }
@@ -2263,11 +2508,7 @@ private fun MobileServerEndpointsSheet(
                 placeholder = { Text(stringResource(R.string.settings_server_local_url_placeholder)) },
                 singleLine = true,
                 enabled = !editor.isSaving,
-                keyboardOptions =
-                    KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Next,
-                    ),
+                keyboardOptions = URL_KEYBOARD_OPTIONS_NEXT,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -2281,11 +2522,7 @@ private fun MobileServerEndpointsSheet(
                 placeholder = { Text(stringResource(R.string.settings_server_remote_url_placeholder)) },
                 singleLine = true,
                 enabled = !editor.isSaving,
-                keyboardOptions =
-                    KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Done,
-                    ),
+                keyboardOptions = URL_KEYBOARD_OPTIONS_DONE,
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 modifier =
                     Modifier

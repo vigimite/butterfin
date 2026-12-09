@@ -13,6 +13,7 @@
     <string name="action_retry">Retry</string>
     <!-- Clear text input or filter -->
     <string name="action_clear">Clear</string>
+    <string name="action_remove">Remove</string>
     <string name="action_play">Play</string>
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume %1$s</string>
@@ -50,13 +51,23 @@
     <!-- Sign-in -->
     <string name="sign_in_connect_subtitle">Connect to your Jellyfin server</string>
     <string name="sign_in_server_url_label">Server URL</string>
+    <string name="sign_in_server_url_placeholder">jellyfin.example.com or 192.168.1.50:8096</string>
     <string name="sign_in_connect">Connect</string>
     <string name="sign_in_connecting">Connecting…</string>
     <string name="sign_in_saved_servers">Saved servers</string>
+    <string name="sign_in_saved_servers_tv_hint">Hold Select to remove</string>
+    <string name="sign_in_remove_server">Remove %1$s</string>
     <string name="sign_in_local_servers">Local servers</string>
     <string name="sign_in_scanning_servers">Scanning local network…</string>
     <string name="sign_in_rescan">Rescan</string>
     <string name="sign_in_no_local_servers">No local servers found. Enter your server address to connect.</string>
+    <string name="sign_in_local_servers_already_saved">Discovered local servers are already in Saved servers.</string>
+    <string name="sign_in_local_network_permission_required">Allow local network access to find and connect to servers on your Wi-Fi or LAN.</string>
+    <string name="sign_in_allow_local_network">Allow local network</string>
+    <string name="server_action_remove">Remove server</string>
+    <string name="server_remove_confirm_title">Remove %1$s?</string>
+    <string name="server_remove_confirm_message">This removes the server and all saved profiles for it on this device.</string>
+    <string name="server_remove_active_confirm_message">This removes the active server, signs you out, and removes all saved profiles for it on this device.</string>
     <string name="sign_in_session_expired">Session expired for %1$s. Please sign in again.</string>
     <string name="sign_in_to_server">Sign in to %1$s</string>
     <string name="sign_in_change_server">Change server</string>
@@ -380,7 +391,8 @@
     <string name="settings_title">Settings</string>
     <string name="settings_category_playback">Playback</string>
     <string name="settings_category_appearance">Appearance</string>
-    <string name="settings_category_account_server">Account &amp; server</string>
+    <string name="settings_category_account">Account</string>
+    <string name="settings_category_servers">Servers</string>
     <string name="settings_group_streaming">Streaming</string>
     <string name="settings_group_streaming_display">Streaming &amp; display</string>
     <string name="settings_group_controls">Controls</string>
@@ -407,7 +419,9 @@
     <string name="settings_home_layout_move_down">Move %1$s down</string>
     <string name="settings_home_layout_toggle_visibility">Show %1$s on Home</string>
     <string name="settings_home_layout_reset">Reset to Default</string>
-    <string name="settings_group_active_session">Active session</string>
+    <string name="settings_group_active_profile">Active profile</string>
+    <string name="settings_group_current_server">Current server</string>
+    <string name="settings_group_saved_servers">Saved servers</string>
     <string name="settings_group_profile_pin">Profile PIN</string>
     <string name="settings_group_library_maintenance">Library maintenance</string>
     <string name="settings_group_application">Application</string>
@@ -518,7 +532,6 @@
     <string name="settings_server_url_label">Server URL</string>
     <string name="settings_endpoint_local">Local</string>
     <string name="settings_endpoint_remote">Remote</string>
-    <string name="settings_group_server_connection">Server connection</string>
     <string name="settings_server_urls_label">Server addresses</string>
     <string name="settings_server_urls_both_configured">Local &amp; Remote</string>
     <string name="settings_server_urls_local_only">Local only</string>
@@ -539,6 +552,12 @@
     <string name="settings_server_urls_error_mismatch">This URL belongs to a different Jellyfin server.</string>
     <string name="settings_server_urls_error_mismatch_named">This URL belongs to a different Jellyfin server (%1$s).</string>
     <string name="settings_server_urls_error_unreachable">Couldn\'t reach the server at the provided URL.</string>
+    <string name="settings_add_server">Add server</string>
+    <string name="settings_server_active_badge">Active</string>
+    <string name="settings_server_edit_addresses">Edit addresses</string>
+    <string name="settings_local_network_permission_label">Local network access</string>
+    <string name="settings_local_network_permission_desc">Required on Android 17+ to discover and connect to servers on your local network.</string>
+    <string name="settings_local_network_permission_action">Allow</string>
     <string name="settings_username_label">Username</string>
     <string name="settings_switch_profile">Switch profile</string>
     <string name="settings_add_account">Add account</string>
@@ -584,7 +603,10 @@
     <string name="settings_summary_playback">%1$s · Auto-play: %2$s</string>
     <string name="settings_summary_audio_subtitles" translatable="false">%1$s / %2$s · %3$s</string>
     <string name="settings_summary_audio_subtitles_with_leveling" translatable="false">%1$s · %2$s</string>
-    <string name="settings_summary_account" translatable="false">%1$s @ %2$s</string>
+    <plurals name="settings_summary_servers">
+        <item quantity="one">%1$s · %2$d server</item>
+        <item quantity="other">%1$s · %2$d servers</item>
+    </plurals>
     <string name="settings_summary_quick_connect">Authorize another device to sign in</string>
     <string name="settings_summary_about_version" translatable="false">v%1$s</string>
     <string name="settings_quick_connect_subtitle">Enter the 6-digit code shown on the other device to sign it in as %1$s.</string>

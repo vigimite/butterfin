@@ -342,7 +342,6 @@
     <string name="settings_title">Instellingen</string>
     <string name="settings_category_playback">Afspelen</string>
     <string name="settings_category_appearance">Weergave</string>
-    <string name="settings_category_account_server">Account &amp; server</string>
     <string name="settings_group_streaming">Streaming</string>
     <string name="settings_group_streaming_display">Streaming &amp; beeld</string>
     <string name="settings_group_controls">Bediening</string>
@@ -367,7 +366,6 @@
     <string name="settings_home_layout_move_down">%1$s omlaag verplaatsen</string>
     <string name="settings_home_layout_toggle_visibility">%1$s tonen op startscherm</string>
     <string name="settings_home_layout_reset">Standaard herstellen</string>
-    <string name="settings_group_active_session">Actieve sessie</string>
     <string name="settings_group_profile_pin">Profielpincode</string>
     <string name="settings_group_library_maintenance">Bibliotheekonderhoud</string>
     <string name="settings_group_application">App</string>
@@ -476,7 +474,6 @@
     <string name="settings_server_url_label">Server-URL</string>
     <string name="settings_endpoint_local">Lokaal</string>
     <string name="settings_endpoint_remote">Extern</string>
-    <string name="settings_group_server_connection">Serververbinding</string>
     <string name="settings_server_urls_label">Serveradressen</string>
     <string name="settings_server_urls_both_configured">Lokaal &amp; extern</string>
     <string name="settings_server_urls_local_only">Alleen lokaal</string>
@@ -557,4 +554,30 @@
     <string name="bitrate_mbps">%1$d Mbps</string>
     <string name="bitrate_mbps_decimal">%1$.1f Mbps</string>
     <string name="bitrate_kbps">%1$d kbps</string>
+    <string name="action_remove">Verwijderen</string>
+    <string name="sign_in_server_url_placeholder">jellyfin.example.com of 192.168.1.50:8096</string>
+    <string name="sign_in_saved_servers_tv_hint">Houd OK ingedrukt om te verwijderen</string>
+    <string name="sign_in_remove_server">%1$s verwijderen</string>
+    <string name="sign_in_local_servers_already_saved">Gevonden lokale servers staan al bij Opgeslagen servers.</string>
+    <string name="sign_in_local_network_permission_required">Sta toegang tot het lokale netwerk toe om servers op je wifi of LAN te vinden en te verbinden.</string>
+    <string name="sign_in_allow_local_network">Lokaal netwerk toestaan</string>
+    <string name="server_action_remove">Server verwijderen</string>
+    <string name="server_remove_confirm_title">%1$s verwijderen?</string>
+    <string name="server_remove_confirm_message">Hiermee worden de server en alle bijbehorende opgeslagen profielen op dit apparaat verwijderd.</string>
+    <string name="server_remove_active_confirm_message">Hiermee wordt de actieve server verwijderd, word je uitgelogd en worden alle bijbehorende opgeslagen profielen op dit apparaat verwijderd.</string>
+    <string name="settings_category_account">Account</string>
+    <string name="settings_category_servers">Servers</string>
+    <string name="settings_group_active_profile">Actief profiel</string>
+    <string name="settings_group_current_server">Huidige server</string>
+    <string name="settings_group_saved_servers">Opgeslagen servers</string>
+    <string name="settings_add_server">Server toevoegen</string>
+    <string name="settings_server_active_badge">Actief</string>
+    <string name="settings_server_edit_addresses">Adressen bewerken</string>
+    <string name="settings_local_network_permission_label">Toegang tot lokaal netwerk</string>
+    <string name="settings_local_network_permission_desc">Vereist op Android 17+ om servers op je lokale netwerk te vinden en ermee te verbinden.</string>
+    <string name="settings_local_network_permission_action">Toestaan</string>
+    <plurals name="settings_summary_servers">
+        <item quantity="one">%1$s · %2$d server</item>
+        <item quantity="other">%1$s · %2$d servers</item>
+    </plurals>
 </resources>

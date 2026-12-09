@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -28,12 +30,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
+import androidx.tv.material3.Card
+import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
@@ -50,6 +58,7 @@ import androidx.tv.material3.Text
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
+import dev.butterfin.app.state.LocalNetworkPermissionStatus
 import dev.butterfin.app.state.SignInAuthMode
 import dev.butterfin.app.state.canCancelSignInToProfiles
 import dev.butterfin.app.ui.shared.ButterfinIcons
@@ -60,15 +69,20 @@ import dev.butterfin.app.ui.shared.PersonAvatar
 import dev.butterfin.app.ui.shared.ServerUrlFormFields
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.formatQuickConnectCode
+import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.userMonogram
 import uniffi.butterfin_core.PublicUser
+import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.ServerConnectionInfo
 import androidx.compose.material3.MaterialTheme as M3MaterialTheme
 
 private val SERVER_TILE_SHAPE = RoundedCornerShape(12.dp)
+private val SERVER_MENU_SHEET_SHAPE = RoundedCornerShape(14.dp)
+private val SERVER_MENU_ROW_SHAPE = RoundedCornerShape(10.dp)
 private val USER_TILE_SHAPE = RoundedCornerShape(14.dp)
 private val QUICK_CONNECT_PANEL_SHAPE = RoundedCornerShape(18.dp)
 private val QUICK_CONNECT_CODE_SHAPE = RoundedCornerShape(12.dp)
+internal const val TV_SIGN_IN_SERVER_MENU_TEST_TAG = "tv-sign-in-server-menu"
 
 @Composable
 internal fun TvSignInScreen(
@@ -76,25 +90,58 @@ internal fun TvSignInScreen(
     dispatch: (AppEvent) -> Unit,
 ) {
     val connection = state.connection
+    var menuServer by remember { mutableStateOf<SavedServer?>(null) }
+
+    LaunchedEffect(connection, state.savedServers) {
+        val active = menuServer
+        if (connection != null || (active != null && state.savedServers.none { it.serverId == active.serverId })) {
+            menuServer = null
+        }
+    }
+
     Box(
         modifier =
             Modifier
                 .fillMaxSize()
-                .butterfinAmbientBackground(ButterfinTheme.colors)
-                .padding(horizontal = 58.dp, vertical = 38.dp),
+                .butterfinAmbientBackground(ButterfinTheme.colors),
     ) {
-        if (connection == null) {
-            TvServerConnectStep(
-                state = state,
-                dispatch = dispatch,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            TvAccountSignInStep(
-                state = state,
-                connection = connection,
-                dispatch = dispatch,
-                modifier = Modifier.fillMaxSize(),
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 58.dp, vertical = 38.dp),
+        ) {
+            if (connection == null) {
+                TvServerConnectStep(
+                    state = state,
+                    hasServerMenuOpen = menuServer != null,
+                    onManageSavedServer = { server -> menuServer = server },
+                    dispatch = dispatch,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                TvAccountSignInStep(
+                    state = state,
+                    connection = connection,
+                    dispatch = dispatch,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        val activeMenuServer = menuServer
+        if (connection == null && activeMenuServer != null) {
+            TvSavedServerMenuOverlay(
+                server = activeMenuServer,
+                onConnect = {
+                    menuServer = null
+                    dispatch(AppEvent.ConnectServer(activeMenuServer.serverUrl))
+                },
+                onRemove = {
+                    menuServer = null
+                    dispatch(AppEvent.RemoveServer(activeMenuServer.serverId))
+                },
+                onDismiss = { menuServer = null },
             )
         }
     }
@@ -103,6 +150,8 @@ internal fun TvSignInScreen(
 @Composable
 private fun TvServerConnectStep(
     state: AppUiState.SignIn,
+    hasServerMenuOpen: Boolean,
+    onManageSavedServer: (SavedServer) -> Unit,
     dispatch: (AppEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -110,11 +159,14 @@ private fun TvServerConnectStep(
     val connectButtonFocus = remember { FocusRequester() }
     val firstServerFocus = remember { FocusRequester() }
     var wasConnecting by remember { mutableStateOf(false) }
+    var wasRemovingServer by remember { mutableStateOf(false) }
+    var hadServerMenuOpen by remember { mutableStateOf(false) }
     val uniqueDiscoveredServers =
         remember(state.savedServers, state.discoveredServers) {
             state.uniqueDiscoveredServers
         }
     val hasServerChoices = state.savedServers.isNotEmpty() || uniqueDiscoveredServers.isNotEmpty()
+    val isBusy = state.isConnecting || state.removingServerId != null
     val serverTileShape = ClickableSurfaceDefaults.shape(shape = SERVER_TILE_SHAPE)
     val serverTileColors =
         ClickableSurfaceDefaults.colors(
@@ -138,8 +190,23 @@ private fun TvServerConnectStep(
             focusedBorder = focusedServerBorder,
         )
     val serverTileGlow = ClickableSurfaceDefaults.glow()
+    val savedServerCardShape = CardDefaults.shape(shape = SERVER_TILE_SHAPE)
+    val savedServerCardColors =
+        CardDefaults.colors(
+            containerColor = colors.railSurface.copy(alpha = 0.90f),
+            contentColor = Color.White,
+            focusedContainerColor = colors.accent.copy(alpha = 0.22f),
+            focusedContentColor = Color.White,
+        )
+    val savedServerCardScale = CardDefaults.scale(focusedScale = 1.0f)
+    val savedServerCardBorder =
+        CardDefaults.border(
+            border = restingServerBorder,
+            focusedBorder = focusedServerBorder,
+        )
+    val savedServerCardGlow = CardDefaults.glow()
 
-    BackHandler(enabled = state.canCancelToProfiles) {
+    BackHandler(enabled = state.canCancelToProfiles && !hasServerMenuOpen) {
         if (canCancelSignInToProfiles(state)) {
             dispatch(AppEvent.CancelAddAccount)
         }
@@ -150,6 +217,28 @@ private fun TvServerConnectStep(
             requestFocusWithRetry(firstServerFocus)
         } else {
             requestFocusWithRetry(connectButtonFocus)
+        }
+    }
+
+    LaunchedEffect(hasServerMenuOpen) {
+        if (hasServerMenuOpen) {
+            hadServerMenuOpen = true
+        } else if (hadServerMenuOpen) {
+            hadServerMenuOpen = false
+            if (state.removingServerId == null) {
+                requestFocusWithRetry(if (hasServerChoices) firstServerFocus else connectButtonFocus)
+            }
+        }
+    }
+
+    LaunchedEffect(state.removingServerId) {
+        if (state.removingServerId != null) {
+            wasRemovingServer = true
+        } else if (wasRemovingServer) {
+            wasRemovingServer = false
+            if (!hasServerMenuOpen) {
+                requestFocusWithRetry(if (hasServerChoices) firstServerFocus else connectButtonFocus)
+            }
         }
     }
 
@@ -199,7 +288,7 @@ private fun TvServerConnectStep(
         ) {
             ServerUrlFormFields(
                 initialUrl = state.serverUrl,
-                isConnecting = state.isConnecting,
+                isConnecting = isBusy,
                 error = state.error,
                 onConnect = { url -> dispatch(AppEvent.ConnectServer(url)) },
                 connectButton = { enabled, onClick ->
@@ -237,28 +326,49 @@ private fun TvServerConnectStep(
                 ) {
                     if (state.savedServers.isNotEmpty()) {
                         item(key = "header-saved-servers", contentType = "server-header") {
-                            Text(
-                                text = stringResource(R.string.sign_in_saved_servers),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.sign_in_saved_servers),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = stringResource(R.string.sign_in_saved_servers_tv_hint),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.mutedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         itemsIndexed(
                             items = state.savedServers,
                             key = { _, server -> "saved-${server.serverId}" },
                             contentType = { _, _ -> "saved-server" },
                         ) { index, server ->
-                            Surface(
+                            Card(
                                 onClick = {
-                                    if (!state.isConnecting) {
+                                    if (!isBusy) {
                                         dispatch(AppEvent.ConnectServer(server.serverUrl))
                                     }
                                 },
-                                shape = serverTileShape,
-                                colors = serverTileColors,
-                                scale = serverTileScale,
-                                border = serverTileBorder,
-                                glow = serverTileGlow,
+                                onLongClick = {
+                                    if (!isBusy) {
+                                        onManageSavedServer(server)
+                                    }
+                                },
+                                shape = savedServerCardShape,
+                                colors = savedServerCardColors,
+                                scale = savedServerCardScale,
+                                border = savedServerCardBorder,
+                                glow = savedServerCardGlow,
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
@@ -305,17 +415,40 @@ private fun TvServerConnectStep(
                                 label = stringResource(R.string.sign_in_rescan),
                                 onClick = { dispatch(AppEvent.DiscoverServers) },
                                 primary = false,
-                                enabled = !state.isDiscovering && !state.isConnecting,
+                                enabled = !state.isDiscovering && !isBusy,
                                 icon = ButterfinIcons.Replay,
                             )
                         }
                     }
 
-                    if (uniqueDiscoveredServers.isEmpty()) {
-                        if (!state.isDiscovering && state.discoveredServers.isEmpty()) {
+                    if (state.localNetworkPermission != LocalNetworkPermissionStatus.Granted) {
+                        item(key = "local-network-permission", contentType = "server-permission") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = stringResource(R.string.sign_in_local_network_permission_required),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.mutedText,
+                                )
+                                TvActionButton(
+                                    label = stringResource(R.string.sign_in_allow_local_network),
+                                    onClick = { dispatch(AppEvent.RequestLocalNetworkPermission) },
+                                    primary = false,
+                                    enabled = !isBusy,
+                                )
+                            }
+                        }
+                    } else if (uniqueDiscoveredServers.isEmpty()) {
+                        if (!state.isDiscovering) {
                             item(key = "empty-local-servers", contentType = "server-empty") {
                                 Text(
-                                    text = stringResource(R.string.sign_in_no_local_servers),
+                                    text =
+                                        stringResource(
+                                            if (state.discoveredServers.isEmpty()) {
+                                                R.string.sign_in_no_local_servers
+                                            } else {
+                                                R.string.sign_in_local_servers_already_saved
+                                            },
+                                        ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colors.mutedText,
                                 )
@@ -329,7 +462,7 @@ private fun TvServerConnectStep(
                         ) { index, server ->
                             Surface(
                                 onClick = {
-                                    if (!state.isConnecting) {
+                                    if (!isBusy) {
                                         dispatch(AppEvent.ConnectServer(server.url))
                                     }
                                 },
@@ -355,6 +488,263 @@ private fun TvServerConnectStep(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvSavedServerMenuOverlay(
+    server: SavedServer,
+    onConnect: () -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    var confirmingRemove by remember(server.serverId) { mutableStateOf(false) }
+    val firstOptionFocus = remember(server.serverId, confirmingRemove) { FocusRequester() }
+    val confirmKeyGuard = remember(server.serverId) { ConfirmKeyGuard() }
+    val rowShape = ClickableSurfaceDefaults.shape(shape = SERVER_MENU_ROW_SHAPE)
+    val rowColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = Color.White,
+        )
+    val destructiveRowColors =
+        ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = M3MaterialTheme.colorScheme.error,
+            focusedContainerColor = colors.cardPlaceholder,
+            focusedContentColor = M3MaterialTheme.colorScheme.error,
+        )
+    val rowScale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
+    val focusedBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = SERVER_MENU_ROW_SHAPE)
+        }
+    val rowBorder = ClickableSurfaceDefaults.border(focusedBorder = focusedBorder)
+    val rowGlow = ClickableSurfaceDefaults.glow()
+
+    BackHandler {
+        if (confirmingRemove) {
+            confirmingRemove = false
+        } else {
+            onDismiss()
+        }
+    }
+
+    LaunchedEffect(server.serverId, confirmingRemove) {
+        withFrameNanos {}
+        firstOptionFocus.requestFocusSafely()
+    }
+
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .onPreviewKeyEvent(confirmKeyGuard::handle),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .width(380.dp)
+                    .testTag(TV_SIGN_IN_SERVER_MENU_TEST_TAG)
+                    .clip(SERVER_MENU_SHEET_SHAPE)
+                    .background(colors.railSurface.copy(alpha = 0.96f))
+                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.7f), SERVER_MENU_SHEET_SHAPE)
+                    .focusGroup()
+                    .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!confirmingRemove) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = ButterfinIcons.Server,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = server.serverName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = server.serverUrl,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onConnect,
+                    shape = rowShape,
+                    colors = rowColors,
+                    scale = rowScale,
+                    border = rowBorder,
+                    glow = rowGlow,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .focusRequester(firstOptionFocus)
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                up = FocusRequester.Cancel
+                            },
+                ) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Server,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.sign_in_connect),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { confirmingRemove = true },
+                    shape = rowShape,
+                    colors = destructiveRowColors,
+                    scale = rowScale,
+                    border = rowBorder,
+                    glow = rowGlow,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            },
+                ) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Delete,
+                            contentDescription = null,
+                            tint = M3MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.server_action_remove),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.server_remove_confirm_title, server.serverName),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+                Text(
+                    text = stringResource(R.string.server_remove_confirm_message),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.mutedText,
+                )
+
+                Surface(
+                    onClick = { confirmingRemove = false },
+                    shape = rowShape,
+                    colors = rowColors,
+                    scale = rowScale,
+                    border = rowBorder,
+                    glow = rowGlow,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .focusRequester(firstOptionFocus)
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                up = FocusRequester.Cancel
+                            },
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+
+                Surface(
+                    onClick = onRemove,
+                    shape = rowShape,
+                    colors = destructiveRowColors,
+                    scale = rowScale,
+                    border = rowBorder,
+                    glow = rowGlow,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            },
+                ) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = ButterfinIcons.Delete,
+                            contentDescription = null,
+                            tint = M3MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.action_remove),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }

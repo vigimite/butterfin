@@ -828,7 +828,7 @@ class DateTimeFormattingTest {
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
-        repeat(3) {
+        repeat(4) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
             composeRule.waitForIdle()
         }

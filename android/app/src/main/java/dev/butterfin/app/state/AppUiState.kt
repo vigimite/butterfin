@@ -59,7 +59,7 @@ import uniffi.butterfin_core.TimeFormatPreference
 import uniffi.butterfin_core.WatchStatusFilter
 import java.util.Locale
 
-internal const val DEFAULT_SERVER_URL = "https://"
+internal const val DEFAULT_SERVER_URL = ""
 internal const val DEFAULT_REMOTE_SUBTITLE_LANGUAGE = "eng"
 private const val MAX_CACHED_LIBRARIES = 4
 internal val DEFAULT_SUBTITLE_STYLE =
@@ -600,6 +600,85 @@ data class AccountPinState(
     val errorNonce: Int = 0,
 )
 
+enum class LocalNetworkPermissionStatus {
+    Granted,
+    Required,
+    Denied,
+}
+
+internal fun isLikelyLocalServerInput(raw: String): Boolean {
+    val trimmed = raw.trim().trimEnd('/')
+    if (trimmed.isEmpty()) return false
+    val withoutScheme =
+        trimmed
+            .indexOf("://")
+            .takeIf { it >= 0 }
+            ?.let { trimmed.substring(it + 3) }
+            ?: trimmed
+    val authority =
+        withoutScheme
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+    val hostPort = authority.substringAfterLast('@')
+    if (hostPort.isEmpty()) return false
+    val host =
+        when {
+            hostPort.startsWith("[") -> {
+                hostPort.substring(1).substringBefore(']').substringBefore('%')
+            }
+
+            hostPort.count { it == ':' } > 1 -> {
+                hostPort.substringBefore('%')
+            }
+
+            else -> {
+                hostPort.substringBefore(':')
+            }
+        }.trimEnd('.').lowercase(Locale.ROOT)
+    if (host.isEmpty()) return false
+    if (host.contains(':')) {
+        return isLocalIpv6Host(host)
+    }
+    if (isLocalIpv4Host(host)) return true
+    return host == "localhost" ||
+        host.endsWith(".localhost") ||
+        host.endsWith(".local") ||
+        host.endsWith(".lan") ||
+        host.endsWith(".home") ||
+        host.endsWith(".internal") ||
+        !host.contains('.')
+}
+
+private fun isLocalIpv4Host(host: String): Boolean {
+    val parts = host.split('.')
+    if (parts.size != 4) return false
+    val octets =
+        parts.map { part ->
+            val value = part.toIntOrNull() ?: return false
+            if (value !in 0..255) return false
+            value
+        }
+    val a = octets[0]
+    val b = octets[1]
+    return a == 10 ||
+        a == 127 ||
+        (a == 169 && b == 254) ||
+        (a == 172 && b in 16..31) ||
+        (a == 192 && b == 168)
+}
+
+private fun isLocalIpv6Host(host: String): Boolean =
+    host == "::1" ||
+        host == "0:0:0:0:0:0:0:1" ||
+        host.startsWith("fc") ||
+        host.startsWith("fd") ||
+        host.startsWith("fe8") ||
+        host.startsWith("fe9") ||
+        host.startsWith("fea") ||
+        host.startsWith("feb") ||
+        (host.startsWith("::ffff:") && isLocalIpv4Host(host.removePrefix("::ffff:")))
+
 @Immutable
 data class ServerEndpointsEditorState(
     val serverId: String,
@@ -618,6 +697,8 @@ data class QuickConnectAuthorizeState(
 )
 
 internal fun SessionSummary.hasDualEndpoints(): Boolean = !localUrl.isNullOrBlank() && !remoteUrl.isNullOrBlank() && localUrl != remoteUrl
+
+internal fun SavedServer.hasDualEndpoints(): Boolean = !localUrl.isNullOrBlank() && !remoteUrl.isNullOrBlank() && localUrl != remoteUrl
 
 internal fun canDismissServerEndpointsEditor(editor: ServerEndpointsEditorState?): Boolean = editor != null && !editor.isSaving
 
@@ -920,7 +1001,8 @@ internal fun resolveAccountPinStep(
         }
     }
 
-internal fun canCancelSignInToProfiles(state: AppUiState.SignIn): Boolean = state.canCancelToProfiles && !state.isSubmitting
+internal fun canCancelSignInToProfiles(state: AppUiState.SignIn): Boolean =
+    state.canCancelToProfiles && !state.isSubmitting && state.removingServerId == null
 
 @Immutable
 data class ReadyState(
@@ -929,6 +1011,9 @@ data class ReadyState(
     val languageSettings: LanguageSettingsState = LanguageSettingsState(),
     val libraryScan: LibraryScanState = LibraryScanState(),
     val accountPin: AccountPinState? = null,
+    val savedServers: List<SavedServer> = emptyList(),
+    val removingServerId: String? = null,
+    val localNetworkPermission: LocalNetworkPermissionStatus = LocalNetworkPermissionStatus.Granted,
     val serverEndpointsEditor: ServerEndpointsEditorState? = null,
     val quickConnectAuthorize: QuickConnectAuthorizeState = QuickConnectAuthorizeState(),
     val bitrateOptions: List<BitrateOption> = emptyList(),
@@ -1146,9 +1231,24 @@ data class ReadyState(
             return this to false
         }
         val endpointFlipped = latest.serverUrl != session.serverUrl
+        val syncedServers =
+            savedServers.map { saved ->
+                if (saved.serverId == latest.serverId) {
+                    saved.copy(
+                        serverName = latest.serverName,
+                        serverUrl = latest.serverUrl,
+                        localUrl = latest.localUrl,
+                        remoteUrl = latest.remoteUrl,
+                        activeEndpointKind = latest.activeEndpointKind,
+                    )
+                } else {
+                    saved
+                }
+            }
         val updated =
             copy(
                 session = latest,
+                savedServers = syncedServers,
                 cachedLibrariesById = if (endpointFlipped) emptyMap() else cachedLibrariesById,
                 favorites = if (endpointFlipped) favorites.copy(isStale = true) else favorites,
             )
@@ -1212,8 +1312,10 @@ sealed interface AppUiState {
         val serverUrl: String = DEFAULT_SERVER_URL,
         val username: String = "",
         val savedServers: List<SavedServer> = emptyList(),
+        val removingServerId: String? = null,
         val discoveredServers: List<DiscoveredServer> = emptyList(),
         val isDiscovering: Boolean = false,
+        val localNetworkPermission: LocalNetworkPermissionStatus = LocalNetworkPermissionStatus.Granted,
         val isConnecting: Boolean = false,
         val connection: ServerConnectionInfo? = null,
         val authMode: SignInAuthMode = SignInAuthMode.Picker,
@@ -1294,7 +1396,9 @@ sealed interface AppEvent {
 
     data object DismissAccountPinFlow : AppEvent
 
-    data object EditServerEndpoints : AppEvent
+    data class EditServerEndpoints(
+        val serverId: String? = null,
+    ) : AppEvent
 
     data object DismissServerEndpointsEditor : AppEvent
 
@@ -1306,7 +1410,15 @@ sealed interface AppEvent {
 
     data object RecheckServerEndpoint : AppEvent
 
+    data class RemoveServer(
+        val serverId: String,
+    ) : AppEvent
+
+    data object RequestLocalNetworkPermission : AppEvent
+
     data object OpenAddAccount : AppEvent
+
+    data object OpenAddServer : AppEvent
 
     data object CancelAddAccount : AppEvent
 

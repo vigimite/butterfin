@@ -59,6 +59,75 @@ impl ServerUrl {
         Ok(Self(format!("{scheme}://{normalized_authority}{suffix}")))
     }
 
+    pub(crate) fn connect_candidates(raw: &str) -> Result<Vec<Self>, ButterfinError> {
+        let trimmed = raw.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return Err(ButterfinError::InvalidUrl {
+                reason: "server URL cannot be empty".into(),
+            });
+        }
+        if trimmed.contains("://") {
+            return Ok(vec![Self::parse(trimmed)?]);
+        }
+        if trimmed.starts_with('/') || trimmed.chars().any(char::is_whitespace) {
+            return Err(ButterfinError::InvalidUrl {
+                reason: "expected a valid server address".into(),
+            });
+        }
+
+        let split_idx = trimmed.find(['/', '?', '#']).unwrap_or(trimmed.len());
+        let (authority, suffix) = trimmed.split_at(split_idx);
+        let (userinfo_prefix, host_port) = match authority.rsplit_once('@') {
+            Some((userinfo, host_port)) => (Some(userinfo), host_port),
+            None => (None, authority),
+        };
+        let (raw_host, formatted_host, explicit_port) = parse_bare_host_and_port(host_port)?;
+        let is_local = is_local_host(raw_host);
+
+        let specs: Vec<(&str, Option<u16>)> = match explicit_port {
+            Some(port) => {
+                let prefer_http =
+                    matches!(port, 80 | 8096) || (!matches!(port, 443 | 8920) && is_local);
+                if prefer_http {
+                    vec![("http", Some(port)), ("https", Some(port))]
+                } else {
+                    vec![("https", Some(port)), ("http", Some(port))]
+                }
+            }
+            None if is_local => vec![
+                ("http", Some(8096)),
+                ("https", None),
+                ("https", Some(8920)),
+                ("http", None),
+            ],
+            None => vec![
+                ("https", None),
+                ("https", Some(8920)),
+                ("http", Some(8096)),
+                ("http", None),
+            ],
+        };
+
+        let mut candidates = Vec::with_capacity(specs.len());
+        for (scheme, port) in specs {
+            let mut candidate = String::with_capacity(trimmed.len() + 16);
+            candidate.push_str(scheme);
+            candidate.push_str("://");
+            if let Some(userinfo) = userinfo_prefix {
+                candidate.push_str(userinfo);
+                candidate.push('@');
+            }
+            candidate.push_str(&formatted_host);
+            if let Some(port) = port {
+                candidate.push(':');
+                candidate.push_str(&port.to_string());
+            }
+            candidate.push_str(suffix);
+            candidates.push(Self::parse(&candidate)?);
+        }
+        Ok(candidates)
+    }
+
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
@@ -134,36 +203,101 @@ pub(crate) fn classify_endpoint_kind(url: &ServerUrl) -> ServerEndpointKind {
     let Some(host) = extract_url_host(url.as_str()) else {
         return ServerEndpointKind::Remote;
     };
-    if let Ok(ip) = host.parse::<Ipv4Addr>() {
-        return if is_local_ipv4(ip) {
-            ServerEndpointKind::Local
-        } else {
-            ServerEndpointKind::Remote
+    if is_local_host(host) {
+        ServerEndpointKind::Local
+    } else {
+        ServerEndpointKind::Remote
+    }
+}
+
+fn parse_bare_host_and_port(
+    host_port: &str,
+) -> Result<(&str, String, Option<u16>), ButterfinError> {
+    if host_port.is_empty() {
+        return Err(ButterfinError::InvalidUrl {
+            reason: "expected a valid server host".into(),
+        });
+    }
+    if host_port.parse::<Ipv6Addr>().is_ok() {
+        return Ok((host_port, format!("[{host_port}]"), None));
+    }
+    if host_port.starts_with(':') {
+        return Err(ButterfinError::InvalidUrl {
+            reason: "expected a valid server host".into(),
+        });
+    }
+    if let Some(bracketed) = host_port.strip_prefix('[') {
+        let Some((inner, rest)) = bracketed.split_once(']') else {
+            return Err(ButterfinError::InvalidUrl {
+                reason: "unclosed IPv6 address".into(),
+            });
         };
+        let host = inner.split('%').next().unwrap_or("");
+        if host.is_empty() || host.parse::<Ipv6Addr>().is_err() {
+            return Err(ButterfinError::InvalidUrl {
+                reason: "expected a valid IPv6 host".into(),
+            });
+        }
+        let port = if rest.is_empty() {
+            None
+        } else if let Some(port_str) = rest.strip_prefix(':') {
+            Some(parse_port_number(port_str)?)
+        } else {
+            return Err(ButterfinError::InvalidUrl {
+                reason: "expected a valid server port".into(),
+            });
+        };
+        return Ok((host, format!("[{inner}]"), port));
+    }
+    if let Some((host, port_str)) = host_port.rsplit_once(':') {
+        if host.is_empty() || host.contains(':') {
+            return Err(ButterfinError::InvalidUrl {
+                reason: "expected a valid server host".into(),
+            });
+        }
+        let port = parse_port_number(port_str)?;
+        return Ok((host, host.to_string(), Some(port)));
+    }
+    Ok((host_port, host_port.to_string(), None))
+}
+
+fn parse_port_number(port_str: &str) -> Result<u16, ButterfinError> {
+    if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ButterfinError::InvalidUrl {
+            reason: "expected a valid port number".into(),
+        });
+    }
+    let port = port_str
+        .parse::<u16>()
+        .map_err(|_| ButterfinError::InvalidUrl {
+            reason: "port number out of range".into(),
+        })?;
+    if port == 0 {
+        return Err(ButterfinError::InvalidUrl {
+            reason: "port number must be between 1 and 65535".into(),
+        });
+    }
+    Ok(port)
+}
+
+fn is_local_host(host: &str) -> bool {
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return is_local_ipv4(ip);
     }
     if let Ok(ip) = host.parse::<Ipv6Addr>() {
-        return if is_local_ipv6(ip) {
-            ServerEndpointKind::Local
-        } else {
-            ServerEndpointKind::Remote
-        };
+        return is_local_ipv6(ip);
     }
     let normalized = host.trim_end_matches('.').to_ascii_lowercase();
     if normalized.is_empty() {
-        return ServerEndpointKind::Remote;
+        return false;
     }
-    if normalized == "localhost"
+    normalized == "localhost"
         || normalized.ends_with(".localhost")
         || !normalized.contains('.')
         || normalized.ends_with(".local")
         || normalized.ends_with(".lan")
         || normalized.ends_with(".home")
         || normalized.ends_with(".internal")
-    {
-        ServerEndpointKind::Local
-    } else {
-        ServerEndpointKind::Remote
-    }
 }
 
 pub(crate) fn resolve_endpoint_kind(
@@ -2368,6 +2502,71 @@ mod tests {
         assert!(ServerUrl::parse("https:///path").is_err());
         assert!(ServerUrl::parse("http://:8096").is_err());
         assert!(ServerUrl::parse("https://bad host.local").is_err());
+    }
+
+    #[test]
+    fn server_url_connect_candidates_resolve_bare_hosts_and_preserve_explicit_schemes() {
+        let as_strings = |raw: &str| {
+            ServerUrl::connect_candidates(raw)
+                .unwrap()
+                .into_iter()
+                .map(|url| url.as_str().to_string())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            as_strings("https://192.168.1.66:8096/"),
+            vec!["https://192.168.1.66:8096"]
+        );
+        assert_eq!(
+            as_strings("192.168.1.66:8096"),
+            vec!["http://192.168.1.66:8096", "https://192.168.1.66:8096"]
+        );
+        assert_eq!(
+            as_strings("192.168.1.66"),
+            vec![
+                "http://192.168.1.66:8096",
+                "https://192.168.1.66",
+                "https://192.168.1.66:8920",
+                "http://192.168.1.66",
+            ]
+        );
+        assert_eq!(
+            as_strings("media.example.com/jellyfin/"),
+            vec![
+                "https://media.example.com/jellyfin",
+                "https://media.example.com:8920/jellyfin",
+                "http://media.example.com:8096/jellyfin",
+                "http://media.example.com/jellyfin",
+            ]
+        );
+        assert_eq!(
+            as_strings("media.example.com:8920"),
+            vec![
+                "https://media.example.com:8920",
+                "http://media.example.com:8920"
+            ]
+        );
+        assert_eq!(
+            as_strings("[::1]:8096"),
+            vec!["http://[::1]:8096", "https://[::1]:8096"]
+        );
+        assert_eq!(
+            as_strings("::1"),
+            vec![
+                "http://[::1]:8096",
+                "https://[::1]",
+                "https://[::1]:8920",
+                "http://[::1]",
+            ]
+        );
+
+        assert!(ServerUrl::connect_candidates("").is_err());
+        assert!(ServerUrl::connect_candidates("not a url").is_err());
+        assert!(ServerUrl::connect_candidates("ftp://media.local").is_err());
+        assert!(ServerUrl::connect_candidates(":8096").is_err());
+        assert!(ServerUrl::connect_candidates("192.168.1.66:0").is_err());
+        assert!(ServerUrl::connect_candidates("192.168.1.66:abc").is_err());
     }
 
     #[test]

@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -29,7 +31,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
+import dev.butterfin.app.state.LocalNetworkPermissionStatus
 import dev.butterfin.app.state.SignInAuthMode
 import dev.butterfin.app.state.canCancelSignInToProfiles
 import dev.butterfin.app.ui.shared.ButterfinIcons
@@ -56,6 +63,7 @@ import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.formatQuickConnectCode
 import dev.butterfin.app.ui.shared.userMonogram
 import uniffi.butterfin_core.PublicUser
+import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.ServerConnectionInfo
 
 private val MOBILE_SERVER_CARD_SHAPE = RoundedCornerShape(12.dp)
@@ -121,10 +129,19 @@ private fun MobileServerConnectStep(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
+    var pendingRemoveServer by remember { mutableStateOf<SavedServer?>(null) }
     val uniqueDiscoveredServers =
         remember(state.savedServers, state.discoveredServers) {
             state.uniqueDiscoveredServers
         }
+    val isBusy = state.isConnecting || state.removingServerId != null
+
+    LaunchedEffect(state.savedServers) {
+        val currentTarget = pendingRemoveServer
+        if (currentTarget != null && state.savedServers.none { it.serverId == currentTarget.serverId }) {
+            pendingRemoveServer = null
+        }
+    }
     Row(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -155,7 +172,7 @@ private fun MobileServerConnectStep(
 
     ServerUrlFormFields(
         initialUrl = state.serverUrl,
-        isConnecting = state.isConnecting,
+        isConnecting = isBusy,
         error = state.error,
         onConnect = { url -> dispatch(AppEvent.ConnectServer(url)) },
         connectButton = { enabled, onClick ->
@@ -189,8 +206,9 @@ private fun MobileServerConnectStep(
                     MobileServerTile(
                         name = server.serverName,
                         url = server.serverUrl,
-                        enabled = !state.isConnecting,
+                        enabled = !isBusy,
                         onClick = { dispatch(AppEvent.ConnectServer(server.serverUrl)) },
+                        onRemove = { pendingRemoveServer = server },
                     )
                 }
             }
@@ -225,7 +243,7 @@ private fun MobileServerConnectStep(
             }
             TextButton(
                 onClick = { dispatch(AppEvent.DiscoverServers) },
-                enabled = !state.isDiscovering && !state.isConnecting,
+                enabled = !state.isDiscovering && !isBusy,
             ) {
                 Icon(
                     imageVector = ButterfinIcons.Replay,
@@ -237,33 +255,82 @@ private fun MobileServerConnectStep(
             }
         }
 
-        if (uniqueDiscoveredServers.isEmpty()) {
-            if (state.isDiscovering || state.discoveredServers.isEmpty()) {
+        if (state.localNetworkPermission != LocalNetworkPermissionStatus.Granted) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
-                    text =
-                        stringResource(
-                            if (state.isDiscovering) {
-                                R.string.sign_in_scanning_servers
-                            } else {
-                                R.string.sign_in_no_local_servers
-                            },
-                        ),
+                    text = stringResource(R.string.sign_in_local_network_permission_required),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.mutedText,
                 )
+                OutlinedButton(
+                    onClick = { dispatch(AppEvent.RequestLocalNetworkPermission) },
+                    enabled = !isBusy,
+                ) {
+                    Text(stringResource(R.string.sign_in_allow_local_network))
+                }
             }
+        } else if (uniqueDiscoveredServers.isEmpty()) {
+            Text(
+                text =
+                    stringResource(
+                        when {
+                            state.isDiscovering -> R.string.sign_in_scanning_servers
+                            state.discoveredServers.isEmpty() -> R.string.sign_in_no_local_servers
+                            else -> R.string.sign_in_local_servers_already_saved
+                        },
+                    ),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.mutedText,
+            )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (server in uniqueDiscoveredServers) {
                     MobileServerTile(
                         name = server.name,
                         url = server.url,
-                        enabled = !state.isConnecting,
+                        enabled = !isBusy,
                         onClick = { dispatch(AppEvent.ConnectServer(server.url)) },
                     )
                 }
             }
         }
+    }
+
+    val confirmRemoveServer = pendingRemoveServer
+    if (confirmRemoveServer != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRemoveServer = null },
+            containerColor = colors.railSurface,
+            titleContentColor = Color.White,
+            textContentColor = colors.mutedText,
+            title = {
+                Text(stringResource(R.string.server_remove_confirm_title, confirmRemoveServer.serverName))
+            },
+            text = {
+                Text(stringResource(R.string.server_remove_confirm_message))
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveServer = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRemoveServer = null
+                        dispatch(AppEvent.RemoveServer(confirmRemoveServer.serverId))
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_remove),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+        )
     }
 }
 
@@ -273,6 +340,7 @@ private fun MobileServerTile(
     url: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    onRemove: (() -> Unit)? = null,
 ) {
     val colors = ButterfinTheme.colors
     Surface(
@@ -316,12 +384,27 @@ private fun MobileServerTile(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Icon(
-                imageVector = ButterfinIcons.ChevronRight,
-                contentDescription = null,
-                tint = colors.mutedText,
-                modifier = Modifier.size(18.dp),
-            )
+            if (onRemove != null) {
+                IconButton(
+                    onClick = onRemove,
+                    enabled = enabled,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = ButterfinIcons.Delete,
+                        contentDescription = stringResource(R.string.sign_in_remove_server, name),
+                        tint = colors.mutedText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = ButterfinIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.mutedText,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }

@@ -348,7 +348,6 @@
     <string name="settings_title">Nastavení</string>
     <string name="settings_category_playback">Přehrávání</string>
     <string name="settings_category_appearance">Vzhled</string>
-    <string name="settings_category_account_server">Účet a server</string>
     <string name="settings_group_streaming">Streamování</string>
     <string name="settings_group_streaming_display">Streamování a zobrazení</string>
     <string name="settings_group_controls">Ovládání</string>
@@ -375,7 +374,6 @@
     <string name="settings_home_layout_move_down">Posunout řádek %1$s dolů</string>
     <string name="settings_home_layout_toggle_visibility">Zobrazit řádek %1$s na domovské obrazovce</string>
     <string name="settings_home_layout_reset">Obnovit výchozí</string>
-    <string name="settings_group_active_session">Aktivní relace</string>
     <string name="settings_group_profile_pin">PIN profilu</string>
     <string name="settings_group_library_maintenance">Údržba knihoven</string>
     <string name="settings_group_application">Aplikace</string>
@@ -484,7 +482,6 @@
     <string name="settings_server_url_label">Adresa URL serveru</string>
     <string name="settings_endpoint_local">Lokální</string>
     <string name="settings_endpoint_remote">Vzdálená</string>
-    <string name="settings_group_server_connection">Připojení k serveru</string>
     <string name="settings_server_urls_label">Adresy serveru</string>
     <string name="settings_server_urls_both_configured">Lokální a vzdálená</string>
     <string name="settings_server_urls_local_only">Pouze lokální</string>
@@ -565,4 +562,32 @@
     <string name="bitrate_mbps">%1$d&#160;Mb/s</string>
     <string name="bitrate_mbps_decimal">%1$.1f&#160;Mb/s</string>
     <string name="bitrate_kbps">%1$d&#160;kb/s</string>
+    <string name="action_remove">Odebrat</string>
+    <string name="sign_in_server_url_placeholder">jellyfin.example.com nebo 192.168.1.50:8096</string>
+    <string name="sign_in_saved_servers_tv_hint">Podržením OK odeberete</string>
+    <string name="sign_in_remove_server">Odebrat %1$s</string>
+    <string name="sign_in_local_servers_already_saved">Nalezené místní servery už jsou v uložených serverech.</string>
+    <string name="sign_in_local_network_permission_required">Povolte přístup k místní síti pro vyhledávání a připojení k serverům na Wi-Fi nebo LAN.</string>
+    <string name="sign_in_allow_local_network">Povolit místní síť</string>
+    <string name="server_action_remove">Odebrat server</string>
+    <string name="server_remove_confirm_title">Odebrat %1$s?</string>
+    <string name="server_remove_confirm_message">Tím odeberete server a všechny jeho uložené profily na tomto zařízení.</string>
+    <string name="server_remove_active_confirm_message">Tím odeberete aktivní server, odhlásíte se a odeberete všechny jeho uložené profily na tomto zařízení.</string>
+    <string name="settings_category_account">Účet</string>
+    <string name="settings_category_servers">Servery</string>
+    <string name="settings_group_active_profile">Aktivní profil</string>
+    <string name="settings_group_current_server">Aktuální server</string>
+    <string name="settings_group_saved_servers">Uložené servery</string>
+    <string name="settings_add_server">Přidat server</string>
+    <string name="settings_server_active_badge">Aktivní</string>
+    <string name="settings_server_edit_addresses">Upravit adresy</string>
+    <string name="settings_local_network_permission_label">Přístup k místní síti</string>
+    <string name="settings_local_network_permission_desc">Vyžadováno v Androidu 17+ pro vyhledávání a připojení k serverům v místní síti.</string>
+    <string name="settings_local_network_permission_action">Povolit</string>
+    <plurals name="settings_summary_servers">
+        <item quantity="one">%1$s · %2$d server</item>
+        <item quantity="few">%1$s · %2$d servery</item>
+        <item quantity="many">%1$s · %2$d serveru</item>
+        <item quantity="other">%1$s · %2$d serverů</item>
+    </plurals>
 </resources>

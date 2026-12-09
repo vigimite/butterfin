@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use crate::domain::{
@@ -11,7 +12,10 @@ use crate::domain::{
 };
 
 pub(crate) trait MediaServer: Send + Sync {
-    fn discover_servers(&self) -> impl Future<Output = Vec<DiscoveredServer>> + Send;
+    fn discover_servers(
+        &self,
+        broadcast_targets: &[Ipv4Addr],
+    ) -> impl Future<Output = Vec<DiscoveredServer>> + Send;
 
     fn ping(
         &self,

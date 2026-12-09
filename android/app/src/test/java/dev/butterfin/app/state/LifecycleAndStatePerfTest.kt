@@ -1049,6 +1049,56 @@ class LifecycleAndStatePerfTest {
         val suspended = ready.normalizedForSuspend()
         assertNull(suspended.serverEndpointsEditor)
     }
+
+    @Test
+    fun localServerInputClassifierAndExceptionDisplayMessagesHandleCommonCases() {
+        assertTrue(isLikelyLocalServerInput("192.168.1.66:8096"))
+        assertTrue(isLikelyLocalServerInput("http://192.168.1.66:8096"))
+        assertTrue(isLikelyLocalServerInput("https://10.0.0.5/jellyfin"))
+        assertTrue(isLikelyLocalServerInput("172.16.4.2"))
+        assertTrue(isLikelyLocalServerInput("jellyfin.local"))
+        assertTrue(isLikelyLocalServerInput("nas"))
+        assertTrue(isLikelyLocalServerInput("[::1]:8096"))
+        assertTrue(isLikelyLocalServerInput("fd12::1"))
+        assertFalse(isLikelyLocalServerInput("2001:4860:4860::8888"))
+        assertFalse(isLikelyLocalServerInput("[2606:4700:4700::1111]:8920"))
+        assertFalse(isLikelyLocalServerInput("jellyfin.example.com"))
+        assertFalse(isLikelyLocalServerInput("https://media.example.com:8920"))
+        assertFalse(isLikelyLocalServerInput("8.8.8.8:8096"))
+        assertFalse(isLikelyLocalServerInput("   "))
+
+        assertFalse(
+            canCancelSignInToProfiles(
+                AppUiState.SignIn(
+                    canCancelToProfiles = true,
+                    removingServerId = "srv-1",
+                ),
+            ),
+        )
+        assertNull(
+            ReadyState(
+                session = sampleSession(),
+                removingServerId = "srv-1",
+            ).normalizedForSuspend().removingServerId,
+        )
+
+        assertEquals(
+            "Connection refused",
+            ButterfinException.Network("Connection refused").displayMessage(),
+        )
+        assertEquals(
+            "expected a valid server address",
+            ButterfinException.InvalidUrl("expected a valid server address").displayMessage(),
+        )
+        assertEquals(
+            "HTTP 502: Bad Gateway",
+            ButterfinException.Http(502u, "Bad Gateway").displayMessage(),
+        )
+        assertEquals(
+            "Not signed in",
+            ButterfinException.NotSignedIn().displayMessage(),
+        )
+    }
 }
 
 private fun sampleSession(): SessionSummary =

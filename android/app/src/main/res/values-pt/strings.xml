@@ -360,7 +360,6 @@
     <string name="settings_title">Configurações</string>
     <string name="settings_category_playback">Reprodução</string>
     <string name="settings_category_appearance">Aparência</string>
-    <string name="settings_category_account_server">Conta e servidor</string>
     <string name="settings_group_streaming">Streaming</string>
     <string name="settings_group_streaming_display">Streaming e tela</string>
     <string name="settings_group_controls">Controles</string>
@@ -388,7 +387,6 @@
     <string name="settings_home_layout_move_down">Mover %1$s para baixo</string>
     <string name="settings_home_layout_toggle_visibility">Mostrar %1$s no Início</string>
     <string name="settings_home_layout_reset">Restaurar padrão</string>
-    <string name="settings_group_active_session">Sessão ativa</string>
     <string name="settings_group_profile_pin">PIN do perfil</string>
     <string name="settings_group_library_maintenance">Manutenção de bibliotecas</string>
     <string name="settings_group_application">Aplicativo</string>
@@ -499,7 +497,6 @@
     <string name="settings_server_url_label">URL do servidor</string>
     <string name="settings_endpoint_local">Local</string>
     <string name="settings_endpoint_remote">Remoto</string>
-    <string name="settings_group_server_connection">Conexão com o servidor</string>
     <string name="settings_server_urls_label">Endereços do servidor</string>
     <string name="settings_server_urls_both_configured">Local e remoto</string>
     <string name="settings_server_urls_local_only">Somente local</string>
@@ -582,4 +579,31 @@
     <string name="bitrate_mbps">%1$d Mbps</string>
     <string name="bitrate_mbps_decimal">%1$.1f Mbps</string>
     <string name="bitrate_kbps">%1$d kbps</string>
+    <string name="action_remove">Remover</string>
+    <string name="sign_in_server_url_placeholder">jellyfin.example.com ou 192.168.1.50:8096</string>
+    <string name="sign_in_saved_servers_tv_hint">Mantenha OK pressionado para remover</string>
+    <string name="sign_in_remove_server">Remover %1$s</string>
+    <string name="sign_in_local_servers_already_saved">Os servidores locais encontrados já estão nos servidores salvos.</string>
+    <string name="sign_in_local_network_permission_required">Permita o acesso à rede local para encontrar e conectar-se a servidores no seu Wi-Fi ou LAN.</string>
+    <string name="sign_in_allow_local_network">Permitir rede local</string>
+    <string name="server_action_remove">Remover servidor</string>
+    <string name="server_remove_confirm_title">Remover %1$s?</string>
+    <string name="server_remove_confirm_message">Isso remove o servidor e todos os perfis salvos para ele neste dispositivo.</string>
+    <string name="server_remove_active_confirm_message">Isso remove o servidor ativo, encerra sua sessão e remove todos os perfis salvos para ele neste dispositivo.</string>
+    <string name="settings_category_account">Conta</string>
+    <string name="settings_category_servers">Servidores</string>
+    <string name="settings_group_active_profile">Perfil ativo</string>
+    <string name="settings_group_current_server">Servidor atual</string>
+    <string name="settings_group_saved_servers">Servidores salvos</string>
+    <string name="settings_add_server">Adicionar servidor</string>
+    <string name="settings_server_active_badge">Ativo</string>
+    <string name="settings_server_edit_addresses">Editar endereços</string>
+    <string name="settings_local_network_permission_label">Acesso à rede local</string>
+    <string name="settings_local_network_permission_desc">Necessário no Android 17+ para descobrir e conectar-se a servidores na sua rede local.</string>
+    <string name="settings_local_network_permission_action">Permitir</string>
+    <plurals name="settings_summary_servers">
+        <item quantity="one">%1$s · %2$d servidor</item>
+        <item quantity="many">%1$s · %2$d servidores</item>
+        <item quantity="other">%1$s · %2$d servidores</item>
+    </plurals>
 </resources>

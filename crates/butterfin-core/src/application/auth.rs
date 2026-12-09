@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,9 @@ use crate::domain::{
 
 const DEFAULT_PIN_BACKOFF_BASE: Duration = Duration::from_secs(1);
 const DEFAULT_LOGOUT_TIMEOUT: Duration = Duration::from_millis(1_500);
+const CONNECT_CANDIDATE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PIN_BACKOFF_SHIFT: u32 = 2;
+const MAX_BROADCAST_TARGETS: usize = 16;
 
 #[derive(Debug, Clone, Copy)]
 struct PinAttemptState {
@@ -156,8 +159,12 @@ where
         Ok(session.summary())
     }
 
-    pub(crate) async fn discover_servers(&self) -> Vec<DiscoveredServer> {
-        self.media_server.discover_servers().await
+    pub(crate) async fn discover_servers(
+        &self,
+        broadcast_addresses: &[String],
+    ) -> Vec<DiscoveredServer> {
+        let targets = resolve_broadcast_targets(broadcast_addresses);
+        self.media_server.discover_servers(&targets).await
     }
 
     pub(crate) async fn ping(&self, server_url: &str) -> Result<ServerInfo, ButterfinError> {
@@ -338,19 +345,108 @@ where
         &self,
         server_url: &str,
     ) -> Result<ServerConnectionInfo, ButterfinError> {
-        let server_url = ServerUrl::parse(server_url)?;
-        let (info_res, qc_res, users_res) = tokio::join!(
-            self.media_server.ping(&server_url),
-            self.media_server.quick_connect_enabled(&server_url),
-            self.media_server.public_users(&server_url),
-        );
-        let info = info_res?;
+        let candidates = ServerUrl::connect_candidates(server_url)?;
+        let mut iter = candidates.into_iter();
+        let (resolved_url, info, quick_connect_enabled, public_users) =
+            match (iter.next(), iter.next()) {
+                (Some(single_url), None) => {
+                    let (info_res, qc_res, users_res) = tokio::join!(
+                        self.media_server.ping(&single_url),
+                        self.media_server.quick_connect_enabled(&single_url),
+                        self.media_server.public_users(&single_url),
+                    );
+                    let info = info_res?;
+                    (
+                        single_url,
+                        info,
+                        qc_res.unwrap_or(false),
+                        users_res.unwrap_or_default(),
+                    )
+                }
+                (Some(first), Some(second)) => {
+                    let mut all_candidates = vec![first, second];
+                    all_candidates.extend(iter);
+                    let (resolved_url, info) =
+                        self.resolve_connect_candidate(all_candidates).await?;
+                    let (qc_res, users_res) = tokio::join!(
+                        self.media_server.quick_connect_enabled(&resolved_url),
+                        self.media_server.public_users(&resolved_url),
+                    );
+                    (
+                        resolved_url,
+                        info,
+                        qc_res.unwrap_or(false),
+                        users_res.unwrap_or_default(),
+                    )
+                }
+                (None, _) => {
+                    return Err(ButterfinError::InvalidUrl {
+                        reason: "server URL cannot be empty".into(),
+                    });
+                }
+            };
         Ok(ServerConnectionInfo {
             info,
-            server_url: server_url.as_str().to_string(),
-            quick_connect_enabled: qc_res.unwrap_or(false),
-            public_users: users_res.unwrap_or_default(),
+            server_url: resolved_url.as_str().to_string(),
+            quick_connect_enabled,
+            public_users,
         })
+    }
+
+    async fn resolve_connect_candidate(
+        &self,
+        candidates: Vec<ServerUrl>,
+    ) -> Result<(ServerUrl, ServerInfo), ButterfinError> {
+        let total = candidates.len();
+        let mut join_set = tokio::task::JoinSet::new();
+        for (index, candidate) in candidates.iter().cloned().enumerate() {
+            let media_server = Arc::clone(&self.media_server);
+            join_set.spawn(async move {
+                let result = media_server
+                    .probe(&candidate, CONNECT_CANDIDATE_PROBE_TIMEOUT)
+                    .await;
+                (index, result)
+            });
+        }
+
+        let mut outcomes: Vec<Option<Result<ServerInfo, ButterfinError>>> = vec![None; total];
+        while let Some(joined) = join_set.join_next().await {
+            if let Ok((index, result)) = joined {
+                outcomes[index] = Some(result);
+                for (candidate_index, slot) in outcomes.iter_mut().enumerate() {
+                    match slot {
+                        Some(Ok(_)) => {
+                            join_set.abort_all();
+                            if let Some(Ok(info)) = slot.take()
+                                && let Some(resolved_url) = candidates.get(candidate_index).cloned()
+                            {
+                                return Ok((resolved_url, info));
+                            }
+                        }
+                        Some(Err(_)) => continue,
+                        None => break,
+                    }
+                }
+            }
+        }
+
+        let mut first_error = None;
+        for (candidate_index, slot) in outcomes.into_iter().enumerate() {
+            match slot {
+                Some(Ok(info)) => {
+                    if let Some(resolved_url) = candidates.get(candidate_index).cloned() {
+                        return Ok((resolved_url, info));
+                    }
+                }
+                Some(Err(err)) => {
+                    first_error.get_or_insert(err);
+                }
+                None => {}
+            }
+        }
+        Err(first_error.unwrap_or_else(|| ButterfinError::Network {
+            reason: "unable to reach server".into(),
+        }))
     }
 
     pub(crate) async fn initiate_quick_connect(
@@ -676,6 +772,29 @@ fn select_unverified_active_endpoint(
         .ok_or_else(|| ButterfinError::InvalidInput {
             reason: "at least one server URL is required".into(),
         })
+}
+
+fn resolve_broadcast_targets(raw: &[String]) -> Vec<Ipv4Addr> {
+    let mut seen = HashSet::new();
+    let mut targets = Vec::new();
+    seen.insert(Ipv4Addr::BROADCAST);
+    targets.push(Ipv4Addr::BROADCAST);
+
+    for entry in raw {
+        if targets.len() >= MAX_BROADCAST_TARGETS {
+            break;
+        }
+        let Ok(ip) = entry.trim().parse::<Ipv4Addr>() else {
+            continue;
+        };
+        if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() {
+            continue;
+        }
+        if seen.insert(ip) {
+            targets.push(ip);
+        }
+    }
+    targets
 }
 
 fn require_account_id(account_id: &str) -> Result<&str, ButterfinError> {

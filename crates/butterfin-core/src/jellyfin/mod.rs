@@ -6,6 +6,7 @@ mod mapper;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -251,8 +252,8 @@ fn map_sign_in_forbidden(err: ButterfinError) -> ButterfinError {
 }
 
 impl MediaServer for JellyfinServer {
-    async fn discover_servers(&self) -> Vec<DiscoveredServer> {
-        discovery::discover_servers().await
+    async fn discover_servers(&self, broadcast_targets: &[Ipv4Addr]) -> Vec<DiscoveredServer> {
+        discovery::discover_servers(broadcast_targets).await
     }
 
     async fn ping(&self, server_url: &ServerUrl) -> Result<ServerInfo, ButterfinError> {

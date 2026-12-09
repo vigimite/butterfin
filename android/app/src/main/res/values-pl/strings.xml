@@ -349,7 +349,6 @@
     <string name="settings_title">Ustawienia</string>
     <string name="settings_category_playback">Odtwarzanie</string>
     <string name="settings_category_appearance">Wygląd</string>
-    <string name="settings_category_account_server">Konto i serwer</string>
     <string name="settings_group_streaming">Strumieniowanie</string>
     <string name="settings_group_streaming_display">Strumieniowanie i obraz</string>
     <string name="settings_group_controls">Sterowanie</string>
@@ -376,7 +375,6 @@
     <string name="settings_home_layout_move_down">Przesuń sekcję „%1$s” w dół</string>
     <string name="settings_home_layout_toggle_visibility">Pokaż sekcję „%1$s” na ekranie głównym</string>
     <string name="settings_home_layout_reset">Przywróć domyślne</string>
-    <string name="settings_group_active_session">Aktywna sesja</string>
     <string name="settings_group_profile_pin">Kod PIN profilu</string>
     <string name="settings_group_library_maintenance">Konserwacja bibliotek</string>
     <string name="settings_group_application">Aplikacja</string>
@@ -485,7 +483,6 @@
     <string name="settings_server_url_label">Adres URL serwera</string>
     <string name="settings_endpoint_local">Lokalny</string>
     <string name="settings_endpoint_remote">Zdalny</string>
-    <string name="settings_group_server_connection">Połączenie z serwerem</string>
     <string name="settings_server_urls_label">Adresy serwera</string>
     <string name="settings_server_urls_both_configured">Lokalny i zdalny</string>
     <string name="settings_server_urls_local_only">Tylko lokalny</string>
@@ -566,4 +563,32 @@
     <string name="bitrate_mbps">%1$d&#160;Mb/s</string>
     <string name="bitrate_mbps_decimal">%1$.1f&#160;Mb/s</string>
     <string name="bitrate_kbps">%1$d&#160;kb/s</string>
+    <string name="action_remove">Usuń</string>
+    <string name="sign_in_server_url_placeholder">jellyfin.example.com lub 192.168.1.50:8096</string>
+    <string name="sign_in_saved_servers_tv_hint">Przytrzymaj OK, aby usunąć</string>
+    <string name="sign_in_remove_server">Usuń %1$s</string>
+    <string name="sign_in_local_servers_already_saved">Wykryte serwery lokalne są już na liście zapisanych serwerów.</string>
+    <string name="sign_in_local_network_permission_required">Zezwól na dostęp do sieci lokalnej, aby wykrywać serwery w sieci Wi-Fi lub LAN i się z nimi łączyć.</string>
+    <string name="sign_in_allow_local_network">Zezwól na sieć lokalną</string>
+    <string name="server_action_remove">Usuń serwer</string>
+    <string name="server_remove_confirm_title">Usunąć %1$s?</string>
+    <string name="server_remove_confirm_message">Spowoduje to usunięcie serwera oraz wszystkich zapisanych dla niego profili na tym urządzeniu.</string>
+    <string name="server_remove_active_confirm_message">Spowoduje to usunięcie aktywnego serwera, wylogowanie i usunięcie wszystkich zapisanych dla niego profili na tym urządzeniu.</string>
+    <string name="settings_category_account">Konto</string>
+    <string name="settings_category_servers">Serwery</string>
+    <string name="settings_group_active_profile">Aktywny profil</string>
+    <string name="settings_group_current_server">Bieżący serwer</string>
+    <string name="settings_group_saved_servers">Zapisane serwery</string>
+    <string name="settings_add_server">Dodaj serwer</string>
+    <string name="settings_server_active_badge">Aktywny</string>
+    <string name="settings_server_edit_addresses">Edytuj adresy</string>
+    <string name="settings_local_network_permission_label">Dostęp do sieci lokalnej</string>
+    <string name="settings_local_network_permission_desc">Wymagane w systemie Android 17+, aby wykrywać serwery w sieci lokalnej i się z nimi łączyć.</string>
+    <string name="settings_local_network_permission_action">Zezwól</string>
+    <plurals name="settings_summary_servers">
+        <item quantity="one">%1$s · %2$d serwer</item>
+        <item quantity="few">%1$s · %2$d serwery</item>
+        <item quantity="many">%1$s · %2$d serwerów</item>
+        <item quantity="other">%1$s · %2$d serwera</item>
+    </plurals>
 </resources>

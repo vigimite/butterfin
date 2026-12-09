@@ -140,8 +140,11 @@ impl ButterfinClient {
         self.clear_caches()
     }
 
-    pub async fn discover_servers(&self) -> Vec<DiscoveredServer> {
-        self.auth.discover_servers().await
+    pub async fn discover_servers(
+        &self,
+        broadcast_addresses: Vec<String>,
+    ) -> Vec<DiscoveredServer> {
+        self.auth.discover_servers(&broadcast_addresses).await
     }
 
     pub async fn ping_server(&self, server_url: String) -> Result<ServerInfo, ButterfinError> {
