@@ -354,6 +354,103 @@ object ButterfinIcons {
         }
     }
 
+    val Stop: ImageVector by lazy {
+        vector("Stop") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(6f, 6f)
+                horizontalLineTo(18f)
+                verticalLineTo(18f)
+                horizontalLineTo(6f)
+                close()
+            }
+        }
+    }
+
+    val Cast: ImageVector by lazy {
+        vector("Cast") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(21f, 3f)
+                horizontalLineTo(3f)
+                curveTo(1.9f, 3f, 1f, 3.9f, 1f, 5f)
+                verticalLineToRelative(3f)
+                horizontalLineToRelative(2f)
+                verticalLineTo(5f)
+                horizontalLineToRelative(18f)
+                verticalLineToRelative(14f)
+                horizontalLineToRelative(-7f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(7f)
+                curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f)
+                verticalLineTo(5f)
+                curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f)
+                close()
+                moveTo(1f, 18f)
+                verticalLineToRelative(3f)
+                horizontalLineToRelative(3f)
+                curveToRelative(0f, -1.66f, -1.34f, -3f, -3f, -3f)
+                close()
+                moveTo(1f, 14f)
+                verticalLineToRelative(2f)
+                curveToRelative(2.76f, 0f, 5f, 2.24f, 5f, 5f)
+                horizontalLineToRelative(2f)
+                curveToRelative(0f, -3.87f, -3.13f, -7f, -7f, -7f)
+                close()
+                moveTo(1f, 10f)
+                verticalLineToRelative(2f)
+                curveToRelative(4.97f, 0f, 9f, 4.03f, 9f, 9f)
+                horizontalLineToRelative(2f)
+                curveToRelative(0f, -6.08f, -4.93f, -11f, -11f, -11f)
+                close()
+            }
+        }
+    }
+
+    val CastConnected: ImageVector by lazy {
+        vector("CastConnected") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(1f, 18f)
+                verticalLineToRelative(3f)
+                horizontalLineToRelative(3f)
+                curveToRelative(0f, -1.66f, -1.34f, -3f, -3f, -3f)
+                close()
+                moveTo(1f, 14f)
+                verticalLineToRelative(2f)
+                curveToRelative(2.76f, 0f, 5f, 2.24f, 5f, 5f)
+                horizontalLineToRelative(2f)
+                curveToRelative(0f, -3.87f, -3.13f, -7f, -7f, -7f)
+                close()
+                moveTo(19f, 7f)
+                horizontalLineTo(5f)
+                verticalLineToRelative(1.63f)
+                curveToRelative(3.96f, 1.28f, 7.09f, 4.41f, 8.37f, 8.37f)
+                horizontalLineTo(19f)
+                verticalLineTo(7f)
+                close()
+                moveTo(1f, 10f)
+                verticalLineToRelative(2f)
+                curveToRelative(4.97f, 0f, 9f, 4.03f, 9f, 9f)
+                horizontalLineToRelative(2f)
+                curveToRelative(0f, -6.08f, -4.93f, -11f, -11f, -11f)
+                close()
+                moveTo(21f, 3f)
+                horizontalLineTo(3f)
+                curveTo(1.9f, 3f, 1f, 3.9f, 1f, 5f)
+                verticalLineToRelative(3f)
+                horizontalLineToRelative(2f)
+                verticalLineTo(5f)
+                horizontalLineToRelative(18f)
+                verticalLineToRelative(14f)
+                horizontalLineToRelative(-7f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(7f)
+                curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f)
+                verticalLineTo(5f)
+                curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f)
+                close()
+            }
+        }
+    }
+
     val SeekBack: ImageVector by lazy {
         vector("SeekBack") {
             path(fill = SolidColor(Color.White)) {

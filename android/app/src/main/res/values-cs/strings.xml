@@ -590,4 +590,14 @@
         <item quantity="many">%1$s · %2$d serveru</item>
         <item quantity="other">%1$s · %2$d serverů</item>
     </plurals>
+    <string name="remote_control_play_on_device">Přehrát na zařízení</string>
+    <string name="remote_control_connected_to">Připojeno k %1$s</string>
+    <string name="remote_control_this_device">Toto zařízení</string>
+    <string name="remote_control_this_device_desc">Přehrávat na tomto zařízení</string>
+    <string name="remote_control_previous">Předchozí</string>
+    <string name="remote_control_next">Další</string>
+    <string name="remote_control_stop">Zastavit</string>
+    <string name="remote_control_connected_ready">Připojeno · Připraveno k přehrání</string>
+    <string name="remote_control_no_devices">Žádná další zařízení Jellyfin nejsou momentálně online.</string>
+    <string name="remote_control_loading_devices">Vyhledávání zařízení…</string>
 </resources>

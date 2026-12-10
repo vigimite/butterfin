@@ -53,6 +53,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,6 +109,7 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
 import dev.butterfin.app.state.DEFAULT_SUBTITLE_STYLE
 import dev.butterfin.app.state.LanguageSettingsState
+import dev.butterfin.app.state.RemotePlaystateAction
 import dev.butterfin.app.state.RemoteSubtitleSearchState
 import dev.butterfin.app.state.RemoteSubtitleSource
 import dev.butterfin.app.state.canDismissRemoteSubtitleSearch
@@ -123,6 +125,8 @@ import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.MatchFrameRateMode
@@ -169,6 +173,12 @@ internal const val PLAYER_BUFFERING_INDICATOR_TEST_TAG = "player-buffering-indic
 internal const val PLAYER_OPTIONS_BADGE_TEST_TAG = "player-options-badge"
 internal const val PLAYER_ENDS_AT_TEST_TAG = "player-ends-at"
 private val OPTIONS_BADGE_SHAPE = RoundedCornerShape(999.dp)
+private val EMPTY_REMOTE_PLAYSTATE_EVENTS: SharedFlow<RemotePlaystateAction> = MutableSharedFlow()
+
+val LocalRemotePlaystateEvents =
+    staticCompositionLocalOf<SharedFlow<RemotePlaystateAction>> {
+        EMPTY_REMOTE_PLAYSTATE_EVENTS
+    }
 
 private enum class MobileButtonTone {
     Standard,
@@ -200,6 +210,7 @@ fun PlayerScreen(
     onRegisterPipHandlers: (((PipAction) -> Unit)?, (() -> Unit)?) -> Unit = { _, _ -> },
     remoteSubtitleSearch: RemoteSubtitleSearchState? = null,
     languageSettings: LanguageSettingsState = LanguageSettingsState(),
+    remotePlaystateEvents: SharedFlow<RemotePlaystateAction> = LocalRemotePlaystateEvents.current,
 ) {
     val isRemoteSubtitleSearchOpen =
         remoteSubtitleSearch != null &&
@@ -223,6 +234,11 @@ fun PlayerScreen(
             shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
             isRemoteSubtitleSearchOpen = isRemoteSubtitleSearchOpen,
         )
+    LaunchedEffect(controller, remotePlaystateEvents) {
+        remotePlaystateEvents.collect { action ->
+            controller.handleRemotePlaystate(action)
+        }
+    }
     PlayerScreenContent(
         plan = plan,
         controller = controller,

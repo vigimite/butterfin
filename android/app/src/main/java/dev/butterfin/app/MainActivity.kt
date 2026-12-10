@@ -27,6 +27,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,7 @@ import dev.butterfin.app.state.ButterfinViewModel
 import dev.butterfin.app.ui.mobile.MobileRoot
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_BACK_SECONDS
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_FORWARD_SECONDS
+import dev.butterfin.app.ui.player.LocalRemotePlaystateEvents
 import dev.butterfin.app.ui.shared.AppLocaleManager
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.butterfinColors
@@ -193,24 +195,29 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by vm.state.collectAsStateWithLifecycle()
 
-            ButterfinTheme(colors = butterfinColors(state.settings.accent)) {
-                if (isTv) {
-                    TvRoot(
-                        state = state,
-                        dispatch = vm::dispatch,
-                        idleTracker = idleTracker,
-                        loadIdleBackdrops = vm::loadIdleBackdrops,
-                        onExitApp = ::finish,
-                    )
-                } else {
-                    MobileRoot(
-                        state = state,
-                        dispatch = vm::dispatch,
-                        isInPictureInPictureMode = isInPipMode,
-                        shouldSuppressAutoPauseOnStop = ::shouldSuppressAutoPauseOnStop,
-                        onPipStateChanged = ::updatePipState,
-                        onRegisterPipHandlers = ::registerPipHandlers,
-                    )
+            CompositionLocalProvider(
+                LocalRemotePlaystateEvents provides vm.remotePlaystateEvents,
+            ) {
+                ButterfinTheme(colors = butterfinColors(state.settings.accent)) {
+                    if (isTv) {
+                        TvRoot(
+                            state = state,
+                            dispatch = vm::dispatch,
+                            idleTracker = idleTracker,
+                            loadIdleBackdrops = vm::loadIdleBackdrops,
+                            onExitApp = ::finish,
+                        )
+                    } else {
+                        MobileRoot(
+                            state = state,
+                            dispatch = vm::dispatch,
+                            remoteControl = vm.remoteControl,
+                            isInPictureInPictureMode = isInPipMode,
+                            shouldSuppressAutoPauseOnStop = ::shouldSuppressAutoPauseOnStop,
+                            onPipStateChanged = ::updatePipState,
+                            onRegisterPipHandlers = ::registerPipHandlers,
+                        )
+                    }
                 }
             }
         }

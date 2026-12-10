@@ -575,4 +575,14 @@
     <plurals name="settings_summary_servers">
         <item quantity="other">%1$s · %2$d 台服务器</item>
     </plurals>
+    <string name="remote_control_play_on_device">在设备上播放</string>
+    <string name="remote_control_connected_to">已连接到 %1$s</string>
+    <string name="remote_control_this_device">此设备</string>
+    <string name="remote_control_this_device_desc">在此设备上播放</string>
+    <string name="remote_control_previous">上一个</string>
+    <string name="remote_control_next">下一个</string>
+    <string name="remote_control_stop">停止</string>
+    <string name="remote_control_connected_ready">已连接 · 准备播放</string>
+    <string name="remote_control_no_devices">目前没有其他在线的 Jellyfin 设备。</string>
+    <string name="remote_control_loading_devices">正在查找设备…</string>
 </resources>

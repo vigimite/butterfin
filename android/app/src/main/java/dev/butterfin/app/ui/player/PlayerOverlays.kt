@@ -86,6 +86,8 @@ import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_MIN_MS
 import dev.butterfin.app.ui.shared.SUBTITLE_OFFSET_STEP_MS
 import dev.butterfin.app.ui.shared.audioNormalizationModeLabel
 import dev.butterfin.app.ui.shared.audioSyncHintLabel
+import dev.butterfin.app.ui.shared.audioTrackDetail
+import dev.butterfin.app.ui.shared.audioTrackTitle
 import dev.butterfin.app.ui.shared.bitrateBpsLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
 import dev.butterfin.app.ui.shared.episodeCodeText
@@ -96,6 +98,8 @@ import dev.butterfin.app.ui.shared.nextMode
 import dev.butterfin.app.ui.shared.previousMode
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.subtitleSyncHintLabel
+import dev.butterfin.app.ui.shared.subtitleTrackDetail
+import dev.butterfin.app.ui.shared.subtitleTrackTitle
 import dev.butterfin.app.ui.shared.topRoundedSheetBorder
 import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.AudioTrack
@@ -2478,30 +2482,12 @@ private fun buildPickerListItems(
 
         PlayerPicker.Audio -> {
             plan.audioTracks.map { track ->
-                val primary =
-                    track.title
-                        ?: track.language
-                        ?: stringResource(R.string.player_audio_fallback, track.index.toInt())
-                val detailParts =
-                    buildList {
-                        track.codec?.let { codec ->
-                            if (!primary.contains(codec, ignoreCase = true)) {
-                                add(codec)
-                            }
-                        }
-                        val ch =
-                            track.channelLayout ?: track.channels?.let {
-                                stringResource(R.string.player_stats_channels, it.toInt())
-                            }
-                        if (ch != null && !primary.contains(ch, ignoreCase = true)) {
-                            add(ch)
-                        }
-                    }
+                val primary = audioTrackTitle(track)
                 PickerListItem.Option(
                     PickerEntry(
                         key = "a-${track.index}",
                         title = primary,
-                        detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
+                        detail = audioTrackDetail(track, primary, separator),
                         selected = track.index == selectedAudioIndex,
                         action = PickerAction.Audio(track),
                     ),
@@ -2525,34 +2511,24 @@ private fun buildPickerListItems(
                 val forcedLabel = stringResource(R.string.player_subtitle_forced)
                 val burnInLabel = stringResource(R.string.player_subtitle_burn_in)
                 for (track in plan.subtitleTracks) {
-                    val primary =
-                        track.title
-                            ?: track.language
-                            ?: stringResource(R.string.player_subtitle_fallback, track.index.toInt())
-                    val detailParts =
-                        buildList {
-                            track.codec?.let { codec ->
-                                if (!primary.contains(codec, ignoreCase = true)) {
-                                    add(codec)
-                                }
-                            }
-                            if (track.isForced && !primary.contains(forcedLabel, ignoreCase = true)) {
-                                add(forcedLabel)
-                            }
-                            if (
-                                !track.directPlaySupported ||
-                                (plan.playMethod == PlayMethod.TRANSCODE && track.delivery == SubtitleDelivery.BURNED_IN)
-                            ) {
-                                add(burnInLabel)
-                            }
-                        }
+                    val primary = subtitleTrackTitle(track)
+                    val needsBurnIn =
+                        !track.directPlaySupported ||
+                            (plan.playMethod == PlayMethod.TRANSCODE && track.delivery == SubtitleDelivery.BURNED_IN)
                     val selection = SubtitleSelection.Track(track.index)
                     add(
                         PickerListItem.Option(
                             PickerEntry(
                                 key = "s-${track.index}",
                                 title = primary,
-                                detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(separator),
+                                detail =
+                                    subtitleTrackDetail(
+                                        track = track,
+                                        primary = primary,
+                                        forcedLabel = forcedLabel,
+                                        separator = separator,
+                                        burnInLabel = if (needsBurnIn) burnInLabel else null,
+                                    ),
                                 selected = selectedSubtitle == selection,
                                 action = PickerAction.Subtitle(selection),
                             ),

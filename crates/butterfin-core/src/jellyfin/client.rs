@@ -9,25 +9,27 @@ use crate::domain::{ButterfinError, DeviceIdentity};
 
 const CLIENT_NAME: &str = "Butterfin";
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+const WEBSOCKET_UPGRADE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
 pub(super) struct HttpClient {
     http: reqwest::Client,
+    ws_http: reqwest::Client,
 }
 
 impl HttpClient {
     pub(super) fn new(extra_root_certs_der: &[Vec<u8>]) -> Result<Self, ButterfinError> {
         let extra_ders = collect_unique_extra_root_certs_der(extra_root_certs_der);
-        let http = match build_reqwest_client_with_extra_ders(&extra_ders) {
-            Ok(http) => http,
+        let (http, ws_http) = match build_reqwest_clients_with_extra_ders(&extra_ders) {
+            Ok(clients) => clients,
             Err(err) if extra_ders.is_empty() => return Err(err),
             Err(_) => {
                 let mut valid_extra = Vec::with_capacity(extra_ders.len());
                 filter_usable_root_certs(&extra_ders, &mut valid_extra);
-                build_reqwest_client_with_extra_ders(&valid_extra)?
+                build_reqwest_clients_with_extra_ders(&valid_extra)?
             }
         };
-        Ok(Self { http })
+        Ok(Self { http, ws_http })
     }
 
     pub(super) async fn get_text(
@@ -133,6 +135,42 @@ impl HttpClient {
             .header(AUTHORIZATION, parse_auth_header(auth_header)?);
         send_and_read(req).await.map(|_| ())
     }
+
+    pub(super) async fn open_websocket(
+        &self,
+        url: &str,
+        auth_header: &str,
+    ) -> Result<reqwest_websocket::WebSocket, ButterfinError> {
+        use reqwest_websocket::Upgrade;
+
+        let auth = parse_auth_header(auth_header)?;
+        let upgrade = async {
+            let response = self
+                .ws_http
+                .get(url)
+                .version(reqwest::Version::HTTP_11)
+                .header(AUTHORIZATION, auth)
+                .upgrade()
+                .send()
+                .await
+                .map_err(classify_websocket_error)?;
+            if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+                return Err(classify_websocket_status(
+                    response.status(),
+                    "websocket authentication failed (HTTP 401)".into(),
+                ));
+            }
+            response
+                .into_websocket()
+                .await
+                .map_err(classify_websocket_error)
+        };
+        tokio::time::timeout(WEBSOCKET_UPGRADE_TIMEOUT, upgrade)
+            .await
+            .map_err(|_| ButterfinError::Network {
+                reason: "websocket upgrade timed out".into(),
+            })?
+    }
 }
 
 fn collect_unique_extra_root_certs_der(extra_root_certs_der: &[Vec<u8>]) -> Vec<&[u8]> {
@@ -153,9 +191,9 @@ fn collect_unique_extra_root_certs_der(extra_root_certs_der: &[Vec<u8>]) -> Vec<
     extra
 }
 
-fn build_reqwest_client_with_extra_ders(
+fn build_reqwest_clients_with_extra_ders(
     extra_ders: &[&[u8]],
-) -> Result<reqwest::Client, ButterfinError> {
+) -> Result<(reqwest::Client, reqwest::Client), ButterfinError> {
     let mut roots =
         Vec::with_capacity(webpki_root_certs::TLS_SERVER_ROOT_CERTS.len() + extra_ders.len());
     for der in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
@@ -173,7 +211,8 @@ fn build_reqwest_client_with_extra_ders(
         }
     }
 
-    reqwest::Client::builder()
+    let ws_roots = roots.clone();
+    let http = reqwest::Client::builder()
         .tls_certs_only(roots)
         .gzip(true)
         .connect_timeout(Duration::from_secs(5))
@@ -182,7 +221,17 @@ fn build_reqwest_client_with_extra_ders(
         .build()
         .map_err(|e| ButterfinError::Network {
             reason: format_error_chain(&e),
-        })
+        })?;
+    let ws_http = reqwest::Client::builder()
+        .tls_certs_only(ws_roots)
+        .http1_only()
+        .connect_timeout(WEBSOCKET_UPGRADE_TIMEOUT)
+        .user_agent(concat!("Butterfin/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| ButterfinError::Network {
+            reason: format_error_chain(&e),
+        })?;
+    Ok((http, ws_http))
 }
 
 fn are_usable_root_certs(certs_der: &[&[u8]]) -> bool {
@@ -320,6 +369,33 @@ fn classify_http_response(
     }
 
     Ok(body)
+}
+
+pub(super) fn classify_websocket_status(
+    status: reqwest::StatusCode,
+    detail: String,
+) -> ButterfinError {
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return ButterfinError::Auth {
+            reason: format!("websocket authentication failed (HTTP {})", status.as_u16()),
+        };
+    }
+    ButterfinError::Http {
+        status: status.as_u16(),
+        reason: detail,
+    }
+}
+
+fn classify_websocket_error(err: reqwest_websocket::Error) -> ButterfinError {
+    if let reqwest_websocket::Error::Handshake(
+        reqwest_websocket::HandshakeError::UnexpectedStatusCode(status),
+    ) = &err
+    {
+        return classify_websocket_status(*status, format_error_chain(&err));
+    }
+    ButterfinError::Network {
+        reason: format_error_chain(&err),
+    }
 }
 
 #[cfg(test)]

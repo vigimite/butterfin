@@ -2,6 +2,7 @@ mod client;
 mod discovery;
 mod dto;
 mod mapper;
+pub(crate) mod socket;
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -20,17 +21,18 @@ use crate::domain::{
     LibraryPage, LibraryQuery, LibraryScanStatus, LibrarySortBy, LibrarySummary, MediaCard,
     MediaRail, MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
     PlaybackRequest, PublicUser, QuickConnectAuthorizeOutcome, QuickConnectSession,
-    QuickConnectStatus, RailKind, RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery,
-    SearchScope, SearchTarget, SeriesOverview, ServerEndpoints, ServerInfo, ServerUrl, SortOrder,
-    SubtitleSelection, VideoCodec, VideoCodecPreference, WatchStatusFilter,
-    normalize_quick_connect_code,
+    QuickConnectStatus, RailKind, RemoteGeneralCommand, RemotePlaystateCommand, RemoteSession,
+    RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery, SearchScope, SearchTarget,
+    SeriesOverview, ServerEndpoints, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
+    VideoCodec, VideoCodecPreference, WatchStatusFilter, normalize_quick_connect_code,
 };
 
 use client::{HttpClient, append_query, build_auth_header, push_percent_encoded};
 use dto::{
     AuthByNameRequest, QuickConnectAuthRequest, RawAuthResponse, RawBaseItem, RawCollectionType,
     RawCulture, RawItemType, RawItemsResponse, RawMediaSegmentsResponse, RawPersonsResponse,
-    RawPublicUser, RawQuickConnectResult, RawRemoteSubtitleInfo, RawScheduledTask, decode,
+    RawPublicUser, RawQuickConnectResult, RawRemoteSubtitleInfo, RawScheduledTask, RawSessionInfo,
+    decode,
 };
 
 const OVERVIEW_FIELD: &str = "Overview";
@@ -230,6 +232,24 @@ impl JellyfinServer {
         let url = build_media_segments_url(base, item_id);
         let response = self.client.get_text(&url, Some(auth)).await;
         parse_media_segments_response(response)
+    }
+
+    pub(crate) async fn open_websocket(
+        &self,
+        url: &str,
+        auth_header: &str,
+    ) -> Result<reqwest_websocket::WebSocket, ButterfinError> {
+        self.client.open_websocket(url, auth_header).await
+    }
+
+    pub(crate) async fn report_capabilities(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+    ) -> Result<(), ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let (url, payload) = build_capabilities_request(session.server_url.as_str());
+        self.client.post_json_empty(&url, &auth, &payload).await
     }
 }
 
@@ -978,6 +998,205 @@ impl MediaServer for JellyfinServer {
         let body = self.client.get_text(&url, Some(&auth)).await?;
         let tasks: Vec<RawScheduledTask> = decode(&body)?;
         Ok(mapper::map_library_scan_status(tasks))
+    }
+
+    async fn list_remote_sessions(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        widths: ImageWidths,
+    ) -> Result<Vec<RemoteSession>, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let base = session.server_url.as_str();
+        let url = build_list_sessions_url(base, &session.user_id);
+        let body = self.client.get_text(&url, Some(&auth)).await?;
+        let raw_sessions: Vec<RawSessionInfo> = decode(&body)?;
+        Ok(mapper::map_remote_sessions(
+            base,
+            &identity.device_id,
+            raw_sessions,
+            widths,
+        ))
+    }
+
+    async fn send_remote_play(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        target_session_id: &str,
+        item_id: &ItemId,
+        start_position_ms: Option<u64>,
+        media_source_id: Option<&str>,
+    ) -> Result<(), ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let url = build_remote_play_url(
+            session.server_url.as_str(),
+            target_session_id,
+            item_id,
+            start_position_ms,
+            media_source_id,
+        );
+        self.client.post_empty(&url, &auth).await
+    }
+
+    async fn send_remote_playstate(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        target_session_id: &str,
+        command: RemotePlaystateCommand,
+        seek_position_ms: Option<u64>,
+    ) -> Result<(), ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let url = build_remote_playstate_url(
+            session.server_url.as_str(),
+            target_session_id,
+            command,
+            seek_position_ms,
+        )?;
+        self.client.post_empty(&url, &auth).await
+    }
+
+    async fn send_remote_command(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        target_session_id: &str,
+        command: RemoteGeneralCommand,
+    ) -> Result<(), ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let (url, payload) =
+            build_remote_command_request(session.server_url.as_str(), target_session_id, command);
+        self.client.post_json_empty(&url, &auth, &payload).await
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct GeneralCommandIndexArgs {
+    index: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct GeneralCommandPayload {
+    name: &'static str,
+    arguments: GeneralCommandIndexArgs,
+}
+
+fn build_remote_command_request(
+    base: &str,
+    target_session_id: &str,
+    command: RemoteGeneralCommand,
+) -> (String, GeneralCommandPayload) {
+    let url = format!(
+        "{base}/Sessions/{}/Command",
+        encode_path_segment(target_session_id)
+    );
+    let (name, index) = match command {
+        RemoteGeneralCommand::SetAudioStreamIndex { index } => {
+            ("SetAudioStreamIndex", index.to_string())
+        }
+        RemoteGeneralCommand::SetSubtitleStreamIndex { selection } => {
+            let raw = match selection {
+                SubtitleSelection::Off => "-1".to_owned(),
+                SubtitleSelection::Track { index } => index.to_string(),
+            };
+            ("SetSubtitleStreamIndex", raw)
+        }
+    };
+    (
+        url,
+        GeneralCommandPayload {
+            name,
+            arguments: GeneralCommandIndexArgs { index },
+        },
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct SessionCapabilitiesPayload {
+    playable_media_types: &'static [&'static str],
+    supported_commands: &'static [&'static str],
+    supports_media_control: bool,
+}
+
+fn build_list_sessions_url(base: &str, user_id: &str) -> String {
+    append_query(
+        &format!("{base}/Sessions"),
+        &[("controllableByUserId", user_id)],
+    )
+}
+
+fn build_capabilities_request(base: &str) -> (String, SessionCapabilitiesPayload) {
+    (
+        format!("{base}/Sessions/Capabilities/Full"),
+        SessionCapabilitiesPayload {
+            playable_media_types: &["Video"],
+            supported_commands: &["SetAudioStreamIndex", "SetSubtitleStreamIndex"],
+            supports_media_control: true,
+        },
+    )
+}
+
+fn build_remote_play_url(
+    base: &str,
+    target_session_id: &str,
+    item_id: &ItemId,
+    start_position_ms: Option<u64>,
+    media_source_id: Option<&str>,
+) -> String {
+    let endpoint = format!(
+        "{base}/Sessions/{}/Playing",
+        encode_path_segment(target_session_id)
+    );
+    let mut query: Vec<(&str, String)> = vec![
+        ("playCommand", "PlayNow".into()),
+        ("itemIds", item_id.as_str().into()),
+    ];
+    if let Some(position_ms) = start_position_ms {
+        query.push((
+            "startPositionTicks",
+            presentation::ms_to_ticks(position_ms).to_string(),
+        ));
+    }
+    if let Some(source_id) = media_source_id.map(str::trim).filter(|id| !id.is_empty()) {
+        query.push(("mediaSourceId", source_id.into()));
+    }
+    append_query(&endpoint, &query)
+}
+
+fn build_remote_playstate_url(
+    base: &str,
+    target_session_id: &str,
+    command: RemotePlaystateCommand,
+    seek_position_ms: Option<u64>,
+) -> Result<String, ButterfinError> {
+    let endpoint = format!(
+        "{base}/Sessions/{}/Playing/{}",
+        encode_path_segment(target_session_id),
+        command.as_jellyfin_str()
+    );
+    match command {
+        RemotePlaystateCommand::Seek => {
+            let Some(position_ms) = seek_position_ms else {
+                return Err(ButterfinError::InvalidInput {
+                    reason: "seek command requires seek_position_ms".into(),
+                });
+            };
+            let ticks = presentation::ms_to_ticks(position_ms).to_string();
+            Ok(append_query(
+                &endpoint,
+                &[("seekPositionTicks", ticks.as_str())],
+            ))
+        }
+        RemotePlaystateCommand::PlayPause
+        | RemotePlaystateCommand::Pause
+        | RemotePlaystateCommand::Unpause
+        | RemotePlaystateCommand::Stop
+        | RemotePlaystateCommand::NextTrack
+        | RemotePlaystateCommand::PreviousTrack => Ok(endpoint),
     }
 }
 
@@ -6870,5 +7089,161 @@ mod tests {
         )
         .await;
         assert!(matches!(auth_err, Err(ButterfinError::Auth { .. })));
+    }
+
+    #[test]
+    fn builds_remote_session_requests_and_maps_controllable_sessions() {
+        assert_eq!(
+            build_list_sessions_url("https://jf.local", "user-1"),
+            "https://jf.local/Sessions?controllableByUserId=user-1"
+        );
+        let (cap_url, cap_payload) = build_capabilities_request("https://jf.local");
+        assert_eq!(cap_url, "https://jf.local/Sessions/Capabilities/Full");
+        assert_eq!(
+            serde_json::to_value(cap_payload).unwrap(),
+            serde_json::json!({
+                "PlayableMediaTypes": ["Video"],
+                "SupportedCommands": ["SetAudioStreamIndex", "SetSubtitleStreamIndex"],
+                "SupportsMediaControl": true
+            })
+        );
+        let (audio_cmd_url, audio_cmd_body) = build_remote_command_request(
+            "https://jf.local",
+            "sess/1",
+            RemoteGeneralCommand::SetAudioStreamIndex { index: 2 },
+        );
+        assert_eq!(audio_cmd_url, "https://jf.local/Sessions/sess%2F1/Command");
+        assert_eq!(
+            serde_json::to_value(audio_cmd_body).unwrap(),
+            serde_json::json!({"Name": "SetAudioStreamIndex", "Arguments": {"Index": "2"}})
+        );
+        let (_, sub_off_body) = build_remote_command_request(
+            "https://jf.local",
+            "sess-1",
+            RemoteGeneralCommand::SetSubtitleStreamIndex {
+                selection: SubtitleSelection::Off,
+            },
+        );
+        assert_eq!(
+            serde_json::to_value(sub_off_body).unwrap(),
+            serde_json::json!({"Name": "SetSubtitleStreamIndex", "Arguments": {"Index": "-1"}})
+        );
+
+        let item = ItemId::parse("mov-42").unwrap();
+        assert_eq!(
+            build_remote_play_url(
+                "https://jf.local",
+                "sess/1",
+                &item,
+                Some(90_000),
+                Some("src-7")
+            ),
+            "https://jf.local/Sessions/sess%2F1/Playing?playCommand=PlayNow&itemIds=mov-42&startPositionTicks=900000000&mediaSourceId=src-7"
+        );
+        assert_eq!(
+            build_remote_play_url("https://jf.local", "sess-1", &item, None, None),
+            "https://jf.local/Sessions/sess-1/Playing?playCommand=PlayNow&itemIds=mov-42"
+        );
+        assert_eq!(
+            build_remote_playstate_url(
+                "https://jf.local",
+                "sess-1",
+                RemotePlaystateCommand::PlayPause,
+                None
+            )
+            .unwrap(),
+            "https://jf.local/Sessions/sess-1/Playing/PlayPause"
+        );
+        assert_eq!(
+            build_remote_playstate_url(
+                "https://jf.local",
+                "sess-1",
+                RemotePlaystateCommand::Seek,
+                Some(120_000)
+            )
+            .unwrap(),
+            "https://jf.local/Sessions/sess-1/Playing/Seek?seekPositionTicks=1200000000"
+        );
+        assert!(matches!(
+            build_remote_playstate_url(
+                "https://jf.local",
+                "sess-1",
+                RemotePlaystateCommand::Seek,
+                None
+            ),
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+
+        let raw: Vec<RawSessionInfo> = decode(
+            &serde_json::json!([
+                {"Id":null,"DeviceId":null,"DeviceName":null,"Client":null,"SupportsRemoteControl":null,"SupportedCommands":null},
+                {"Id":"s-self","DeviceId":"own-phone","DeviceName":"Pixel 8","Client":"Butterfin","SupportsRemoteControl":true},
+                {"Id":"s-stale","DeviceId":"tv-stale","DeviceName":"Closed TV","Client":"Butterfin","SupportsRemoteControl":false,"Capabilities":{"SupportsMediaControl":true,"SupportedCommands":null}},
+                {"Id":"s-tv-play","DeviceId":"tv-living","DeviceName":"Living Room TV","Client":"Butterfin","UserName":"alice","SupportsRemoteControl":true,"LastActivityDate":"2026-12-10T10:05:00Z",
+                    "SupportedCommands":["SetAudioStreamIndex","SetSubtitleStreamIndex"],
+                    "NowPlayingItem":{"Id":"ep-1","Name":"One Way Out","Type":"Episode","SeriesName":"Andor","SeriesId":"ser-1","SeriesPrimaryImageTag":"tag-ser","ImageTags":{"Primary":"tag-ep-still"},"ParentIndexNumber":1,"IndexNumber":10,"RunTimeTicks":28000000000u64,
+                        "MediaStreams":[
+                            {"Index":1,"Type":"Audio","Language":"eng","Codec":"eac3","Channels":6,"ChannelLayout":"5.1","DisplayTitle":"English (5.1)","IsDefault":true},
+                            {"Index":2,"Type":"Audio","Language":"jpn","Codec":"aac","Channels":2,"DisplayTitle":"Japanese"},
+                            {"Index":3,"Type":"Subtitle","Language":"eng","Codec":"srt","DisplayTitle":"English","IsForced":false}
+                        ]},
+                    "PlayState":{"PositionTicks":6000000000i64,"IsPaused":true,"AudioStreamIndex":2,"SubtitleStreamIndex":3}},
+                {"Id":"s-tv-dup","DeviceId":"tv-living","DeviceName":"Living Room TV","Client":"Butterfin","SupportsRemoteControl":true,"LastActivityDate":"2026-12-10T10:01:00Z"},
+                {"Id":"s-bed-new","DeviceId":"tv-bedroom","DeviceName":"Bedroom TV","Client":"Butterfin","SupportsRemoteControl":true,"LastActivityDate":"2026-12-10T10:09:00Z",
+                    "NowPlayingItem":{"Id":"mov-1","Name":"Dune","Type":"Movie","ImageTags":{"Primary":"tag-mov"},"MediaStreams":null,"MediaSources":[{"Id":"ms-1","RunTimeTicks":90000000000u64,"MediaStreams":[]}]},
+                    "PlayState":{"PositionTicks":-1,"IsPaused":null,"MediaSourceId":"ms-1"}},
+                {"Id":"s-bed-old","DeviceId":"tv-bedroom","DeviceName":"Bedroom TV","Client":"Butterfin","SupportsRemoteControl":true,"LastActivityDate":"2026-12-10T10:02:00Z"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+
+        let mapped = mapper::map_remote_sessions(
+            "https://jf.local",
+            "own-phone",
+            raw,
+            crate::domain::DisplayProfile::Mobile.image_widths(),
+        );
+        assert_eq!(mapped.len(), 2);
+        assert_eq!(mapped[0].session_id, "s-bed-new");
+        assert_eq!(mapped[0].device_id, "tv-bedroom");
+        assert!(!mapped[0].supports_audio_stream_selection);
+        assert!(!mapped[0].supports_subtitle_stream_selection);
+        let bed_np = mapped[0].now_playing.as_ref().unwrap();
+        assert!(!bed_np.is_episode);
+        assert_eq!(bed_np.position_ms, 0);
+        assert_eq!(bed_np.duration_ms, Some(9_000_000));
+        assert!(
+            bed_np
+                .image_url
+                .as_deref()
+                .unwrap()
+                .contains("/Items/mov-1/Images/Primary")
+        );
+        assert_eq!(mapped[1].session_id, "s-tv-play");
+        assert!(mapped[1].supports_audio_stream_selection);
+        assert!(mapped[1].supports_subtitle_stream_selection);
+        let np = mapped[1].now_playing.as_ref().unwrap();
+        assert!(np.is_episode);
+        assert_eq!(
+            (
+                np.item_id.as_str(),
+                np.title.as_str(),
+                np.position_ms,
+                np.duration_ms,
+                np.is_paused
+            ),
+            ("ep-1", "Andor", 600_000, Some(2_800_000), true)
+        );
+        assert_eq!(np.audio_tracks.len(), 2);
+        assert_eq!(np.subtitle_tracks.len(), 1);
+        assert_eq!(np.selected_audio_index, Some(2));
+        assert_eq!(np.selected_subtitle, SubtitleSelection::Track { index: 3 });
+        assert!(
+            np.image_url
+                .as_deref()
+                .unwrap()
+                .contains("/Items/ser-1/Images/Primary")
+        );
     }
 }

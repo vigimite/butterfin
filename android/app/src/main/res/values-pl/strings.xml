@@ -591,4 +591,14 @@
         <item quantity="many">%1$s · %2$d serwerów</item>
         <item quantity="other">%1$s · %2$d serwera</item>
     </plurals>
+    <string name="remote_control_play_on_device">Odtwarzaj na urządzeniu</string>
+    <string name="remote_control_connected_to">Połączono z %1$s</string>
+    <string name="remote_control_this_device">To urządzenie</string>
+    <string name="remote_control_this_device_desc">Odtwarzaj na tym urządzeniu</string>
+    <string name="remote_control_previous">Poprzedni</string>
+    <string name="remote_control_next">Następny</string>
+    <string name="remote_control_stop">Zatrzymaj</string>
+    <string name="remote_control_connected_ready">Połączono · Gotowe do odtwarzania</string>
+    <string name="remote_control_no_devices">Żadne inne urządzenia Jellyfin nie są obecnie online.</string>
+    <string name="remote_control_loading_devices">Wyszukiwanie urządzeń…</string>
 </resources>

@@ -8,10 +8,10 @@ use crate::domain::{
     ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions,
     LibraryKind, LibraryScanStatus, LibrarySummary, MediaBadges, MediaCard, MediaKind,
     MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit, PlayMethod,
-    PlaybackChapter, PlaybackPlan, PublicUser, QuickConnectSession, RemoteSubtitleResult,
-    SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec, SubtitleDelivery, SubtitleMode,
-    SubtitleSelection, SubtitleTrack, TrickplayTrack, VideoResolutionTier, normalize_language_code,
-    parse_remote_subtitle_id,
+    PlaybackChapter, PlaybackPlan, PublicUser, QuickConnectSession, RemoteNowPlaying,
+    RemoteSession, RemoteSubtitleResult, SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec,
+    SubtitleDelivery, SubtitleMode, SubtitleSelection, SubtitleTrack, TrickplayTrack,
+    VideoResolutionTier, normalize_language_code, parse_remote_subtitle_id,
 };
 
 use super::client::append_query;
@@ -20,7 +20,7 @@ use super::dto::{
     RawMediaSegment, RawMediaSegmentType, RawMediaSource, RawMediaStream, RawPerson,
     RawPlaybackInfoResponse, RawPublicServerInfo, RawPublicUser, RawQueryFilters,
     RawQuickConnectResult, RawRemoteSubtitleInfo, RawScheduledTask, RawScheduledTaskState,
-    RawStreamType, RawTrickplayInfo, RawTrickplayMap, RawUserProfile, decode,
+    RawSessionInfo, RawStreamType, RawTrickplayInfo, RawTrickplayMap, RawUserProfile, decode,
 };
 
 const MAX_DETAIL_GENRES: usize = 5;
@@ -59,6 +59,14 @@ const BACKDROP_CARD_SLOTS: &[ImageSlot] = &[
 const POSTER_CARD_SLOTS: &[ImageSlot] = &[
     ImageSlot::Primary,
     ImageSlot::SeriesPrimary,
+    ImageSlot::Backdrop,
+    ImageSlot::Thumb,
+];
+
+const REMOTE_EPISODE_POSTER_SLOTS: &[ImageSlot] = &[
+    ImageSlot::SeriesPrimary,
+    ImageSlot::Primary,
+    ImageSlot::ParentBackdrop,
     ImageSlot::Backdrop,
     ImageSlot::Thumb,
 ];
@@ -176,6 +184,148 @@ pub(super) fn map_library_scan_status(tasks: Vec<RawScheduledTask>) -> LibrarySc
         is_running,
         progress_percent,
     }
+}
+
+pub(super) fn map_remote_sessions(
+    base_url: &str,
+    own_device_id: &str,
+    raw_sessions: Vec<RawSessionInfo>,
+    widths: ImageWidths,
+) -> Vec<RemoteSession> {
+    let own = own_device_id.trim();
+    let mut by_device: HashMap<String, (Option<String>, RemoteSession)> = HashMap::new();
+    for raw in raw_sessions {
+        let (Some(session_id), Some(device_id)) = (
+            non_empty_trimmed(Some(raw.id.as_str())),
+            non_empty_trimmed(Some(raw.device_id.as_str())),
+        ) else {
+            continue;
+        };
+        if device_id == own || !raw.supports_remote_control {
+            continue;
+        }
+        let client_name = non_empty_trimmed(Some(raw.client.as_str())).unwrap_or_default();
+        let device_name = non_empty_trimmed(Some(raw.device_name.as_str()))
+            .or_else(|| (!client_name.is_empty()).then(|| client_name.clone()))
+            .unwrap_or_else(|| device_id.clone());
+        let has_command = |expected: &str| {
+            raw.supported_commands
+                .iter()
+                .chain(
+                    raw.capabilities
+                        .as_ref()
+                        .into_iter()
+                        .flat_map(|caps| caps.supported_commands.iter()),
+                )
+                .any(|cmd| cmd.trim().eq_ignore_ascii_case(expected))
+        };
+        let supports_audio_stream_selection = has_command("SetAudioStreamIndex");
+        let supports_subtitle_stream_selection = has_command("SetSubtitleStreamIndex");
+        let activity = non_empty_trimmed(raw.last_activity_date.as_deref());
+        let now_playing = raw.now_playing_item.and_then(|mut item| {
+            let item_id = non_empty_trimmed(Some(item.id.as_str()))?;
+            let is_episode = item.item_type == RawItemType::Episode;
+            let (title, subtitle) = map_item_titles(&item);
+            let ps = raw.play_state.as_ref();
+            let active_source_id = ps
+                .and_then(|s| s.media_source_id.as_deref())
+                .and_then(|s| non_empty_trimmed(Some(s)));
+            let matched_source = active_source_id
+                .as_deref()
+                .and_then(|sid| item.media_sources.iter_mut().find(|src| src.id == sid));
+            let matched_source_duration = matched_source
+                .as_ref()
+                .and_then(|src| src.run_time_ticks)
+                .filter(|&t| t > 0);
+            let matched_source_streams = matched_source
+                .filter(|src| !src.media_streams.is_empty())
+                .map(|src| std::mem::take(&mut src.media_streams));
+            let raw_streams = matched_source_streams
+                .or_else(|| {
+                    (!item.media_streams.is_empty())
+                        .then(|| std::mem::take(&mut item.media_streams))
+                })
+                .or_else(|| {
+                    item.media_sources
+                        .iter_mut()
+                        .find(|src| !src.media_streams.is_empty())
+                        .map(|src| std::mem::take(&mut src.media_streams))
+                })
+                .unwrap_or_default();
+            let mut audio_tracks = Vec::new();
+            let mut subtitle_tracks = Vec::new();
+            for stream in raw_streams {
+                match stream.stream_type {
+                    RawStreamType::Audio => audio_tracks.push(map_audio_track(stream)),
+                    RawStreamType::Subtitle => {
+                        subtitle_tracks.push(map_subtitle_track(base_url, stream));
+                    }
+                    RawStreamType::Video | RawStreamType::Other => {}
+                }
+            }
+            let selected_audio_index = ps
+                .and_then(|s| s.audio_stream_index)
+                .and_then(|idx| u32::try_from(idx).ok());
+            let selected_subtitle = ps
+                .and_then(|s| s.subtitle_stream_index)
+                .and_then(|idx| u32::try_from(idx).ok())
+                .map_or(SubtitleSelection::Off, |index| SubtitleSelection::Track {
+                    index,
+                });
+            let position_ms = ps
+                .and_then(|s| s.position_ticks)
+                .and_then(|t| u64::try_from(t).ok())
+                .map_or(0, presentation::ticks_to_ms);
+            let duration_ms = matched_source_duration
+                .or_else(|| item.run_time_ticks.filter(|&t| t > 0))
+                .map(presentation::ticks_to_ms);
+            let artwork_slots = if is_episode {
+                REMOTE_EPISODE_POSTER_SLOTS
+            } else {
+                POSTER_CARD_SLOTS
+            };
+            Some(RemoteNowPlaying {
+                item_id,
+                title,
+                subtitle,
+                is_episode,
+                position_ms,
+                duration_ms,
+                is_paused: ps.is_some_and(|s| s.is_paused),
+                image_url: resolve_image_url(base_url, &item, widths.poster_px, artwork_slots),
+                audio_tracks,
+                subtitle_tracks,
+                selected_audio_index,
+                selected_subtitle,
+            })
+        });
+        let candidate = RemoteSession {
+            session_id,
+            device_id: device_id.clone(),
+            device_name,
+            client_name,
+            user_name: non_empty_trimmed(raw.user_name.as_deref()),
+            supports_audio_stream_selection,
+            supports_subtitle_stream_selection,
+            now_playing,
+        };
+        let should_replace = by_device
+            .get(&device_id)
+            .is_none_or(|(existing_act, existing)| {
+                (candidate.now_playing.is_some(), activity.as_deref())
+                    > (existing.now_playing.is_some(), existing_act.as_deref())
+            });
+        if should_replace {
+            by_device.insert(device_id, (activity, candidate));
+        }
+    }
+    let mut sessions: Vec<RemoteSession> = by_device.into_values().map(|(_, s)| s).collect();
+    sessions.sort_by(|a, b| {
+        super::cmp_ascii_case_insensitive(&a.device_name, &b.device_name)
+            .then_with(|| super::cmp_ascii_case_insensitive(&a.client_name, &b.client_name))
+            .then_with(|| a.device_id.cmp(&b.device_id))
+    });
+    sessions
 }
 
 pub(super) fn map_public_users(base_url: &str, raw_users: Vec<RawPublicUser>) -> Vec<PublicUser> {

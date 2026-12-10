@@ -575,4 +575,14 @@
     <plurals name="settings_summary_servers">
         <item quantity="other">%1$s · %2$d台のサーバー</item>
     </plurals>
+    <string name="remote_control_play_on_device">デバイスで再生</string>
+    <string name="remote_control_connected_to">%1$s に接続中</string>
+    <string name="remote_control_this_device">このデバイス</string>
+    <string name="remote_control_this_device_desc">このデバイスで再生</string>
+    <string name="remote_control_previous">前へ</string>
+    <string name="remote_control_next">次へ</string>
+    <string name="remote_control_stop">停止</string>
+    <string name="remote_control_connected_ready">接続済み · 再生準備完了</string>
+    <string name="remote_control_no_devices">現在オンラインの他の Jellyfin デバイスはありません。</string>
+    <string name="remote_control_loading_devices">デバイスを検索中…</string>
 </resources>

@@ -38,6 +38,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -91,6 +92,7 @@ import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SeriesSubtitlePreference
 import uniffi.butterfin_core.SeriesTrackPreference
+import uniffi.butterfin_core.ServerPushEvent
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.StartupBehavior
@@ -177,6 +179,13 @@ private data class ReadySessionCacheSnapshot(
     val savedServers: List<SavedServer>,
 )
 
+private data class LastReportedPlayback(
+    val playSessionId: String,
+    val positionMs: Long,
+    val audioStreamIndex: UInt?,
+    val subtitleSelection: SubtitleSelection,
+)
+
 private enum class LoadSlot {
     PROFILE_ACTION,
     DISCOVER_SERVERS,
@@ -252,6 +261,7 @@ class ButterfinViewModel(
     application: Application,
 ) : AndroidViewModel(application) {
     private var client: ButterfinClient? = null
+    private var remoteGateway: RemoteControlGateway? = null
     private var presetOptions: PresetOptions? = null
     private var cachedHdrCapabilities: HdrCapabilities? = null
     private var baseAboutInfo: AppAboutInfo? = null
@@ -286,6 +296,7 @@ class ButterfinViewModel(
     private var confirmedHomeLayout: HomeLayoutPreferences? = null
     private val playbackReportMutex = Mutex()
     private val closedPlaySessions = LinkedHashSet<String>()
+    private var lastReportedPlayback: LastReportedPlayback? = null
     private val pendingPlayedUpdates = mutableSetOf<String>()
     private val pendingFavoriteUpdates = mutableSetOf<String>()
     private val pendingResumeClears = mutableSetOf<String>()
@@ -298,6 +309,18 @@ class ButterfinViewModel(
 
     private val _state = MutableStateFlow<AppUiState>(AppUiState.Booting())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
+
+    private val remoteCoordinator =
+        RemoteControlCoordinator(
+            scope = viewModelScope,
+            gateway = ::currentRemoteGateway,
+            isTv = { isTvProfile },
+            currentGeneration = { sessionGeneration },
+            onLaunchLocalPlayback = ::launchRemoteLocalPlayback,
+            onSessionAuthError = ::handleSessionAuthError,
+        )
+    val remoteControl: StateFlow<RemoteControlState> = remoteCoordinator.remoteControl
+    val remotePlaystateEvents: SharedFlow<RemotePlaystateAction> = remoteCoordinator.remotePlaystateEvents
 
     fun dispatch(event: AppEvent) {
         when (event) {
@@ -695,6 +718,40 @@ class ButterfinViewModel(
             AppEvent.DismissRemoteSubtitleSearch -> {
                 dismissRemoteSubtitleSearch()
             }
+
+            AppEvent.OpenRemoteDevicePicker -> remoteCoordinator.openDevicePicker()
+
+            AppEvent.OpenRemoteControls -> remoteCoordinator.openControls()
+
+            AppEvent.DismissRemoteSheet -> remoteCoordinator.dismissSheet()
+
+            AppEvent.RefreshRemoteSessions -> remoteCoordinator.refreshSessions()
+
+            is AppEvent.SelectRemoteDevice -> {
+                if (!isTvProfile && event.deviceId != null) {
+                    cancelSlot(LoadSlot.PLAYBACK)
+                    updateReady { if (it.isOpeningPlayback) it.copy(isOpeningPlayback = false) else it }
+                }
+                remoteCoordinator.selectDevice(event.deviceId)
+            }
+
+            AppEvent.RemotePlayPause -> remoteCoordinator.sendPlayPause()
+
+            is AppEvent.RemoteSeekBy -> remoteCoordinator.sendSeekBy(event.deltaMs)
+
+            is AppEvent.RemoteSeekTo -> remoteCoordinator.sendSeekTo(event.positionMs)
+
+            AppEvent.RemotePreviousTrack -> remoteCoordinator.sendPreviousTrack()
+
+            AppEvent.RemoteNextTrack -> remoteCoordinator.sendNextTrack()
+
+            AppEvent.RemoteStop -> remoteCoordinator.sendStop()
+
+            is AppEvent.RemoteSelectAudioTrack -> remoteCoordinator.sendSelectAudioTrack(event.index)
+
+            is AppEvent.RemoteSelectSubtitleTrack -> remoteCoordinator.sendSelectSubtitleTrack(event.selection)
+
+            AppEvent.DismissRemoteControlError -> remoteCoordinator.clearError()
         }
     }
 
@@ -817,6 +874,7 @@ class ButterfinViewModel(
             if (current.ready.currentDestination == AppDestination.Settings) {
                 loadLibraryScanAvailability()
             }
+            remoteCoordinator.onAppForegrounded(isReady = true)
         } else if (shouldResumeQuickConnectPolling(isAppForegrounded = true, state = current)) {
             resumeQuickConnectPolling()
         }
@@ -827,6 +885,7 @@ class ButterfinViewModel(
         isAppForegrounded = false
         pauseLibraryScanPolling()
         pauseQuickConnectPolling()
+        remoteCoordinator.onAppBackgrounded()
     }
 
     fun bootstrap(isTv: Boolean) {
@@ -970,6 +1029,7 @@ class ButterfinViewModel(
                 clearError = snapshot.cacheError == null,
                 recheckEndpointFirst = activeSession.hasDualEndpoints(),
             )
+            syncRemoteReceiver()
         }
     }
 
@@ -1139,12 +1199,24 @@ class ButterfinViewModel(
         pendingFavoriteUpdates.clear()
         pendingResumeClears.clear()
         closedPlaySessions.clear()
+        lastReportedPlayback = null
         cancelAllSlots(except = exceptSlot)
         cancelLanguagePrefsWrites()
         cancelLibraryPrefsWrites()
         cancelSeriesTrackPrefsWrites()
         cancelHomeLayoutWrites()
+        remoteCoordinator.resetForSessionChange()
         return sessionGeneration
+    }
+
+    private fun currentRemoteGateway(): RemoteControlGateway? =
+        remoteGateway ?: client?.let { ButterfinRemoteControlGateway(it).also { gw -> remoteGateway = gw } }
+
+    private fun syncRemoteReceiver() {
+        remoteCoordinator.syncReceiver(
+            isReady = _state.value is AppUiState.Ready,
+            isForegrounded = isAppForegrounded,
+        )
     }
 
     private inline fun updateProfilePicker(transform: (AppUiState.ProfilePicker) -> AppUiState.ProfilePicker) {
@@ -2740,6 +2812,7 @@ class ButterfinViewModel(
             clearError = cacheSnapshot.cacheError == null,
             recheckEndpointFirst = recheckEndpointFirst && session.hasDualEndpoints(),
         )
+        syncRemoteReceiver()
     }
 
     private fun openProfilePicker() {
@@ -2771,6 +2844,7 @@ class ButterfinViewModel(
                     return@launchSlot
                 }
                 cancelReadyFetchSlots()
+                remoteCoordinator.disconnectReceiver()
                 val latestReady = (currentReady() ?: previousReady)?.normalizedForSuspend()
                 suspendedReadyState = latestReady
                 _state.value =
@@ -2966,6 +3040,7 @@ class ButterfinViewModel(
                 val ready = current.ready
                 if (ready.accountPin?.isVerifying == true || ready.session.accountId != accountId) return
                 cancelReadyFetchSlots()
+                remoteCoordinator.disconnectReceiver()
                 suspendedReadyState = ready.normalizedForSuspend()
                 signInOrigin = SignInOrigin.Ready
                 openPinRecoverySignIn(
@@ -3371,6 +3446,7 @@ class ButterfinViewModel(
                         return@launchSlot
                     }
                     cancelReadyFetchSlots()
+                    remoteCoordinator.disconnectReceiver()
                     val latestReady = (currentReady() ?: ready).normalizedForSuspend()
                     suspendedReadyState = latestReady
                     signInOrigin = SignInOrigin.Ready
@@ -3441,6 +3517,11 @@ class ButterfinViewModel(
                     hasPendingUpdates = pendingLanguageUpdates > 0,
                 )
         _state.value = AppUiState.Ready(nextReady)
+        if (isAppForegrounded) {
+            remoteCoordinator.onAppForegrounded(isReady = true)
+        } else {
+            remoteCoordinator.disconnectReceiver()
+        }
         val shouldRefreshHome = refreshHomeOnResume
         refreshHomeOnResume = false
         if (nextReady.home.rails.isEmpty() && nextReady.home.error == null) {
@@ -4377,6 +4458,7 @@ class ButterfinViewModel(
     }
 
     private fun refreshAfterEndpointFlip() {
+        remoteCoordinator.reconnectReceiver()
         refreshHome(clearError = true)
         refreshActiveBackStack(reloadSeriesOverview = true)
         if (currentReady()?.currentDestination is AppDestination.Library) {
@@ -6037,25 +6119,61 @@ class ButterfinViewModel(
         }
     }
 
+    private fun launchRemoteLocalPlayback(request: ServerPushEvent.RemotePlay) {
+        if (_state.value !is AppUiState.Ready) return
+        val audioIndex = request.audioStreamIndex?.takeIf { it >= 0 }?.toUInt()
+        val subtitleSelection =
+            request.subtitleStreamIndex?.let { idx ->
+                if (idx < 0) SubtitleSelection.Off else SubtitleSelection.Track(idx.toUInt())
+            }
+        playItemLocal(
+            itemId = request.itemId,
+            resume = request.startPositionMs == null,
+            mediaSourceId = request.mediaSourceId,
+            startPositionMsOverride = request.startPositionMs,
+            audioStreamIndexOverride = audioIndex,
+            subtitleSelectionOverride = subtitleSelection,
+            allowReplaceActive = true,
+        )
+    }
+
     private fun playItem(
         itemId: String,
         resume: Boolean,
         mediaSourceId: String? = null,
     ) {
+        if (remoteCoordinator.tryRoutePlayItem(itemId, resume, mediaSourceId)) {
+            updateReady { it.copy(contextMenu = null, transientError = null) }
+            return
+        }
+        playItemLocal(itemId = itemId, resume = resume, mediaSourceId = mediaSourceId)
+    }
+
+    private fun playItemLocal(
+        itemId: String,
+        resume: Boolean,
+        mediaSourceId: String? = null,
+        startPositionMsOverride: ULong? = null,
+        audioStreamIndexOverride: UInt? = null,
+        subtitleSelectionOverride: SubtitleSelection? = null,
+        allowReplaceActive: Boolean = false,
+    ) {
         val core = client ?: return
-        if (currentReady()?.isOpeningPlayback == true) return
+        if (!allowReplaceActive && currentReady()?.isOpeningPlayback == true) return
+        val previousPlayer = currentReady()?.backStack?.lastOrNull() as? AppDestination.Player
         val expectedGeneration = sessionGeneration
         val app = getApplication<Application>()
         pauseLibraryScanPolling()
         cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         launchSlot(LoadSlot.PLAYBACK) {
-            updateReady {
-                it.copy(
-                    isOpeningPlayback = true,
-                    contextMenu = null,
-                    remoteSubtitleSearch = null,
-                    transientError = null,
-                )
+            updateReady { ready ->
+                val base =
+                    if (previousPlayer != null) {
+                        ready.withTopPlayerReloading(playSessionId = previousPlayer.plan.playSessionId, reloading = true)
+                    } else {
+                        ready.copy(isOpeningPlayback = true)
+                    }
+                base.copy(contextMenu = null, remoteSubtitleSearch = null, transientError = null)
             }
             try {
                 seriesTrackPrefsMutex.withLock {}
@@ -6073,11 +6191,11 @@ class ButterfinViewModel(
                             itemId,
                             PlaybackOptions(
                                 resume = resume,
-                                startPositionMs = null,
+                                startPositionMs = startPositionMsOverride,
                                 maxBitrateBps = null,
                                 mediaSourceId = mediaSourceId,
-                                audioStreamIndex = null,
-                                subtitleSelection = null,
+                                audioStreamIndex = audioStreamIndexOverride,
+                                subtitleSelection = subtitleSelectionOverride,
                                 audioCodecs = audioCodecs,
                                 videoCodecs = videoCodecs,
                                 forceBurnInSubtitles = false,
@@ -6086,18 +6204,36 @@ class ButterfinViewModel(
                         )
                     }
                 if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
-                updateReady { ready ->
-                    ready.copy(
-                        isOpeningPlayback = false,
-                        backStack = ready.backStack + AppDestination.Player(plan),
-                        transientError = null,
+                if (previousPlayer != null) {
+                    val last =
+                        lastReportedPlayback?.takeIf {
+                            it.playSessionId == previousPlayer.plan.playSessionId
+                        }
+                    reportPlaybackStoppedSilently(
+                        core = core,
+                        plan = previousPlayer.plan,
+                        positionMs = last?.positionMs ?: previousPlayer.plan.resumePositionMs.toSafeLong(),
+                        audioStreamIndex = last?.audioStreamIndex ?: previousPlayer.plan.selectedAudioIndex,
+                        subtitleSelection = last?.subtitleSelection ?: previousPlayer.plan.selectedSubtitle,
+                        expectedGeneration = expectedGeneration,
                     )
+                    if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                        return@launchSlot
+                    }
                 }
+                remoteCoordinator.selectDevice(null)
+                updateReady { ready -> ready.withReplacedOrPushedPlayer(plan) }
                 syncActiveSessionSummaryIfDual()
             } catch (cancelled: CancellationException) {
-                if (sessionGeneration == expectedGeneration) {
+                val activePlaybackJob = jobs[LoadSlot.PLAYBACK]
+                val currentJob = currentCoroutineContext()[Job]
+                val isSuperseded = activePlaybackJob != null && activePlaybackJob !== currentJob
+                if (sessionGeneration == expectedGeneration && !isSuperseded) {
                     updateReady { ready ->
-                        if (ready.isOpeningPlayback) ready.copy(isOpeningPlayback = false) else ready
+                        ready.withTopPlayerReloading(
+                            playSessionId = previousPlayer?.plan?.playSessionId ?: "",
+                            reloading = false,
+                        )
                     }
                 }
                 throw cancelled
@@ -6107,9 +6243,10 @@ class ButterfinViewModel(
                 if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                 Log.w(TAG, "Failed to resolve playback for $itemId: ${e.displayMessage()}", e)
                 updateReady { ready ->
-                    ready.copy(
-                        isOpeningPlayback = false,
-                        transientError = e.displayMessage(),
+                    ready.withTopPlayerReloading(
+                        playSessionId = previousPlayer?.plan?.playSessionId ?: "",
+                        reloading = false,
+                        error = e.displayMessage(),
                     )
                 }
             }
@@ -6134,6 +6271,13 @@ class ButterfinViewModel(
     ) {
         val core = client ?: return
         if (plan.playSessionId in closedPlaySessions) return
+        lastReportedPlayback =
+            LastReportedPlayback(
+                playSessionId = plan.playSessionId,
+                positionMs = positionMs,
+                audioStreamIndex = audioStreamIndex,
+                subtitleSelection = subtitleSelection,
+            )
         val expectedGeneration = sessionGeneration
         val job =
             viewModelScope.launch {
@@ -6370,6 +6514,9 @@ class ButterfinViewModel(
     ) {
         if (plan.playSessionId in closedPlaySessions) return
         markPlaySessionClosed(plan.playSessionId)
+        if (lastReportedPlayback?.playSessionId == plan.playSessionId) {
+            lastReportedPlayback = null
+        }
         cancelSlot(LoadSlot.PLAYBACK_REPORT)
         playbackReportMutex.withLock {
             if (sessionGeneration != expectedGeneration) return@withLock
@@ -6402,6 +6549,9 @@ class ButterfinViewModel(
         val core = client ?: return
         val expectedGeneration = sessionGeneration
         markPlaySessionClosed(plan.playSessionId)
+        if (lastReportedPlayback?.playSessionId == plan.playSessionId) {
+            lastReportedPlayback = null
+        }
         cancelSlot(LoadSlot.PLAYBACK)
         cancelSlot(LoadSlot.PLAYBACK_REPORT)
         cancelSlot(LoadSlot.REMOTE_SUBTITLES)
@@ -7242,8 +7392,16 @@ class ButterfinViewModel(
         pendingAudioOffsetMs = null
         val closing = client
         client = null
+        remoteGateway = null
         if (closing != null) {
             CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    closing.disconnectRemoteSession()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Failed to disconnect remote session on close", e)
+                }
                 settingsMutex.withLock {
                     if (finalAudioOffset != null) {
                         try {

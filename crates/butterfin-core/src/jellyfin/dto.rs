@@ -150,6 +150,8 @@ pub(super) struct RawBaseItem {
     pub(super) people: Vec<RawPerson>,
     #[serde(default)]
     pub(super) media_sources: Vec<RawMediaSource>,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub(super) media_streams: Vec<RawMediaStream>,
     #[serde(default)]
     pub(super) production_year: Option<u32>,
     #[serde(default)]
@@ -991,6 +993,63 @@ pub(super) struct RawRemoteSubtitleInfo {
     pub(super) hearing_impaired: Option<bool>,
     #[serde(default)]
     pub(super) is_hearing_impaired: Option<bool>,
+}
+
+fn null_to_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawSessionPlayState {
+    #[serde(default)]
+    pub(super) position_ticks: Option<i64>,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub(super) is_paused: bool,
+    #[serde(default)]
+    pub(super) audio_stream_index: Option<i32>,
+    #[serde(default)]
+    pub(super) subtitle_stream_index: Option<i32>,
+    #[serde(default)]
+    pub(super) media_source_id: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawSessionCapabilities {
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub(super) supported_commands: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct RawSessionInfo {
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub(super) id: String,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub(super) device_id: String,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub(super) device_name: String,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub(super) client: String,
+    #[serde(default)]
+    pub(super) user_name: Option<String>,
+    #[serde(default)]
+    pub(super) last_activity_date: Option<String>,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub(super) supports_remote_control: bool,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub(super) supported_commands: Vec<String>,
+    #[serde(default)]
+    pub(super) capabilities: Option<RawSessionCapabilities>,
+    #[serde(default)]
+    pub(super) now_playing_item: Option<RawBaseItem>,
+    #[serde(default)]
+    pub(super) play_state: Option<RawSessionPlayState>,
 }
 
 pub(super) fn decode<T: DeserializeOwned>(body: &str) -> Result<T, ButterfinError> {

@@ -634,4 +634,17 @@
     <string name="bitrate_mbps">%1$d Mbps</string>
     <string name="bitrate_mbps_decimal">%1$.1f Mbps</string>
     <string name="bitrate_kbps">%1$d kbps</string>
+    <!-- Remote control ("Play On TV") -->
+    <string name="remote_control_play_on_device">Play on device</string>
+    <string name="remote_control_connected_to">Connected to %1$s</string>
+    <string name="remote_control_this_device">This device</string>
+    <string name="remote_control_this_device_desc">Play on this device</string>
+    <string name="remote_control_previous">Previous</string>
+    <string name="remote_control_next">Next</string>
+    <string name="remote_control_stop">Stop</string>
+    <string name="remote_control_connected_ready">Connected · Ready to play</string>
+    <string name="remote_control_no_devices">No other Jellyfin devices are online right now.</string>
+    <string name="remote_control_loading_devices">Finding devices…</string>
+    <string name="remote_control_device_playing" translatable="false">%1$s · %2$s</string>
+    <string name="remote_control_time_progress" translatable="false">%1$s / %2$s</string>
 </resources>

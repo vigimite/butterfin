@@ -90,6 +90,7 @@ import dev.butterfin.app.MainActivity
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_SEGMENT_SKIP_PREFERENCES
+import dev.butterfin.app.state.RemotePlaystateAction
 import dev.butterfin.app.state.RemoteSubtitleSource
 import dev.butterfin.app.state.audioCodecMimeTypes
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
@@ -2827,6 +2828,68 @@ internal class PlayerController(
     fun switchToNextEpisode() {
         val target = activePlan.nextEpisode ?: return
         switchEpisode(target.id, currentPositionMs())
+    }
+
+    internal fun handleRemotePlaystate(action: RemotePlaystateAction) {
+        if (closed) return
+        if (action == RemotePlaystateAction.Stop) {
+            finish()
+            return
+        }
+        if (isReloading || pendingFallbackErrorMessage != null) return
+        when (action) {
+            RemotePlaystateAction.PlayPause -> {
+                togglePlayPause(showHud = true)
+            }
+
+            RemotePlaystateAction.Pause -> {
+                if (timeline.scrubPreviewMs != null) {
+                    resumeAfterScrub = false
+                    commitPendingScrub()
+                } else {
+                    suppressNextUnpausedReport = false
+                    clearSpeedHoldBoost()
+                    player.pause()
+                }
+                if (hudState.activeSyncAdjuster == null) bumpHud()
+            }
+
+            RemotePlaystateAction.Unpause -> {
+                if (hudState.playbackError != null || player.playerError != null) {
+                    retryPlayback()
+                } else if (timeline.scrubPreviewMs != null) {
+                    resumeAfterScrub = true
+                    commitPendingScrub()
+                } else {
+                    player.play()
+                }
+                if (hudState.activeSyncAdjuster == null) bumpHud()
+            }
+
+            is RemotePlaystateAction.Seek -> {
+                if (hudState.playbackError == null && player.playerError == null) {
+                    seekToPosition(action.positionMs, showHud = true)
+                }
+            }
+
+            RemotePlaystateAction.NextTrack -> {
+                switchToNextEpisode()
+            }
+
+            RemotePlaystateAction.PreviousTrack -> {
+                switchToPreviousEpisode()
+            }
+
+            is RemotePlaystateAction.SetAudioStreamIndex -> {
+                activePlan.audioTracks.firstOrNull { it.index == action.index }?.let(::selectAudioTrack)
+            }
+
+            is RemotePlaystateAction.SetSubtitleStreamIndex -> {
+                selectSubtitleTrack(action.selection)
+            }
+
+            RemotePlaystateAction.Stop -> Unit
+        }
     }
 
     fun toggleHudVisibility() {

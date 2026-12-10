@@ -25,3 +25,20 @@ pub enum ButterfinError {
         actual_server_name: String,
     },
 }
+
+impl ButterfinError {
+    pub(crate) fn is_auth(&self) -> bool {
+        match self {
+            Self::Auth { .. } => true,
+            Self::InvalidUrl { .. }
+            | Self::InvalidInput { .. }
+            | Self::PermissionDenied { .. }
+            | Self::NotSignedIn
+            | Self::Network { .. }
+            | Self::Http { .. }
+            | Self::Decode { .. }
+            | Self::Storage { .. }
+            | Self::ServerMismatch { .. } => false,
+        }
+    }
+}

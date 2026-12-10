@@ -580,4 +580,14 @@
         <item quantity="one">%1$s · %2$d server</item>
         <item quantity="other">%1$s · %2$d servers</item>
     </plurals>
+    <string name="remote_control_play_on_device">Afspelen op apparaat</string>
+    <string name="remote_control_connected_to">Verbonden met %1$s</string>
+    <string name="remote_control_this_device">Dit apparaat</string>
+    <string name="remote_control_this_device_desc">Afspelen op dit apparaat</string>
+    <string name="remote_control_previous">Vorige</string>
+    <string name="remote_control_next">Volgende</string>
+    <string name="remote_control_stop">Stoppen</string>
+    <string name="remote_control_connected_ready">Verbonden · Klaar om af te spelen</string>
+    <string name="remote_control_no_devices">Er zijn momenteel geen andere Jellyfin-apparaten online.</string>
+    <string name="remote_control_loading_devices">Apparaten zoeken…</string>
 </resources>

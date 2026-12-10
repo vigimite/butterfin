@@ -98,6 +98,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AudioChannelLayout
 import uniffi.butterfin_core.AudioNormalizationMode
+import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.EpisodeItem
@@ -119,6 +120,7 @@ import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.SubtitleMode
+import uniffi.butterfin_core.SubtitleTrack
 import uniffi.butterfin_core.VideoResolutionTier
 import uniffi.butterfin_core.WatchStatusFilter
 import java.util.Locale
@@ -2246,3 +2248,63 @@ internal fun Modifier.topRoundedSheetBorder(
             }
         }
     }
+
+@Composable
+internal fun audioTrackTitle(track: AudioTrack): String =
+    track.title
+        ?: track.language
+        ?: stringResource(R.string.player_audio_fallback, track.index.toInt())
+
+@Composable
+internal fun audioTrackDetail(
+    track: AudioTrack,
+    primary: String,
+    separator: String,
+): String? {
+    val parts =
+        buildList {
+            track.codec?.let { codec ->
+                if (!primary.contains(codec, ignoreCase = true)) {
+                    add(codec)
+                }
+            }
+            val ch =
+                track.channelLayout ?: track.channels?.let {
+                    stringResource(R.string.player_stats_channels, it.toInt())
+                }
+            if (ch != null && !primary.contains(ch, ignoreCase = true)) {
+                add(ch)
+            }
+        }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(separator)
+}
+
+@Composable
+internal fun subtitleTrackTitle(track: SubtitleTrack): String =
+    track.title
+        ?: track.language
+        ?: stringResource(R.string.player_subtitle_fallback, track.index.toInt())
+
+internal fun subtitleTrackDetail(
+    track: SubtitleTrack,
+    primary: String,
+    forcedLabel: String,
+    separator: String,
+    burnInLabel: String? = null,
+): String? {
+    val parts =
+        buildList {
+            track.codec?.let { codec ->
+                if (!primary.contains(codec, ignoreCase = true)) {
+                    add(codec)
+                }
+            }
+            if (track.isForced && !primary.contains(forcedLabel, ignoreCase = true)) {
+                add(forcedLabel)
+            }
+            if (burnInLabel != null) {
+                add(burnInLabel)
+            }
+        }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(separator)
+}

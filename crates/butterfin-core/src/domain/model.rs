@@ -2463,6 +2463,96 @@ pub(crate) struct PlaybackReport {
     pub(crate) event: PlaybackEvent,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteNowPlaying {
+    pub item_id: String,
+    pub title: String,
+    pub subtitle: Option<ItemSubtitle>,
+    pub is_episode: bool,
+    pub position_ms: u64,
+    pub duration_ms: Option<u64>,
+    pub is_paused: bool,
+    pub image_url: Option<String>,
+    pub audio_tracks: Vec<AudioTrack>,
+    pub subtitle_tracks: Vec<SubtitleTrack>,
+    pub selected_audio_index: Option<u32>,
+    pub selected_subtitle: SubtitleSelection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteSession {
+    pub session_id: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub client_name: String,
+    pub user_name: Option<String>,
+    pub supports_audio_stream_selection: bool,
+    pub supports_subtitle_stream_selection: bool,
+    pub now_playing: Option<RemoteNowPlaying>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RemoteGeneralCommand {
+    SetAudioStreamIndex { index: u32 },
+    SetSubtitleStreamIndex { selection: SubtitleSelection },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RemotePlaystateCommand {
+    PlayPause,
+    Pause,
+    Unpause,
+    Stop,
+    Seek,
+    NextTrack,
+    PreviousTrack,
+}
+
+impl RemotePlaystateCommand {
+    pub(crate) const fn as_jellyfin_str(self) -> &'static str {
+        match self {
+            Self::PlayPause => "PlayPause",
+            Self::Pause => "Pause",
+            Self::Unpause => "Unpause",
+            Self::Stop => "Stop",
+            Self::Seek => "Seek",
+            Self::NextTrack => "NextTrack",
+            Self::PreviousTrack => "PreviousTrack",
+        }
+    }
+
+    pub(crate) fn from_jellyfin_str(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "playpause" => Some(Self::PlayPause),
+            "pause" => Some(Self::Pause),
+            "unpause" => Some(Self::Unpause),
+            "stop" => Some(Self::Stop),
+            "seek" => Some(Self::Seek),
+            "nexttrack" => Some(Self::NextTrack),
+            "previoustrack" => Some(Self::PreviousTrack),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ServerPushEvent {
+    RemotePlay {
+        item_id: String,
+        start_position_ms: Option<u64>,
+        audio_stream_index: Option<i32>,
+        subtitle_stream_index: Option<i32>,
+        media_source_id: Option<String>,
+    },
+    RemotePlaystate {
+        command: RemotePlaystateCommand,
+        seek_position_ms: Option<u64>,
+    },
+    RemoteCommand {
+        command: RemoteGeneralCommand,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

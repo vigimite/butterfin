@@ -256,6 +256,12 @@ internal fun TvRoot(
 
         if (idleTracker != null) {
             val ready = (state as? AppUiState.Ready)?.ready
+            val activePlaySessionId = (ready?.currentDestination as? AppDestination.Player)?.plan?.playSessionId
+            LaunchedEffect(idleTracker, ready?.isOpeningPlayback, activePlaySessionId) {
+                if (ready?.isOpeningPlayback == true || activePlaySessionId != null) {
+                    idleTracker.dismiss()
+                }
+            }
             TvIdleOverlayHost(
                 idleTracker = idleTracker,
                 idleVisibilityState = idleVisibilityState,

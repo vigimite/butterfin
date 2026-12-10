@@ -575,4 +575,14 @@
     <plurals name="settings_summary_servers">
         <item quantity="other">%1$s · 서버 %2$d개</item>
     </plurals>
+    <string name="remote_control_play_on_device">기기에서 재생</string>
+    <string name="remote_control_connected_to">%1$s에 연결됨</string>
+    <string name="remote_control_this_device">이 기기</string>
+    <string name="remote_control_this_device_desc">이 기기에서 재생</string>
+    <string name="remote_control_previous">이전</string>
+    <string name="remote_control_next">다음</string>
+    <string name="remote_control_stop">정지</string>
+    <string name="remote_control_connected_ready">연결됨 · 재생 준비 완료</string>
+    <string name="remote_control_no_devices">현재 온라인 상태인 다른 Jellyfin 기기가 없습니다.</string>
+    <string name="remote_control_loading_devices">기기 찾는 중…</string>
 </resources>

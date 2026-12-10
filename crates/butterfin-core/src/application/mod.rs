@@ -6,11 +6,13 @@ use crate::domain::{ActiveSession, ButterfinError, LocalStore, MediaServer, Serv
 mod auth;
 mod catalog;
 mod playback;
+mod remote;
 mod settings;
 
 pub(crate) use auth::AuthService;
 pub(crate) use catalog::CatalogService;
 pub(crate) use playback::PlaybackService;
+pub(crate) use remote::RemoteControlService;
 pub(crate) use settings::SettingsService;
 
 pub(crate) const LOCAL_PROBE_TIMEOUT: Duration = Duration::from_millis(700);
@@ -92,13 +94,14 @@ mod tests {
         MatchFrameRateMode, MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer,
         MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
         PlaybackRequest, PublicUser, QuickConnectAuthorizeOutcome, QuickConnectSession,
-        QuickConnectStatus, RailKind, RemoteSubtitleQuery, RemoteSubtitleResult, SavedAccount,
-        SavedServer, SearchQuery, SearchScope, SegmentSkipMode, SegmentSkipPreferences,
-        SeriesOverview, SeriesSubtitlePreference, SeriesTrackPreference, ServerEndpointKind,
-        ServerEndpoints, ServerInfo, ServerUrl, SortOrder, StartupBehavior, StoredAccountPin,
-        SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge,
-        SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
-        SubtitleTrack, TimeFormatPreference, VideoCodec, VideoCodecPreference, WatchStatusFilter,
+        QuickConnectStatus, RailKind, RemoteGeneralCommand, RemotePlaystateCommand, RemoteSession,
+        RemoteSubtitleQuery, RemoteSubtitleResult, SavedAccount, SavedServer, SearchQuery,
+        SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
+        SeriesSubtitlePreference, SeriesTrackPreference, ServerEndpointKind, ServerEndpoints,
+        ServerInfo, ServerUrl, SortOrder, StartupBehavior, StoredAccountPin, SubtitleBackground,
+        SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode,
+        SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
+        TimeFormatPreference, VideoCodec, VideoCodecPreference, WatchStatusFilter,
         resolve_endpoint_kind, rewrite_url_base,
     };
 
@@ -730,6 +733,9 @@ mod tests {
         }
     }
 
+    type RecordedRemotePlay = (String, String, Option<u64>, Option<String>);
+    type RecordedRemotePlaystate = (String, RemotePlaystateCommand, Option<u64>);
+
     #[derive(Default)]
     struct FakeServer {
         discovered: Mutex<Vec<DiscoveredServer>>,
@@ -793,6 +799,11 @@ mod tests {
         can_scan_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
         scan_triggers: Mutex<Vec<Option<String>>>,
         scan_status: Mutex<LibraryScanStatus>,
+        remote_sessions: Mutex<Vec<RemoteSession>>,
+        remote_play_calls: Mutex<Vec<RecordedRemotePlay>>,
+        remote_playstate_calls: Mutex<Vec<RecordedRemotePlaystate>>,
+        remote_command_calls: Mutex<Vec<(String, RemoteGeneralCommand)>>,
+        remote_stale_session_ids: Mutex<Vec<String>>,
     }
 
     impl MediaServer for FakeServer {
@@ -1512,6 +1523,99 @@ mod tests {
             _identity: &DeviceIdentity,
         ) -> Result<LibraryScanStatus, ButterfinError> {
             Ok(self.scan_status.lock().unwrap().clone())
+        }
+
+        async fn list_remote_sessions(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            _widths: ImageWidths,
+        ) -> Result<Vec<RemoteSession>, ButterfinError> {
+            Ok(self.remote_sessions.lock().unwrap().clone())
+        }
+
+        async fn send_remote_play(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            target_session_id: &str,
+            item_id: &ItemId,
+            start_position_ms: Option<u64>,
+            media_source_id: Option<&str>,
+        ) -> Result<(), ButterfinError> {
+            self.remote_play_calls.lock().unwrap().push((
+                target_session_id.to_string(),
+                item_id.as_str().to_string(),
+                start_position_ms,
+                media_source_id.map(str::to_owned),
+            ));
+            if self
+                .remote_stale_session_ids
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|stale| stale == target_session_id)
+            {
+                return Err(ButterfinError::Http {
+                    status: 404,
+                    reason: "session expired".into(),
+                });
+            }
+            Ok(())
+        }
+
+        async fn send_remote_playstate(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            target_session_id: &str,
+            command: RemotePlaystateCommand,
+            seek_position_ms: Option<u64>,
+        ) -> Result<(), ButterfinError> {
+            self.remote_playstate_calls.lock().unwrap().push((
+                target_session_id.to_string(),
+                command,
+                seek_position_ms,
+            ));
+            if self
+                .remote_stale_session_ids
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|stale| stale == target_session_id)
+            {
+                return Err(ButterfinError::Http {
+                    status: 400,
+                    reason: "stale session".into(),
+                });
+            }
+            Ok(())
+        }
+
+        async fn send_remote_command(
+            &self,
+            _session: &ActiveSession,
+            _identity: &DeviceIdentity,
+            target_session_id: &str,
+            command: RemoteGeneralCommand,
+        ) -> Result<(), ButterfinError> {
+            self.remote_command_calls
+                .lock()
+                .unwrap()
+                .push((target_session_id.to_string(), command));
+            if self
+                .remote_stale_session_ids
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|stale| stale == target_session_id)
+            {
+                return Err(ButterfinError::Http {
+                    status: 404,
+                    reason: "stale session".into(),
+                });
+            }
+            Ok(())
         }
     }
 
@@ -5058,5 +5162,113 @@ mod tests {
 
         refresh_handle.await.unwrap().unwrap();
         assert_eq!(catalog.cached_home().unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn remote_control_service_rebinds_stale_session_id_by_permanent_device_id() {
+        let tv = |session_id: &str| RemoteSession {
+            session_id: session_id.into(),
+            device_id: "tv-living".into(),
+            device_name: "Living Room TV".into(),
+            client_name: "Butterfin".into(),
+            user_name: Some("alice".into()),
+            supports_audio_stream_selection: true,
+            supports_subtitle_stream_selection: true,
+            now_playing: None,
+        };
+        let server = Arc::new(FakeServer::default());
+        let store = Arc::new(FakeStore::default());
+        store
+            .save_session(&make_test_session(
+                "srv-1",
+                "Home",
+                "https://jf.local",
+                "usr-1",
+                "alice",
+                None,
+                "tok-1",
+            ))
+            .unwrap();
+        *server.remote_sessions.lock().unwrap() = vec![tv("sess-old")];
+
+        let remote = RemoteControlService::new(
+            Arc::clone(&server),
+            Arc::clone(&store),
+            DeviceIdentity::new("phone-1".into(), "Pixel 8".into()),
+            DisplayProfile::Mobile,
+        );
+        assert_eq!(remote.list_sessions().await.unwrap().len(), 1);
+
+        *server.remote_stale_session_ids.lock().unwrap() = vec!["sess-old".into()];
+        *server.remote_sessions.lock().unwrap() = vec![tv("sess-rotated")];
+        remote
+            .send_play("tv-living", "mov-1".into(), Some(0), Some("src-1".into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            *server.remote_play_calls.lock().unwrap(),
+            vec![
+                (
+                    "sess-old".into(),
+                    "mov-1".into(),
+                    Some(0),
+                    Some("src-1".into())
+                ),
+                (
+                    "sess-rotated".into(),
+                    "mov-1".into(),
+                    Some(0),
+                    Some("src-1".into())
+                ),
+            ]
+        );
+
+        *server.remote_stale_session_ids.lock().unwrap() = vec!["sess-rotated".into()];
+        *server.remote_sessions.lock().unwrap() = vec![tv("sess-third")];
+        remote
+            .send_playstate("tv-living", RemotePlaystateCommand::PlayPause, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            *server.remote_playstate_calls.lock().unwrap(),
+            vec![
+                (
+                    "sess-rotated".into(),
+                    RemotePlaystateCommand::PlayPause,
+                    None
+                ),
+                ("sess-third".into(), RemotePlaystateCommand::PlayPause, None),
+            ]
+        );
+        assert!(matches!(
+            remote
+                .send_playstate("tv-living", RemotePlaystateCommand::Seek, None)
+                .await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            remote
+                .send_playstate("unknown-tv", RemotePlaystateCommand::Stop, None)
+                .await,
+            Err(ButterfinError::InvalidInput { .. })
+        ));
+        remote
+            .send_command(
+                "tv-living",
+                RemoteGeneralCommand::SetSubtitleStreamIndex {
+                    selection: SubtitleSelection::Track { index: 3 },
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            *server.remote_command_calls.lock().unwrap(),
+            vec![(
+                "sess-third".into(),
+                RemoteGeneralCommand::SetSubtitleStreamIndex {
+                    selection: SubtitleSelection::Track { index: 3 },
+                }
+            )]
+        );
     }
 }

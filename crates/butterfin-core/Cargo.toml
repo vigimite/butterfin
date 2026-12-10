@@ -14,7 +14,9 @@ path = "src/bin/uniffi-bindgen.rs"
 required-features = ["uniffi/cli"]
 
 [dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "http2", "gzip"] }
+reqwest-websocket = "0.6"
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

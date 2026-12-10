@@ -33,6 +33,8 @@ import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.QuickConnectSession
+import uniffi.butterfin_core.RemotePlaystateCommand
+import uniffi.butterfin_core.RemoteSession
 import uniffi.butterfin_core.RemoteSubtitleResult
 import uniffi.butterfin_core.SavedAccount
 import uniffi.butterfin_core.SavedServer
@@ -1255,6 +1257,39 @@ data class ReadyState(
         return updated to endpointFlipped
     }
 
+    internal fun withTopPlayerReloading(
+        playSessionId: String,
+        reloading: Boolean,
+        error: String? = null,
+    ): ReadyState {
+        val top = backStack.lastOrNull() as? AppDestination.Player
+        if (top == null || top.plan.playSessionId != playSessionId) {
+            return copy(
+                isOpeningPlayback = false,
+                transientError = error ?: transientError,
+            )
+        }
+        return copy(
+            isOpeningPlayback = false,
+            backStack = backStack.dropLast(1) + top.copy(isReloading = reloading),
+            transientError = error,
+        )
+    }
+
+    internal fun withReplacedOrPushedPlayer(plan: PlaybackPlan): ReadyState {
+        val nextBackStack =
+            if (backStack.lastOrNull() is AppDestination.Player) {
+                backStack.dropLast(1) + AppDestination.Player(plan)
+            } else {
+                backStack + AppDestination.Player(plan)
+            }
+        return copy(
+            isOpeningPlayback = false,
+            backStack = nextBackStack,
+            transientError = null,
+        )
+    }
+
     internal fun withSeriesTrackPreference(
         seriesId: String,
         preference: SeriesTrackPreference?,
@@ -1718,4 +1753,126 @@ sealed interface AppEvent {
     ) : AppEvent
 
     data object DismissRemoteSubtitleSearch : AppEvent
+
+    data object OpenRemoteDevicePicker : AppEvent
+
+    data object OpenRemoteControls : AppEvent
+
+    data object DismissRemoteSheet : AppEvent
+
+    data object RefreshRemoteSessions : AppEvent
+
+    data class SelectRemoteDevice(
+        val deviceId: String?,
+    ) : AppEvent
+
+    data object RemotePlayPause : AppEvent
+
+    data class RemoteSeekBy(
+        val deltaMs: Long,
+    ) : AppEvent
+
+    data class RemoteSeekTo(
+        val positionMs: Long,
+    ) : AppEvent
+
+    data object RemotePreviousTrack : AppEvent
+
+    data object RemoteNextTrack : AppEvent
+
+    data object RemoteStop : AppEvent
+
+    data class RemoteSelectAudioTrack(
+        val index: UInt,
+    ) : AppEvent
+
+    data class RemoteSelectSubtitleTrack(
+        val selection: SubtitleSelection,
+    ) : AppEvent
+
+    data object DismissRemoteControlError : AppEvent
+}
+
+@Immutable
+enum class RemoteControlSheet {
+    None,
+    DevicePicker,
+    Controls,
+}
+
+@Immutable
+data class RemoteControlState(
+    val activeTarget: RemoteSession? = null,
+    val availableSessions: List<RemoteSession> = emptyList(),
+    val activeSheet: RemoteControlSheet = RemoteControlSheet.None,
+    val isLoadingSessions: Boolean = false,
+    val error: String? = null,
+) {
+    val isPickerOpen: Boolean
+        get() = activeSheet == RemoteControlSheet.DevicePicker
+
+    fun withRefreshedSessions(sessions: List<RemoteSession>): RemoteControlState {
+        val updatedTarget = activeTarget?.let { target -> sessions.firstOrNull { it.deviceId == target.deviceId } }
+        val nextSheet =
+            if (activeSheet == RemoteControlSheet.Controls && updatedTarget == null) {
+                RemoteControlSheet.None
+            } else {
+                activeSheet
+            }
+        return copy(
+            activeTarget = updatedTarget,
+            availableSessions = sessions,
+            activeSheet = nextSheet,
+            isLoadingSessions = false,
+            error = null,
+        )
+    }
+}
+
+@Immutable
+sealed interface RemotePlaystateAction {
+    data object PlayPause : RemotePlaystateAction
+
+    data object Pause : RemotePlaystateAction
+
+    data object Unpause : RemotePlaystateAction
+
+    data object Stop : RemotePlaystateAction
+
+    @Immutable
+    data class Seek(
+        val positionMs: Long,
+    ) : RemotePlaystateAction
+
+    data object NextTrack : RemotePlaystateAction
+
+    data object PreviousTrack : RemotePlaystateAction
+
+    @Immutable
+    data class SetAudioStreamIndex(
+        val index: UInt,
+    ) : RemotePlaystateAction
+
+    @Immutable
+    data class SetSubtitleStreamIndex(
+        val selection: SubtitleSelection,
+    ) : RemotePlaystateAction
+}
+
+internal fun ULong.toSafeLong(): Long = coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
+
+internal fun mapRemotePlaystateAction(
+    command: RemotePlaystateCommand,
+    seekPositionMs: ULong?,
+): RemotePlaystateAction? {
+    val seekMs = seekPositionMs?.toSafeLong()
+    return when (command) {
+        RemotePlaystateCommand.PLAY_PAUSE -> RemotePlaystateAction.PlayPause
+        RemotePlaystateCommand.PAUSE -> RemotePlaystateAction.Pause
+        RemotePlaystateCommand.UNPAUSE -> RemotePlaystateAction.Unpause
+        RemotePlaystateCommand.STOP -> RemotePlaystateAction.Stop
+        RemotePlaystateCommand.SEEK -> seekMs?.let(RemotePlaystateAction::Seek)
+        RemotePlaystateCommand.NEXT_TRACK -> RemotePlaystateAction.NextTrack
+        RemotePlaystateCommand.PREVIOUS_TRACK -> RemotePlaystateAction.PreviousTrack
+    }
 }

@@ -73,6 +73,7 @@ import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.ItemContextMenu
 import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.state.ReadyState
+import dev.butterfin.app.state.RemoteControlState
 import dev.butterfin.app.state.RemoteSubtitleSource
 import dev.butterfin.app.ui.player.PlayerScreen
 import dev.butterfin.app.ui.shared.ButterfinIcons
@@ -81,6 +82,8 @@ import dev.butterfin.app.ui.shared.buildContextMenuActions
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.topRoundedSheetBorder
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.SearchScope
 
@@ -95,6 +98,7 @@ private val MOBILE_LIBRARY_SWITCHER_SHAPE = RoundedCornerShape(8.dp)
 private const val HOME_TOP_BAR_TRANSITION_MS = 220
 private const val HOME_TOP_BAR_SCROLLED_ALPHA = 0.94f
 private val MOBILE_HOME_TOP_BAR_HEIGHT = 64.dp
+private val EMPTY_REMOTE_CONTROL_STATE: StateFlow<RemoteControlState> = MutableStateFlow(RemoteControlState())
 internal const val MOBILE_HOME_TOP_BAR_TEST_TAG = "mobile-home-top-bar"
 internal const val MOBILE_HOME_TOP_BAR_OVERLAY_TEST_TAG = "mobile-home-top-bar-overlay"
 internal const val MOBILE_HOME_TOP_BAR_SCROLLED_TEST_TAG = "mobile-home-top-bar-scrolled"
@@ -113,6 +117,7 @@ internal fun mobileTopAppBarWindowInsets(): WindowInsets =
 fun MobileRoot(
     state: AppUiState,
     dispatch: (AppEvent) -> Unit,
+    remoteControl: StateFlow<RemoteControlState> = EMPTY_REMOTE_CONTROL_STATE,
     isInPictureInPictureMode: Boolean = false,
     shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
     onPipStateChanged: (PlayerPipState) -> Unit = {},
@@ -154,6 +159,7 @@ fun MobileRoot(
             MobileReadyShell(
                 ready = state.ready,
                 dispatch = dispatch,
+                remoteControl = remoteControl,
                 isInPictureInPictureMode = isInPictureInPictureMode,
                 shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
                 onPipStateChanged = onPipStateChanged,
@@ -167,13 +173,32 @@ fun MobileRoot(
 private fun MobileReadyShell(
     ready: ReadyState,
     dispatch: (AppEvent) -> Unit,
+    remoteControl: StateFlow<RemoteControlState>,
     isInPictureInPictureMode: Boolean,
     shouldSuppressAutoPauseOnStop: () -> Boolean,
     onPipStateChanged: (PlayerPipState) -> Unit,
     onRegisterPipHandlers: (((PipAction) -> Unit)?, (() -> Unit)?) -> Unit,
 ) {
     val dest = ready.currentDestination
-    Box(modifier = Modifier.fillMaxSize()) {
+    MobileRemoteBarHost(
+        dest = dest,
+        remoteControl = remoteControl,
+        dispatch = dispatch,
+        overlays = {
+            val contextMenu = ready.contextMenu
+            if (contextMenu != null && dest !is AppDestination.Player) {
+                MobileContextMenuOverlay(menu = contextMenu, dispatch = dispatch)
+            }
+            if (dest !is AppDestination.Player) {
+                MobileRemoteOverlays(
+                    remoteControl = remoteControl,
+                    seekBackSeconds = ready.settings.seekBackSeconds.toInt(),
+                    seekForwardSeconds = ready.settings.seekForwardSeconds.toInt(),
+                    dispatch = dispatch,
+                )
+            }
+        },
+    ) {
         when (dest) {
             is AppDestination.Player -> {
                 PlayerScreen(
@@ -268,17 +293,10 @@ private fun MobileReadyShell(
                 MobileTabbedScaffold(
                     activeNav = ready.activeNav,
                     ready = ready,
+                    remoteControl = remoteControl,
                     dispatch = dispatch,
                 )
             }
-        }
-
-        val contextMenu = ready.contextMenu
-        if (contextMenu != null && dest !is AppDestination.Player) {
-            MobileContextMenuOverlay(
-                menu = contextMenu,
-                dispatch = dispatch,
-            )
         }
     }
 }
@@ -386,6 +404,7 @@ private fun MobileContextMenuOverlay(
 private fun MobileTabbedScaffold(
     activeNav: NavDestination,
     ready: ReadyState,
+    remoteControl: StateFlow<RemoteControlState>,
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
@@ -426,6 +445,8 @@ private fun MobileTabbedScaffold(
                         username = ready.session.username,
                         listState = homeListState,
                         hasHero = hasHomeHero,
+                        remoteControl = remoteControl,
+                        onOpenRemotePicker = { dispatch(AppEvent.OpenRemoteDevicePicker) },
                         onOpenSearch = { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) },
                     )
                 }
@@ -489,6 +510,12 @@ private fun MobileTabbedScaffold(
                             }
                         },
                         actions = {
+                            if (activeNav is NavDestination.Favorites || activeNav is NavDestination.Library) {
+                                MobileRemoteCastButton(
+                                    remoteControl = remoteControl,
+                                    onClick = { dispatch(AppEvent.OpenRemoteDevicePicker) },
+                                )
+                            }
                             when (activeNav) {
                                 NavDestination.Favorites -> {
                                     IconButton(onClick = { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) }) {
@@ -530,70 +557,76 @@ private fun MobileTabbedScaffold(
             val favoritesLabel = stringResource(R.string.nav_favorites)
             val librariesLabel = stringResource(R.string.nav_libraries)
             val settingsLabel = stringResource(R.string.settings_title)
-            NavigationBar(
-                containerColor = colors.railSurface,
-                windowInsets =
-                    NavigationBarDefaults.windowInsets.union(
-                        WindowInsets.displayCutout.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-                    ),
-            ) {
-                NavigationBarItem(
-                    selected = activeNav is NavDestination.Home,
-                    onClick = { dispatch(AppEvent.SelectNav(NavDestination.Home)) },
-                    icon = { Icon(ButterfinIcons.Home, contentDescription = homeLabel) },
-                    label = {
-                        Text(
-                            text = homeLabel,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
+            Column(modifier = Modifier.fillMaxWidth()) {
+                MobileRemoteMiniBar(
+                    remoteControl = remoteControl,
+                    dispatch = dispatch,
                 )
-                NavigationBarItem(
-                    selected = activeNav is NavDestination.Favorites,
-                    onClick = { dispatch(AppEvent.SelectNav(NavDestination.Favorites)) },
-                    icon = { Icon(ButterfinIcons.Favorite, contentDescription = favoritesLabel) },
-                    label = {
-                        Text(
-                            text = favoritesLabel,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                )
-                NavigationBarItem(
-                    selected = activeNav is NavDestination.Library,
-                    enabled = targetLibrary != null,
-                    onClick = {
-                        if (targetLibrary != null) {
-                            dispatch(AppEvent.SelectNav(targetLibrary))
-                        }
-                    },
-                    icon = { Icon(ButterfinIcons.Library, contentDescription = librariesLabel) },
-                    label = {
-                        Text(
-                            text = librariesLabel,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                )
-                NavigationBarItem(
-                    selected = activeNav is NavDestination.Settings,
-                    onClick = { dispatch(AppEvent.SelectNav(NavDestination.Settings)) },
-                    icon = { Icon(ButterfinIcons.Settings, contentDescription = settingsLabel) },
-                    label = {
-                        Text(
-                            text = settingsLabel,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                )
+                NavigationBar(
+                    containerColor = colors.railSurface,
+                    windowInsets =
+                        NavigationBarDefaults.windowInsets.union(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                        ),
+                ) {
+                    NavigationBarItem(
+                        selected = activeNav is NavDestination.Home,
+                        onClick = { dispatch(AppEvent.SelectNav(NavDestination.Home)) },
+                        icon = { Icon(ButterfinIcons.Home, contentDescription = homeLabel) },
+                        label = {
+                            Text(
+                                text = homeLabel,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                    NavigationBarItem(
+                        selected = activeNav is NavDestination.Favorites,
+                        onClick = { dispatch(AppEvent.SelectNav(NavDestination.Favorites)) },
+                        icon = { Icon(ButterfinIcons.Favorite, contentDescription = favoritesLabel) },
+                        label = {
+                            Text(
+                                text = favoritesLabel,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                    NavigationBarItem(
+                        selected = activeNav is NavDestination.Library,
+                        enabled = targetLibrary != null,
+                        onClick = {
+                            if (targetLibrary != null) {
+                                dispatch(AppEvent.SelectNav(targetLibrary))
+                            }
+                        },
+                        icon = { Icon(ButterfinIcons.Library, contentDescription = librariesLabel) },
+                        label = {
+                            Text(
+                                text = librariesLabel,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                    NavigationBarItem(
+                        selected = activeNav is NavDestination.Settings,
+                        onClick = { dispatch(AppEvent.SelectNav(NavDestination.Settings)) },
+                        icon = { Icon(ButterfinIcons.Settings, contentDescription = settingsLabel) },
+                        label = {
+                            Text(
+                                text = settingsLabel,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                }
             }
         },
     ) { innerPadding ->
@@ -770,6 +803,8 @@ private fun MobileHomeFloatingTopBar(
     username: String,
     listState: LazyListState,
     hasHero: Boolean,
+    remoteControl: StateFlow<RemoteControlState>,
+    onOpenRemotePicker: () -> Unit,
     onOpenSearch: () -> Unit,
 ) {
     val colors = ButterfinTheme.colors
@@ -810,6 +845,11 @@ private fun MobileHomeFloatingTopBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            MobileRemoteCastButton(
+                remoteControl = remoteControl,
+                onClick = onOpenRemotePicker,
+                tint = MaterialTheme.colorScheme.onBackground,
+            )
             IconButton(onClick = onOpenSearch) {
                 Icon(
                     imageVector = ButterfinIcons.Search,

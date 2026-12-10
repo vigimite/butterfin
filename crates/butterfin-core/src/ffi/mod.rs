@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::application::{AuthService, CatalogService, PlaybackService, SettingsService};
+use crate::application::{
+    AuthService, CatalogService, PlaybackService, RemoteControlService, SettingsService,
+};
 use crate::domain::{DeviceIdentity, LocalStore};
 use crate::jellyfin::JellyfinServer;
 use crate::sqlite::SqliteStore;
@@ -18,10 +20,11 @@ pub use crate::domain::{
     MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit,
     PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, PublicUser,
     QuickConnectAuthorizeOutcome, QuickConnectSession, QuickConnectStatus, RailKind,
+    RemoteGeneralCommand, RemoteNowPlaying, RemotePlaystateCommand, RemoteSession,
     RemoteSubtitleResult, SavedAccount, SavedServer, SearchScope, SeasonSummary, SegmentSkipMode,
     SegmentSkipPreferences, SeriesOverview, SeriesSubtitlePreference, SeriesTrackPreference,
-    ServerConnectionInfo, ServerEndpointKind, ServerInfo, SessionSummary, SortOrder,
-    StartupBehavior, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery,
+    ServerConnectionInfo, ServerEndpointKind, ServerInfo, ServerPushEvent, SessionSummary,
+    SortOrder, StartupBehavior, SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery,
     SubtitleEdge, SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
     SubtitleTrack, TimeFormatPreference, TrickplayTrack, VideoCodec, VideoCodecPreference,
     VideoResolutionTier, WatchStatusFilter,
@@ -33,6 +36,7 @@ pub struct ButterfinClient {
     auth: AuthService<JellyfinServer, SqliteStore>,
     catalog: CatalogService<JellyfinServer, SqliteStore>,
     playback: PlaybackService<JellyfinServer, SqliteStore>,
+    remote: RemoteControlService<JellyfinServer, SqliteStore>,
     settings: SettingsService<JellyfinServer, SqliteStore>,
 }
 
@@ -67,14 +71,21 @@ impl ButterfinClient {
             Arc::clone(&store),
             identity.clone(),
         );
-        let playback =
-            PlaybackService::new(Arc::clone(&media_server), store, identity, profile, hdr);
+        let playback = PlaybackService::new(
+            Arc::clone(&media_server),
+            Arc::clone(&store),
+            identity.clone(),
+            profile,
+            hdr,
+        );
+        let remote = RemoteControlService::new(Arc::clone(&media_server), store, identity, profile);
 
         Ok(Self {
             media_server,
             auth,
             catalog,
             playback,
+            remote,
             settings,
         })
     }
@@ -113,6 +124,7 @@ impl ButterfinClient {
 
     pub fn switch_account(&self, account_id: String) -> Result<SessionSummary, ButterfinError> {
         let summary = self.auth.switch_account(&account_id)?;
+        self.remote.disconnect();
         self.clear_caches()?;
         Ok(summary)
     }
@@ -125,19 +137,39 @@ impl ButterfinClient {
         let summary = self
             .auth
             .switch_account_with_pin(&account_id, pin.as_deref())?;
+        self.remote.disconnect();
         self.clear_caches()?;
         Ok(summary)
     }
 
     pub async fn remove_account(&self, account_id: String) -> Result<(), ButterfinError> {
+        let before = self.active_account_id();
+        let removing_active = before.as_deref() == Some(account_id.trim());
+        if removing_active {
+            self.remote.disconnect();
+        }
         self.clear_caches()?;
         self.auth.remove_account(&account_id).await?;
+        if removing_active || self.active_account_id() != before {
+            self.remote.disconnect();
+        }
         self.clear_caches()
     }
 
     pub async fn remove_server(&self, server_id: String) -> Result<(), ButterfinError> {
+        let before = self.auth.session().ok().flatten();
+        let before_account_id = before.as_ref().map(|s| s.account_id.clone());
+        let removing_active = before
+            .as_ref()
+            .is_some_and(|s| s.server_id == server_id.trim());
+        if removing_active {
+            self.remote.disconnect();
+        }
         self.clear_caches()?;
         self.auth.remove_server(&server_id).await?;
+        if removing_active || self.active_account_id() != before_account_id {
+            self.remote.disconnect();
+        }
         self.clear_caches()
     }
 
@@ -173,6 +205,7 @@ impl ButterfinClient {
             )
             .await?;
         self.clear_caches()?;
+        self.remote.reconnect();
         Ok(updated)
     }
 
@@ -180,6 +213,7 @@ impl ButterfinClient {
         let (summary, changed) = self.auth.recheck_server_endpoint().await?;
         if changed {
             self.clear_caches()?;
+            self.remote.reconnect();
         }
         Ok(summary)
     }
@@ -215,6 +249,7 @@ impl ButterfinClient {
             .auth
             .complete_quick_connect(&server_url, &secret)
             .await?;
+        self.remote.disconnect();
         self.clear_caches()?;
         Ok(summary)
     }
@@ -233,11 +268,13 @@ impl ButterfinClient {
         password: String,
     ) -> Result<SessionSummary, ButterfinError> {
         let summary = self.auth.sign_in(&server_url, &username, &password).await?;
+        self.remote.disconnect();
         self.clear_caches()?;
         Ok(summary)
     }
 
     pub async fn sign_out(&self) -> Result<(), ButterfinError> {
+        self.remote.disconnect();
         self.clear_caches()?;
         self.auth.sign_out().await?;
         self.clear_caches()
@@ -561,9 +598,73 @@ impl ButterfinClient {
             .download_remote_subtitle(item_id, subtitle_id)
             .await
     }
+
+    pub async fn connect_remote_session(&self) -> Result<(), ButterfinError> {
+        self.remote.connect().await
+    }
+
+    pub async fn disconnect_remote_session(&self) {
+        self.remote.disconnect_gracefully().await;
+    }
+
+    pub fn reconnect_remote_session(&self) {
+        self.remote.reconnect();
+    }
+
+    pub async fn next_remote_event(&self) -> Result<Option<ServerPushEvent>, ButterfinError> {
+        self.remote.next_event().await
+    }
+
+    pub async fn list_remote_sessions(&self) -> Result<Vec<RemoteSession>, ButterfinError> {
+        self.remote.list_sessions().await
+    }
+
+    pub async fn send_remote_play(
+        &self,
+        target_device_id: String,
+        item_id: String,
+        start_position_ms: Option<u64>,
+        media_source_id: Option<String>,
+    ) -> Result<(), ButterfinError> {
+        self.remote
+            .send_play(
+                &target_device_id,
+                item_id,
+                start_position_ms,
+                media_source_id,
+            )
+            .await
+    }
+
+    pub async fn send_remote_playstate(
+        &self,
+        target_device_id: String,
+        command: RemotePlaystateCommand,
+        seek_position_ms: Option<u64>,
+    ) -> Result<(), ButterfinError> {
+        self.remote
+            .send_playstate(&target_device_id, command, seek_position_ms)
+            .await
+    }
+
+    pub async fn send_remote_command(
+        &self,
+        target_device_id: String,
+        command: RemoteGeneralCommand,
+    ) -> Result<(), ButterfinError> {
+        self.remote.send_command(&target_device_id, command).await
+    }
 }
 
 impl ButterfinClient {
+    fn active_account_id(&self) -> Option<String> {
+        self.auth
+            .session()
+            .ok()
+            .flatten()
+            .map(|session| session.account_id)
+    }
+
     fn clear_caches(&self) -> Result<(), ButterfinError> {
         self.catalog.clear_caches()?;
         self.settings.clear_caches()?;
@@ -833,6 +934,38 @@ mod tests {
                 IdleTimeoutOption { minutes: Some(10) },
                 IdleTimeoutOption { minutes: Some(15) },
             ]
+        );
+        assert_eq!(
+            client.connect_remote_session().await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        client.reconnect_remote_session();
+        client.disconnect_remote_session().await;
+        assert_eq!(client.next_remote_event().await, Ok(None));
+        assert_eq!(
+            client.list_remote_sessions().await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            client
+                .send_remote_play("tv-1".into(), "mov-1".into(), None, None)
+                .await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            client
+                .send_remote_playstate("tv-1".into(), RemotePlaystateCommand::PlayPause, None)
+                .await,
+            Err(ButterfinError::NotSignedIn)
+        );
+        assert_eq!(
+            client
+                .send_remote_command(
+                    "tv-1".into(),
+                    RemoteGeneralCommand::SetAudioStreamIndex { index: 1 }
+                )
+                .await,
+            Err(ButterfinError::NotSignedIn)
         );
         client.sign_out().await.unwrap();
         assert_eq!(

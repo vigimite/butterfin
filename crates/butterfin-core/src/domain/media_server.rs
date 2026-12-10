@@ -8,7 +8,8 @@ use crate::domain::{
     LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage,
     LibraryQuery, LibraryScanStatus, MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest,
     PublicUser, QuickConnectAuthorizeOutcome, QuickConnectSession, QuickConnectStatus,
-    RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
+    RemoteGeneralCommand, RemotePlaystateCommand, RemoteSession, RemoteSubtitleQuery,
+    RemoteSubtitleResult, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
 };
 
 pub(crate) trait MediaServer: Send + Sync {
@@ -257,4 +258,38 @@ pub(crate) trait MediaServer: Send + Sync {
         session: &ActiveSession,
         identity: &DeviceIdentity,
     ) -> impl Future<Output = Result<LibraryScanStatus, ButterfinError>> + Send;
+
+    fn list_remote_sessions(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        widths: ImageWidths,
+    ) -> impl Future<Output = Result<Vec<RemoteSession>, ButterfinError>> + Send;
+
+    fn send_remote_play(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        target_session_id: &str,
+        item_id: &ItemId,
+        start_position_ms: Option<u64>,
+        media_source_id: Option<&str>,
+    ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+
+    fn send_remote_playstate(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        target_session_id: &str,
+        command: RemotePlaystateCommand,
+        seek_position_ms: Option<u64>,
+    ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+
+    fn send_remote_command(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        target_session_id: &str,
+        command: RemoteGeneralCommand,
+    ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
 }
