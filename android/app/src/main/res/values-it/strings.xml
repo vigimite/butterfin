@@ -595,4 +595,5 @@
     <string name="remote_control_connected_ready">Connesso · Pronto per la riproduzione</string>
     <string name="remote_control_no_devices">Nessun altro dispositivo Jellyfin è online al momento.</string>
     <string name="remote_control_loading_devices">Ricerca dispositivi…</string>
+    <string name="remote_control_notification_channel_name">Riproduzione remota</string>
 </resources>

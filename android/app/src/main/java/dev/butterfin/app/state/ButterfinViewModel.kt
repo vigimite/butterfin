@@ -1,6 +1,9 @@
 package dev.butterfin.app.state
 
+import android.Manifest
 import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.SystemClock
@@ -8,6 +11,8 @@ import android.util.Log
 import android.view.Display
 import androidx.annotation.OptIn
 import androidx.annotation.StringRes
+import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.AudioAttributes
@@ -18,6 +23,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import dev.butterfin.app.CrashLog
 import dev.butterfin.app.R
+import dev.butterfin.app.remote.RemotePlaybackBridge
+import dev.butterfin.app.remote.RemotePlaybackCommands
+import dev.butterfin.app.remote.RemotePlaybackServiceController
+import dev.butterfin.app.remote.resolveRemotePlaybackSnapshot
 import dev.butterfin.app.ui.player.hasLocalAudioDecoder
 import dev.butterfin.app.ui.player.queryLocalDecoderMimeTypes
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
@@ -41,6 +50,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -119,6 +130,8 @@ import java.util.Locale
 
 private const val TAG = "ButterfinViewModel"
 private const val ANDROID_CA_STORE = "AndroidCAStore"
+private const val REMOTE_PREFS_NAME = "butterfin_remote_prefs"
+private const val KEY_NOTIFICATION_PERMISSION_PROMPTED = "notification_permission_prompted"
 private const val LIBRARY_PAGE_SIZE: UInt = 120u
 private const val GENRE_ITEMS_LIMIT: UInt = 120u
 private const val SEARCH_LIMIT: UInt = 40u
@@ -307,8 +320,14 @@ class ButterfinViewModel(
     private val _localNetworkPermissionRequests = Channel<Boolean>(Channel.CONFLATED)
     val localNetworkPermissionRequests: Flow<Boolean> = _localNetworkPermissionRequests.receiveAsFlow()
 
+    private val _notificationPermissionRequests = Channel<Unit>(Channel.CONFLATED)
+    val notificationPermissionRequests: Flow<Unit> = _notificationPermissionRequests.receiveAsFlow()
+
     private val _state = MutableStateFlow<AppUiState>(AppUiState.Booting())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
+
+    private val remotePlaybackServiceController = RemotePlaybackServiceController(application)
+    private var remotePlaybackBridgeJob: Job? = null
 
     private val remoteCoordinator =
         RemoteControlCoordinator(
@@ -318,7 +337,22 @@ class ButterfinViewModel(
             currentGeneration = { sessionGeneration },
             onLaunchLocalPlayback = ::launchRemoteLocalPlayback,
             onSessionAuthError = ::handleSessionAuthError,
+            onCommandFailed = RemotePlaybackBridge::reconcilePlayerState,
         )
+    private val remotePlaybackCommands =
+        object : RemotePlaybackCommands {
+            override fun onPlay() = remoteCoordinator.sendPlay()
+
+            override fun onPause(anchorPositionMs: Long) = remoteCoordinator.sendPause(anchorPositionMs)
+
+            override fun onSeekTo(positionMs: Long) = remoteCoordinator.sendSeekTo(positionMs)
+
+            override fun onNextTrack() = remoteCoordinator.sendNextTrack()
+
+            override fun onPreviousTrack() = remoteCoordinator.sendPreviousTrack()
+
+            override fun onStop() = remoteCoordinator.sendStop()
+        }
     val remoteControl: StateFlow<RemoteControlState> = remoteCoordinator.remoteControl
     val remotePlaystateEvents: SharedFlow<RemotePlaystateAction> = remoteCoordinator.remotePlaystateEvents
 
@@ -733,6 +767,9 @@ class ButterfinViewModel(
                     updateReady { if (it.isOpeningPlayback) it.copy(isOpeningPlayback = false) else it }
                 }
                 remoteCoordinator.selectDevice(event.deviceId)
+                if (!isTvProfile && event.deviceId != null && remoteControl.value.activeTarget != null) {
+                    maybeRequestNotificationPermissionOnce()
+                }
             }
 
             AppEvent.RemotePlayPause -> remoteCoordinator.sendPlayPause()
@@ -863,9 +900,60 @@ class ButterfinViewModel(
         suspendedReadyState = suspendedReadyState?.copy(localNetworkPermission = status)
     }
 
+    fun onNotificationPermissionGranted() {
+        if (isTvProfile) return
+        RemotePlaybackBridge.requestNotificationRefresh()
+    }
+
+    private fun maybeRequestNotificationPermissionOnce() {
+        if (isTvProfile || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val app = getApplication<Application>()
+        val alreadyGranted =
+            ContextCompat.checkSelfPermission(
+                app,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        if (alreadyGranted) return
+        val prefs = app.getSharedPreferences(REMOTE_PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_NOTIFICATION_PERMISSION_PROMPTED, false)) return
+        prefs.edit { putBoolean(KEY_NOTIFICATION_PERMISSION_PROMPTED, true) }
+        _notificationPermissionRequests.trySend(Unit)
+    }
+
+    private fun startRemotePlaybackBridge() {
+        if (isTvProfile || remotePlaybackBridgeJob != null) return
+        RemotePlaybackBridge.attachController(remotePlaybackCommands)
+        remotePlaybackBridgeJob =
+            viewModelScope.launch {
+                combine(_state, remoteControl) { appState, remoteState ->
+                    resolveRemotePlaybackSnapshot(
+                        isTv = isTvProfile,
+                        appState = appState,
+                        remoteState = remoteState,
+                    )
+                }.distinctUntilChanged { old, new ->
+                    old?.sameContentAs(new) ?: (new == null)
+                }.collect { snapshot ->
+                    remotePlaybackServiceController.sync(
+                        snapshot = snapshot,
+                        isForegrounded = isAppForegrounded,
+                    )
+                }
+            }
+    }
+
+    private fun clearRemotePlaybackService() {
+        if (!isTvProfile) {
+            remotePlaybackServiceController.unbindAndStop()
+        }
+    }
+
     fun onAppForegrounded() {
         if (isAppForegrounded) return
         isAppForegrounded = true
+        if (!isTvProfile) {
+            remotePlaybackServiceController.onForegrounded()
+        }
         val current = _state.value
         if (current is AppUiState.Ready) {
             if (current.ready.session.hasDualEndpoints()) {
@@ -892,6 +980,9 @@ class ButterfinViewModel(
         if (bootstrapped) return
         bootstrapped = true
         isTvProfile = isTv
+        if (!isTvProfile) {
+            startRemotePlaybackBridge()
+        }
 
         viewModelScope.launch {
             val app = getApplication<Application>()
@@ -1205,6 +1296,7 @@ class ButterfinViewModel(
         cancelLibraryPrefsWrites()
         cancelSeriesTrackPrefsWrites()
         cancelHomeLayoutWrites()
+        clearRemotePlaybackService()
         remoteCoordinator.resetForSessionChange()
         return sessionGeneration
     }
@@ -6163,6 +6255,7 @@ class ButterfinViewModel(
         val previousPlayer = currentReady()?.backStack?.lastOrNull() as? AppDestination.Player
         val expectedGeneration = sessionGeneration
         val app = getApplication<Application>()
+        clearRemotePlaybackService()
         pauseLibraryScanPolling()
         cancelSlot(LoadSlot.REMOTE_SUBTITLES)
         launchSlot(LoadSlot.PLAYBACK) {
@@ -7385,6 +7478,11 @@ class ButterfinViewModel(
     override fun onCleared() {
         isSigningOut = false
         _localNetworkPermissionRequests.close()
+        _notificationPermissionRequests.close()
+        remotePlaybackBridgeJob?.cancel()
+        remotePlaybackBridgeJob = null
+        remotePlaybackServiceController.unbindAndStop()
+        RemotePlaybackBridge.detachController(remotePlaybackCommands)
         invalidateSessionState()
         audioOffsetPersistJob?.cancel()
         audioOffsetPersistJob = null

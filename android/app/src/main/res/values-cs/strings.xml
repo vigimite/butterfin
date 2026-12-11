@@ -600,4 +600,5 @@
     <string name="remote_control_connected_ready">Připojeno · Připraveno k přehrání</string>
     <string name="remote_control_no_devices">Žádná další zařízení Jellyfin nejsou momentálně online.</string>
     <string name="remote_control_loading_devices">Vyhledávání zařízení…</string>
+    <string name="remote_control_notification_channel_name">Vzdálené přehrávání</string>
 </resources>

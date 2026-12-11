@@ -466,11 +466,81 @@ class RemoteControlTest {
         composeRule.onNodeWithTag(MOBILE_REMOTE_PICKER_SHEET_TEST_TAG).assertIsDisplayed()
     }
 
+    @Test
+    fun lockScreenCommandsAvoidBackgroundPollingHandleFailureAndOneShotTrackSkip() {
+        var failedCalls = 0
+        withCoordinator(
+            onCommandFailed = { failedCalls += 1 },
+            pollIntervalMs = 20L,
+            commandSyncDelaysMs = listOf(10L),
+        ) { _, gw, coord ->
+            val ep1 = sampleSession("sess-1", "tv-1", sampleNowPlaying("ep-1", "Andor", 60_000uL, isEpisode = true))
+            val ep2 = sampleSession("sess-1", "tv-1", sampleNowPlaying("ep-2", "Andor", 0uL, isEpisode = true))
+            gw.defaultSessions = listOf(ep1)
+            coord.syncReceiver(isReady = true, isForegrounded = true)
+            coord.openDevicePicker()
+            coord.selectDevice("tv-1")
+            coord.onAppBackgrounded()
+            val listCallsAtLock = gw.listCalls
+
+            coord.sendPause(anchorPositionMs = 145_000L)
+            waitUntil {
+                coord.remoteControl.value.activeTarget
+                    ?.nowPlaying
+                    ?.isPaused == true
+            }
+            assertEquals(
+                145_000uL,
+                coord.remoteControl.value.activeTarget
+                    ?.nowPlaying
+                    ?.positionMs,
+            )
+            assertEquals(listCallsAtLock, gw.listCalls)
+
+            gw.playstateResults.addLast(Result.failure(ButterfinException.Network("offline")))
+            coord.sendPlay()
+            waitUntil { failedCalls == 1 }
+            assertEquals(
+                true,
+                coord.remoteControl.value.activeTarget
+                    ?.nowPlaying
+                    ?.isPaused,
+            )
+
+            coord.sendPlay()
+            waitUntil {
+                coord.remoteControl.value.activeTarget
+                    ?.nowPlaying
+                    ?.isPaused == false
+            }
+            assertEquals(listCallsAtLock, gw.listCalls)
+
+            gw.defaultSessions = listOf(ep2)
+            coord.sendNextTrack()
+            waitUntil {
+                coord.remoteControl.value.activeTarget
+                    ?.nowPlaying
+                    ?.itemId == "ep-2"
+            }
+            val listCallsAfterNext = gw.listCalls
+            delay(50L)
+            assertEquals(listCallsAfterNext, gw.listCalls)
+
+            coord.sendStop()
+            waitUntil {
+                coord.remoteControl.value.activeTarget
+                    ?.nowPlaying == null
+            }
+            assertEquals(listCallsAfterNext, gw.listCalls)
+        }
+    }
+
     private fun withCoordinator(
         isTv: () -> Boolean = { false },
         currentGeneration: () -> Long = { 1L },
         onLaunch: (ServerPushEvent.RemotePlay) -> Unit = {},
         onAuthError: (Throwable, Long) -> Unit = { _, _ -> },
+        onCommandFailed: () -> Unit = {},
         pollIntervalMs: Long = 5_000L,
         commandSyncDelaysMs: List<Long> = emptyList(),
         block: suspend (CoroutineScope, FakeRemoteControlGateway, RemoteControlCoordinator) -> Unit,
@@ -487,6 +557,7 @@ class RemoteControlTest {
                         currentGeneration = currentGeneration,
                         onLaunchLocalPlayback = onLaunch,
                         onSessionAuthError = onAuthError,
+                        onCommandFailed = onCommandFailed,
                         pollIntervalMs = pollIntervalMs,
                         foregroundRetryDelayMs = 20L,
                         commandSyncDelaysMs = commandSyncDelaysMs,

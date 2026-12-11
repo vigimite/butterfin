@@ -590,4 +590,5 @@
     <string name="remote_control_connected_ready">Verbonden · Klaar om af te spelen</string>
     <string name="remote_control_no_devices">Er zijn momenteel geen andere Jellyfin-apparaten online.</string>
     <string name="remote_control_loading_devices">Apparaten zoeken…</string>
+    <string name="remote_control_notification_channel_name">Afspelen op afstand</string>
 </resources>

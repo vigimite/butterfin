@@ -601,4 +601,5 @@
     <string name="remote_control_connected_ready">Połączono · Gotowe do odtwarzania</string>
     <string name="remote_control_no_devices">Żadne inne urządzenia Jellyfin nie są obecnie online.</string>
     <string name="remote_control_loading_devices">Wyszukiwanie urządzeń…</string>
+    <string name="remote_control_notification_channel_name">Odtwarzanie zdalne</string>
 </resources>

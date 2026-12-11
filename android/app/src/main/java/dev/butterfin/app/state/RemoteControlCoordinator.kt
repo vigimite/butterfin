@@ -118,6 +118,7 @@ internal class RemoteControlCoordinator(
     private val currentGeneration: () -> Long,
     private val onLaunchLocalPlayback: (ServerPushEvent.RemotePlay) -> Unit,
     private val onSessionAuthError: (Throwable, Long) -> Unit,
+    private val onCommandFailed: () -> Unit = {},
     private val pollIntervalMs: Long = REMOTE_POLL_INTERVAL_MS,
     private val foregroundRetryDelayMs: Long = REMOTE_FOREGROUND_RETRY_DELAY_MS,
     private val commandSyncDelaysMs: List<Long> = REMOTE_COMMAND_SYNC_DELAYS_MS,
@@ -322,6 +323,39 @@ internal class RemoteControlCoordinator(
         return true
     }
 
+    fun sendPlay() {
+        pendingPausedState = false
+        sendPlaystate(
+            command = RemotePlaystateCommand.UNPAUSE,
+            seekPositionMs = null,
+            applyImmediate = { np -> np.copy(isPaused = false) },
+            isSettled = { it?.nowPlaying?.isPaused == false },
+        )
+    }
+
+    fun sendPause(anchorPositionMs: Long? = null) {
+        pendingPausedState = true
+        sendPlaystate(
+            command = RemotePlaystateCommand.PAUSE,
+            seekPositionMs = null,
+            applyImmediate = { np ->
+                val anchored =
+                    anchorPositionMs?.let { pos ->
+                        val durMs = np.durationMs?.toSafeLong()
+                        val clamped =
+                            if (durMs != null && durMs > 0L) {
+                                pos.coerceIn(0L, durMs)
+                            } else {
+                                pos.coerceAtLeast(0L)
+                            }
+                        clamped.toULong()
+                    } ?: np.positionMs
+                np.copy(isPaused = true, positionMs = anchored)
+            },
+            isSettled = { it?.nowPlaying?.isPaused == true },
+        )
+    }
+
     fun sendPlayPause() {
         val effectivePaused =
             pendingPausedState ?: _remoteControl.value.activeTarget
@@ -380,6 +414,7 @@ internal class RemoteControlCoordinator(
             command = RemotePlaystateCommand.PREVIOUS_TRACK,
             seekPositionMs = null,
             isSettled = { it?.nowPlaying?.itemId != previousItemId },
+            allowBackgroundOneShotSync = true,
         )
     }
 
@@ -393,6 +428,7 @@ internal class RemoteControlCoordinator(
             command = RemotePlaystateCommand.NEXT_TRACK,
             seekPositionMs = null,
             isSettled = { it?.nowPlaying?.itemId != previousItemId },
+            allowBackgroundOneShotSync = true,
         )
     }
 
@@ -401,6 +437,7 @@ internal class RemoteControlCoordinator(
         sendPlaystate(
             command = RemotePlaystateCommand.STOP,
             seekPositionMs = null,
+            applyImmediate = { null },
             isSettled = { it?.nowPlaying == null },
         )
     }
@@ -422,17 +459,24 @@ internal class RemoteControlCoordinator(
     private fun sendPlaystate(
         command: RemotePlaystateCommand,
         seekPositionMs: ULong?,
-        applyImmediate: (RemoteNowPlaying) -> RemoteNowPlaying = { it },
+        applyImmediate: (RemoteNowPlaying) -> RemoteNowPlaying? = { it },
         isSettled: (RemoteSession?) -> Boolean,
+        allowBackgroundOneShotSync: Boolean = false,
     ) {
         val gw = mobileGateway() ?: return
         val targetId = activeDeviceId() ?: return
-        enqueueCommand(gw, targetId, applyImmediate, isSettled) { gw.sendRemotePlaystate(targetId, command, seekPositionMs) }
+        enqueueCommand(
+            gw = gw,
+            targetId = targetId,
+            applyImmediate = applyImmediate,
+            isSettled = isSettled,
+            allowBackgroundOneShotSync = allowBackgroundOneShotSync,
+        ) { gw.sendRemotePlaystate(targetId, command, seekPositionMs) }
     }
 
     private fun sendCommand(
         command: RemoteGeneralCommand,
-        applyImmediate: (RemoteNowPlaying) -> RemoteNowPlaying = { it },
+        applyImmediate: (RemoteNowPlaying) -> RemoteNowPlaying? = { it },
         isSettled: (RemoteSession?) -> Boolean,
     ) {
         val gw = mobileGateway() ?: return
@@ -443,8 +487,9 @@ internal class RemoteControlCoordinator(
     private fun enqueueCommand(
         gw: RemoteControlGateway,
         targetId: String,
-        applyImmediate: (RemoteNowPlaying) -> RemoteNowPlaying = { it },
+        applyImmediate: (RemoteNowPlaying) -> RemoteNowPlaying? = { it },
         isSettled: (RemoteSession?) -> Boolean,
+        allowBackgroundOneShotSync: Boolean = false,
         action: suspend () -> Unit,
     ) {
         clearError()
@@ -472,6 +517,7 @@ internal class RemoteControlCoordinator(
                             } else if (activeDeviceId() == targetId) {
                                 _remoteControl.value = _remoteControl.value.copy(error = e.displayMessage())
                             }
+                            onCommandFailed()
                             syncPoll(gw)
                             return@withLock
                         }
@@ -486,13 +532,21 @@ internal class RemoteControlCoordinator(
                                 }
                             }
                         }
+                        val canSyncAfterCommand = isPollingAllowed || allowBackgroundOneShotSync
                         if (commandSyncDelaysMs.isEmpty()) {
-                            if (isActive && activeDeviceId() == targetId) {
+                            if (isActive && canSyncAfterCommand && activeDeviceId() == targetId) {
                                 fetchAndApplySessions(gw, expectedId = targetId, writeError = false)
-                                clearPendingInputState()
                             }
-                        } else if (isActive && isPollingAllowed && activeDeviceId() == targetId) {
-                            schedulePostCommandSync(gw, targetId, isSettled)
+                            clearPendingInputState()
+                        } else if (isActive && canSyncAfterCommand && activeDeviceId() == targetId) {
+                            schedulePostCommandSync(
+                                gw = gw,
+                                targetId = targetId,
+                                isSettled = isSettled,
+                                requireForeground = !allowBackgroundOneShotSync,
+                            )
+                        } else {
+                            clearPendingInputState()
                         }
                     }
                 } finally {
@@ -506,6 +560,7 @@ internal class RemoteControlCoordinator(
         gw: RemoteControlGateway,
         targetId: String,
         isSettled: (RemoteSession?) -> Boolean,
+        requireForeground: Boolean = true,
     ) {
         commandSyncJob?.cancel()
         commandSyncJob =
@@ -514,7 +569,7 @@ internal class RemoteControlCoordinator(
                     val lastIndex = commandSyncDelaysMs.lastIndex
                     commandSyncDelaysMs.forEachIndexed { index, waitMs ->
                         delay(waitMs)
-                        if (!isActive || !isPollingAllowed || activeDeviceId() != targetId) return@launch
+                        if (!isActive || (requireForeground && !isPollingAllowed) || activeDeviceId() != targetId) return@launch
                         if (commandMutex.isLocked) return@launch
                         val isFinal = index == lastIndex
                         val applied =
@@ -724,7 +779,7 @@ internal class RemoteControlCoordinator(
     private fun isAuthFailure(error: Throwable): Boolean = error is ButterfinException.Auth
 }
 
-private fun saturatingAdd(
+internal fun saturatingAdd(
     a: Long,
     b: Long,
 ): Long =

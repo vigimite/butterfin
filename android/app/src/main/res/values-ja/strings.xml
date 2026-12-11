@@ -585,4 +585,5 @@
     <string name="remote_control_connected_ready">接続済み · 再生準備完了</string>
     <string name="remote_control_no_devices">現在オンラインの他の Jellyfin デバイスはありません。</string>
     <string name="remote_control_loading_devices">デバイスを検索中…</string>
+    <string name="remote_control_notification_channel_name">リモート再生</string>
 </resources>

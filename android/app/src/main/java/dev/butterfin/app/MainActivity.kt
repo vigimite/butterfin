@@ -145,6 +145,12 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             viewModel?.onLocalNetworkPermissionResult(granted)
         }
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                viewModel?.onNotificationPermissionGranted()
+            }
+        }
 
     private val pipActionReceiver =
         object : BroadcastReceiver() {
@@ -174,6 +180,15 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 vm.localNetworkPermissionRequests.collect { openSettingsIfBlocked ->
                     requestLocalNetworkPermission(openSettingsIfBlocked)
+                }
+            }
+        }
+        if (!isTv) {
+            lifecycleScope.launch {
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    vm.notificationPermissionRequests.collect {
+                        requestNotificationPermissionIfNeeded()
+                    }
                 }
             }
         }
@@ -250,6 +265,20 @@ class MainActivity : ComponentActivity() {
             return
         }
         localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (isTv || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            viewModel?.onNotificationPermissionGranted()
+            return
+        }
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     private fun openAppPermissionSettings() {

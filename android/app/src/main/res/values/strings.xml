@@ -645,6 +645,7 @@
     <string name="remote_control_connected_ready">Connected · Ready to play</string>
     <string name="remote_control_no_devices">No other Jellyfin devices are online right now.</string>
     <string name="remote_control_loading_devices">Finding devices…</string>
+    <string name="remote_control_notification_channel_name">Remote playback</string>
     <string name="remote_control_device_playing" translatable="false">%1$s · %2$s</string>
     <string name="remote_control_time_progress" translatable="false">%1$s / %2$s</string>
 </resources>

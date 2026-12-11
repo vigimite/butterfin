@@ -611,4 +611,5 @@
     <string name="remote_control_connected_ready">Verbunden · Bereit zur Wiedergabe</string>
     <string name="remote_control_no_devices">Derzeit sind keine anderen Jellyfin-Geräte online.</string>
     <string name="remote_control_loading_devices">Geräte werden gesucht…</string>
+    <string name="remote_control_notification_channel_name">Remote-Wiedergabe</string>
 </resources>

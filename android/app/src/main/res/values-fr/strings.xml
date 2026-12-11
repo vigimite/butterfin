@@ -595,4 +595,5 @@
     <string name="remote_control_connected_ready">Connecté · Prêt pour la lecture</string>
     <string name="remote_control_no_devices">Aucun autre appareil Jellyfin n’est en ligne pour le moment.</string>
     <string name="remote_control_loading_devices">Recherche d’appareils…</string>
+    <string name="remote_control_notification_channel_name">Lecture à distance</string>
 </resources>

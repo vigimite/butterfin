@@ -57,6 +57,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSourceBitmapLoader
@@ -3462,29 +3463,13 @@ internal class PlayerController(
         player.prepare()
     }
 
-    private fun buildMediaSession(): MediaSession {
-        val artworkDataSourceFactory =
-            DefaultDataSource.Factory(
-                appContext,
-                DefaultHttpDataSource
-                    .Factory()
-                    .setAllowCrossProtocolRedirects(true),
-            )
-        val bitmapLoader =
-            CacheBitmapLoader(
-                DataSourceBitmapLoader
-                    .Builder(appContext)
-                    .setDataSourceFactory(artworkDataSourceFactory)
-                    .setMaximumOutputDimension(MediaSession.getBitmapDimensionLimit(appContext))
-                    .build(),
-            )
-        return MediaSession
+    private fun buildMediaSession(): MediaSession =
+        MediaSession
             .Builder(appContext, sessionPlayer)
             .setId(MEDIA_SESSION_ID)
             .setSessionActivity(buildSessionActivityPendingIntent(appContext))
-            .setBitmapLoader(bitmapLoader)
+            .setBitmapLoader(buildMediaSessionBitmapLoader(appContext))
             .build()
-    }
 
     private fun releaseMediaSession() {
         val session = mediaSession ?: return
@@ -4549,49 +4534,65 @@ internal class MediaSessionForwardingPlayer(
 internal fun buildPlaybackMediaMetadata(
     context: Context,
     plan: PlaybackPlan,
+): MediaMetadata =
+    buildMediaMetadata(
+        context = context,
+        title = plan.title,
+        subtitle = plan.subtitle,
+        durationMs = plan.durationMs,
+        artworkUrl = plan.artworkUrl,
+        mediaType = resolveMediaMetadataType(plan),
+    )
+
+internal fun buildMediaMetadata(
+    context: Context,
+    title: String,
+    subtitle: ItemSubtitle?,
+    durationMs: ULong?,
+    artworkUrl: String?,
+    mediaType: Int,
+    deviceName: String? = null,
 ): MediaMetadata {
     val localizedContext = AppLocaleManager.localizedContext(context)
-    val baseTitle = plan.title.trim().takeIf { it.isNotEmpty() }
-    val builder =
-        MediaMetadata
-            .Builder()
-            .setMediaType(resolveMediaMetadataType(plan))
+    val baseTitle = title.trim().takeIf { it.isNotEmpty() }
+    val trimmedDevice = deviceName?.trim()?.takeIf { it.isNotEmpty() }
+    val builder = MediaMetadata.Builder().setMediaType(mediaType)
 
-    val title: String?
-    val subtitle: String?
+    val resolvedTitle: String?
+    val itemSubtitle: String?
     val albumTitle: String?
-    when (val planSubtitle = plan.subtitle) {
+    when (subtitle) {
         null -> {
-            title = baseTitle
-            subtitle = null
+            resolvedTitle = baseTitle
+            itemSubtitle = null
             albumTitle = null
         }
 
         is ItemSubtitle.Year -> {
-            title = baseTitle
-            subtitle = planSubtitle.year.takeIf { it > 0u }?.toString()
+            resolvedTitle = baseTitle
+            itemSubtitle = subtitle.year.takeIf { it > 0u }?.toString()
             albumTitle = null
-            if (planSubtitle.year > 0u) {
-                builder.setRecordingYear(planSubtitle.year.toInt())
+            if (subtitle.year > 0u) {
+                builder.setRecordingYear(subtitle.year.toInt())
             }
         }
 
         is ItemSubtitle.Season -> {
-            title = baseTitle
-            subtitle =
-                planSubtitle.seasonTitle?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: planSubtitle.seasonNumber?.let {
+            resolvedTitle = baseTitle
+            itemSubtitle =
+                subtitle.seasonTitle?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: subtitle.seasonNumber?.let {
                         localizedContext.getString(R.string.season_number_label, it.toInt())
                     }
             albumTitle = baseTitle
         }
 
         is ItemSubtitle.Episode -> {
-            val code = formatEpisodeCode(localizedContext, planSubtitle.seasonNumber, planSubtitle.episodeNumber)
-            val episodeTitle = planSubtitle.episodeTitle?.trim()?.takeIf { it.isNotEmpty() }
+            val code = formatEpisodeCode(localizedContext, subtitle.seasonNumber, subtitle.episodeNumber)
+            val episodeTitle = subtitle.episodeTitle?.trim()?.takeIf { it.isNotEmpty() }
             if (episodeTitle != null) {
-                title = episodeTitle
-                subtitle =
+                resolvedTitle = episodeTitle
+                itemSubtitle =
                     when {
                         baseTitle != null && code != null -> {
                             localizedContext.getString(R.string.episode_subtitle_with_title, baseTitle, code)
@@ -4606,29 +4607,44 @@ internal fun buildPlaybackMediaMetadata(
                         }
                     }
             } else {
-                title = baseTitle
-                subtitle = code
+                resolvedTitle = baseTitle
+                itemSubtitle = code
             }
             albumTitle = baseTitle
         }
     }
 
-    if (title != null) {
-        builder.setTitle(title)
-        builder.setDisplayTitle(title)
+    val combinedSubtitle =
+        when {
+            trimmedDevice != null && !itemSubtitle.isNullOrBlank() -> {
+                localizedContext.getString(R.string.remote_control_device_playing, trimmedDevice, itemSubtitle)
+            }
+
+            trimmedDevice != null -> {
+                trimmedDevice
+            }
+
+            else -> {
+                itemSubtitle
+            }
+        }
+
+    if (resolvedTitle != null) {
+        builder.setTitle(resolvedTitle)
+        builder.setDisplayTitle(resolvedTitle)
     }
-    if (subtitle != null) {
-        builder.setSubtitle(subtitle)
-        builder.setArtist(subtitle)
+    if (!combinedSubtitle.isNullOrBlank()) {
+        builder.setSubtitle(combinedSubtitle)
+        builder.setArtist(combinedSubtitle)
     }
     if (albumTitle != null) {
         builder.setAlbumTitle(albumTitle)
     }
-    val durationMs = plan.durationMs?.takeIf { it > 0UL && it <= Long.MAX_VALUE.toULong() }?.toLong()
-    if (durationMs != null) {
-        builder.setDurationMs(durationMs)
+    val safeDurationMs = durationMs?.takeIf { it > 0UL && it <= Long.MAX_VALUE.toULong() }?.toLong()
+    if (safeDurationMs != null) {
+        builder.setDurationMs(safeDurationMs)
     }
-    parseArtworkUri(plan.artworkUrl)?.let(builder::setArtworkUri)
+    parseArtworkUri(artworkUrl)?.let(builder::setArtworkUri)
     return builder.build()
 }
 
@@ -4701,7 +4717,26 @@ private fun parseArtworkUri(artworkUrl: String?): Uri? {
     return if (scheme == "http" || scheme == "https") uri else null
 }
 
-private fun buildSessionActivityPendingIntent(context: Context): PendingIntent {
+@OptIn(UnstableApi::class)
+internal fun buildMediaSessionBitmapLoader(context: Context): BitmapLoader {
+    val appContext = context.applicationContext
+    val artworkDataSourceFactory =
+        DefaultDataSource.Factory(
+            appContext,
+            DefaultHttpDataSource
+                .Factory()
+                .setAllowCrossProtocolRedirects(true),
+        )
+    return CacheBitmapLoader(
+        DataSourceBitmapLoader
+            .Builder(appContext)
+            .setDataSourceFactory(artworkDataSourceFactory)
+            .setMaximumOutputDimension(MediaSession.getBitmapDimensionLimit(appContext))
+            .build(),
+    )
+}
+
+internal fun buildSessionActivityPendingIntent(context: Context): PendingIntent {
     val intent =
         Intent(context, MainActivity::class.java)
             .addFlags(

@@ -585,4 +585,5 @@
     <string name="remote_control_connected_ready">已连接 · 准备播放</string>
     <string name="remote_control_no_devices">目前没有其他在线的 Jellyfin 设备。</string>
     <string name="remote_control_loading_devices">正在查找设备…</string>
+    <string name="remote_control_notification_channel_name">远程播放</string>
 </resources>
