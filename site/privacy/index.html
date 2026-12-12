@@ -72,7 +72,7 @@
 
       <section>
         <h2>Connections to Your Jellyfin Server</h2>
-        <p>Butterfin is an independent open-source Bring-Your-Own-Server client and is not affiliated with or endorsed by Jellyfin. All network requests made by the app go directly to the Jellyfin server URL(s) that you manually enter, including sign-in (username/password or Quick Connect), library browsing, media streaming, playback progress reporting, and optional subtitle search/download requests proxied by your Jellyfin server.</p>
+        <p>Butterfin is an independent open-source Bring-Your-Own-Server client and is not affiliated with or endorsed by Jellyfin. All network requests made by the app go directly to the Jellyfin server URL(s) that you manually enter, including sign-in (username/password or Quick Connect), library browsing, media streaming, playback progress reporting, remote playback control over your server's WebSocket, and optional subtitle search/download requests proxied by your Jellyfin server.</p>
         <p>When you configure an HTTPS server URL, network traffic between Butterfin and your Jellyfin server is encrypted in transit using TLS. Data handled by your Jellyfin server is governed solely by your server administrator's configuration and policies.</p>
       </section>
 
@@ -89,7 +89,13 @@
 
       <section>
         <h2>Permissions</h2>
-        <p>Butterfin requests only <code>android.permission.INTERNET</code> so the app can reach your configured Jellyfin server(s) over your local network or the internet.</p>
+        <p>Butterfin requests only the Android permissions required for core playback and network features:</p>
+        <ul>
+          <li><code>INTERNET</code>: connects directly to your configured Jellyfin server(s) over your local network or the internet.</li>
+          <li><code>ACCESS_LOCAL_NETWORK</code>: discovers and connects to Jellyfin servers on your local network on supported Android versions.</li>
+          <li><code>FOREGROUND_SERVICE</code> and <code>FOREGROUND_SERVICE_MEDIA_PLAYBACK</code>: keeps mobile lock-screen and media notification controls active while you remote-control playback on another Jellyfin device.</li>
+          <li><code>POST_NOTIFICATIONS</code>: optional runtime permission on Android 13+ used only to display the active remote playback media notification on mobile.</li>
+        </ul>
       </section>
 
       <section>

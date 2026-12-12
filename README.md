@@ -20,6 +20,7 @@ Most Jellyfin clients feel sluggish on low-power Android TV sticks or get crowde
 - **Browse:** customizable Home rows, unified Continue Watching / Next Up, per-library sort & filters, and A–Z jump.
 - **Playback:** Direct Play & HDR with transcode fallback, bitrate caps, multi-version switching, and Stats for Nerds.
 - **Player controls:** Trickplay previews, chapters, intro/recap/credits auto-skip, Up Next, TV frame-rate matching, and mobile PiP & gestures.
+- **Remote control:** native Jellyfin WebSocket remote control, mobile Play On TV, and mobile lock-screen controls.
 - **Audio & subtitles:** Dialogue Boost, Night Mode, live audio/subtitle sync, per-series track memory, custom styling, and in-app subtitle downloads.
 - **Accounts & failover:** multi-user profiles with PIN lock and automatic LAN / remote URL failover.
 - **Customization:** 6 accent themes, ambient TV idle screen, configurable time/date formats, and admin library rescans.
@@ -41,6 +42,7 @@ Most Jellyfin clients feel sluggish on low-power Android TV sticks or get crowde
 | **TV frame-rate matching** | ✅ | — | ✅ | ✅ | ✅ *(TV)* |
 | **Picture-in-Picture** | ✅ | ✅ | — | — | ✅ |
 | **In-app subtitle download** | ✅ | Web UI | — | ✅ | ✅ |
+| **Remote control (Play On)** | ✅ | ✅ | Target | Partial | — |
 | **Offline downloads** | — | ✅ | — | — | ✅ |
 | **Chromecast** | — | ✅ | — | — | ✅ |
 | **Live TV & DVR** | — | ✅ | ✅ | ✅ | ✅ |
