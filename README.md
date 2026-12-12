@@ -2,10 +2,11 @@
   <img src="assets/store/feature-graphic-1024x500.png" alt="Butterfin: Simple, fast Jellyfin for Android TV and Android" width="100%" />
   <br />
   <br />
-  <a href="https://butterfin.dev"><img src="https://img.shields.io/badge/website-butterfin.dev-E8C15A?style=flat-square&labelColor=18181B" alt="butterfin.dev" /></a>
-  <img src="https://img.shields.io/badge/platform-Android%208%2B%20%7C%20Android%20TV-3F3F46?style=flat-square&labelColor=18181B" alt="Android 8+ & Android TV" />
-  <img src="https://img.shields.io/badge/stack-Compose%20%2B%20Media3%20%2B%20Rust-3F3F46?style=flat-square&labelColor=18181B" alt="Compose + Media3 + Rust" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-3F3F46?style=flat-square&labelColor=18181B" alt="GPL-3.0" /></a>
+  <a href="#install--closed-testing"><img src="https://img.shields.io/badge/Google%20Play-Beta-7C3AED?style=for-the-badge&logo=googleplay&logoColor=white&labelColor=191525" alt="Google Play Beta" /></a>
+  <a href="https://github.com/vigimite/butterfin/releases/latest"><img src="https://img.shields.io/github/v/release/vigimite/butterfin?style=for-the-badge&logo=github&logoColor=white&label=release&color=E8C15A&labelColor=191525" alt="Latest release" /></a>
+  <a href="https://github.com/vigimite/butterfin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vigimite/butterfin/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI&labelColor=191525" alt="CI status" /></a>
+  <a href="https://butterfin.dev"><img src="https://img.shields.io/badge/butterfin.dev-272138?style=for-the-badge" alt="butterfin.dev" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/vigimite/butterfin?style=for-the-badge&color=272138&labelColor=191525" alt="GPL-3.0 license" /></a>
   <br />
   <sub>Sample artwork from <a href="https://studio.blender.org/films/">Blender Studio</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</sub>
 </p>
@@ -96,6 +97,21 @@ Most Jellyfin clients feel sluggish on low-power Android TV sticks or get crowde
 - <sup>2</sup> Excludes Jellyfin Android's separate WebView renderer process.
 
 </details>
+
+## Install & Closed Testing
+
+Butterfin is in closed testing on Google Play for Android and Android TV. To join:
+
+1. Join the [Butterfin Testers Google Group](https://groups.google.com/g/butterfin-testers) with your Google Play account.
+2. Opt in on the [Google Play testing page](https://play.google.com/apps/testing/dev.butterfin.app).
+3. Install from [Google Play](https://play.google.com/store/apps/details?id=dev.butterfin.app) (or push to Android TV from the Play Store web page) and keep it installed for 14 days.
+
+You can also sideload the universal APK directly from [GitHub Releases](https://github.com/vigimite/butterfin/releases).
+
+## Roadmap
+
+- **Offline downloads:** download movies and episodes for offline playback in the Android mobile app.
+- **Seerr integration:** browse and request media directly through Seerr (Jellyseerr / Overseerr).
 
 ## Development
 

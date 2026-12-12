@@ -90,7 +90,13 @@
         </p>
 
         <div class="hero-actions">
-          <a class="button button-primary" href="https://github.com/vigimite/butterfin/releases">
+          <a class="button button-primary" href="#beta">
+            <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5.5 3.75 16.25 10 5.5 16.25V3.75Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+            </svg>
+            Join Google Play Beta
+          </a>
+          <a class="button button-secondary" href="https://github.com/vigimite/butterfin/releases">
             <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <path d="M10 3.5v9m0 0-3.5-3.5M10 12.5l3.5-3.5M4 15.5h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
@@ -98,7 +104,7 @@
           </a>
         </div>
 
-        <p class="hero-meta">Android 8.0+ &middot; GPL-3.0 &middot; Zero telemetry &middot; Google Play soon</p>
+        <p class="hero-meta">Android 8.0+ &middot; GPL-3.0 &middot; Zero telemetry &middot; Google Play closed beta</p>
 
         <div class="hero-stage">
           <div class="stage-aura" aria-hidden="true"></div>
@@ -349,6 +355,56 @@
             <p>Talks only to your Jellyfin server. No ads, trackers, or third-party SDKs. GPL-3.0.</p>
           </li>
         </ul>
+      </div>
+    </section>
+
+    <section class="section beta-section" id="beta">
+      <div class="container">
+        <div class="beta-card">
+          <div class="beta-head">
+            <p class="eyebrow">
+              <span class="eyebrow-dot" aria-hidden="true"></span>
+              Google Play Closed Testing
+            </p>
+            <h2>Help test Butterfin on Google Play.</h2>
+            <p class="beta-lead">
+              Google Play requires 12 opted-in testers for 14 days before public release. Join on your phone or Android TV in three quick steps:
+            </p>
+          </div>
+
+          <ol class="beta-steps" role="list">
+            <li>
+              <span class="beta-step-num" aria-hidden="true">01</span>
+              <h3>Join the Google Group</h3>
+              <p>Sign in with the same Google account you use on Google Play so Play grants access to the test track.</p>
+              <a class="button button-primary beta-step-action" href="https://groups.google.com/g/butterfin-testers">
+                Join Butterfin Testers
+              </a>
+            </li>
+
+            <li>
+              <span class="beta-step-num" aria-hidden="true">02</span>
+              <h3>Opt in to closed testing</h3>
+              <p>Open the Google Play testing page and select <strong>Become a tester</strong> after joining the group.</p>
+              <a class="button button-secondary beta-step-action" href="https://play.google.com/apps/testing/dev.butterfin.app">
+                Opt in on Google Play
+              </a>
+            </li>
+
+            <li>
+              <span class="beta-step-num" aria-hidden="true">03</span>
+              <h3>Install &amp; use for 14 days</h3>
+              <p>Install on your phone or Android TV and open Butterfin a few times over two weeks.</p>
+              <a class="button button-secondary beta-step-action" href="https://play.google.com/store/apps/details?id=dev.butterfin.app">
+                Open in Play Store
+              </a>
+            </li>
+          </ol>
+
+          <p class="beta-note">
+            <strong>Android TV:</strong> after opting in on the web, install from the Play Store on your TV or push it to your TV device from the Play Store web page. Found a bug? Report it on <a href="https://github.com/vigimite/butterfin/issues">GitHub Issues</a> or email <a href="mailto:support@butterfin.dev">support@butterfin.dev</a>.
+          </p>
+        </div>
       </div>
     </section>
   </main>
