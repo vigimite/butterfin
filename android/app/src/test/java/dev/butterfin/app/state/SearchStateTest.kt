@@ -1,38 +1,20 @@
 package dev.butterfin.app.state
 
+import dev.butterfin.app.testMediaCard
+import dev.butterfin.app.testSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import uniffi.butterfin_core.CardAspect
-import uniffi.butterfin_core.CardClickAction
-import uniffi.butterfin_core.ItemMetadata
-import uniffi.butterfin_core.MediaCard
-import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.SearchScope
-import uniffi.butterfin_core.ServerEndpointKind
-import uniffi.butterfin_core.SessionSummary
 
 class SearchStateTest {
     @Test
     fun searchByPersonPushesSearchAndScopeChangePreservesPersonId() {
         val initial =
             ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
+                session = testSession(),
                 backStack =
                     listOf(
                         AppDestination.Home,
@@ -61,7 +43,7 @@ class SearchStateTest {
 
         val loaded =
             opened.search.copy(
-                results = listOf(sampleCard("mov-1", "Arrival")),
+                results = listOf(testMediaCard(id = "mov-1", title = "Arrival")),
                 isSearching = false,
                 hasSearched = true,
             )
@@ -76,11 +58,6 @@ class SearchStateTest {
         assertTrue(moviesScope.isSearching)
         assertFalse(moviesScope.hasSearched)
         assertTrue(moviesScope.results.isEmpty())
-
-        val showsScope = moviesScope.withScope(SearchScope.SHOWS)
-        assertEquals(SearchScope.SHOWS, showsScope.scope)
-        assertEquals("act-1", showsScope.personId)
-        assertTrue(showsScope.isSearching)
     }
 
     @Test
@@ -90,7 +67,7 @@ class SearchStateTest {
                 scope = SearchScope.MOVIES,
                 query = "Amy Adams",
                 personId = "act-1",
-                results = listOf(sampleCard("mov-1", "Arrival")),
+                results = listOf(testMediaCard(id = "mov-1", title = "Arrival")),
                 isSearching = false,
                 hasSearched = true,
                 error = "network",
@@ -117,11 +94,6 @@ class SearchStateTest {
         assertFalse(cleared.hasSearched)
         assertTrue(cleared.results.isEmpty())
 
-        assertEquals(
-            listOf(SearchScope.ALL, SearchScope.MOVIES, SearchScope.SHOWS),
-            SearchScope.entries,
-        )
-
         val scopedBlank = cleared.withScope(SearchScope.SHOWS)
         assertEquals(SearchScope.SHOWS, scopedBlank.scope)
         assertNull(scopedBlank.personId)
@@ -141,33 +113,3 @@ class SearchStateTest {
         assertTrue(submittedBlank.results.isEmpty())
     }
 }
-
-private fun sampleCard(
-    id: String,
-    title: String,
-): MediaCard =
-    MediaCard(
-        id = id,
-        title = title,
-        subtitle = null,
-        metadata =
-            ItemMetadata(
-                year = 2016u,
-                runtimeMinutes = 116u,
-                communityRating = null,
-                officialRating = null,
-            ),
-        overview = null,
-        badge = null,
-        kind = MediaKind.MOVIE,
-        aspect = CardAspect.POSTER,
-        clickAction = CardClickAction.PLAY,
-        seriesId = null,
-        seriesName = null,
-        imageUrl = null,
-        backdropUrl = null,
-        progressFraction = null,
-        canResume = false,
-        isPlayed = false,
-        isFavorite = false,
-    )

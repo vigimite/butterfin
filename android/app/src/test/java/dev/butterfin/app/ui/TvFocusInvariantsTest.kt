@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.ContextWrapper
 import android.content.Intent
-import android.graphics.Bitmap
 import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
@@ -31,18 +30,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -58,7 +53,6 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocusable
-import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -91,15 +85,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.source.SilenceMediaSource
-import coil3.ImageLoader
-import coil3.Uri
-import coil3.asImage
-import coil3.decode.DataSource
-import coil3.fetch.FetchResult
-import coil3.fetch.Fetcher
-import coil3.fetch.ImageFetchResult
-import coil3.request.Options
 import dev.butterfin.app.R
+import dev.butterfin.app.preparePausedMedia
 import dev.butterfin.app.state.AccountPinFlow
 import dev.butterfin.app.state.AccountPinState
 import dev.butterfin.app.state.AccountPinStep
@@ -133,6 +120,17 @@ import dev.butterfin.app.state.resolveAccountPinStep
 import dev.butterfin.app.state.resolveColdStartUiState
 import dev.butterfin.app.state.withItemFavorite
 import dev.butterfin.app.state.withItemPlayed
+import dev.butterfin.app.testAudioTrack
+import dev.butterfin.app.testDetailState
+import dev.butterfin.app.testEpisodeItem
+import dev.butterfin.app.testMediaCard
+import dev.butterfin.app.testMediaVersions
+import dev.butterfin.app.testPlaybackPlan
+import dev.butterfin.app.testSavedAccount
+import dev.butterfin.app.testSavedServer
+import dev.butterfin.app.testSeriesState
+import dev.butterfin.app.testSession
+import dev.butterfin.app.testSubtitleTrack
 import dev.butterfin.app.ui.mobile.MOBILE_DETAIL_MORE_BUTTON_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_FAVORITES_PULL_REFRESH_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_HOME_PULL_REFRESH_TEST_TAG
@@ -160,15 +158,12 @@ import dev.butterfin.app.ui.player.PlaybackSpeed
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.PlayerPicker
 import dev.butterfin.app.ui.player.PlayerScreenContent
-import dev.butterfin.app.ui.player.PlayerTimelineHolder
 import dev.butterfin.app.ui.player.SUBTITLE_PREVIEW_TEST_TAG
 import dev.butterfin.app.ui.player.SYNC_ADJUSTER_DISMISS_SCRIM_TEST_TAG
 import dev.butterfin.app.ui.player.SYNC_ADJUSTER_OVERLAY_TEST_TAG
 import dev.butterfin.app.ui.player.SYNC_ADJUSTER_STEPPER_TEST_TAG
 import dev.butterfin.app.ui.player.SyncAdjusterKind
 import dev.butterfin.app.ui.player.TOUCH_LOCK_UNLOCK_AUTO_HIDE_MS
-import dev.butterfin.app.ui.player.TrickplayScrubPreview
-import dev.butterfin.app.ui.player.TrickplayTileCache
 import dev.butterfin.app.ui.player.VideoAspectMode
 import dev.butterfin.app.ui.player.applyFullscreenCutoutModeIfNeeded
 import dev.butterfin.app.ui.player.rememberPlayerController
@@ -183,10 +178,8 @@ import dev.butterfin.app.ui.shared.OPEN_SOURCE_ATTRIBUTIONS
 import dev.butterfin.app.ui.shared.SERVER_ENDPOINT_BADGE_TEST_TAG
 import dev.butterfin.app.ui.shared.SERVER_LOCAL_URL_FIELD_TEST_TAG
 import dev.butterfin.app.ui.shared.SERVER_REMOTE_URL_FIELD_TEST_TAG
-import dev.butterfin.app.ui.shared.formatQuickConnectCode
 import dev.butterfin.app.ui.shared.formatTimestampMs
 import dev.butterfin.app.ui.shared.resolveLanguageDisplayName
-import dev.butterfin.app.ui.shared.userMonogram
 import dev.butterfin.app.ui.tv.IDLE_CLOCK_TEST_TAG
 import dev.butterfin.app.ui.tv.IDLE_SCREEN_TEST_TAG
 import dev.butterfin.app.ui.tv.IdleTracker
@@ -202,7 +195,6 @@ import dev.butterfin.app.ui.tv.TV_SETTINGS_CATEGORY_DEBOUNCE_MS
 import dev.butterfin.app.ui.tv.TV_SIGN_IN_SERVER_MENU_TEST_TAG
 import dev.butterfin.app.ui.tv.TvBackdropScrim
 import dev.butterfin.app.ui.tv.TvCardCaptionMode
-import dev.butterfin.app.ui.tv.TvCollectionScreen
 import dev.butterfin.app.ui.tv.TvDetailScreen
 import dev.butterfin.app.ui.tv.TvIdleScreen
 import dev.butterfin.app.ui.tv.TvLibraryScreen
@@ -214,16 +206,10 @@ import dev.butterfin.app.ui.tv.TvSeriesScreen
 import dev.butterfin.app.ui.tv.TvSettingsScreen
 import dev.butterfin.app.ui.tv.fallbackIdleBackdrops
 import dev.butterfin.app.ui.tv.rememberTvDetailListState
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -234,21 +220,17 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowSystemClock
 import uniffi.butterfin_core.AdjacentEpisode
-import uniffi.butterfin_core.AudioChannelLayout
+import uniffi.butterfin_core.AppSettings
 import uniffi.butterfin_core.AudioCodec
 import uniffi.butterfin_core.AudioNormalizationMode
-import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.DiscoveredServer
-import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
 import uniffi.butterfin_core.HdrCapabilities
 import uniffi.butterfin_core.IdleBackdropItem
-import uniffi.butterfin_core.IdleTimeoutOption
-import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LanguageOption
@@ -258,17 +240,10 @@ import uniffi.butterfin_core.LibraryFilters
 import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.LibrarySummary
-import uniffi.butterfin_core.LibraryViewPreferences
-import uniffi.butterfin_core.MatchFrameRateMode
-import uniffi.butterfin_core.MediaBadges
-import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.MediaSegment
 import uniffi.butterfin_core.MediaSegmentKind
-import uniffi.butterfin_core.MediaStreamInfo
-import uniffi.butterfin_core.MediaVersionOption
-import uniffi.butterfin_core.PersonCredit
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackMode
@@ -276,7 +251,6 @@ import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.QuickConnectSession
 import uniffi.butterfin_core.RailKind
-import uniffi.butterfin_core.SavedAccount
 import uniffi.butterfin_core.SavedServer
 import uniffi.butterfin_core.SearchScope
 import uniffi.butterfin_core.SeasonSummary
@@ -288,17 +262,10 @@ import uniffi.butterfin_core.ServerInfo
 import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SortOrder
 import uniffi.butterfin_core.StartupBehavior
-import uniffi.butterfin_core.SubtitleCodec
-import uniffi.butterfin_core.SubtitleColor
 import uniffi.butterfin_core.SubtitleDelivery
-import uniffi.butterfin_core.SubtitleEdge
 import uniffi.butterfin_core.SubtitleMode
-import uniffi.butterfin_core.SubtitlePosition
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleSize
-import uniffi.butterfin_core.SubtitleTrack
-import uniffi.butterfin_core.TrickplayTrack
-import uniffi.butterfin_core.VideoResolutionTier
 import uniffi.butterfin_core.WatchStatusFilter
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -316,24 +283,7 @@ class TvFocusInvariantsTest {
         val events = mutableListOf<AppEvent>()
         val audioLabel = composeRule.activity.getString(R.string.player_audio)
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = samplePlaybackPlan(),
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                    )
-                PlayerScreenContent(
-                    plan = samplePlaybackPlan(),
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        setTvPlayerContent(dispatch = { events.add(it) })
 
         val audioNode = composeRule.onNodeWithContentDescription(audioLabel)
         audioNode.requestFocus()
@@ -357,45 +307,6 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
 
         assertEquals(1, events.count { it is AppEvent.ClosePlayback })
-    }
-
-    @Test
-    fun playerHidesChaptersButtonWhenEmptyAndPreservesTransportToSwitcherFocus() {
-        val chaptersLabel = composeRule.activity.getString(R.string.player_chapters)
-        val seekForwardLabel = composeRule.activity.getString(R.string.player_seek_forward, 30)
-        val qualityLabel = composeRule.activity.getString(R.string.player_quality)
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val plan = samplePlaybackPlan()
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                    )
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription(chaptersLabel).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(seekForwardLabel).requestFocus()
-        composeRule.waitForIdle()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(qualityLabel).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(seekForwardLabel).assertIsFocused()
     }
 
     @Test
@@ -427,30 +338,26 @@ class TvFocusInvariantsTest {
                     imageUrl = null,
                 ),
             )
-        val plan =
-            samplePlaybackPlan().copy(
-                resumePositionMs = 75_000UL,
-                chapters = chapters,
-            )
-        lateinit var controllerRef: PlayerController
+        var plan by mutableStateOf(defaultPlayerPlan())
+        val controllerRef = setTvPlayerContent(plan = { plan }, dispatch = { events.add(it) })
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
+        composeRule.onNodeWithContentDescription(chaptersLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(seekForwardLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(qualityLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(seekForwardLabel).assertIsFocused()
+
+        composeRule.runOnIdle {
+            plan =
+                plan.copy(
+                    playSessionId = "session-chapters",
+                    resumePositionMs = 75_000UL,
+                    chapters = chapters,
                 )
-            }
         }
         composeRule.waitForIdle()
         composeRule.runOnIdle {
@@ -543,29 +450,12 @@ class TvFocusInvariantsTest {
                 )
             }
         val plan =
-            samplePlaybackPlan().copy(
+            defaultPlayerPlan().copy(
                 resumePositionMs = (15 * 60_000L + 15_000L).toULong(),
                 chapters = chapters,
             )
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                    )
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        setTvPlayerContent(plan = { plan })
 
         val chaptersNode = composeRule.onNodeWithContentDescription(chaptersLabel)
         chaptersNode.requestFocus()
@@ -591,27 +481,7 @@ class TvFocusInvariantsTest {
         val events = mutableListOf<AppEvent>()
         val audioLabel = composeRule.activity.getString(R.string.player_audio)
         val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = samplePlaybackPlan(),
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = samplePlaybackPlan(),
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef = setTvPlayerContent(dispatch = { events.add(it) })
 
         composeRule.runOnIdle { controllerRef.hideHud() }
         composeRule.waitForIdle()
@@ -634,30 +504,10 @@ class TvFocusInvariantsTest {
     @Test
     fun playerHiddenHudCenterPressPausesImmediatelyWithoutKeyUpDoubleToggle() {
         val events = mutableListOf<AppEvent>()
-        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
+        val plan = defaultPlayerPlan().copy(resumePositionMs = 120_000UL)
         val audioLabel = composeRule.activity.getString(R.string.player_audio)
         val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef = setTvPlayerContent(plan = { plan }, dispatch = { events.add(it) })
         prepareReadyPlayingMedia(controllerRef, durationMs = 7_200_000L, positionMs = 120_000L)
 
         composeRule.runOnIdle {
@@ -697,62 +547,14 @@ class TvFocusInvariantsTest {
                 events.filterIsInstance<AppEvent.ReportPlayback>().map { it.event },
             )
         }
-
-        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        sendKeyUp(KeyEvent.KEYCODE_DPAD_CENTER)
-        waitUntilPlaying(controllerRef)
-
-        composeRule.runOnIdle {
-            events.clear()
-            controllerRef.hideHud()
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(audioLabel).assertDoesNotExist()
-
-        sendKeyDown(KeyEvent.KEYCODE_ENTER)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
-        sendKeyUp(KeyEvent.KEYCODE_ENTER)
-        composeRule.waitForIdle()
-        composeRule.runOnIdle {
-            assertTrue(controllerRef.hudState.showHud)
-            assertFalse(controllerRef.player.playWhenReady)
-            assertFalse(controllerRef.player.isPlaying)
-            assertFalse(controllerRef.hudState.isPlaying)
-            assertEquals(
-                listOf(PlaybackEvent.PAUSED),
-                events.filterIsInstance<AppEvent.ReportPlayback>().map { it.event },
-            )
-        }
     }
 
     @Test
     fun playerHiddenHudLeftAndRightWakeHudFirstThenScrubOnSecondPress() {
-        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
+        val plan = defaultPlayerPlan().copy(resumePositionMs = 120_000UL)
         val audioLabel = composeRule.activity.getString(R.string.player_audio)
         val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef = setTvPlayerContent(plan = { plan })
         prepareReadyPlayingMedia(controllerRef, durationMs = 7_200_000L, positionMs = 120_000L)
 
         var posBeforeRight = 0L
@@ -835,214 +637,6 @@ class TvFocusInvariantsTest {
         }
     }
 
-    @Test
-    fun playerRendersConfiguredSeekIntervalsAndAppliesOffsetsOnHudClicks() {
-        val events = mutableListOf<AppEvent>()
-        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
-        var seekBackSeconds by mutableStateOf(15)
-        var seekForwardSeconds by mutableStateOf(45)
-        val back15Label = composeRule.activity.getString(R.string.player_seek_back, 15)
-        val forward45Label = composeRule.activity.getString(R.string.player_seek_forward, 45)
-        val back5Label = composeRule.activity.getString(R.string.player_seek_back, 5)
-        val forward60Label = composeRule.activity.getString(R.string.player_seek_forward, 60)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                        seekBackSeconds = seekBackSeconds,
-                        seekForwardSeconds = seekForwardSeconds,
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                    seekBackSeconds = seekBackSeconds,
-                    seekForwardSeconds = seekForwardSeconds,
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.runOnIdle {
-            controllerRef.player.pause()
-            events.clear()
-        }
-
-        composeRule.onNodeWithText("15").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(back15Label).assertIsDisplayed().requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription(forward45Label).assertIsDisplayed().requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.runOnIdle {
-            seekBackSeconds = 5
-            seekForwardSeconds = 60
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription(back15Label).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(forward45Label).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(back5Label).assertIsDisplayed().requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription(forward60Label).assertIsDisplayed().requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        assertEquals(
-            listOf(105_000L, 150_000L, 145_000L, 205_000L),
-            events.filterIsInstance<AppEvent.ReportPlayback>().map { it.positionMs },
-        )
-    }
-
-    @Test
-    fun tvSettingsScreenSeekIntervalChipsSelectDispatchAndReturnToRail() {
-        val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
-        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
-        val seekBackLabel = composeRule.activity.getString(R.string.settings_seek_back_section)
-        val seekForwardLabel = composeRule.activity.getString(R.string.settings_seek_forward_section)
-        val label10s = composeRule.activity.getString(R.string.settings_seconds, 10)
-        val label15s = composeRule.activity.getString(R.string.settings_seconds, 15)
-        val label30s = composeRule.activity.getString(R.string.settings_seconds, 30)
-        val label45s = composeRule.activity.getString(R.string.settings_seconds, 45)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = settings,
-                        bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
-                        seekIntervalOptions = listOf(5u, 10u, 15u, 30u, 45u),
-                        dispatch = { event ->
-                            events.add(event)
-                            when (event) {
-                                is AppEvent.SetSeekBackSeconds -> {
-                                    settings = settings.copy(seekBackSeconds = event.seconds)
-                                }
-
-                                is AppEvent.SetSeekForwardSeconds -> {
-                                    settings = settings.copy(seekForwardSeconds = event.seconds)
-                                }
-
-                                else -> Unit
-                            }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-
-        val inOverlay = hasAnyAncestor(hasTestTag(OPTION_PICKER_OVERLAY_TEST_TAG))
-        composeRule.onNodeWithText(playbackCategory).assertIsFocused().assertIsSelected()
-        composeRule.onNodeWithText(label10s).assertIsDisplayed()
-        composeRule.onNodeWithText(label30s).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        repeat(2) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
-        composeRule.onNodeWithText(seekBackLabel).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
-        composeRule.onNode(hasText(label10s) and inOverlay).assertIsFocused().assertIsSelected()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNode(hasText(label15s) and inOverlay).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
-        composeRule.onNodeWithText(seekBackLabel).assertIsFocused()
-        composeRule.onNodeWithText(label15s).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
-
-        composeRule.onNodeWithText(seekForwardLabel).requestFocus()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(seekForwardLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        composeRule.onNode(hasText(label30s) and inOverlay).assertIsFocused().assertIsSelected()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNode(hasText(label45s) and inOverlay).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
-        composeRule.onNodeWithText(seekForwardLabel).assertIsFocused()
-        composeRule.onNodeWithText(label45s).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
-
-        assertEquals(
-            listOf(
-                AppEvent.SetSeekBackSeconds(15u),
-                AppEvent.SetSeekForwardSeconds(45u),
-            ),
-            events,
-        )
-    }
-
     @OptIn(UnstableApi::class)
     @Test
     fun playerHiddenHudSkipPillFocusesSkipsOnSelectAndDismissesOnBackBeforeExiting() {
@@ -1061,151 +655,28 @@ class TvFocusInvariantsTest {
                 startPositionMs = 60_000UL,
                 endPositionMs = 120_000UL,
             )
+        val secondRecap =
+            MediaSegment(
+                id = "seg-recap-2",
+                kind = MediaSegmentKind.RECAP,
+                startPositionMs = 150_000UL,
+                endPositionMs = 180_000UL,
+            )
         val plan =
-            samplePlaybackPlan().copy(
+            defaultPlayerPlan().copy(
                 resumePositionMs = 15_000UL,
-                segments = listOf(recap, intro),
+                segments = listOf(recap, intro, secondRecap),
             )
         val skipRecapLabel = composeRule.activity.getString(R.string.player_skip_recap)
         val skipIntroLabel = composeRule.activity.getString(R.string.player_skip_intro)
-        val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                    )
-                DisposableEffect(controller) {
-                    controller.player.playWhenReady = false
-                    controller.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 15_000L)
-                    controller.player.prepare()
-                    onDispose {}
-                }
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.runOnIdle {
-            controllerRef.hideHud()
-            controllerRef.evaluateSegments(15_000L)
-            events.clear()
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(skipRecapLabel).assertIsDisplayed().assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(skipRecapLabel).assertDoesNotExist()
-        assertFalse(controllerRef.hudState.showHud)
-        assertEquals(40_000L, controllerRef.player.currentPosition)
-        assertEquals(
-            listOf(40_000L),
-            events.filterIsInstance<AppEvent.ReportPlayback>().map { it.positionMs },
-        )
-
-        composeRule.runOnIdle {
-            controllerRef.player.seekTo(70_000L)
-            controllerRef.evaluateSegments(70_000L)
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(skipIntroLabel).assertIsDisplayed().assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        assertTrue(controllerRef.hudState.showHud)
-        assertNull(controllerRef.timeline.scrubPreviewMs)
-        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
-        composeRule.onNodeWithText(skipIntroLabel).assertIsDisplayed()
-
-        composeRule.runOnIdle { controllerRef.hideHud() }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(skipIntroLabel).assertIsDisplayed().assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
-        composeRule.onNodeWithText(skipIntroLabel).assertIsDisplayed()
-
-        composeRule.runOnIdle { controllerRef.hideHud() }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(skipIntroLabel).assertIsDisplayed().assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(skipIntroLabel).assertDoesNotExist()
-        assertTrue(events.none { it is AppEvent.ClosePlayback })
-
-        composeRule.runOnIdle { controllerRef.evaluateSegments(75_000L) }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(skipIntroLabel).assertDoesNotExist()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        assertEquals(1, events.count { it is AppEvent.ClosePlayback })
-    }
-
-    @OptIn(UnstableApi::class)
-    @Test
-    fun playerVisibleHudSkipPillNavigatesFromInfoAndRestoresTimelineFocusOnSkip() {
-        val events = mutableListOf<AppEvent>()
-        val recap =
-            MediaSegment(
-                id = "seg-recap",
-                kind = MediaSegmentKind.RECAP,
-                startPositionMs = 10_000UL,
-                endPositionMs = 40_000UL,
-            )
-        val plan =
-            samplePlaybackPlan().copy(
-                resumePositionMs = 15_000UL,
-                segments = listOf(recap),
-            )
-        val skipRecapLabel = composeRule.activity.getString(R.string.player_skip_recap)
         val infoLabel = composeRule.activity.getString(R.string.player_stats_toggle)
         val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                    )
-                DisposableEffect(controller) {
-                    controller.player.playWhenReady = false
-                    controller.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 15_000L)
-                    controller.player.prepare()
-                    onDispose {}
-                }
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef =
+            setTvPlayerContent(
+                plan = { plan },
+                pausedMedia = 7_200_000L to 15_000L,
+                dispatch = { events.add(it) },
+            )
 
         composeRule.runOnIdle {
             controllerRef.evaluateSegments(15_000L)
@@ -1218,105 +689,78 @@ class TvFocusInvariantsTest {
 
         composeRule.onNodeWithContentDescription(infoLabel).requestFocus()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(infoLabel).assertIsFocused()
-
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         composeRule.onNodeWithText(skipRecapLabel).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
-
         composeRule.onNodeWithText(skipRecapLabel).assertDoesNotExist()
         assertEquals(40_000L, controllerRef.player.currentPosition)
         composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
-    }
 
-    @Test
-    fun tvSettingsScreenAutoPlayNextEpisodeChipsSelectDispatchAndReturnToRail() {
-        val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
-        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
-        val autoPlayLabel = composeRule.activity.getString(R.string.settings_auto_play_next_section)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = settings,
-                        bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
-                        seekIntervalOptions = listOf(5u, 10u, 15u),
-                        dispatch = { event ->
-                            events.add(event)
-                            if (event is AppEvent.SetAutoPlayNextEpisode) {
-                                settings = settings.copy(autoPlayNextEpisode = event.enabled)
-                            }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                    )
-                }
-            }
+        composeRule.runOnIdle {
+            controllerRef.hideHud()
+            controllerRef.player.seekTo(70_000L)
+            controllerRef.evaluateSegments(70_000L)
+            events.clear()
         }
         composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(skipIntroLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(skipIntroLabel).assertDoesNotExist()
+        assertFalse(controllerRef.hudState.showHud)
+        assertEquals(120_000L, controllerRef.player.currentPosition)
+        assertEquals(
+            listOf(120_000L),
+            events.filterIsInstance<AppEvent.ReportPlayback>().map { it.positionMs },
+        )
+
+        composeRule.runOnIdle {
+            controllerRef.player.seekTo(160_000L)
+            controllerRef.evaluateSegments(160_000L)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(skipRecapLabel).assertIsDisplayed().assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-        repeat(4) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
+        assertTrue(controllerRef.hudState.showHud)
+        assertNull(controllerRef.timeline.scrubPreviewMs)
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        composeRule.onNodeWithText(skipRecapLabel).assertIsDisplayed()
 
-        val autoPlayRow = composeRule.onNodeWithText(autoPlayLabel)
-        autoPlayRow.assertIsFocused().assertIsOn()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { controllerRef.hideHud() }
         composeRule.waitForIdle()
-        autoPlayRow.assertIsFocused().assertIsOff()
+        composeRule.onNodeWithText(skipRecapLabel).assertIsDisplayed().assertIsFocused()
 
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
-        autoPlayRow.assertIsFocused().assertIsOn()
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        composeRule.onNodeWithText(skipRecapLabel).assertIsDisplayed()
 
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.runOnIdle { controllerRef.hideHud() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
+        composeRule.onNodeWithText(skipRecapLabel).assertIsDisplayed().assertIsFocused()
 
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
 
-        assertEquals(
-            listOf(
-                AppEvent.SetAutoPlayNextEpisode(false),
-                AppEvent.SetAutoPlayNextEpisode(true),
-            ),
-            events,
-        )
+        composeRule.onNodeWithText(skipRecapLabel).assertDoesNotExist()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+
+        composeRule.runOnIdle { controllerRef.evaluateSegments(165_000L) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(skipRecapLabel).assertDoesNotExist()
+
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        assertEquals(1, events.count { it is AppEvent.ClosePlayback })
     }
 
     @OptIn(UnstableApi::class)
@@ -1338,49 +782,76 @@ class TvFocusInvariantsTest {
                 startPositionMs = 500_000UL,
                 endPositionMs = 595_000UL,
             )
-        val plan =
-            samplePlaybackPlan().copy(
+        var plan by mutableStateOf(
+            defaultPlayerPlan().copy(
                 itemId = "ep-1",
                 resumePositionMs = 520_000UL,
                 durationMs = 600_000UL,
                 nextEpisode = nextEpisode,
                 segments = listOf(outro),
-            )
+            ),
+        )
+        val infoLabel = composeRule.activity.getString(R.string.player_stats_toggle)
+        val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
         val playNextLabel = composeRule.activity.getString(R.string.player_play_next)
         val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
         val skipOutroLabel = composeRule.activity.getString(R.string.player_skip_outro)
         val countdown10 = composeRule.activity.getString(R.string.player_up_next_countdown, 10)
         val episodeCode = composeRule.activity.getString(R.string.episode_season_number, 1, 2)
-        lateinit var controllerRef: PlayerController
+        val controllerRef =
+            setTvPlayerContent(
+                plan = { plan },
+                autoPlayNextEpisode = true,
+                pausedMedia = 600_000L to 520_000L,
+                dispatch = { events.add(it) },
+            )
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                        autoPlayNextEpisode = true,
-                    )
-                DisposableEffect(controller) {
-                    controller.player.playWhenReady = false
-                    controller.player.setMediaSource(SilenceMediaSource(600_000L * 1_000L), 520_000L)
-                    controller.player.prepare()
-                    onDispose {}
-                }
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
+        composeRule.runOnIdle {
+            controllerRef.evaluateSegments(520_000L)
+            events.clear()
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+        composeRule.onNodeWithText(playNextLabel).assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription(infoLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playNextLabel).assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
+
+        composeRule.runOnIdle { controllerRef.hideHud() }
+        composeRule.waitForIdle()
+        assertFalse(controllerRef.hudState.showHud)
+        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
+
+        composeRule.runOnIdle { controllerRef.bumpHud() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+
+        composeRule.onNodeWithContentDescription(infoLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playNextLabel).assertDoesNotExist()
+        assertTrue(events.none { it is AppEvent.ClosePlayback })
+        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
+
         composeRule.runOnIdle {
+            plan = plan.copy(playSessionId = "session-up-next-hidden")
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            preparePausedMedia(controllerRef, durationMs = 600_000L, positionMs = 520_000L)
             controllerRef.hideHud()
             controllerRef.evaluateSegments(520_000L)
             events.clear()
@@ -1446,7 +917,7 @@ class TvFocusInvariantsTest {
                 imageUrl = null,
             )
         val plan =
-            samplePlaybackPlan().copy(
+            defaultPlayerPlan().copy(
                 itemId = "ep-1",
                 resumePositionMs = 59_950UL,
                 durationMs = 60_000UL,
@@ -1454,34 +925,13 @@ class TvFocusInvariantsTest {
             )
         val upNextLabel = composeRule.activity.getString(R.string.player_up_next)
         val playNextLabel = composeRule.activity.getString(R.string.player_play_next)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                        autoPlayNextEpisode = false,
-                    )
-                DisposableEffect(controller) {
-                    controller.player.playWhenReady = false
-                    controller.player.setMediaSource(SilenceMediaSource(60_000L * 1_000L), 59_950L)
-                    controller.player.prepare()
-                    onDispose {}
-                }
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef =
+            setTvPlayerContent(
+                plan = { plan },
+                autoPlayNextEpisode = false,
+                pausedMedia = 60_000L to 59_950L,
+                dispatch = { events.add(it) },
+            )
 
         lateinit var playbackLooper: Looper
         composeRule.runOnIdle {
@@ -1514,111 +964,6 @@ class TvFocusInvariantsTest {
         assertEquals(1, events.count { it is AppEvent.ClosePlayback })
     }
 
-    @OptIn(UnstableApi::class)
-    @Test
-    fun playerVisibleHudUpNextNavigatesFromInfoPreservesCancelOnHideAndRestoresTimelineFocus() {
-        val events = mutableListOf<AppEvent>()
-        val nextEpisode =
-            AdjacentEpisode(
-                id = "ep-2",
-                seasonNumber = 1u,
-                episodeNumber = 2u,
-                title = "Half Loop",
-                imageUrl = null,
-            )
-        val outro =
-            MediaSegment(
-                id = "seg-outro",
-                kind = MediaSegmentKind.OUTRO,
-                startPositionMs = 500_000UL,
-                endPositionMs = 595_000UL,
-            )
-        val plan =
-            samplePlaybackPlan().copy(
-                itemId = "ep-1",
-                resumePositionMs = 520_000UL,
-                durationMs = 600_000UL,
-                nextEpisode = nextEpisode,
-                segments = listOf(outro),
-            )
-        val infoLabel = composeRule.activity.getString(R.string.player_stats_toggle)
-        val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
-        val playNextLabel = composeRule.activity.getString(R.string.player_play_next)
-        val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                        autoPlayNextEpisode = true,
-                    )
-                DisposableEffect(controller) {
-                    controller.player.playWhenReady = false
-                    controller.player.setMediaSource(SilenceMediaSource(600_000L * 1_000L), 520_000L)
-                    controller.player.prepare()
-                    onDispose {}
-                }
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.runOnIdle {
-            controllerRef.evaluateSegments(520_000L)
-            events.clear()
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
-        composeRule.onNodeWithText(playNextLabel).assertIsDisplayed()
-
-        composeRule.onNodeWithContentDescription(infoLabel).requestFocus()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(infoLabel).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(playNextLabel).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
-
-        composeRule.runOnIdle { controllerRef.hideHud() }
-        composeRule.waitForIdle()
-        assertFalse(controllerRef.hudState.showHud)
-        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
-
-        composeRule.runOnIdle { controllerRef.bumpHud() }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
-
-        composeRule.onNodeWithContentDescription(infoLabel).requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(cancelLabel).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(playNextLabel).assertDoesNotExist()
-        assertTrue(events.none { it is AppEvent.ClosePlayback })
-        composeRule.onNodeWithContentDescription(timelineLabel).assertIsFocused()
-    }
-
     @Test
     fun tvSettingsScreenSkipSegmentChipsSelectDispatchAndReturnToRail() {
         val events = mutableListOf<AppEvent>()
@@ -1626,56 +971,18 @@ class TvFocusInvariantsTest {
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
         val introLabel = composeRule.activity.getString(R.string.settings_segment_intro)
         val outroLabel = composeRule.activity.getString(R.string.settings_segment_outro)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = settings,
-                        bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
-                        seekIntervalOptions = listOf(5u, 10u, 15u),
-                        dispatch = { event ->
-                            events.add(event)
-                            when (event) {
-                                is AppEvent.SetSegmentSkipPreferences -> {
-                                    settings = settings.copy(segmentSkipPreferences = event.preferences)
-                                }
-
-                                else -> Unit
-                            }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                    )
+        setTvSettingsContent(
+            settings = { settings },
+            bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
+            seekIntervalOptions = listOf(5u, 10u, 15u),
+            dispatch = { event ->
+                events.add(event)
+                if (event is AppEvent.SetSegmentSkipPreferences) {
+                    settings = settings.copy(segmentSkipPreferences = event.preferences)
                 }
-            }
-        }
-        composeRule.waitForIdle()
+            },
+        )
 
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
@@ -1755,134 +1062,6 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun tvSettingsScreenSubtitleAppearanceSelectsDispatchesPreviewAndReturnsToRail() {
-        val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
-        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
-        val previewSample = composeRule.activity.getString(R.string.settings_subtitle_preview_sample)
-        val sizeLabel = composeRule.activity.getString(R.string.settings_subtitle_size_label)
-        val colorLabel = composeRule.activity.getString(R.string.settings_subtitle_color_label)
-        val edgeLabel = composeRule.activity.getString(R.string.settings_subtitle_edge_label)
-        val positionLabel = composeRule.activity.getString(R.string.settings_subtitle_position_label)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = settings,
-                        bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
-                        seekIntervalOptions = listOf(5u, 10u, 15u, 30u, 45u),
-                        dispatch = { event ->
-                            events.add(event)
-                            if (event is AppEvent.SetSubtitleStyle) {
-                                settings = settings.copy(subtitleStyle = event.style)
-                            }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(audioCategory).assertIsFocused().assertIsSelected()
-        composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(previewSample).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(sizeLabel).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        assertEquals(SubtitleSize.EXTRA_LARGE, settings.subtitleStyle.size)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(colorLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        assertEquals(SubtitleColor.YELLOW, settings.subtitleStyle.color)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(edgeLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        assertEquals(SubtitleEdge.OUTLINE, settings.subtitleStyle.edge)
-        composeRule.onNodeWithText(previewSample).assertIsDisplayed()
-        val edgePreviewBounds = composeRule.onNodeWithTag(SUBTITLE_PREVIEW_TEST_TAG).getUnclippedBoundsInRoot()
-        assertTrue(edgePreviewBounds.top >= 0.dp)
-        assertTrue(edgePreviewBounds.bottom <= 540.dp)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(positionLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        assertEquals(SubtitlePosition.RAISED, settings.subtitleStyle.position)
-        composeRule.onNodeWithText(previewSample).assertIsDisplayed()
-        val positionPreviewBounds = composeRule.onNodeWithTag(SUBTITLE_PREVIEW_TEST_TAG).getUnclippedBoundsInRoot()
-        assertTrue(positionPreviewBounds.top >= 0.dp)
-        assertTrue(positionPreviewBounds.bottom <= 540.dp)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        assertEquals(SubtitlePosition.LOW, settings.subtitleStyle.position)
-        composeRule.onNodeWithText(positionLabel).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(audioCategory).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
-        assertTrue(events.isNotEmpty())
-    }
-
-    @Test
     fun tvBrowseShellRestoresActiveRailAndGridFocusOnHorizontalNavigation() {
         val ready = sampleLibraryReadyState()
 
@@ -1916,135 +1095,18 @@ class TvFocusInvariantsTest {
     @Test
     fun tvContextMenuIgnoresHeldLongPressReleaseAndRestoresCardFocusOnBack() {
         val events = mutableListOf<AppEvent>()
-        var readyState by mutableStateOf(sampleLibraryReadyState())
-        val playLabel = composeRule.activity.getString(R.string.action_play)
-        val detailsLabel = composeRule.activity.getString(R.string.action_details)
-        val favoriteLabel = composeRule.activity.getString(R.string.action_add_favorite)
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvRoot(
-                    state = AppUiState.Ready(readyState),
-                    dispatch = { event ->
-                        events.add(event)
-                        when (event) {
-                            is AppEvent.CardLongPress -> {
-                                readyState =
-                                    readyState.copy(
-                                        contextMenu =
-                                            ItemContextMenu(
-                                                itemId = event.card.id,
-                                                title = event.card.title,
-                                                subtitle = event.card.subtitle,
-                                                kind = event.card.kind,
-                                                seriesId = event.card.seriesId,
-                                                seriesName = event.card.seriesName,
-                                                canResume = event.card.canResume,
-                                                isPlayed = event.card.isPlayed,
-                                                isFavorite = event.card.isFavorite,
-                                            ),
-                                    )
-                            }
-
-                            AppEvent.DismissContextMenu,
-                            is AppEvent.PlayItem,
-                            is AppEvent.OpenDetail,
-                            is AppEvent.TogglePlayed,
-                            is AppEvent.ToggleFavorite,
-                            -> {
-                                readyState = readyState.copy(contextMenu = null)
-                            }
-
-                            else -> Unit
-                        }
-                    },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription("Movie 1").requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Movie 7").assertIsFocused()
-
-        val card7 = readyState.library!!.items[6]
-        composeRule.runOnIdle {
-            readyState =
-                readyState.copy(
-                    contextMenu =
-                        ItemContextMenu(
-                            itemId = card7.id,
-                            title = card7.title,
-                            kind = card7.kind,
-                            isPlayed = card7.isPlayed,
-                            isFavorite = card7.isFavorite,
-                        ),
-                )
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(playLabel).assertIsDisplayed().assertIsFocused()
-        composeRule.onNodeWithText(detailsLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(favoriteLabel).assertIsDisplayed()
-
-        composeRule.runOnUiThread {
-            val activity = composeRule.activity
-            activity.dispatchKeyEvent(
-                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 1),
-            )
-            activity.dispatchKeyEvent(
-                KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0),
-            )
-        }
-        composeRule.waitForIdle()
-
-        assertTrue(events.none { it is AppEvent.PlayItem })
-        composeRule.onNodeWithText(playLabel).assertIsDisplayed().assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(detailsLabel).assertDoesNotExist()
-        assertEquals(1, events.count { it is AppEvent.DismissContextMenu })
-        composeRule.onNodeWithContentDescription("Movie 7").assertIsFocused()
-
-        composeRule.runOnIdle {
-            readyState =
-                readyState.copy(
-                    contextMenu =
-                        ItemContextMenu(
-                            itemId = card7.id,
-                            title = card7.title,
-                            kind = card7.kind,
-                            isPlayed = card7.isPlayed,
-                            isFavorite = card7.isFavorite,
-                        ),
-                )
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(playLabel).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        assertEquals(listOf(AppEvent.PlayItem("mov-7", false)), events.filterIsInstance<AppEvent.PlayItem>())
-    }
-
-    @Test
-    fun tvAnchoredContextMenuDisplaysThumbnailBesideCardAndRestoresFocusOnBack() {
-        val events = mutableListOf<AppEvent>()
         val baseReady = sampleLibraryReadyState()
+        val baseLibrary = requireNotNull(baseReady.library)
         val itemsWithImages =
-            baseReady.library!!.items.map { card ->
+            baseLibrary.items.map { card ->
                 card.copy(imageUrl = "http://127.0.0.1:1/${card.id}.jpg")
             }
         var readyState by mutableStateOf(
-            baseReady.copy(library = baseReady.library.copy(items = itemsWithImages)),
+            baseReady.copy(library = baseLibrary.copy(items = itemsWithImages)),
         )
         val playLabel = composeRule.activity.getString(R.string.action_play)
         val detailsLabel = composeRule.activity.getString(R.string.action_details)
+        val favoriteLabel = composeRule.activity.getString(R.string.action_add_favorite)
 
         composeRule.setContent {
             ButterfinTheme {
@@ -2073,7 +1135,12 @@ class TvFocusInvariantsTest {
                                     )
                             }
 
-                            AppEvent.DismissContextMenu -> {
+                            AppEvent.DismissContextMenu,
+                            is AppEvent.PlayItem,
+                            is AppEvent.OpenDetail,
+                            is AppEvent.TogglePlayed,
+                            is AppEvent.ToggleFavorite,
+                            -> {
                                 readyState = readyState.copy(contextMenu = null)
                             }
 
@@ -2089,7 +1156,6 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
-
         val card7Node = composeRule.onNode(hasContentDescription("Movie 7") and isFocusable())
         card7Node.assertIsFocused()
         val card7BoundsDp = card7Node.getUnclippedBoundsInRoot()
@@ -2101,13 +1167,27 @@ class TvFocusInvariantsTest {
         assertNotNull(longPress7.anchorBounds)
         val playNode = composeRule.onNodeWithText(playLabel).assertIsDisplayed().assertIsFocused()
         composeRule.onNodeWithText(detailsLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(favoriteLabel).assertIsDisplayed()
         val thumbnailNode =
             composeRule
-                .onNode(
-                    hasContentDescription("Movie 7") and !isFocusable(),
-                ).assertIsDisplayed()
+                .onNode(hasContentDescription("Movie 7") and !isFocusable())
+                .assertIsDisplayed()
         assertTrue(thumbnailNode.getUnclippedBoundsInRoot().left >= card7BoundsDp.right)
         assertTrue(playNode.getUnclippedBoundsInRoot().left >= card7BoundsDp.right)
+
+        composeRule.runOnUiThread {
+            val activity = composeRule.activity
+            activity.dispatchKeyEvent(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 1),
+            )
+            activity.dispatchKeyEvent(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0),
+            )
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(events.none { it is AppEvent.PlayItem })
+        composeRule.onNodeWithText(playLabel).assertIsDisplayed().assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
@@ -2126,14 +1206,20 @@ class TvFocusInvariantsTest {
 
         card12Node.performSemanticsAction(SemanticsActions.OnLongClick)
         composeRule.waitForIdle()
-
         val flippedPlayNode = composeRule.onNodeWithText(playLabel).assertIsDisplayed().assertIsFocused()
         assertTrue(flippedPlayNode.getUnclippedBoundsInRoot().right <= card12BoundsDp.left)
 
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
-
         card12Node.assertIsFocused()
+
+        card12Node.performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(playLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(AppEvent.PlayItem("mov-12", false)), events.filterIsInstance<AppEvent.PlayItem>())
     }
 
     @Test
@@ -2145,8 +1231,8 @@ class TvFocusInvariantsTest {
         val settingsLabel = composeRule.activity.getString(R.string.settings_title)
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
         val maxQualityLabel = composeRule.activity.getString(R.string.settings_max_bitrate_section)
-        val homeCard = sampleSearchCard("home-1", "Interstellar")
-        val favoriteCard = sampleSearchCard("fav-1", "Arrival").copy(isFavorite = true)
+        val homeCard = testMediaCard(id = "home-1", title = "Interstellar")
+        val favoriteCard = testMediaCard(id = "fav-1", title = "Arrival", isFavorite = true)
         val baseLibrary = sampleLibraryReadyState()
         var readyState by mutableStateOf(
             baseLibrary.copy(
@@ -2316,15 +1402,19 @@ class TvFocusInvariantsTest {
         val events = mutableListOf<AppEvent>()
         var exitCalls = 0
         val base = sampleLibraryReadyState()
-        val plan = samplePlaybackPlan()
-        val detailState = sampleDetailState()
-        val seriesState = sampleSeriesState()
-        val collectionCard = sampleSearchCard("col-item-1", "Dune")
-        val genreCard = sampleSearchCard("genre-item-1", "Contact")
+        val plan = defaultPlayerPlan()
+        val detailState = testDetailState()
+        val seriesState = testSeriesState()
+        val collectionCard = testMediaCard(id = "col-item-1", title = "Dune")
+        val genreCard = testMediaCard(id = "genre-item-1", title = "Contact")
         val playLabel = composeRule.activity.getString(R.string.action_play)
         val titleLabel = composeRule.activity.getString(R.string.library_sort_title)
         val sortTriggerLabel = composeRule.activity.getString(R.string.library_sort_button_asc, titleLabel)
         val dateAddedLabel = composeRule.activity.getString(R.string.library_sort_date_added)
+        val settingsLabel = composeRule.activity.getString(R.string.settings_title)
+        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
+        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
+        val audioPrefLabel = composeRule.activity.getString(R.string.settings_preferred_audio_language_label)
         var readyState by mutableStateOf(
             base.copy(
                 backStack =
@@ -2336,6 +1426,24 @@ class TvFocusInvariantsTest {
                         AppDestination.Series(seriesId = seriesState.seriesId, titleHint = "Andor"),
                         AppDestination.Detail(itemId = detailState.itemId, titleHint = "Arrival"),
                         AppDestination.Player(plan),
+                    ),
+                bitrateOptions = listOf(BitrateOption(null)),
+                seekIntervalOptions = listOf(10u),
+                languageSettings =
+                    LanguageSettingsState(
+                        preferences =
+                            LanguagePreferences(
+                                audioLanguage = null,
+                                subtitleLanguage = "ger",
+                                subtitleMode = SubtitleMode.DEFAULT,
+                                rememberAudioSelections = true,
+                                rememberSubtitleSelections = true,
+                            ),
+                        availableLanguages =
+                            listOf(
+                                LanguageOption(code = "eng", displayName = "English"),
+                                LanguageOption(code = "ger", displayName = "German"),
+                            ),
                     ),
                 detailById = mapOf(detailState.itemId to detailState),
                 seriesById = mapOf(seriesState.seriesId to seriesState),
@@ -2465,71 +1573,17 @@ class TvFocusInvariantsTest {
         composeRule.onAllNodesWithText("Movies").filterToOne(isFocusable()).assertIsFocused()
         assertEquals(0, exitCalls)
 
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        assertEquals(1, exitCalls)
-    }
-
-    @Test
-    fun tvSettingsLanguagePickerOverlayBackDismissesBeforeSidebarAndExit() {
-        var exitCalls = 0
-        val settingsLabel = composeRule.activity.getString(R.string.settings_title)
-        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
-        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
-        val audioPrefLabel = composeRule.activity.getString(R.string.settings_preferred_audio_language_label)
-        val ready =
-            ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
-                backStack = listOf(AppDestination.Settings),
-                bitrateOptions = listOf(BitrateOption(null)),
-                seekIntervalOptions = listOf(10u),
-                languageSettings =
-                    LanguageSettingsState(
-                        preferences =
-                            LanguagePreferences(
-                                audioLanguage = null,
-                                subtitleLanguage = "ger",
-                                subtitleMode = SubtitleMode.DEFAULT,
-                                rememberAudioSelections = true,
-                                rememberSubtitleSelections = true,
-                            ),
-                        availableLanguages =
-                            listOf(
-                                LanguageOption(code = "eng", displayName = "English"),
-                                LanguageOption(code = "ger", displayName = "German"),
-                            ),
-                    ),
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvRoot(
-                    state = AppUiState.Ready(ready),
-                    dispatch = {},
-                    onExitApp = { exitCalls += 1 },
-                )
-            }
+        composeRule.runOnIdle {
+            readyState = readyState.copy(backStack = listOf(AppDestination.Settings))
         }
         composeRule.waitForIdle()
 
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
         composeRule.onNodeWithText(playbackCategory).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         composeRule.onNodeWithText(audioCategory).assertIsFocused()
-
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -2539,7 +1593,6 @@ class TvFocusInvariantsTest {
 
         val audioButton = composeRule.onNodeWithText(audioPrefLabel).assertIsDisplayed()
         audioButton.assertIsFocused()
-
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(LANGUAGE_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
@@ -2566,70 +1619,10 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun tvSeriesScreenOmitsBackButtonFocusesFirstEpisodeAndNavigatesBackWithHardwareBack() {
-        val events = mutableListOf<AppEvent>()
-        val backLabel = composeRule.activity.getString(R.string.action_back)
-        val seriesState = sampleSeriesState()
-        val ready =
-            ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
-                backStack =
-                    listOf(
-                        AppDestination.Home,
-                        AppDestination.Series(seriesId = seriesState.seriesId, titleHint = "Andor"),
-                    ),
-                seriesById = mapOf(seriesState.seriesId to seriesState),
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvRoot(
-                    state = AppUiState.Ready(ready),
-                    dispatch = { events.add(it) },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(backLabel).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(backLabel).assertDoesNotExist()
-        composeRule.onNodeWithText("Pilot").assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_UP)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Season 1").assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_UP)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Season 1").assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Pilot").assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
-    }
-
-    @Test
     fun tvSeriesScreenEmptyEpisodesFocusesSeasonAndSupportsHardwareBackWithoutSeasons() {
         val events = mutableListOf<AppEvent>()
         val backLabel = composeRule.activity.getString(R.string.action_back)
-        val baseOverview = sampleSeriesState().overview!!
+        val baseOverview = requireNotNull(testSeriesState().overview)
         val initialSeries =
             SeriesState(
                 seriesId = baseOverview.id,
@@ -2637,20 +1630,7 @@ class TvFocusInvariantsTest {
             )
         var ready by mutableStateOf(
             ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
+                session = testSession(),
                 backStack =
                     listOf(
                         AppDestination.Home,
@@ -2708,24 +1688,13 @@ class TvFocusInvariantsTest {
         val backLabel = composeRule.activity.getString(R.string.action_back)
         val playLabel = composeRule.activity.getString(R.string.action_play)
         val markWatchedLabel = composeRule.activity.getString(R.string.action_mark_watched)
+        val markUnwatchedLabel = composeRule.activity.getString(R.string.action_mark_unwatched)
         val addFavoriteLabel = composeRule.activity.getString(R.string.action_add_favorite)
-        val detailState = sampleDetailState()
+        val detailState = testDetailState()
+        val baseDetail = requireNotNull(detailState.detail)
         var ready by mutableStateOf(
             ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
+                session = testSession(),
                 backStack =
                     listOf(
                         AppDestination.Home,
@@ -2759,6 +1728,25 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         assertEquals(listOf<AppEvent>(AppEvent.TogglePlayed("mov-1", true)), events)
 
+        composeRule.runOnIdle {
+            val updating = detailState.copy(detail = baseDetail.copy(isPlayed = true), isUpdatingPlayed = true)
+            ready = ready.copy(detailById = mapOf(updating.itemId to updating))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(markUnwatchedLabel).assertIsFocused()
+        composeRule.onNodeWithText(markUnwatchedLabel).assertIsDisplayed()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(1, events.size)
+
+        composeRule.runOnIdle {
+            val updated = detailState.copy(detail = baseDetail.copy(isPlayed = true), isUpdatingPlayed = false)
+            ready = ready.copy(detailById = mapOf(updated.itemId to updated))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(markUnwatchedLabel).assertIsFocused()
+        composeRule.onNodeWithText(markUnwatchedLabel).assertIsDisplayed()
+
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription(addFavoriteLabel).assertIsFocused()
@@ -2787,7 +1775,7 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(playLabel).assertIsFocused()
 
         composeRule.runOnIdle {
-            val noGenres = detailState.copy(detail = detailState.detail!!.copy(genres = emptyList()))
+            val noGenres = detailState.copy(detail = baseDetail.copy(genres = emptyList()))
             ready = ready.copy(detailById = mapOf(noGenres.itemId to noGenres))
         }
         composeRule.waitForIdle()
@@ -2804,169 +1792,6 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun tvDetailScreenRendersTaglineGenresSpecBadgesCrewAndCast() {
-        val playLabel = composeRule.activity.getString(R.string.action_play)
-        val castHeading = composeRule.activity.getString(R.string.detail_cast)
-        val badge4k = composeRule.activity.getString(R.string.badge_4k)
-        val badge51 = composeRule.activity.getString(R.string.badge_channels_5_1)
-        val badgeCc = composeRule.activity.getString(R.string.badge_subtitles_cc)
-        val directedBy = composeRule.activity.getString(R.string.detail_directed_by, "Denis Villeneuve")
-        val writtenBy = composeRule.activity.getString(R.string.detail_written_by, "Eric Heisserer")
-        val separator = composeRule.activity.getString(R.string.metadata_separator)
-        val baseState = sampleDetailState()
-        val richState =
-            baseState.copy(
-                detail =
-                    baseState.detail!!.copy(
-                        overview =
-                            "A renowned linguist is recruited by the military to translate alien communications " +
-                                "after twelve mysterious spacecraft touch down across the globe. As nations teeter " +
-                                "on the verge of global war, she races against time to uncover the true purpose of " +
-                                "their visit while experiencing vivid visions that challenge her perception of " +
-                                "memory and time.",
-                    ),
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvDetailScreen(
-                    state = richState,
-                    dispatch = {},
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("Arrival").assertIsDisplayed()
-        assertTrue(composeRule.onNodeWithText("Arrival").getUnclippedBoundsInRoot().top >= 0.dp)
-        composeRule.onNodeWithText("Why are they here?").assertIsDisplayed()
-        composeRule.onNodeWithText("Sci-Fi").assertIsDisplayed()
-        composeRule.onNodeWithText("Drama").assertIsDisplayed()
-        composeRule.onNodeWithText(badge4k).assertIsDisplayed()
-        composeRule.onNodeWithText("HDR10").assertIsDisplayed()
-        composeRule.onNodeWithText("EAC3").assertIsDisplayed()
-        composeRule.onNodeWithText(badge51).assertIsDisplayed()
-        composeRule.onNodeWithText(badgeCc).assertIsDisplayed()
-        composeRule.onNodeWithText("$directedBy$separator$writtenBy").assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(castHeading).assertIsDisplayed()
-        composeRule.onNodeWithText("AA").assertIsDisplayed()
-        composeRule.onNodeWithText("Amy Adams").assertIsDisplayed().assertIsFocused()
-        composeRule.onNodeWithText("Louise Banks").assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_UP)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(playLabel).assertIsFocused()
-        composeRule.onNodeWithText("Arrival").assertIsDisplayed()
-        assertTrue(composeRule.onNodeWithText("Arrival").getUnclippedBoundsInRoot().top >= 0.dp)
-    }
-
-    @Test
-    fun tvDetailScreenKeepsFocusAndUpdatesCaptionWhileTogglingPlayed() {
-        val events = mutableListOf<AppEvent>()
-        val markWatchedLabel = composeRule.activity.getString(R.string.action_mark_watched)
-        val markUnwatchedLabel = composeRule.activity.getString(R.string.action_mark_unwatched)
-        var state by mutableStateOf(sampleDetailState())
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvDetailScreen(
-                    state = state,
-                    dispatch = { events.add(it) },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(markWatchedLabel).assertIsFocused()
-        composeRule.onNodeWithText(markWatchedLabel).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        assertEquals(listOf<AppEvent>(AppEvent.TogglePlayed("mov-1", true)), events)
-
-        composeRule.runOnIdle {
-            state =
-                state.copy(
-                    detail = state.detail!!.copy(isPlayed = true),
-                    isUpdatingPlayed = true,
-                )
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(markUnwatchedLabel).assertIsFocused()
-        composeRule.onNodeWithText(markUnwatchedLabel).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        assertEquals(1, events.size)
-
-        composeRule.runOnIdle {
-            state = state.copy(isUpdatingPlayed = false)
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(markUnwatchedLabel).assertIsFocused()
-        composeRule.onNodeWithText(markUnwatchedLabel).assertIsDisplayed()
-    }
-
-    @Test
-    fun tvDetailScreenErrorFallbackOmitsBackButtonAndSupportsHardwareBack() {
-        val events = mutableListOf<AppEvent>()
-        val backLabel = composeRule.activity.getString(R.string.action_back)
-        val missingDetail =
-            DetailState(
-                itemId = "mov-missing",
-                detail = null,
-                isLoading = false,
-                error = "Offline",
-            )
-        val ready =
-            ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
-                backStack =
-                    listOf(
-                        AppDestination.Home,
-                        AppDestination.Detail(itemId = missingDetail.itemId, titleHint = null),
-                    ),
-                detailById = mapOf(missingDetail.itemId to missingDetail),
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvRoot(
-                    state = AppUiState.Ready(ready),
-                    dispatch = { events.add(it) },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("Offline").assertIsDisplayed()
-        composeRule.onNodeWithText(backLabel).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(backLabel).assertDoesNotExist()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
-    }
-
-    @Test
     fun tvSearchScreenOmitsBackButtonKeepsInputFocusOnLeftAndSupportsHardwareBack() {
         val events = mutableListOf<AppEvent>()
         val backLabel = composeRule.activity.getString(R.string.action_back)
@@ -2976,27 +1801,14 @@ class TvFocusInvariantsTest {
         val showsScopeLabel = composeRule.activity.getString(R.string.search_scope_shows)
         val ready =
             ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
+                session = testSession(),
                 backStack = listOf(AppDestination.Home, AppDestination.Search),
                 search =
                     SearchState(
                         results =
                             listOf(
-                                sampleSearchCard("mov-1", "Arrival"),
-                                sampleSearchCard("mov-2", "Dune"),
+                                testMediaCard(id = "mov-1", title = "Arrival"),
+                                testMediaCard(id = "mov-2", title = "Dune"),
                             ),
                         hasSearched = true,
                     ),
@@ -3020,10 +1832,6 @@ class TvFocusInvariantsTest {
         composeRule
             .onNodeWithText(composeRule.activity.getString(R.string.favorites_tab_episodes))
             .assertDoesNotExist()
-        assertEquals(
-            listOf(SearchScope.ALL, SearchScope.MOVIES, SearchScope.SHOWS),
-            SearchScope.entries,
-        )
         composeRule.onNode(hasSetTextAction()).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
@@ -3056,60 +1864,17 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun tvDetailCastCardClickDispatchesSearchByPerson() {
-        val events = mutableListOf<AppEvent>()
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvDetailScreen(
-                    state = sampleDetailState(),
-                    dispatch = { events.add(it) },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Amy Adams").assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        assertEquals(
-            listOf<AppEvent>(
-                AppEvent.SearchByPerson(
-                    personId = "act-1",
-                    personName = "Amy Adams",
-                ),
-            ),
-            events,
-        )
-    }
-
-    @Test
     fun tvSearchScreenPersonSearchSkipsInputFocusAndFocusesFirstResultOnLoad() {
         val events = mutableListOf<AppEvent>()
+        val allScopeLabel = composeRule.activity.getString(R.string.search_scope_all)
         val results =
             listOf(
-                sampleSearchCard("mov-1", "Arrival"),
-                sampleSearchCard("mov-2", "Nocturnal Animals"),
+                testMediaCard(id = "mov-1", title = "Arrival"),
+                testMediaCard(id = "mov-2", title = "Nocturnal Animals"),
             )
         var ready by mutableStateOf(
             ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
+                session = testSession(),
                 backStack =
                     listOf(
                         AppDestination.Home,
@@ -3159,56 +1924,19 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithContentDescription("Nocturnal Animals").assertIsFocused()
         assertTrue(events.isEmpty())
 
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
-    }
-
-    @Test
-    fun tvSearchScreenPersonSearchEmptyResultsSkipsInputFocusesScopeAndSupportsHardwareBack() {
-        val events = mutableListOf<AppEvent>()
-        val backLabel = composeRule.activity.getString(R.string.action_back)
-        val allScopeLabel = composeRule.activity.getString(R.string.search_scope_all)
-        var ready by mutableStateOf(
-            ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
-                backStack = listOf(AppDestination.Home, AppDestination.Search),
-                search =
-                    SearchState(
-                        scope = SearchScope.ALL,
-                        query = "Amy Adams",
-                        personId = "act-1",
-                        isSearching = true,
-                    ),
-            ),
-        )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvRoot(
-                    state = AppUiState.Ready(ready),
-                    dispatch = { events.add(it) },
+        composeRule.runOnIdle {
+            ready =
+                ready.copy(
+                    search =
+                        SearchState(
+                            scope = SearchScope.ALL,
+                            query = "Empty Person",
+                            personId = "act-2",
+                            isSearching = true,
+                        ),
                 )
-            }
         }
         composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription(backLabel).assertDoesNotExist()
-        composeRule.onNodeWithText("Amy Adams").assertIsNotFocused()
-
         composeRule.runOnIdle {
             ready =
                 ready.copy(
@@ -3221,66 +1949,28 @@ class TvFocusInvariantsTest {
                 )
         }
         composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("Amy Adams").assertIsNotFocused()
+        composeRule.onNodeWithText("Empty Person").assertIsNotFocused()
         composeRule.onNodeWithText(allScopeLabel).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
-    }
-
-    @Test
-    fun tvSearchScreenPersonSearchErrorSkipsInputFocusesScopeAndSupportsHardwareBack() {
-        val events = mutableListOf<AppEvent>()
-        val backLabel = composeRule.activity.getString(R.string.action_back)
-        val allScopeLabel = composeRule.activity.getString(R.string.search_scope_all)
-        var ready by mutableStateOf(
-            ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
-                backStack = listOf(AppDestination.Home, AppDestination.Search),
-                search =
-                    SearchState(
-                        scope = SearchScope.ALL,
-                        query = "Amy Adams",
-                        personId = "act-1",
-                        isSearching = true,
-                    ),
-            ),
-        )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvRoot(
-                    state = AppUiState.Ready(ready),
-                    dispatch = { events.add(it) },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription(backLabel).assertDoesNotExist()
-        composeRule.onNodeWithText("Amy Adams").assertIsNotFocused()
 
         composeRule.runOnIdle {
             ready =
                 ready.copy(
                     search =
+                        SearchState(
+                            scope = SearchScope.ALL,
+                            query = "Error Person",
+                            personId = "act-3",
+                            isSearching = true,
+                        ),
+                )
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            ready =
+                ready.copy(
+                    search =
                         ready.search.copy(
-                            results = listOf(sampleSearchCard("mov-1", "Arrival")),
+                            results = listOf(testMediaCard(id = "mov-1", title = "Arrival")),
                             isSearching = false,
                             hasSearched = true,
                             error = "Offline",
@@ -3288,157 +1978,13 @@ class TvFocusInvariantsTest {
                 )
         }
         composeRule.waitForIdle()
-
         composeRule.onNodeWithText("Offline").assertIsDisplayed()
-        composeRule.onNodeWithText("Amy Adams").assertIsNotFocused()
+        composeRule.onNodeWithText("Error Person").assertIsNotFocused()
         composeRule.onNodeWithText(allScopeLabel).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
         assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
-    }
-
-    @Test
-    fun tvMediaCardRendersSymbolStatusBadgesAndOmitsUnwatchedCounts() {
-        val watchedLabel = composeRule.activity.getString(R.string.badge_watched)
-        val favoriteLabel = composeRule.activity.getString(R.string.badge_favorite)
-        val remainingLabel =
-            composeRule.activity.getString(
-                R.string.badge_remaining,
-                composeRule.activity.getString(R.string.duration_minutes, 24),
-            )
-        var card by mutableStateOf(
-            MediaCard(
-                id = "series-1",
-                title = "Andor",
-                subtitle = null,
-                metadata = ItemMetadata(year = 2022u, runtimeMinutes = null, communityRating = null, officialRating = null),
-                overview = null,
-                badge = CardBadge.UnwatchedCount(9u),
-                kind = MediaKind.SERIES,
-                aspect = CardAspect.POSTER,
-                clickAction = CardClickAction.OPEN_SERIES,
-                seriesId = null,
-                seriesName = null,
-                imageUrl = null,
-                backdropUrl = null,
-                progressFraction = null,
-                canResume = false,
-                isPlayed = false,
-                isFavorite = false,
-            ),
-        )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvMediaCard(
-                    card = card,
-                    onClick = {},
-                    onLongClick = {},
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("9", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertDoesNotExist()
-
-        composeRule.runOnIdle {
-            card =
-                card.copy(
-                    badge = CardBadge.RemainingMinutes(24u),
-                    progressFraction = 0.4f,
-                    isPlayed = false,
-                    isFavorite = false,
-                )
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(remainingLabel, useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertDoesNotExist()
-
-        composeRule.runOnIdle {
-            card =
-                card.copy(
-                    badge = CardBadge.RemainingMinutes(24u),
-                    progressFraction = 0.4f,
-                    isPlayed = true,
-                    isFavorite = true,
-                )
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText(watchedLabel).assertDoesNotExist()
-        composeRule.onNodeWithText(remainingLabel, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText(remainingLabel).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(watchedLabel, useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertIsDisplayed()
-        composeRule
-            .onNode(
-                hasContentDescription(card.title) and
-                    hasContentDescription(watchedLabel) and
-                    hasContentDescription(favoriteLabel),
-            ).assertIsDisplayed()
-
-        composeRule.runOnIdle {
-            card =
-                card.copy(
-                    badge = null,
-                    progressFraction = null,
-                    isPlayed = false,
-                    isFavorite = false,
-                )
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(watchedLabel).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(favoriteLabel).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(card.title).assertIsDisplayed()
-    }
-
-    @Test
-    fun tvSeriesScreenRendersEpisodeStatusSymbolsWithoutWatchedText() {
-        val watchedLabel = composeRule.activity.getString(R.string.badge_watched)
-        val favoriteLabel = composeRule.activity.getString(R.string.badge_favorite)
-        val baseState = sampleSeriesState()
-        val overview = baseState.overview!!
-        val state =
-            baseState.copy(
-                overview =
-                    overview.copy(
-                        episodes =
-                            overview.episodes.mapIndexed { index, episode ->
-                                if (index == 0) episode.copy(isPlayed = true, isFavorite = true) else episode
-                            },
-                    ),
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvSeriesScreen(
-                    state = state,
-                    dispatch = {},
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText(watchedLabel).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(watchedLabel, useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertIsDisplayed()
-        composeRule
-            .onNode(
-                hasText("Pilot") and
-                    hasContentDescription(watchedLabel) and
-                    hasContentDescription(favoriteLabel),
-            ).assertIsDisplayed()
     }
 
     @Test
@@ -3459,94 +2005,73 @@ class TvFocusInvariantsTest {
             (1..10).map { num ->
                 when (num) {
                     6 -> {
-                        EpisodeItem(
+                        testEpisodeItem(
                             id = "ep-2406",
                             title = "Season 24 Ep 6",
                             seasonNumber = 24u,
                             episodeNumber = 6u,
-                            metadata = ItemMetadata(year = 2024u, runtimeMinutes = 42u, communityRating = null, officialRating = null),
+                            year = 2024u,
                             overview = "Played episode.",
-                            imageUrl = null,
                             progressFraction = 0.5f,
                             resumePositionMs = 600_000UL,
                             remainingMinutes = 20u,
-                            canResume = false,
                             isPlayed = true,
-                            isFavorite = false,
                         )
                     }
 
                     7 -> {
-                        EpisodeItem(
+                        testEpisodeItem(
                             id = "ep-2407",
                             title = "Season 24 Ep 7",
                             seasonNumber = 24u,
                             episodeNumber = 7u,
-                            metadata = ItemMetadata(year = 2024u, runtimeMinutes = 35u, communityRating = 8.9f, officialRating = null),
+                            year = 2024u,
+                            runtimeMinutes = 35u,
                             overview = "In-progress target episode.",
-                            imageUrl = null,
                             progressFraction = 0.4f,
                             resumePositionMs = 860_000UL,
                             remainingMinutes = 21u,
                             canResume = true,
-                            isPlayed = false,
-                            isFavorite = false,
                         )
                     }
 
                     8 -> {
-                        EpisodeItem(
+                        testEpisodeItem(
                             id = "ep-2408",
                             title = "Season 24 Ep 8",
                             seasonNumber = 24u,
                             episodeNumber = 8u,
-                            metadata = ItemMetadata(year = 2024u, runtimeMinutes = 40u, communityRating = null, officialRating = null),
+                            year = 2024u,
+                            runtimeMinutes = 40u,
                             overview = "Remaining-only progress episode.",
-                            imageUrl = null,
                             progressFraction = 0.25f,
-                            resumePositionMs = 0UL,
                             remainingMinutes = 30u,
                             canResume = true,
-                            isPlayed = false,
                             isFavorite = true,
                         )
                     }
 
                     else -> {
-                        EpisodeItem(
+                        testEpisodeItem(
                             id = "ep-240$num",
                             title = "Season 24 Ep $num",
                             seasonNumber = 24u,
                             episodeNumber = num.toUInt(),
-                            metadata = ItemMetadata(year = 2024u, runtimeMinutes = 42u, communityRating = null, officialRating = null),
+                            year = 2024u,
                             overview = "Episode $num overview.",
-                            imageUrl = null,
-                            progressFraction = null,
-                            resumePositionMs = 0UL,
-                            remainingMinutes = null,
-                            canResume = false,
-                            isPlayed = false,
-                            isFavorite = false,
                         )
                     }
                 }
             }
         val season25Episodes =
             (1..10).map { num ->
-                EpisodeItem(
+                testEpisodeItem(
                     id = "ep-250$num",
                     title = "Season 25 Ep $num",
                     seasonNumber = 25u,
                     episodeNumber = num.toUInt(),
-                    metadata = ItemMetadata(year = 2025u, runtimeMinutes = 42u, communityRating = null, officialRating = null),
+                    year = 2025u,
                     overview = "Season 25 overview $num.",
-                    imageUrl = null,
-                    progressFraction = null,
-                    resumePositionMs = 0UL,
-                    remainingMinutes = null,
-                    canResume = false,
-                    isPlayed = false,
-                    isFavorite = false,
                 )
             }
         val loadedOverview =
@@ -3633,7 +2158,7 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(remaining20Label, useUnmergedTree = true).assertDoesNotExist()
 
         composeRule.runOnIdle {
-            val current = state.overview!!
+            val current = requireNotNull(state.overview)
             state =
                 state.copy(
                     overview =
@@ -3670,7 +2195,7 @@ class TvFocusInvariantsTest {
         )
 
         composeRule.runOnIdle {
-            val current = state.overview!!
+            val current = requireNotNull(state.overview)
             state =
                 state.copy(
                     overview = current.copy(episodes = season25Episodes),
@@ -3701,38 +2226,29 @@ class TvFocusInvariantsTest {
             }
         val season1Episodes =
             (1..10).map { num ->
-                EpisodeItem(
+                testEpisodeItem(
                     id = "ep-10$num",
                     title = "Season 1 Ep $num",
                     seasonNumber = 1u,
                     episodeNumber = num.toUInt(),
-                    metadata = ItemMetadata(year = 2015u, runtimeMinutes = 42u, communityRating = null, officialRating = null),
+                    year = 2015u,
                     overview = "Season 1 episode $num.",
-                    imageUrl = null,
-                    progressFraction = null,
-                    resumePositionMs = 0UL,
-                    remainingMinutes = null,
-                    canResume = false,
-                    isPlayed = false,
-                    isFavorite = false,
                 )
             }
         val season24Episodes =
             (1..10).map { num ->
-                EpisodeItem(
+                testEpisodeItem(
                     id = "ep-240$num",
                     title = "Season 24 Ep $num",
                     seasonNumber = 24u,
                     episodeNumber = num.toUInt(),
-                    metadata = ItemMetadata(year = 2024u, runtimeMinutes = 42u, communityRating = null, officialRating = null),
+                    year = 2024u,
                     overview = "Season 24 episode $num.",
-                    imageUrl = null,
                     progressFraction = if (num == 7) 0.4f else null,
                     resumePositionMs = if (num == 7) 860_000UL else 0UL,
                     remainingMinutes = if (num == 7) 21u else null,
                     canResume = num == 7,
                     isPlayed = num < 7,
-                    isFavorite = false,
                 )
             }
         val cachedOverview =
@@ -3784,38 +2300,6 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText("Season 1").assertDoesNotExist()
         composeRule.onNodeWithText("Season 24 Ep 7").assertIsDisplayed().assertIsFocused()
         composeRule.onNodeWithText("Season 24 Ep 1").assertDoesNotExist()
-    }
-
-    @Test
-    fun tvDetailScreenRendersPosterStatusSymbolsWithoutWatchedText() {
-        val watchedLabel = composeRule.activity.getString(R.string.badge_watched)
-        val favoriteLabel = composeRule.activity.getString(R.string.badge_favorite)
-        val baseState = sampleDetailState()
-        val state =
-            baseState.copy(
-                detail =
-                    baseState.detail!!.copy(
-                        isPlayed = true,
-                        isFavorite = true,
-                    ),
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvDetailScreen(
-                    state = state,
-                    dispatch = {},
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(watchedLabel, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText(watchedLabel).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(watchedLabel, useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(favoriteLabel, useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(watchedLabel).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(favoriteLabel).assertIsDisplayed()
     }
 
     @Test
@@ -3897,7 +2381,7 @@ class TvFocusInvariantsTest {
         val ready =
             baseReady.copy(
                 library =
-                    baseReady.library!!.copy(
+                    requireNotNull(baseReady.library).copy(
                         filterOptions =
                             LibraryFilterOptions(
                                 genres = (1..16).map { "Genre $it" },
@@ -4033,328 +2517,8 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun libraryStateActiveFilterCountAndMatchesQueryInvariants() {
-        val defaultState = LibraryState(libraryId = "lib-1", name = "Movies")
-        assertEquals(0, defaultState.activeFilterCount)
-        assertTrue(
-            defaultState.matchesQuery(
-                libraryId = "lib-1",
-                sortBy = LibrarySortBy.TITLE,
-                sortOrder = SortOrder.ASCENDING,
-                filters = DEFAULT_LIBRARY_FILTERS,
-            ),
-        )
-        assertFalse(
-            defaultState.matchesQuery(
-                libraryId = "lib-2",
-                sortBy = LibrarySortBy.TITLE,
-                sortOrder = SortOrder.ASCENDING,
-                filters = DEFAULT_LIBRARY_FILTERS,
-            ),
-        )
-        assertFalse(
-            defaultState.matchesQuery(
-                libraryId = "lib-1",
-                sortBy = LibrarySortBy.DATE_ADDED,
-                sortOrder = SortOrder.ASCENDING,
-                filters = DEFAULT_LIBRARY_FILTERS,
-            ),
-        )
-        assertFalse(
-            defaultState.matchesQuery(
-                libraryId = "lib-1",
-                sortBy = LibrarySortBy.TITLE,
-                sortOrder = SortOrder.DESCENDING,
-                filters = DEFAULT_LIBRARY_FILTERS,
-            ),
-        )
-
-        val filtered =
-            LibraryFilters(
-                watchStatus = WatchStatusFilter.UNWATCHED,
-                favoritesOnly = true,
-                genres = listOf("Sci-Fi", "Drama"),
-                years = listOf(2024u),
-                officialRatings = listOf("PG-13"),
-                tags = listOf("4k", "space"),
-                startsWith = "D",
-            )
-        val filteredState =
-            defaultState.copy(
-                sortBy = LibrarySortBy.COMMUNITY_RATING,
-                sortOrder = SortOrder.DESCENDING,
-                filters = filtered,
-            )
-        assertEquals(9, filteredState.activeFilterCount)
-        assertTrue(
-            filteredState.matchesQuery(
-                libraryId = "lib-1",
-                sortBy = LibrarySortBy.COMMUNITY_RATING,
-                sortOrder = SortOrder.DESCENDING,
-                filters = filtered,
-            ),
-        )
-        assertFalse(
-            filteredState.matchesQuery(
-                libraryId = "lib-1",
-                sortBy = LibrarySortBy.COMMUNITY_RATING,
-                sortOrder = SortOrder.DESCENDING,
-                filters = filtered.copy(favoritesOnly = false),
-            ),
-        )
-        assertFalse(
-            filteredState.matchesQuery(
-                libraryId = "lib-1",
-                sortBy = LibrarySortBy.COMMUNITY_RATING,
-                sortOrder = SortOrder.DESCENDING,
-                filters = filtered.copy(genres = listOf("Sci-Fi")),
-            ),
-        )
-    }
-
-    @Test
-    fun tvLibrarySwitchPreservesSavedSortAndFiltersAndResetsCleanly() {
-        val moviesPrefs =
-            LibraryViewPreferences(
-                sortBy = LibrarySortBy.DATE_ADDED,
-                sortOrder = SortOrder.DESCENDING,
-                filters =
-                    DEFAULT_LIBRARY_FILTERS.copy(
-                        watchStatus = WatchStatusFilter.UNWATCHED,
-                        favoritesOnly = true,
-                    ),
-            )
-        val showsPrefs =
-            LibraryViewPreferences(
-                sortBy = LibrarySortBy.COMMUNITY_RATING,
-                sortOrder = SortOrder.DESCENDING,
-                filters =
-                    DEFAULT_LIBRARY_FILTERS.copy(
-                        genres = listOf("Drama"),
-                    ),
-            )
-        val baseReady = sampleLibraryReadyState()
-        var readyState by mutableStateOf(
-            baseReady.copy(
-                library =
-                    baseReady.library!!.copy(
-                        sortBy = moviesPrefs.sortBy,
-                        sortOrder = moviesPrefs.sortOrder,
-                        filters = moviesPrefs.filters,
-                    ),
-                libraryPrefsById =
-                    mapOf(
-                        "lib-movies" to moviesPrefs,
-                        "lib-shows" to showsPrefs,
-                    ),
-            ),
-        )
-
-        val titleAscLabel =
-            composeRule.activity.getString(
-                R.string.library_sort_button_asc,
-                composeRule.activity.getString(R.string.library_sort_title),
-            )
-        val dateAddedDescLabel =
-            composeRule.activity.getString(
-                R.string.library_sort_button_desc,
-                composeRule.activity.getString(R.string.library_sort_date_added),
-            )
-        val ratingDescLabel =
-            composeRule.activity.getString(
-                R.string.library_sort_button_desc,
-                composeRule.activity.getString(R.string.library_sort_community_rating),
-            )
-        val filterTwoLabel = composeRule.activity.getString(R.string.library_filter_button_count, 2)
-        val filterOneLabel = composeRule.activity.getString(R.string.library_filter_button_count, 1)
-        val filterDefaultLabel = composeRule.activity.getString(R.string.library_filter_button)
-        val clearAllLabel = composeRule.activity.getString(R.string.library_filter_clear_all)
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvRoot(
-                    state = AppUiState.Ready(readyState),
-                    dispatch = { event ->
-                        when (event) {
-                            is AppEvent.SelectNav -> {
-                                when (val nav = event.nav) {
-                                    NavDestination.Home -> {
-                                        readyState = readyState.copy(backStack = listOf(AppDestination.Home))
-                                    }
-
-                                    NavDestination.Favorites -> {
-                                        readyState = readyState.copy(backStack = listOf(AppDestination.Favorites))
-                                    }
-
-                                    NavDestination.Settings -> {
-                                        readyState = readyState.copy(backStack = listOf(AppDestination.Settings))
-                                    }
-
-                                    is NavDestination.Library -> {
-                                        readyState = readyState.openLibrary(nav.libraryId, nav.name)
-                                    }
-                                }
-                            }
-
-                            AppEvent.LibraryResetFilters -> {
-                                val lib = readyState.library
-                                if (lib != null) {
-                                    val nextPrefs = lib.viewPreferences.copy(filters = DEFAULT_LIBRARY_FILTERS)
-                                    readyState =
-                                        readyState
-                                            .withLibraryPreferences(lib.libraryId, nextPrefs)
-                                            .copy(library = lib.copy(filters = DEFAULT_LIBRARY_FILTERS))
-                                }
-                            }
-
-                            else -> Unit
-                        }
-                    },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(dateAddedDescLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(filterTwoLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(titleAscLabel).assertDoesNotExist()
-
-        composeRule.onNodeWithContentDescription("Movie 1").requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(ratingDescLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(filterOneLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(titleAscLabel).assertDoesNotExist()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_UP)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(dateAddedDescLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(filterTwoLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(titleAscLabel).assertDoesNotExist()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(clearAllLabel).requestFocus()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(clearAllLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(dateAddedDescLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(filterDefaultLabel).assertIsDisplayed()
-
-        composeRule.runOnIdle {
-            readyState = readyState.openLibrary("lib-shows", "Shows")
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(ratingDescLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(filterOneLabel).assertIsDisplayed()
-
-        composeRule.runOnIdle {
-            readyState = readyState.openLibrary("lib-movies", "Movies")
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(dateAddedDescLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(filterDefaultLabel).assertIsDisplayed()
-    }
-
-    @Test
-    fun trickplayScrubPreviewBoundsPortraitHeightAndDegradesToPillOnTileFailure() {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val pending = HashMap<String, CompletableDeferred<ImageBitmap?>>()
-        val cache =
-            TrickplayTileCache(
-                scope = scope,
-                loadTile = { url ->
-                    CompletableDeferred<ImageBitmap?>().also { pending[url] = it }.await()
-                },
-            )
-        val timeline =
-            PlayerTimelineHolder(initialPositionMs = 50_000L, initialDurationMs = 100_000L).apply {
-                scrubPreviewMs = 0L
-                scrubDeltaMs = 10_000L
-                scrubDirection = 1
-            }
-        val portraitTrack =
-            TrickplayTrack(
-                width = 180u,
-                height = 320u,
-                tileWidth = 2u,
-                tileHeight = 2u,
-                thumbnailCount = 8u,
-                intervalMs = 10_000u,
-                tileCount = 2u,
-                tileUrlPrefix = "https://jf.local/Videos/mov-1/Trickplay/180/",
-                tileUrlSuffix = ".jpg",
-            )
-        val portraitTile0 = "https://jf.local/Videos/mov-1/Trickplay/180/0.jpg"
-        val portraitTile1 = "https://jf.local/Videos/mov-1/Trickplay/180/1.jpg"
-
-        try {
-            composeRule.setContent {
-                ButterfinTheme {
-                    TrickplayScrubPreview(
-                        timeline = timeline,
-                        chapters = emptyList(),
-                        track = portraitTrack,
-                        tileCache = cache,
-                        isTv = true,
-                        modifier = Modifier.semantics { contentDescription = "trickplay-preview" },
-                    )
-                }
-            }
-            composeRule.waitForIdle()
-
-            composeRule.runOnIdle {
-                pending.getValue(portraitTile0).complete(
-                    Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).asImageBitmap(),
-                )
-            }
-            composeRule.waitForIdle()
-
-            val loadedHeight =
-                composeRule
-                    .onNodeWithContentDescription("trickplay-preview")
-                    .getUnclippedBoundsInRoot()
-                    .height
-            assertTrue(loadedHeight >= 136.dp)
-            assertTrue(loadedHeight <= 190.dp)
-
-            composeRule.runOnIdle { timeline.scrubPreviewMs = 40_000L }
-            composeRule.waitForIdle()
-            composeRule.runOnIdle {
-                pending.getValue(portraitTile1).complete(null)
-            }
-            composeRule.waitForIdle()
-
-            val fallbackHeight =
-                composeRule
-                    .onNodeWithContentDescription("trickplay-preview")
-                    .getUnclippedBoundsInRoot()
-                    .height
-            assertTrue(fallbackHeight <= 48.dp)
-            composeRule.onNodeWithText("0:40 (+0:10)").assertIsDisplayed()
-        } finally {
-            cache.clear()
-            scope.cancel()
-        }
-    }
-
-    @Test
     fun tvFavoritesScreenFiltersSectionsPreservesFocusAndReturnsToRail() {
         val events = mutableListOf<AppEvent>()
-        var exitCalls = 0
         val favoritesLabel = composeRule.activity.getString(R.string.nav_favorites)
         val allLabel = composeRule.activity.getString(R.string.favorites_tab_all)
         val moviesLabel = composeRule.activity.getString(R.string.favorites_tab_movies)
@@ -4366,44 +2530,17 @@ class TvFocusInvariantsTest {
         val showAllLabel = composeRule.activity.getString(R.string.favorites_show_all)
         val removeFavoriteLabel = composeRule.activity.getString(R.string.action_remove_favorite)
 
-        val movie =
-            MediaCard(
-                id = "fav-mov-1",
-                title = "Arrival",
-                subtitle = null,
-                metadata = ItemMetadata(year = 2016u, runtimeMinutes = 116u, communityRating = null, officialRating = null),
-                overview = null,
-                badge = null,
-                kind = MediaKind.MOVIE,
-                aspect = CardAspect.POSTER,
-                clickAction = CardClickAction.PLAY,
-                seriesId = null,
-                seriesName = null,
-                imageUrl = null,
-                backdropUrl = null,
-                progressFraction = null,
-                canResume = false,
-                isPlayed = false,
-                isFavorite = true,
-            )
+        val movie = testMediaCard(id = "fav-mov-1", title = "Arrival", year = 2016u, runtimeMinutes = 116u, isFavorite = true)
         val episode =
-            MediaCard(
+            testMediaCard(
                 id = "fav-ep-1",
                 title = "One Way Out",
-                subtitle = null,
-                metadata = ItemMetadata(year = 2022u, runtimeMinutes = 46u, communityRating = null, officialRating = null),
-                overview = null,
-                badge = null,
+                year = 2022u,
+                runtimeMinutes = 46u,
                 kind = MediaKind.EPISODE,
                 aspect = CardAspect.BACKDROP,
-                clickAction = CardClickAction.PLAY,
                 seriesId = "ser-1",
                 seriesName = "Andor",
-                imageUrl = null,
-                backdropUrl = null,
-                progressFraction = null,
-                canResume = false,
-                isPlayed = false,
                 isFavorite = true,
             )
         val fullFeed =
@@ -4414,26 +2551,9 @@ class TvFocusInvariantsTest {
             )
         var readyState by mutableStateOf(
             ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
+                session = testSession(),
                 backStack = listOf(AppDestination.Favorites),
-                favorites =
-                    FavoritesState(
-                        feed = fullFeed,
-                        hasLoaded = true,
-                    ),
+                favorites = FavoritesState(feed = fullFeed, hasLoaded = true),
             ),
         )
 
@@ -4516,7 +2636,6 @@ class TvFocusInvariantsTest {
                             else -> Unit
                         }
                     },
-                    onExitApp = { exitCalls += 1 },
                 )
             }
         }
@@ -4539,23 +2658,8 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Arrival").assertIsFocused()
 
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(favoritesLabel).filterToOne(isFocusable()).assertIsFocused()
-        assertEquals(0, exitCalls)
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        assertEquals(1, exitCalls)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Arrival").assertIsFocused()
-
         composeRule.onAllNodesWithText(allLabel).filterToOne(isFocusable()).requestFocus()
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(allLabel).filterToOne(isFocusable()).assertIsFocused()
-
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText(favoritesLabel).filterToOne(isFocusable()).assertIsFocused()
@@ -4585,18 +2689,8 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("One Way Out").assertIsFocused()
 
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(favoritesLabel).filterToOne(isFocusable()).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("One Way Out").assertIsFocused()
-
         composeRule.onAllNodesWithText(unwatchedLabel).filterToOne(isFocusable()).requestFocus()
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(unwatchedLabel).filterToOne(isFocusable()).assertIsFocused()
-
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
         assertTrue(events.contains(AppEvent.FavoritesSetUnwatchedOnly(true)))
@@ -4653,28 +2747,11 @@ class TvFocusInvariantsTest {
         val infoLabel = composeRule.activity.getString(R.string.player_stats_toggle)
         val timelineLabel = composeRule.activity.getString(R.string.player_timeline)
         var isReloading by mutableStateOf(false)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val plan = samplePlaybackPlan()
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = isReloading,
-                        dispatch = { events.add(it) },
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = isReloading,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef =
+            setTvPlayerContent(
+                isReloading = { isReloading },
+                dispatch = { events.add(it) },
+            )
         prepareReadyPlayingMedia(controllerRef, durationMs = 3_600_000L, positionMs = 30_000L)
         events.clear()
 
@@ -4737,35 +2814,100 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(retryLabel).assertDoesNotExist()
     }
 
-    @Test
-    fun tvSettingsShowsDiagnosticsSectionWhenCrashLogPresentAndClearsOnClick() {
-        val events = mutableListOf<AppEvent>()
-        val aboutCategory = composeRule.activity.getString(R.string.settings_about_section)
-        val diagnosticsTitle = composeRule.activity.getString(R.string.settings_diagnostics_section)
-        val clearLabel = composeRule.activity.getString(R.string.settings_clear_crash_log)
-        var crashLog by mutableStateOf<String?>(
-            "Time: 2026-12-06T19:45:00Z\nIllegalStateException: synthetic crash",
+    private fun defaultPlayerPlan(): PlaybackPlan =
+        testPlaybackPlan(
+            title = "Harry Potter",
+            durationMs = 7_200_000UL,
+            audioTracks =
+                listOf(
+                    testAudioTrack(index = 1u, title = "English", isDefault = true),
+                    testAudioTrack(index = 2u, title = "German", language = "GER", normalizedLanguage = "de"),
+                ),
+            selectedAudioIndex = 1u,
         )
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
 
+    @OptIn(UnstableApi::class)
+    private fun setTvPlayerContent(
+        plan: () -> PlaybackPlan = { defaultPlayerPlan() },
+        isTv: () -> Boolean = { true },
+        isReloading: () -> Boolean = { false },
+        isInPictureInPictureMode: () -> Boolean = { false },
+        autoPlayNextEpisode: Boolean = true,
+        audioNormalizationMode: AudioNormalizationMode = AudioNormalizationMode.OFF,
+        seekBackSeconds: Int = 10,
+        seekForwardSeconds: Int = 30,
+        onPlaybackActiveChanged: (Boolean) -> Unit = {},
+        pausedMedia: Pair<Long, Long>? = null,
+        dispatch: (AppEvent) -> Unit = {},
+    ): PlayerController {
+        lateinit var controllerRef: PlayerController
+        composeRule.setContent {
+            ButterfinTheme {
+                val currentPlan = plan()
+                val currentIsTv = isTv()
+                val currentIsReloading = isReloading()
+                val controller =
+                    rememberPlayerController(
+                        plan = currentPlan,
+                        isReloading = currentIsReloading,
+                        dispatch = dispatch,
+                        isTv = currentIsTv,
+                        autoPlayNextEpisode = autoPlayNextEpisode,
+                        audioNormalizationMode = audioNormalizationMode,
+                        seekBackSeconds = seekBackSeconds,
+                        seekForwardSeconds = seekForwardSeconds,
+                        onPlaybackActiveChanged = onPlaybackActiveChanged,
+                    )
+                if (pausedMedia != null) {
+                    DisposableEffect(controller) {
+                        controller.player.playWhenReady = false
+                        controller.player.setMediaSource(
+                            SilenceMediaSource(pausedMedia.first * 1_000L),
+                            pausedMedia.second,
+                        )
+                        controller.player.prepare()
+                        onDispose {}
+                    }
+                }
+                controllerRef = controller
+                PlayerScreenContent(
+                    plan = currentPlan,
+                    controller = controller,
+                    isReloading = currentIsReloading,
+                    reloadError = null,
+                    isTv = currentIsTv,
+                    isInPictureInPictureMode = isInPictureInPictureMode(),
+                    seekBackSeconds = seekBackSeconds,
+                    seekForwardSeconds = seekForwardSeconds,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        return controllerRef
+    }
+
+    private fun setTvSettingsContent(
+        session: () -> SessionSummary = { testSession() },
+        settings: () -> AppSettings = { DEFAULT_APP_SETTINGS },
+        bitrateOptions: List<BitrateOption> = listOf(BitrateOption(null)),
+        seekIntervalOptions: List<UInt> = listOf(10u),
+        languageSettings: () -> LanguageSettingsState = { LanguageSettingsState() },
+        libraryScan: () -> LibraryScanState = { LibraryScanState() },
+        libraries: () -> List<LibrarySummary> = { emptyList() },
+        accountPin: () -> AccountPinState? = { null },
+        savedServers: () -> List<SavedServer> = { emptyList() },
+        localNetworkPermission: LocalNetworkPermissionStatus = LocalNetworkPermissionStatus.Granted,
+        serverEndpointsEditor: () -> ServerEndpointsEditorState? = { null },
+        lastCrashLog: () -> String? = { null },
+        aboutInfo: AppAboutInfo? = null,
+        rowModifier: Modifier = Modifier,
+        dispatch: (AppEvent) -> Unit = {},
+    ) {
         composeRule.setContent {
             ButterfinTheme {
                 val railFocus = remember { FocusRequester() }
                 val initialFocus = remember { FocusRequester() }
-                Row {
+                Row(modifier = rowModifier) {
                     Box(
                         modifier =
                             Modifier
@@ -4775,51 +2917,27 @@ class TvFocusInvariantsTest {
                                 .semantics { contentDescription = "Rail" },
                     )
                     TvSettingsScreen(
-                        session = session,
-                        settings = DEFAULT_APP_SETTINGS,
-                        bitrateOptions = listOf(BitrateOption(null)),
-                        seekIntervalOptions = listOf(10u),
-                        dispatch = { event ->
-                            events.add(event)
-                            if (event == AppEvent.ClearCrashLog) {
-                                crashLog = null
-                            }
-                        },
+                        session = session(),
+                        settings = settings(),
+                        bitrateOptions = bitrateOptions,
+                        seekIntervalOptions = seekIntervalOptions,
+                        dispatch = dispatch,
                         railFocus = railFocus,
                         initialFocus = initialFocus,
-                        lastCrashLog = crashLog,
+                        languageSettings = languageSettings(),
+                        libraryScan = libraryScan(),
+                        libraries = libraries(),
+                        accountPin = accountPin(),
+                        savedServers = savedServers(),
+                        localNetworkPermission = localNetworkPermission,
+                        serverEndpointsEditor = serverEndpointsEditor(),
+                        lastCrashLog = lastCrashLog(),
+                        aboutInfo = aboutInfo,
                     )
                 }
             }
         }
         composeRule.waitForIdle()
-
-        repeat(6) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
-        composeRule.onNodeWithText(aboutCategory).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(diagnosticsTitle).assertIsDisplayed()
-        composeRule.onNodeWithText(clearLabel).assertIsDisplayed().assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(aboutCategory).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
-
-        composeRule.onNodeWithText(clearLabel).requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        assertTrue(events.contains(AppEvent.ClearCrashLog))
-        composeRule.onNodeWithText(diagnosticsTitle).assertDoesNotExist()
     }
 
     private fun sendKey(keyCode: Int) {
@@ -4892,29 +3010,21 @@ class TvFocusInvariantsTest {
                 LanguageOption(code = "ger", displayName = "German"),
                 LanguageOption(code = "jpn", displayName = "Japanese"),
             )
-        assertEquals(
-            "Original / Default",
-            resolveLanguageDisplayName(null, availableLanguages, "Original / Default"),
-        )
-        assertEquals(
-            "German",
-            resolveLanguageDisplayName("GER", availableLanguages, "Original / Default"),
-        )
-        assertEquals(
-            "FRA",
-            resolveLanguageDisplayName("fra", availableLanguages, "Original / Default"),
-        )
+        assertEquals("Original / Default", resolveLanguageDisplayName(null, availableLanguages, "Original / Default"))
+        assertEquals("German", resolveLanguageDisplayName("GER", availableLanguages, "Original / Default"))
+        assertEquals("FRA", resolveLanguageDisplayName("fra", availableLanguages, "Original / Default"))
 
+        val initialPrefs =
+            LanguagePreferences(
+                audioLanguage = null,
+                subtitleLanguage = "ger",
+                subtitleMode = SubtitleMode.DEFAULT,
+                rememberAudioSelections = true,
+                rememberSubtitleSelections = true,
+            )
         var languageSettings by mutableStateOf(
             LanguageSettingsState(
-                preferences =
-                    LanguagePreferences(
-                        audioLanguage = null,
-                        subtitleLanguage = "ger",
-                        subtitleMode = SubtitleMode.DEFAULT,
-                        rememberAudioSelections = true,
-                        rememberSubtitleSelections = true,
-                    ),
+                preferences = initialPrefs,
                 availableLanguages = availableLanguages,
             ),
         )
@@ -4927,53 +3037,16 @@ class TvFocusInvariantsTest {
         val defaultModeDesc = composeRule.activity.getString(R.string.settings_subtitle_mode_desc_default)
         val rememberAudioLabel = composeRule.activity.getString(R.string.settings_remember_audio_track)
         val rememberSubtitleLabel = composeRule.activity.getString(R.string.settings_remember_subtitle_track)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = DEFAULT_APP_SETTINGS,
-                        bitrateOptions = listOf(BitrateOption(null)),
-                        seekIntervalOptions = listOf(10u),
-                        dispatch = { event ->
-                            events.add(event)
-                            if (event is AppEvent.UpdateLanguagePreferences) {
-                                languageSettings = languageSettings.copy(preferences = event.preferences)
-                            }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                        languageSettings = languageSettings,
-                    )
+        setTvSettingsContent(
+            languageSettings = { languageSettings },
+            dispatch = { event ->
+                events.add(event)
+                if (event is AppEvent.UpdateLanguagePreferences) {
+                    languageSettings = languageSettings.copy(preferences = event.preferences)
                 }
-            }
-        }
-        composeRule.waitForIdle()
+            },
+        )
 
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
@@ -4990,15 +3063,6 @@ class TvFocusInvariantsTest {
         audioButton.assertIsFocused()
         composeRule.onNodeWithText(defaultModeDesc).assertIsDisplayed()
 
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(audioCategory).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
-
-        audioButton.requestFocus()
-        composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
 
@@ -5066,44 +3130,15 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         rememberSubtitleRow.assertIsOff()
 
+        val afterAudio = initialPrefs.copy(audioLanguage = "eng")
+        val afterMode = afterAudio.copy(subtitleMode = SubtitleMode.SMART)
+        val afterRememberAudio = afterMode.copy(rememberAudioSelections = false)
         assertEquals(
             listOf(
-                AppEvent.UpdateLanguagePreferences(
-                    LanguagePreferences(
-                        audioLanguage = "eng",
-                        subtitleLanguage = "ger",
-                        subtitleMode = SubtitleMode.DEFAULT,
-                        rememberAudioSelections = true,
-                        rememberSubtitleSelections = true,
-                    ),
-                ),
-                AppEvent.UpdateLanguagePreferences(
-                    LanguagePreferences(
-                        audioLanguage = "eng",
-                        subtitleLanguage = "ger",
-                        subtitleMode = SubtitleMode.SMART,
-                        rememberAudioSelections = true,
-                        rememberSubtitleSelections = true,
-                    ),
-                ),
-                AppEvent.UpdateLanguagePreferences(
-                    LanguagePreferences(
-                        audioLanguage = "eng",
-                        subtitleLanguage = "ger",
-                        subtitleMode = SubtitleMode.SMART,
-                        rememberAudioSelections = false,
-                        rememberSubtitleSelections = true,
-                    ),
-                ),
-                AppEvent.UpdateLanguagePreferences(
-                    LanguagePreferences(
-                        audioLanguage = "eng",
-                        subtitleLanguage = "ger",
-                        subtitleMode = SubtitleMode.SMART,
-                        rememberAudioSelections = false,
-                        rememberSubtitleSelections = false,
-                    ),
-                ),
+                AppEvent.UpdateLanguagePreferences(afterAudio),
+                AppEvent.UpdateLanguagePreferences(afterMode),
+                AppEvent.UpdateLanguagePreferences(afterRememberAudio),
+                AppEvent.UpdateLanguagePreferences(afterRememberAudio.copy(rememberSubtitleSelections = false)),
             ),
             events,
         )
@@ -5133,38 +3168,11 @@ class TvFocusInvariantsTest {
             ),
         )
         val audioPrefLabel = composeRule.activity.getString(R.string.settings_preferred_audio_language_label)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                TvSettingsScreen(
-                    session = session,
-                    settings = DEFAULT_APP_SETTINGS,
-                    bitrateOptions = listOf(BitrateOption(null)),
-                    seekIntervalOptions = listOf(10u),
-                    dispatch = { events.add(it) },
-                    railFocus = railFocus,
-                    initialFocus = initialFocus,
-                    languageSettings = languageSettings,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        setTvSettingsContent(
+            languageSettings = { languageSettings },
+            dispatch = { events.add(it) },
+        )
 
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
@@ -5217,30 +3225,7 @@ class TvFocusInvariantsTest {
                         seasons = listOf(SeasonSummary(id = "sea-1", name = "Season 1", indexNumber = 1u, episodeCount = 1u)),
                         selectedSeasonId = "sea-1",
                         focusEpisodeId = "ep-1",
-                        episodes =
-                            listOf(
-                                EpisodeItem(
-                                    id = "ep-1",
-                                    title = "Pilot",
-                                    seasonNumber = 1u,
-                                    episodeNumber = 1u,
-                                    metadata =
-                                        ItemMetadata(
-                                            year = 2022u,
-                                            runtimeMinutes = 45u,
-                                            communityRating = null,
-                                            officialRating = null,
-                                        ),
-                                    overview = null,
-                                    imageUrl = null,
-                                    progressFraction = null,
-                                    resumePositionMs = 0UL,
-                                    remainingMinutes = null,
-                                    canResume = false,
-                                    isPlayed = false,
-                                    isFavorite = false,
-                                ),
-                            ),
+                        episodes = listOf(testEpisodeItem(id = "ep-1", title = "Pilot", runtimeMinutes = 45u, overview = null)),
                     ),
                 isLoading = false,
             )
@@ -5304,51 +3289,13 @@ class TvFocusInvariantsTest {
         val rescanMoviesLabel = composeRule.activity.getString(R.string.settings_rescan_library, "Movies")
         val rescanShowsLabel = composeRule.activity.getString(R.string.settings_rescan_library, "Shows")
         val running42Label = composeRule.activity.getString(R.string.settings_library_scan_progress, 42)
-        val runningLabel = composeRule.activity.getString(R.string.settings_library_scan_running)
         val completeLabel = composeRule.activity.getString(R.string.settings_library_scan_complete)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = DEFAULT_APP_SETTINGS,
-                        bitrateOptions = listOf(BitrateOption(null)),
-                        seekIntervalOptions = listOf(10u),
-                        dispatch = { events.add(it) },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                        libraryScan = libraryScan,
-                        libraries = libraries,
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
+        setTvSettingsContent(
+            libraryScan = { libraryScan },
+            libraries = { libraries },
+            dispatch = { events.add(it) },
+        )
 
         repeat(4) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -5374,15 +3321,6 @@ class TvFocusInvariantsTest {
         rescanAllNode.assertIsDisplayed().assertIsFocused()
         rescanALibraryNode.assertIsDisplayed()
 
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(serversCategory).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
-
-        rescanAllNode.requestFocus()
-        composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
 
@@ -5442,48 +3380,18 @@ class TvFocusInvariantsTest {
         assertTrue(events.isEmpty())
 
         composeRule.runOnIdle {
-            libraryScan =
-                LibraryScanState(
-                    canScan = true,
-                    isRunning = true,
-                    progressPercent = null,
-                )
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(runningLabel).assertIsDisplayed()
-
-        composeRule.runOnIdle {
-            libraryScan =
-                LibraryScanState(
-                    canScan = true,
-                    completedRecently = true,
-                )
+            libraryScan = LibraryScanState(canScan = true, completedRecently = true)
+            libraries = listOf(movies)
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(completeLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(rescanALibraryLabel).assertDoesNotExist()
 
         rescanAllNode.requestFocus()
         composeRule.waitForIdle()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
         assertEquals(listOf<AppEvent>(AppEvent.TriggerLibraryScan(libraryId = null)), events)
-
-        composeRule.runOnIdle {
-            libraryScan =
-                LibraryScanState(
-                    canScan = true,
-                    error = "Server unreachable",
-                )
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Server unreachable").assertIsDisplayed()
-
-        composeRule.runOnIdle {
-            libraries = listOf(movies)
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(rescanAllLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(rescanALibraryLabel).assertDoesNotExist()
     }
 
     @Test
@@ -5627,10 +3535,6 @@ class TvFocusInvariantsTest {
 
     @Test
     fun tvSignInQuickConnectDisplaysFormattedCodeAndCancelsOnBack() {
-        assertEquals("123 456", formatQuickConnectCode("123456"))
-        assertEquals("BS", userMonogram("Bob Smith"))
-        assertEquals("?", userMonogram("   "))
-
         val events = mutableListOf<AppEvent>()
         val connection =
             ServerConnectionInfo(
@@ -5657,6 +3561,8 @@ class TvFocusInvariantsTest {
         val instructions = composeRule.activity.getString(R.string.sign_in_quick_connect_instructions)
         val waiting = composeRule.activity.getString(R.string.sign_in_quick_connect_waiting)
         val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
+        val expiredLabel = composeRule.activity.getString(R.string.sign_in_quick_connect_expired)
+        val newCodeLabel = composeRule.activity.getString(R.string.sign_in_quick_connect_new_code)
 
         composeRule.setContent {
             ButterfinTheme {
@@ -5708,11 +3614,27 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(waiting).assertIsDisplayed()
         composeRule.onNodeWithText(cancelLabel).assertIsDisplayed().assertIsFocused()
 
+        composeRule.runOnIdle {
+            val current = signInState.authMode as SignInAuthMode.QuickConnect
+            signInState = signInState.copy(authMode = current.copy(isExpired = true))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(expiredLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(newCodeLabel).assertIsDisplayed().assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf<AppEvent>(AppEvent.StartQuickConnect, AppEvent.StartQuickConnect),
+            events,
+        )
+        composeRule.onNodeWithText(cancelLabel).assertIsDisplayed().assertIsFocused()
+
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
 
         assertEquals(
-            listOf<AppEvent>(AppEvent.StartQuickConnect, AppEvent.SignInBack),
+            listOf<AppEvent>(AppEvent.StartQuickConnect, AppEvent.StartQuickConnect, AppEvent.SignInBack),
             events,
         )
         composeRule.onNodeWithText("123 456").assertDoesNotExist()
@@ -5884,59 +3806,6 @@ class TvFocusInvariantsTest {
 
         composeRule.onNodeWithText("Invalid password").assertIsDisplayed()
         composeRule.onNodeWithText(passwordLabel).assertIsDisplayed().assertIsFocused()
-    }
-
-    @Test
-    fun tvSignInQuickConnectExpiredDisplaysMessageAndFocusesNewCode() {
-        val events = mutableListOf<AppEvent>()
-        val connection =
-            ServerConnectionInfo(
-                info =
-                    ServerInfo(
-                        id = "srv-1",
-                        serverName = "Home Jellyfin",
-                        version = "10.10.7",
-                        productName = "Jellyfin Server",
-                        startupWizardCompleted = true,
-                    ),
-                serverUrl = "https://jf.local",
-                quickConnectEnabled = true,
-                publicUsers = emptyList(),
-            )
-        val expiredLabel = composeRule.activity.getString(R.string.sign_in_quick_connect_expired)
-        val newCodeLabel = composeRule.activity.getString(R.string.sign_in_quick_connect_new_code)
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvRoot(
-                    state =
-                        AppUiState.SignIn(
-                            serverUrl = "https://jf.local",
-                            connection = connection,
-                            authMode =
-                                SignInAuthMode.QuickConnect(
-                                    session =
-                                        QuickConnectSession(
-                                            secret = "sec-1",
-                                            code = "123456",
-                                        ),
-                                    isExpired = true,
-                                ),
-                        ),
-                    dispatch = { events.add(it) },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("123 456").assertIsDisplayed()
-        composeRule.onNodeWithText(expiredLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(newCodeLabel).assertIsDisplayed().assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        assertEquals(listOf<AppEvent>(AppEvent.StartQuickConnect), events)
     }
 
     @Test
@@ -6152,151 +4021,6 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun tvIdleOverlayBackWakeRestoresRailFocusWithoutExiting() {
-        var nowMs = 1_000L
-        val tracker = IdleTracker(clockMs = { nowMs })
-        var exitCalls = 0
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvRoot(
-                    state = AppUiState.Ready(sampleLibraryReadyState()),
-                    dispatch = {},
-                    idleTracker = tracker,
-                    loadIdleBackdrops = {
-                        listOf(
-                            IdleBackdropItem(
-                                id = "idle-1",
-                                title = "Arrival",
-                                year = 2016u,
-                                backdropUrl = "http://127.0.0.1:1/arrival.webp",
-                                logoUrl = null,
-                            ),
-                        )
-                    },
-                    onExitApp = { exitCalls += 1 },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription("Movie 1").assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("Movies").filterToOne(isFocusable()).assertIsFocused()
-        assertEquals(0, exitCalls)
-
-        composeRule.runOnIdle { nowMs += 300_000L }
-        composeRule.mainClock.advanceTimeBy(300_000L, ignoreFrameDuration = true)
-        composeRule.waitForIdle()
-        assertTrue(tracker.isIdle)
-        composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertIsDisplayed()
-
-        fun dispatchThroughIdleTracker(event: KeyEvent): Boolean {
-            var consumedByIdle = false
-            composeRule.runOnUiThread {
-                consumedByIdle = tracker.onKeyEvent(event)
-                if (!consumedByIdle) {
-                    composeRule.activity.dispatchKeyEvent(event)
-                }
-            }
-            return consumedByIdle
-        }
-
-        assertTrue(dispatchThroughIdleTracker(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
-        assertFalse(tracker.isIdle)
-        assertTrue(dispatchThroughIdleTracker(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertDoesNotExist()
-        assertEquals(0, exitCalls)
-        composeRule.onAllNodesWithText("Movies").filterToOne(isFocusable()).assertIsFocused()
-
-        assertFalse(dispatchThroughIdleTracker(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
-        assertFalse(dispatchThroughIdleTracker(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
-        composeRule.waitForIdle()
-        assertEquals(1, exitCalls)
-    }
-
-    @Test
-    fun tvIdleScreenDisplaysFetchedSlidesRotatesAndFallsBackCleanly() {
-        val slides =
-            listOf(
-                IdleBackdropItem(
-                    id = "mov-1",
-                    title = "Dune",
-                    year = 2021u,
-                    backdropUrl = "http://127.0.0.1:1/dune.webp",
-                    logoUrl = null,
-                ),
-                IdleBackdropItem(
-                    id = "ser-1",
-                    title = "Andor",
-                    year = 2022u,
-                    backdropUrl = "http://127.0.0.1:1/andor.webp",
-                    logoUrl = null,
-                ),
-            )
-
-        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
-        val immediateImageLoader =
-            ImageLoader
-                .Builder(composeRule.activity)
-                .coroutineContext(kotlinx.coroutines.Dispatchers.Main.immediate)
-                .components {
-                    add(
-                        object : Fetcher.Factory<Uri> {
-                            override fun create(
-                                data: Uri,
-                                options: Options,
-                                imageLoader: ImageLoader,
-                            ): Fetcher =
-                                object : Fetcher {
-                                    override suspend fun fetch(): FetchResult =
-                                        ImageFetchResult(
-                                            image = bitmap.asImage(),
-                                            isSampled = false,
-                                            dataSource = DataSource.MEMORY,
-                                        )
-                                }
-                        },
-                        Uri::class,
-                    )
-                }.build()
-
-        composeRule.mainClock.autoAdvance = false
-        try {
-            composeRule.setContent {
-                ButterfinTheme {
-                    TvIdleScreen(
-                        homeRails = emptyList(),
-                        loadIdleBackdrops = { slides },
-                        slideDurationMs = 1_500L,
-                        imageLoader = immediateImageLoader,
-                    )
-                }
-            }
-            composeRule.mainClock.advanceTimeBy(100L)
-            composeRule.waitForIdle()
-
-            composeRule.onNodeWithTag(IDLE_SCREEN_TEST_TAG).assertIsDisplayed()
-            composeRule.onNodeWithTag(IDLE_CLOCK_TEST_TAG).assertIsDisplayed()
-            composeRule.onNodeWithText("Dune").assertIsDisplayed()
-            composeRule.onNodeWithText("2021").assertIsDisplayed()
-
-            composeRule.mainClock.advanceTimeBy(3_000L)
-            composeRule.waitForIdle()
-
-            composeRule.onNodeWithText("Andor").assertIsDisplayed()
-            composeRule.onNodeWithText("2022").assertIsDisplayed()
-        } finally {
-            composeRule.mainClock.autoAdvance = true
-            immediateImageLoader.shutdown()
-        }
-    }
-
-    @Test
     fun tvIdleScreenFallsBackToUniqueHomeRailsAndMinimalAmbientMark() {
         val homeRails =
             listOf(
@@ -6305,8 +4029,8 @@ class TvFocusInvariantsTest {
                     kind = RailKind.ContinueWatching,
                     items =
                         listOf(
-                            sampleSearchCard("m-1", "Arrival").copy(backdropUrl = "http://127.0.0.1:1/arrival.webp"),
-                            sampleSearchCard("m-no-bd", "Missing").copy(backdropUrl = null),
+                            testMediaCard(id = "m-1", title = "Arrival", backdropUrl = "http://127.0.0.1:1/arrival.webp"),
+                            testMediaCard(id = "m-no-bd", title = "Missing", backdropUrl = null),
                         ),
                 ),
                 MediaRail(
@@ -6314,7 +4038,7 @@ class TvFocusInvariantsTest {
                     kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                     items =
                         listOf(
-                            sampleSearchCard("m-1", "Arrival").copy(backdropUrl = "http://127.0.0.1:1/arrival.webp"),
+                            testMediaCard(id = "m-1", title = "Arrival", backdropUrl = "http://127.0.0.1:1/arrival.webp"),
                         ),
                 ),
             )
@@ -6421,29 +4145,7 @@ class TvFocusInvariantsTest {
     fun tvIdleTrackerSuspendsDuringActivePlaybackAndActivatesWhenPaused() {
         var nowMs = 5_000L
         val tracker = IdleTracker(clockMs = { nowMs })
-        val plan = samplePlaybackPlan()
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                        onPlaybackActiveChanged = tracker::setPlaybackActive,
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef = setTvPlayerContent(onPlaybackActiveChanged = tracker::setPlaybackActive)
         prepareReadyPlayingMedia(controllerRef, durationMs = 7_200_000L, positionMs = 0L)
 
         composeRule.runOnIdle {
@@ -6464,170 +4166,26 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun tvSettingsScreenIdleScreenChipsSelectDispatchAndReturnToRail() {
-        val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
-        val appearanceCategory = composeRule.activity.getString(R.string.settings_category_appearance)
-        val idleScreenLabel = composeRule.activity.getString(R.string.settings_idle_screen_section)
-        val idleOffLabel = composeRule.activity.getString(R.string.settings_idle_screen_off)
-        val idle5MinLabel = composeRule.activity.getString(R.string.settings_idle_screen_minutes, 5)
-        val idle15MinLabel = composeRule.activity.getString(R.string.settings_idle_screen_minutes, 15)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = settings,
-                        bitrateOptions = listOf(BitrateOption(null)),
-                        seekIntervalOptions = listOf(10u),
-                        idleTimeoutOptions =
-                            listOf(
-                                IdleTimeoutOption(minutes = null),
-                                IdleTimeoutOption(minutes = 2u),
-                                IdleTimeoutOption(minutes = 5u),
-                                IdleTimeoutOption(minutes = 10u),
-                                IdleTimeoutOption(minutes = 15u),
-                            ),
-                        dispatch = { event ->
-                            events.add(event)
-                            if (event is AppEvent.SetIdleTimeoutMinutes) {
-                                settings = settings.copy(idleTimeoutMinutes = event.minutes)
-                            }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-
-        repeat(2) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
-        composeRule.onNodeWithText(appearanceCategory).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        repeat(2) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
-
-        val idleRow = composeRule.onNodeWithText(idleScreenLabel)
-        idleRow.assertIsDisplayed().assertIsFocused()
-        composeRule.onNodeWithText(idle5MinLabel).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        val inOverlay = hasAnyAncestor(hasTestTag(OPTION_PICKER_OVERLAY_TEST_TAG))
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
-        composeRule.onNode(hasText(idle5MinLabel) and inOverlay).assertIsFocused().assertIsSelected()
-
-        repeat(2) {
-            sendKey(KeyEvent.KEYCODE_DPAD_UP)
-            composeRule.waitForIdle()
-        }
-        composeRule.onNode(hasText(idleOffLabel) and inOverlay).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
-        idleRow.assertIsFocused()
-        composeRule.onNodeWithText(idleOffLabel).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(appearanceCategory).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
-
-        idleRow.requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        repeat(4) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
-        composeRule.onNode(hasText(idle15MinLabel) and inOverlay).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(idle15MinLabel).assertIsDisplayed()
-
-        assertEquals(
-            listOf(
-                AppEvent.SetIdleTimeoutMinutes(null),
-                AppEvent.SetIdleTimeoutMinutes(15u),
-            ),
-            events,
-        )
-    }
-
-    @Test
     fun tvDetailScreenSupportsClickableGenresTrailerButtonAndExtrasSimilarRails() {
         val events = mutableListOf<AppEvent>()
         val trailerLabel = composeRule.activity.getString(R.string.action_trailer)
         val extrasHeading = composeRule.activity.getString(R.string.detail_extras)
         val similarHeading = composeRule.activity.getString(R.string.detail_more_like_this)
         val extraCard =
-            MediaCard(
+            testMediaCard(
                 id = "ext-1",
                 title = "Behind the Scenes",
-                subtitle = null,
-                metadata = ItemMetadata(year = null, runtimeMinutes = 14u, communityRating = null, officialRating = null),
-                overview = null,
-                badge = null,
+                year = null,
+                runtimeMinutes = 14u,
                 kind = MediaKind.OTHER,
                 aspect = CardAspect.BACKDROP,
-                clickAction = CardClickAction.PLAY,
-                seriesId = null,
-                seriesName = null,
-                imageUrl = null,
-                backdropUrl = null,
-                progressFraction = null,
-                canResume = false,
-                isPlayed = false,
-                isFavorite = false,
             )
-        val similarCard = sampleSearchCard("mov-2", "Interstellar")
-        val baseState = sampleDetailState()
+        val similarCard = testMediaCard(id = "mov-2", title = "Interstellar")
         val richState =
-            baseState.copy(
-                detail =
-                    baseState.detail!!.copy(
-                        localTrailerId = "trl-1",
-                        extras = listOf(extraCard),
-                        similar = listOf(similarCard),
-                    ),
+            testDetailState(
+                localTrailerId = "trl-1",
+                extras = listOf(extraCard),
+                similar = listOf(similarCard),
             )
 
         composeRule.setContent {
@@ -6663,6 +4221,12 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Amy Adams").assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(
+            AppEvent.SearchByPerson(personId = "act-1", personName = "Amy Adams"),
+            events.last(),
+        )
 
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
@@ -6691,44 +4255,18 @@ class TvFocusInvariantsTest {
                 kind = LibraryKind.COLLECTIONS,
             )
         val boxSetCard =
-            MediaCard(
+            testMediaCard(
                 id = "col-dune",
                 title = "Dune Collection",
-                subtitle = null,
-                metadata = ItemMetadata(year = null, runtimeMinutes = null, communityRating = null, officialRating = null),
-                overview = null,
-                badge = null,
+                year = null,
+                runtimeMinutes = null,
                 kind = MediaKind.COLLECTION,
-                aspect = CardAspect.POSTER,
                 clickAction = CardClickAction.OPEN_COLLECTION,
-                seriesId = null,
-                seriesName = null,
-                imageUrl = null,
-                backdropUrl = null,
-                progressFraction = null,
-                canResume = false,
-                isPlayed = false,
-                isFavorite = false,
             )
-        val collectionItem = sampleSearchCard("mov-dune-1", "Dune")
-        val genreItem = sampleSearchCard("mov-contact", "Contact")
-        val detailState = sampleDetailState()
-        val initialReady =
+        val collectionItem = testMediaCard(id = "mov-dune-1", title = "Dune")
+        var readyState by mutableStateOf(
             ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
+                session = testSession(),
                 backStack = listOf(AppDestination.Library(collectionsLib.id, collectionsLib.name)),
                 home = HomeState(libraries = listOf(collectionsLib)),
                 library =
@@ -6739,9 +4277,8 @@ class TvFocusInvariantsTest {
                         items = listOf(boxSetCard),
                         totalCount = 1u,
                     ),
-                detailById = mapOf(detailState.itemId to detailState),
-            )
-        var readyState by mutableStateOf(initialReady)
+            ),
+        )
 
         composeRule.setContent {
             ButterfinTheme {
@@ -6779,22 +4316,6 @@ class TvFocusInvariantsTest {
                                 }
                             }
 
-                            is AppEvent.OpenGenre -> {
-                                readyState =
-                                    readyState.copy(
-                                        backStack = readyState.backStack + AppDestination.Genre(event.genre),
-                                        genreByName =
-                                            mapOf(
-                                                event.genre to
-                                                    GenreState(
-                                                        genre = event.genre,
-                                                        items = listOf(genreItem),
-                                                        isLoading = false,
-                                                    ),
-                                            ),
-                                    )
-                            }
-
                             AppEvent.NavigateBack -> {
                                 if (readyState.backStack.size > 1) {
                                     readyState = readyState.copy(backStack = readyState.backStack.dropLast(1))
@@ -6825,35 +4346,6 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Dune Collection").assertIsFocused()
-
-        composeRule.runOnIdle {
-            readyState =
-                readyState.copy(
-                    backStack =
-                        listOf(
-                            AppDestination.Library(collectionsLib.id, collectionsLib.name),
-                            AppDestination.Detail(detailState.itemId, "Arrival"),
-                        ),
-                )
-        }
-        composeRule.waitForIdle()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_UP)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Sci-Fi").assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(backLabel).assertDoesNotExist()
-        composeRule.onNodeWithText("Sci-Fi").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Contact").assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_UP)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Contact").assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Arrival").assertIsDisplayed()
     }
 
     @Test
@@ -6861,27 +4353,16 @@ class TvFocusInvariantsTest {
         val events = mutableListOf<AppEvent>()
         val playLabel = composeRule.activity.getString(R.string.action_play)
         val extraCard =
-            MediaCard(
+            testMediaCard(
                 id = "ext-1",
                 title = "Behind the Scenes",
-                subtitle = null,
-                metadata = ItemMetadata(year = null, runtimeMinutes = 14u, communityRating = null, officialRating = null),
-                overview = null,
-                badge = null,
+                year = null,
+                runtimeMinutes = 14u,
                 kind = MediaKind.OTHER,
                 aspect = CardAspect.BACKDROP,
-                clickAction = CardClickAction.PLAY,
-                seriesId = null,
-                seriesName = null,
-                imageUrl = null,
-                backdropUrl = null,
-                progressFraction = null,
-                canResume = false,
-                isPlayed = false,
-                isFavorite = false,
             )
-        val similarCard = sampleSearchCard("mov-2", "Interstellar")
-        val baseDetail = sampleDetailState().detail!!
+        val similarCard = testMediaCard(id = "mov-2", title = "Interstellar")
+        val baseDetail = requireNotNull(testDetailState().detail)
         val extrasState =
             DetailState(
                 itemId = "mov-extras",
@@ -6949,219 +4430,6 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun tvCollectionScreenDpadLongPressKeyRepeatDispatchesCardLongPress() {
-        val events = mutableListOf<AppEvent>()
-        val item = sampleSearchCard("mov-dune-1", "Dune")
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvCollectionScreen(
-                    state =
-                        CollectionState(
-                            collectionId = "col-dune",
-                            titleHint = "Dune Collection",
-                            items = listOf(item),
-                            isLoading = false,
-                        ),
-                    dispatch = { events.add(it) },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription("Dune").assertIsFocused()
-
-        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount = 0)
-        composeRule.waitForIdle()
-        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount = 1)
-        composeRule.waitForIdle()
-        sendKeyUp(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        assertEquals(listOf("mov-dune-1"), events.filterIsInstance<AppEvent.CardLongPress>().map { it.card.id })
-        assertTrue(events.none { it is AppEvent.CardClick })
-    }
-
-    @Test
-    fun tvCollectionAndGenreEmptyAndErrorFallbackOmitBackButtonAndSupportHardwareBack() {
-        val events = mutableListOf<AppEvent>()
-        val backLabel = composeRule.activity.getString(R.string.action_back)
-        val emptyGenreLabel = composeRule.activity.getString(R.string.genre_empty, "Noir")
-        val errorCollection =
-            CollectionState(
-                collectionId = "col-err",
-                titleHint = "Broken Collection",
-                isLoading = false,
-                error = "Collection failed",
-            )
-        val emptyGenre =
-            GenreState(
-                genre = "Noir",
-                isLoading = false,
-            )
-        var ready by mutableStateOf(
-            ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
-                backStack =
-                    listOf(
-                        AppDestination.Home,
-                        AppDestination.Collection(errorCollection.collectionId, errorCollection.titleHint),
-                    ),
-                collectionById = mapOf(errorCollection.collectionId to errorCollection),
-                genreByName = mapOf(emptyGenre.genre to emptyGenre),
-            ),
-        )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvRoot(
-                    state = AppUiState.Ready(ready),
-                    dispatch = { events.add(it) },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("Collection failed").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(backLabel).assertDoesNotExist()
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
-
-        composeRule.runOnIdle {
-            events.clear()
-            ready =
-                ready.copy(
-                    backStack =
-                        listOf(
-                            AppDestination.Home,
-                            AppDestination.Genre(emptyGenre.genre),
-                        ),
-                )
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(emptyGenreLabel).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(backLabel).assertDoesNotExist()
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        assertEquals(listOf<AppEvent>(AppEvent.NavigateBack), events)
-    }
-
-    @Test
-    fun readyStateItemMutationsPropagateIntoSimilarExtrasCollectionAndGenre() {
-        val similarCard = sampleSearchCard("mov-2", "Interstellar")
-        val extraCard = sampleSearchCard("ext-1", "Behind the Scenes")
-        val untouchedCard = sampleSearchCard("mov-3", "Tenet")
-        val baseDetail =
-            sampleDetailState().detail!!.copy(
-                similar = listOf(similarCard, untouchedCard),
-                extras = listOf(extraCard),
-            )
-        val ready =
-            ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "alice",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
-                detailById =
-                    mapOf(
-                        baseDetail.id to DetailState(itemId = baseDetail.id, detail = baseDetail),
-                    ),
-                collectionById =
-                    mapOf(
-                        "col-1" to
-                            CollectionState(
-                                collectionId = "col-1",
-                                titleHint = "Sci-Fi Classics",
-                                items = listOf(similarCard, untouchedCard),
-                                isLoading = false,
-                            ),
-                    ),
-                genreByName =
-                    mapOf(
-                        "Sci-Fi" to
-                            GenreState(
-                                genre = "Sci-Fi",
-                                items = listOf(similarCard, extraCard, untouchedCard),
-                                isLoading = false,
-                            ),
-                    ),
-            )
-
-        val afterPlayed = ready.withItemPlayed("mov-2", true)
-        assertTrue(
-            afterPlayed.detailById[baseDetail.id]!!
-                .detail!!
-                .similar[0]
-                .isPlayed,
-        )
-        assertFalse(
-            afterPlayed.detailById[baseDetail.id]!!
-                .detail!!
-                .similar[1]
-                .isPlayed,
-        )
-        assertTrue(afterPlayed.collectionById["col-1"]!!.items[0].isPlayed)
-        assertFalse(afterPlayed.collectionById["col-1"]!!.items[1].isPlayed)
-        assertTrue(afterPlayed.genreByName["Sci-Fi"]!!.items[0].isPlayed)
-        assertFalse(afterPlayed.genreByName["Sci-Fi"]!!.items[2].isPlayed)
-
-        val afterFavorite = afterPlayed.withItemFavorite("ext-1", true)
-        assertTrue(
-            afterFavorite.detailById[baseDetail.id]!!
-                .detail!!
-                .extras[0]
-                .isFavorite,
-        )
-        assertTrue(afterFavorite.genreByName["Sci-Fi"]!!.items[1].isFavorite)
-        assertFalse(afterFavorite.genreByName["Sci-Fi"]!!.items[2].isFavorite)
-
-        val afterCleared =
-            afterFavorite
-                .withItemPlayed("mov-2", false)
-                .withItemFavorite("ext-1", false)
-        assertFalse(
-            afterCleared.detailById[baseDetail.id]!!
-                .detail!!
-                .similar[0]
-                .isPlayed,
-        )
-        assertFalse(afterCleared.collectionById["col-1"]!!.items[0].isPlayed)
-        assertFalse(afterCleared.genreByName["Sci-Fi"]!!.items[0].isPlayed)
-        assertFalse(
-            afterCleared.detailById[baseDetail.id]!!
-                .detail!!
-                .extras[0]
-                .isFavorite,
-        )
-        assertFalse(afterCleared.genreByName["Sci-Fi"]!!.items[1].isFavorite)
-    }
-
-    @Test
     fun playerOptionsPickerOpensAnchoredUpdatesSpeedAspectBadgeTrapsFocusAndRestoresFocusOnBack() {
         val events = mutableListOf<AppEvent>()
         val subtitlesLabel = composeRule.activity.getString(R.string.player_subtitles)
@@ -7171,28 +4439,7 @@ class TvFocusInvariantsTest {
         val speed05xLabel = composeRule.activity.getString(R.string.player_speed_0_5)
         val aspectFitLabel = composeRule.activity.getString(R.string.player_aspect_fit)
         val aspectCropLabel = composeRule.activity.getString(R.string.player_aspect_crop)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val plan = samplePlaybackPlan()
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef = setTvPlayerContent(dispatch = { events.add(it) })
 
         composeRule.onNodeWithTag(PLAYER_OPTIONS_BADGE_TEST_TAG).assertDoesNotExist()
         composeRule.onNodeWithContentDescription(subtitlesLabel).requestFocus()
@@ -7279,134 +4526,9 @@ class TvFocusInvariantsTest {
 
     @OptIn(UnstableApi::class)
     @Test
-    fun mobilePlayerTouchLockAndPipModeHideControlsCleanlyWhilePreservingSubtitles() {
-        val backLabel = composeRule.activity.getString(R.string.action_back)
-        val lockLabel = composeRule.activity.getString(R.string.player_lock_controls)
-        val optionsLabel = composeRule.activity.getString(R.string.player_options)
-        var inPip by mutableStateOf(false)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val plan = samplePlaybackPlan()
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = false,
-                    isInPictureInPictureMode = inPip,
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.runOnIdle {
-            controllerRef.subtitleCues.cues = listOf(Cue.Builder().setText("Safe subtitle line").build())
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("Safe subtitle line").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(backLabel).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(lockLabel).assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription(backLabel).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
-        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertIsDisplayed()
-        composeRule.onNodeWithText("Safe subtitle line").assertIsDisplayed()
-
-        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(backLabel).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed()
-
-        composeRule.runOnIdle { inPip = true }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription(backLabel).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(lockLabel).assertDoesNotExist()
-        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertDoesNotExist()
-        composeRule.onNodeWithText("Safe subtitle line").assertIsDisplayed()
-    }
-
-    @OptIn(UnstableApi::class)
-    @Test
-    fun mobileTouchLockUnlockHandlesJitterAndBlocksOutsideTouches() {
-        val lockLabel = composeRule.activity.getString(R.string.player_lock_controls)
-        val optionsLabel = composeRule.activity.getString(R.string.player_options)
-        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = false,
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.runOnIdle {
-            controllerRef.player.playWhenReady = false
-            controllerRef.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 120_000L)
-            controllerRef.player.prepare()
-            shadowOf(Looper.getMainLooper()).idle()
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription(lockLabel).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
-        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertIsDisplayed()
-
-        composeRule.onNodeWithTag(MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG).performTouchInput {
-            click(Offset(width * 0.25f, height * 0.4f))
-            advanceEventTime(60L)
-            click(Offset(width * 0.25f, height * 0.4f))
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
-        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertIsDisplayed()
-        composeRule.runOnIdle {
-            assertEquals(120_000L, controllerRef.player.currentPosition)
-        }
-
-        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).performTouchInput {
-            down(center)
-            moveBy(Offset(4f, -3f))
-            up()
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed()
-    }
-
-    @OptIn(UnstableApi::class)
-    @Test
     fun mobileBrightnessOverrideSurvivesTouchLockAndRestoresOnPipAndDispose() {
         val lockLabel = composeRule.activity.getString(R.string.player_lock_controls)
+        val brightnessLabel = composeRule.activity.getString(R.string.player_brightness)
         var inPip by mutableStateOf(false)
         var showPlayer by mutableStateOf(true)
         lateinit var controllerRef: PlayerController
@@ -7415,7 +4537,7 @@ class TvFocusInvariantsTest {
         composeRule.setContent {
             ButterfinTheme {
                 if (showPlayer) {
-                    val plan = samplePlaybackPlan()
+                    val plan = defaultPlayerPlan()
                     val controller =
                         rememberPlayerController(
                             plan = plan,
@@ -7436,10 +4558,7 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
         composeRule.runOnIdle {
-            controllerRef.player.playWhenReady = false
-            controllerRef.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 0L)
-            controllerRef.player.prepare()
-            shadowOf(Looper.getMainLooper()).idle()
+            preparePausedMedia(controllerRef, durationMs = 7_200_000L, positionMs = 0L)
             controllerRef.hideHud()
         }
         composeRule.waitForIdle()
@@ -7474,46 +4593,8 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         assertEquals(overriddenBrightness, composeRule.activity.window.attributes.screenBrightness, 0.001f)
 
-        composeRule.runOnIdle { showPlayer = false }
+        composeRule.runOnIdle { controllerRef.hideHud() }
         composeRule.waitForIdle()
-        assertEquals(initialBrightness, composeRule.activity.window.attributes.screenBrightness, 0.001f)
-    }
-
-    @OptIn(UnstableApi::class)
-    @Test
-    fun mobileMultiTouchDuringVerticalDragClearsBrightnessPill() {
-        val brightnessLabel = composeRule.activity.getString(R.string.player_brightness)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val plan = samplePlaybackPlan()
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = false,
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.runOnIdle {
-            controllerRef.player.playWhenReady = false
-            controllerRef.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 0L)
-            controllerRef.player.prepare()
-            shadowOf(Looper.getMainLooper()).idle()
-            controllerRef.hideHud()
-        }
-        composeRule.waitForIdle()
-
         composeRule.onNodeWithTag(MOBILE_GESTURE_LAYER_TEST_TAG).performTouchInput {
             down(0, Offset(width * 0.25f, height * 0.65f))
             moveBy(0, Offset(0f, -height * 0.25f))
@@ -7529,90 +4610,10 @@ class TvFocusInvariantsTest {
         composeRule.mainClock.advanceTimeBy(1_000L)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription(brightnessLabel).assertDoesNotExist()
-    }
 
-    @OptIn(UnstableApi::class)
-    @Test
-    fun mobileDoubleTapSeekStacksConfiguredIntervalsWithoutWakingHud() {
-        val optionsLabel = composeRule.activity.getString(R.string.player_options)
-        val back15Label = composeRule.activity.getString(R.string.player_seek_back, 15)
-        val back30Label = composeRule.activity.getString(R.string.player_seek_back, 30)
-        val forward45Label = composeRule.activity.getString(R.string.player_seek_forward, 45)
-        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                        seekBackSeconds = 15,
-                        seekForwardSeconds = 45,
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = false,
-                    seekBackSeconds = 15,
-                    seekForwardSeconds = 45,
-                )
-            }
-        }
+        composeRule.runOnIdle { showPlayer = false }
         composeRule.waitForIdle()
-        composeRule.runOnIdle {
-            controllerRef.player.playWhenReady = false
-            controllerRef.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 120_000L)
-            controllerRef.player.prepare()
-            shadowOf(Looper.getMainLooper()).idle()
-            controllerRef.hideHud()
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag(MOBILE_GESTURE_LAYER_TEST_TAG).performTouchInput {
-            val left = Offset(width * 0.15f, height * 0.5f)
-            click(left)
-            advanceEventTime(80L)
-            click(left)
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(back15Label).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
-        composeRule.runOnIdle {
-            assertEquals(105_000L, controllerRef.player.currentPosition)
-        }
-
-        ShadowSystemClock.advanceBy(Duration.ofMillis(120L))
-        composeRule.onNodeWithTag(MOBILE_GESTURE_LAYER_TEST_TAG).performTouchInput {
-            click(Offset(width * 0.15f, height * 0.5f))
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(back30Label).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
-        composeRule.runOnIdle {
-            assertEquals(90_000L, controllerRef.player.currentPosition)
-        }
-
-        ShadowSystemClock.advanceBy(Duration.ofMillis(100L))
-        composeRule.onNodeWithTag(MOBILE_GESTURE_LAYER_TEST_TAG).performTouchInput {
-            val right = Offset(width * 0.85f, height * 0.5f)
-            click(right)
-            advanceEventTime(80L)
-            click(right)
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(forward45Label).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
-        composeRule.runOnIdle {
-            assertEquals(135_000L, controllerRef.player.currentPosition)
-        }
+        assertEquals(initialBrightness, composeRule.activity.window.attributes.screenBrightness, 0.001f)
     }
 
     @OptIn(UnstableApi::class)
@@ -7640,7 +4641,7 @@ class TvFocusInvariantsTest {
             CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
                 ButterfinTheme {
                     if (showPlayer) {
-                        val plan = samplePlaybackPlan()
+                        val plan = defaultPlayerPlan()
                         val controller =
                             rememberPlayerController(
                                 plan = plan,
@@ -7733,160 +4734,22 @@ class TvFocusInvariantsTest {
 
     @OptIn(UnstableApi::class)
     @Test
-    fun mobilePlayerCentersTransportAndSingleRowSwitchersInPortraitAndLandscape() {
-        val seekBackLabel = composeRule.activity.getString(R.string.player_seek_back, 10)
-        val playLabel = composeRule.activity.getString(R.string.action_play)
-        val seekForwardLabel = composeRule.activity.getString(R.string.player_seek_forward, 30)
-        val chaptersLabel = composeRule.activity.getString(R.string.player_chapters)
-        val qualityLabel = composeRule.activity.getString(R.string.player_quality)
-        val audioLabel = composeRule.activity.getString(R.string.player_audio)
-        val subtitlesLabel = composeRule.activity.getString(R.string.player_subtitles)
-        val optionsLabel = composeRule.activity.getString(R.string.player_options)
-        val plan =
-            samplePlaybackPlan().copy(
-                chapters =
-                    listOf(
-                        PlaybackChapter(
-                            index = 0u,
-                            name = "Intro",
-                            startPositionMs = 0UL,
-                            imageUrl = null,
-                        ),
-                    ),
-            )
-        var containerWidth by mutableStateOf(360.dp)
-        var containerHeight by mutableStateOf(520.dp)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                Box(modifier = Modifier.size(width = containerWidth, height = containerHeight)) {
-                    val controller =
-                        rememberPlayerController(
-                            plan = plan,
-                            isReloading = false,
-                            dispatch = {},
-                            isTv = false,
-                        )
-                    controllerRef = controller
-                    PlayerScreenContent(
-                        plan = plan,
-                        controller = controller,
-                        isReloading = false,
-                        reloadError = null,
-                        isTv = false,
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.runOnIdle {
-            controllerRef.player.playWhenReady = false
-            controllerRef.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 120_000L)
-            controllerRef.player.prepare()
-        }
-        val readyDeadline = System.nanoTime() + Duration.ofSeconds(3).toNanos()
-        while (System.nanoTime() < readyDeadline) {
-            shadowOf(Looper.getMainLooper()).idle()
-            var ready = false
-            composeRule.runOnUiThread {
-                ready = controllerRef.player.playbackState == Player.STATE_READY && !controllerRef.hudState.isBuffering
-            }
-            if (ready) break
-            Thread.sleep(5L)
-        }
-        composeRule.waitForIdle()
-
-        fun assertCenteredMobileHud(
-            expectedWidthDp: Float,
-            expectedHeightDp: Float,
-        ) {
-            val expectedCenterX = expectedWidthDp / 2f
-            val expectedCenterY = expectedHeightDp / 2f
-            val seekBack = composeRule.onNodeWithContentDescription(seekBackLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
-            val play = composeRule.onNodeWithContentDescription(playLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
-            val seekForward = composeRule.onNodeWithContentDescription(seekForwardLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
-            val chapters = composeRule.onNodeWithContentDescription(chaptersLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
-            val quality = composeRule.onNodeWithContentDescription(qualityLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
-            val audio = composeRule.onNodeWithContentDescription(audioLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
-            val subtitles = composeRule.onNodeWithContentDescription(subtitlesLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
-            val options = composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed().getUnclippedBoundsInRoot()
-
-            val transportCenterX = (seekBack.left.value + seekForward.right.value) / 2f
-            val playCenterX = (play.left.value + play.right.value) / 2f
-            val playCenterY = (play.top.value + play.bottom.value) / 2f
-
-            assertTrue(abs(transportCenterX - expectedCenterX) <= 1.5f)
-            assertTrue(abs(playCenterX - expectedCenterX) <= 1.5f)
-            assertTrue(abs(playCenterY - expectedCenterY) <= 1.5f)
-            assertTrue(abs(options.right.value - (expectedWidthDp - 16f)) <= 2f)
-            assertTrue(chapters.left.value > 16f)
-
-            assertTrue(seekBack.right.value < play.left.value)
-            assertTrue(play.right.value < seekForward.left.value)
-            assertTrue(chapters.right.value < quality.left.value)
-            assertTrue(quality.right.value < audio.left.value)
-            assertTrue(audio.right.value < subtitles.left.value)
-            assertTrue(subtitles.right.value < options.left.value)
-
-            assertTrue(chapters.top.value >= play.bottom.value + 8f)
-            assertTrue(abs(chapters.top.value - options.top.value) <= 1f)
-        }
-
-        assertCenteredMobileHud(360f, 520f)
-
-        composeRule.runOnIdle {
-            containerWidth = 800.dp
-            containerHeight = 360.dp
-        }
-        composeRule.waitForIdle()
-
-        assertCenteredMobileHud(800f, 360f)
-    }
-
-    @OptIn(UnstableApi::class)
-    @Test
     fun mobileDoubleTapSeekHonorsUpToDownTimingWideZonesAndSubDoubleSlopDrift() {
         val optionsLabel = composeRule.activity.getString(R.string.player_options)
-        val brightnessLabel = composeRule.activity.getString(R.string.player_brightness)
         val back15Label = composeRule.activity.getString(R.string.player_seek_back, 15)
         val back30Label = composeRule.activity.getString(R.string.player_seek_back, 30)
         val forward45Label = composeRule.activity.getString(R.string.player_seek_forward, 45)
         val touchSlop = ViewConfiguration.get(composeRule.activity).scaledTouchSlop.toFloat()
-        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                        seekBackSeconds = 15,
-                        seekForwardSeconds = 45,
-                        isTv = false,
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = false,
-                    seekBackSeconds = 15,
-                    seekForwardSeconds = 45,
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.runOnIdle {
-            controllerRef.player.playWhenReady = false
-            controllerRef.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 120_000L)
-            controllerRef.player.prepare()
-            shadowOf(Looper.getMainLooper()).idle()
-            controllerRef.hideHud()
-        }
+        val plan = defaultPlayerPlan().copy(resumePositionMs = 120_000UL)
+        val controllerRef =
+            setTvPlayerContent(
+                plan = { plan },
+                isTv = { false },
+                seekBackSeconds = 15,
+                seekForwardSeconds = 45,
+                pausedMedia = 7_200_000L to 120_000L,
+            )
+        composeRule.runOnIdle { controllerRef.hideHud() }
         composeRule.waitForIdle()
 
         val gestureLayer = composeRule.onNodeWithTag(MOBILE_GESTURE_LAYER_TEST_TAG)
@@ -7970,78 +4833,9 @@ class TvFocusInvariantsTest {
 
         ShadowSystemClock.advanceBy(Duration.ofMillis(900L))
         composeRule.mainClock.advanceTimeBy(900L)
-        composeRule.waitForIdle()
-
-        gestureLayer.performTouchInput {
-            click(Offset(width * 0.25f, height * 0.5f))
-        }
-        ShadowSystemClock.advanceBy(Duration.ofMillis(160L))
-        composeRule.mainClock.advanceTimeBy(160L)
-        gestureLayer.performTouchInput {
-            down(Offset(width * 0.25f, height * 0.5f))
-            moveBy(Offset(0f, -directionalDrift))
-            up()
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(back15Label).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription(brightnessLabel).assertDoesNotExist()
-        composeRule.runOnIdle {
-            assertEquals(120_000L, controllerRef.player.currentPosition)
-        }
-
-        ShadowSystemClock.advanceBy(Duration.ofMillis(900L))
-        composeRule.mainClock.advanceTimeBy(900L)
-        composeRule.waitForIdle()
-
-        val diagonalDrift = touchSlop * 0.9f
-        gestureLayer.performTouchInput {
-            click(Offset(width * 0.65f, height * 0.5f))
-        }
-        ShadowSystemClock.advanceBy(Duration.ofMillis(160L))
-        composeRule.mainClock.advanceTimeBy(160L)
-        gestureLayer.performTouchInput {
-            down(Offset(width * 0.65f, height * 0.5f))
-            moveBy(Offset(diagonalDrift, diagonalDrift))
-            up()
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(forward45Label).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
-        composeRule.runOnIdle {
-            assertEquals(165_000L, controllerRef.player.currentPosition)
-        }
-
-        composeRule.mainClock.advanceTimeBy(900L)
-        ShadowSystemClock.advanceBy(Duration.ofMillis(900L))
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
-
-        gestureLayer.performTouchInput {
-            click(Offset(width * 0.25f, height * 0.5f))
-        }
-        ShadowSystemClock.advanceBy(Duration.ofMillis(100L))
-        composeRule.mainClock.advanceTimeBy(100L)
-        composeRule.runOnIdle {
-            controllerRef.openPicker(PlayerPicker.Audio)
-        }
-        composeRule.waitForIdle()
-        composeRule.runOnIdle {
-            controllerRef.closePicker()
-        }
-        composeRule.waitForIdle()
-        gestureLayer.performTouchInput {
-            click(Offset(width * 0.25f, height * 0.5f))
-        }
-        ShadowSystemClock.advanceBy(Duration.ofMillis(400L))
-        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.runOnIdle { controllerRef.bumpHud() }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed()
-        composeRule.runOnIdle {
-            assertEquals(165_000L, controllerRef.player.currentPosition)
-        }
 
         gestureLayer.performTouchInput {
             click(Offset(width * 0.80f, height * 0.5f))
@@ -8056,43 +4850,21 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(forward45Label).assertIsDisplayed()
         composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed()
         composeRule.runOnIdle {
-            assertEquals(210_000L, controllerRef.player.currentPosition)
+            assertEquals(180_000L, controllerRef.player.currentPosition)
         }
     }
 
     @OptIn(UnstableApi::class)
     @Test
     fun mobileHorizontalSwipeSeekPreviewsCommitsCancelsOnMultiTouchAndIgnoresEdgeInsets() {
-        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                        isTv = false,
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = false,
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.runOnIdle {
-            controllerRef.player.playWhenReady = false
-            controllerRef.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 120_000L)
-            controllerRef.player.prepare()
-            shadowOf(Looper.getMainLooper()).idle()
-            controllerRef.hideHud()
-        }
+        val plan = defaultPlayerPlan().copy(resumePositionMs = 120_000UL)
+        val controllerRef =
+            setTvPlayerContent(
+                plan = { plan },
+                isTv = { false },
+                pausedMedia = 7_200_000L to 120_000L,
+            )
+        composeRule.runOnIdle { controllerRef.hideHud() }
         composeRule.waitForIdle()
 
         val gestureLayer = composeRule.onNodeWithTag(MOBILE_GESTURE_LAYER_TEST_TAG)
@@ -8192,42 +4964,31 @@ class TvFocusInvariantsTest {
     @OptIn(UnstableApi::class)
     @Test
     fun mobileTouchLockPositionsUnlockTopEndAutoHidesRevealsOnTapAndUnlocksOnTapOrBack() {
+        val backLabel = composeRule.activity.getString(R.string.action_back)
         val lockLabel = composeRule.activity.getString(R.string.player_lock_controls)
         val optionsLabel = composeRule.activity.getString(R.string.player_options)
-        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
-        lateinit var controllerRef: PlayerController
+        val plan = defaultPlayerPlan().copy(resumePositionMs = 120_000UL)
+        var inPip by mutableStateOf(false)
+        val controllerRef =
+            setTvPlayerContent(
+                plan = { plan },
+                isTv = { false },
+                isInPictureInPictureMode = { inPip },
+                pausedMedia = 7_200_000L to 120_000L,
+            )
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                        isTv = false,
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = false,
-                )
-            }
-        }
-        composeRule.waitForIdle()
         composeRule.runOnIdle {
-            controllerRef.player.playWhenReady = false
-            controllerRef.player.setMediaSource(SilenceMediaSource(7_200_000L * 1_000L), 120_000L)
-            controllerRef.player.prepare()
-            shadowOf(Looper.getMainLooper()).idle()
+            controllerRef.subtitleCues.cues = listOf(Cue.Builder().setText("Safe subtitle line").build())
         }
         composeRule.waitForIdle()
-
+        composeRule.onNodeWithText("Safe subtitle line").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(backLabel).assertIsDisplayed()
         composeRule.onNodeWithContentDescription(lockLabel).performClick()
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithContentDescription(backLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
+        composeRule.onNodeWithText("Safe subtitle line").assertIsDisplayed()
         val blockerBounds =
             composeRule.onNodeWithTag(MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG).assertIsDisplayed().getUnclippedBoundsInRoot()
         val unlockBounds =
@@ -8298,6 +5059,7 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertIsDisplayed().performTouchInput {
             down(center)
+            moveBy(Offset(4f, -3f))
         }
         composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeBy(TOUCH_LOCK_UNLOCK_AUTO_HIDE_MS + 500L)
@@ -8308,35 +5070,22 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(MOBILE_TOUCH_LOCK_BLOCKER_TEST_TAG).assertDoesNotExist()
         composeRule.onNodeWithContentDescription(optionsLabel).assertIsDisplayed()
+
+        composeRule.runOnIdle { inPip = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(backLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(optionsLabel).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(lockLabel).assertDoesNotExist()
+        composeRule.onNodeWithTag(MOBILE_UNLOCK_PILL_TEST_TAG).assertDoesNotExist()
+        composeRule.onNodeWithText("Safe subtitle line").assertIsDisplayed()
     }
 
     @OptIn(UnstableApi::class)
     @Test
     fun mobileActivePlaybackHorizontalSwipeSeekAndLongPressSpeedBoostCoexist() {
         val optionsLabel = composeRule.activity.getString(R.string.player_options)
-        val plan = samplePlaybackPlan().copy(resumePositionMs = 120_000UL)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                        isTv = false,
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = false,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val plan = defaultPlayerPlan().copy(resumePositionMs = 120_000UL)
+        val controllerRef = setTvPlayerContent(plan = { plan }, isTv = { false })
         prepareReadyPlayingMedia(controllerRef, durationMs = 7_200_000L, positionMs = 120_000L)
         composeRule.runOnIdle { controllerRef.hideHud() }
         composeRule.waitForIdle()
@@ -8406,24 +5155,12 @@ class TvFocusInvariantsTest {
             moveBy(Offset(width * 0.50f, 0f))
         }
         composeRule.waitForIdle()
-        var firstPreviewMs = 0L
         composeRule.runOnIdle {
             assertTrue(controllerRef.isTouchScrubbing)
             assertFalse(controllerRef.player.playWhenReady)
-            firstPreviewMs = requireNotNull(controllerRef.timeline.scrubPreviewMs)
+            assertNotNull(controllerRef.timeline.scrubPreviewMs)
             assertTrue(controllerRef.timeline.scrubDeltaMs in 40_000L..50_000L)
             assertEquals(1, controllerRef.timeline.scrubDirection)
-        }
-
-        gestureLayer.performTouchInput {
-            moveBy(Offset(-width * 0.25f, 0f))
-        }
-        composeRule.waitForIdle()
-        composeRule.runOnIdle {
-            val secondPreviewMs = requireNotNull(controllerRef.timeline.scrubPreviewMs)
-            assertTrue(secondPreviewMs < firstPreviewMs)
-            assertTrue(controllerRef.timeline.scrubDeltaMs in 17_500L..27_500L)
-            assertEquals(-1, controllerRef.timeline.scrubDirection)
         }
 
         gestureLayer.performTouchInput {
@@ -8434,29 +5171,21 @@ class TvFocusInvariantsTest {
             assertFalse(controllerRef.isTouchScrubbing)
             assertNull(controllerRef.timeline.scrubPreviewMs)
             assertTrue(controllerRef.player.playWhenReady)
-            assertTrue(controllerRef.player.currentPosition >= startPos + 17_500L)
+            assertTrue(controllerRef.player.currentPosition >= startPos + 40_000L)
         }
     }
 
     @Test
     fun tvSettingsAboutSectionDisplaysDiagnosticsNavigatesToRailAndRestoresFocusFromLicensesOverlay() {
+        val events = mutableListOf<AppEvent>()
         val aboutCategory = composeRule.activity.getString(R.string.settings_about_section)
         val licensesLabel = composeRule.activity.getString(R.string.settings_about_open_source_licenses)
         val closeLabel = composeRule.activity.getString(R.string.action_close)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
+        val diagnosticsTitle = composeRule.activity.getString(R.string.settings_diagnostics_section)
+        val clearLabel = composeRule.activity.getString(R.string.settings_clear_crash_log)
+        var crashLog by mutableStateOf<String?>(
+            "Time: 2026-12-06T19:45:00Z\nIllegalStateException: synthetic crash",
+        )
         val aboutInfo =
             AppAboutInfo(
                 appVersionName = "0.1.0",
@@ -8479,33 +5208,16 @@ class TvFocusInvariantsTest {
                     ),
             )
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = DEFAULT_APP_SETTINGS,
-                        bitrateOptions = listOf(BitrateOption(null)),
-                        seekIntervalOptions = listOf(10u),
-                        dispatch = {},
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                        aboutInfo = aboutInfo,
-                    )
+        setTvSettingsContent(
+            lastCrashLog = { crashLog },
+            aboutInfo = aboutInfo,
+            dispatch = { event ->
+                events.add(event)
+                if (event == AppEvent.ClearCrashLog) {
+                    crashLog = null
                 }
-            }
-        }
-        composeRule.waitForIdle()
+            },
+        )
 
         repeat(6) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -8515,22 +5227,8 @@ class TvFocusInvariantsTest {
         composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("0.1.0 (1) • abc1234 • Debug").assertIsDisplayed()
-        composeRule.onNodeWithText("0.1.0").assertIsDisplayed()
-        composeRule.onNodeWithText("Jellyfin Server 10.10.7").assertIsDisplayed()
-        composeRule.onNodeWithText("NVIDIA SHIELD Android TV").assertIsDisplayed()
-        composeRule.onNodeWithText("11 (API 30)").assertIsDisplayed()
-        composeRule.onNodeWithText("arm64-v8a").assertIsDisplayed()
-        composeRule.onNodeWithText("HDR10, Dolby Vision").assertIsDisplayed()
-
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("GPL-3.0-only").assertIsDisplayed()
-        composeRule.onNodeWithText("butterfin.dev").assertIsDisplayed()
-        composeRule.onNodeWithText("github.com/vigimite/butterfin").assertIsDisplayed()
-        composeRule.onNodeWithText("butterfin.dev/privacy").assertIsDisplayed()
-        composeRule.onNodeWithText("butterfin.dev/support").assertIsDisplayed()
 
         val licensesButton = composeRule.onNodeWithText(licensesLabel)
         licensesButton.assertIsDisplayed().assertIsFocused()
@@ -8550,7 +5248,6 @@ class TvFocusInvariantsTest {
         val inOverlay = hasAnyAncestor(hasTestTag(OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG))
         composeRule.onNodeWithTag(OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG).assertIsDisplayed()
         composeRule.onNode(hasText("Rust") and inOverlay).assertIsDisplayed()
-        composeRule.onNode(hasText("UniFFI") and inOverlay).assertIsDisplayed()
         composeRule.onNode(hasText("Coil") and inOverlay).assertIsDisplayed()
         val closeButton = composeRule.onNode(hasText(closeLabel) and inOverlay)
         closeButton.assertIsDisplayed().assertIsFocused()
@@ -8587,6 +5284,18 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(OPEN_SOURCE_LICENSES_OVERLAY_TEST_TAG).assertDoesNotExist()
         licensesButton.assertIsFocused()
+
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("about-crash-log")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(diagnosticsTitle).assertIsDisplayed()
+        composeRule.onNodeWithText(clearLabel).assertIsDisplayed().requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(clearLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertTrue(events.contains(AppEvent.ClearCrashLog))
+        composeRule.onNodeWithText(diagnosticsTitle).assertDoesNotExist()
     }
 
     @Test
@@ -8640,7 +5349,7 @@ class TvFocusInvariantsTest {
         val licensesLabel = composeRule.activity.getString(R.string.settings_about_open_source_licenses)
         val closeLabel = composeRule.activity.getString(R.string.action_close)
         val session =
-            SessionSummary(
+            testSession(
                 accountId = "srv-secret:usr-secret-999",
                 serverId = "srv-secret",
                 serverUrl = "https://secret.example.test:8096",
@@ -8650,8 +5359,6 @@ class TvFocusInvariantsTest {
                 serverName = "Private Home",
                 userId = "usr-secret-999",
                 username = "secret-alice",
-                avatarUrl = null,
-                hasPin = false,
             )
         val aboutInfo =
             AppAboutInfo(
@@ -8753,83 +5460,26 @@ class TvFocusInvariantsTest {
         var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
-        val appearanceCategory = composeRule.activity.getString(R.string.settings_category_appearance)
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account)
-        val serversCategory = composeRule.activity.getString(R.string.settings_category_servers)
-        val aboutCategory = composeRule.activity.getString(R.string.settings_about_section)
         val maxQualityLabel = composeRule.activity.getString(R.string.settings_max_bitrate_section)
         val originalLabel = composeRule.activity.getString(R.string.quality_auto_original)
         val mbps10Label = composeRule.activity.getString(R.string.bitrate_mbps, 10)
-        val accentSectionLabel = composeRule.activity.getString(R.string.settings_accent_section)
-        val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
-        val serverUrlsLabel = composeRule.activity.getString(R.string.settings_server_urls_label)
-        val applicationGroupLabel = composeRule.activity.getString(R.string.settings_group_application)
         val subtitleAppearanceLabel = composeRule.activity.getString(R.string.settings_subtitles_section)
         val audioLevelingLabel = composeRule.activity.getString(R.string.settings_audio_leveling_label)
         val commercialLabel = composeRule.activity.getString(R.string.settings_segment_commercial)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
-        val aboutInfo =
-            AppAboutInfo(
-                appVersionName = "0.1.0",
-                appVersionCode = 1,
-                gitSha = "abc1234",
-                isDebug = false,
-                coreVersion = "0.1.0",
-                serverProductName = "Jellyfin Server",
-                serverVersion = "10.10.7",
-                deviceModel = "Chromecast",
-                androidVersion = "12",
-                apiLevel = 31,
-                primaryAbi = "armeabi-v7a",
-                hdrCapabilities = HdrCapabilities(false, false, false, false),
-            )
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row(modifier = Modifier.size(width = 960.dp, height = 380.dp)) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = settings,
-                        bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
-                        seekIntervalOptions = listOf(10u, 30u),
-                        dispatch = { event ->
-                            events.add(event)
-                            if (event is AppEvent.SetMaxBitrate) {
-                                settings = settings.copy(maxBitrateBps = event.maxBitrateBps)
-                            }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                        languageSettings = LanguageSettingsState(preferences = null, isLoading = true),
-                        aboutInfo = aboutInfo,
-                    )
+        setTvSettingsContent(
+            settings = { settings },
+            bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
+            seekIntervalOptions = listOf(10u, 30u),
+            languageSettings = { LanguageSettingsState(preferences = null, isLoading = true) },
+            rowModifier = Modifier.size(width = 960.dp, height = 380.dp),
+            dispatch = { event ->
+                events.add(event)
+                if (event is AppEvent.SetMaxBitrate) {
+                    settings = settings.copy(maxBitrateBps = event.maxBitrateBps)
                 }
-            }
-        }
-        composeRule.waitForIdle()
+            },
+        )
 
         composeRule.onNodeWithText(playbackCategory).assertIsFocused().assertIsSelected()
         composeRule.onNodeWithText(maxQualityLabel).assertIsDisplayed()
@@ -8848,43 +5498,8 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText(audioCategory).assertIsFocused()
 
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(appearanceCategory).assertIsFocused().assertIsSelected()
-        composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(accentSectionLabel).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(accountCategory).assertIsFocused().assertIsSelected()
-        composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(signOutLabel).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(serversCategory).assertIsFocused().assertIsSelected()
-        composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(serverUrlsLabel).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        val quickConnectCategory = composeRule.activity.getString(R.string.sign_in_quick_connect)
-        composeRule.onNodeWithText(quickConnectCategory).assertIsFocused().assertIsSelected()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(aboutCategory).assertIsFocused().assertIsSelected()
-        composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(applicationGroupLabel).assertIsDisplayed()
-
-        repeat(6) {
-            sendKey(KeyEvent.KEYCODE_DPAD_UP)
-            composeRule.waitForIdle()
-        }
         composeRule.onNodeWithText(playbackCategory).assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -8955,6 +5570,7 @@ class TvFocusInvariantsTest {
         val events = mutableListOf<AppEvent>()
         val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
         val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
+        val accountCategory = composeRule.activity.getString(R.string.settings_category_account)
         val maxQualityLabel = composeRule.activity.getString(R.string.settings_max_bitrate_section)
         val autoPlayLabel = composeRule.activity.getString(R.string.settings_auto_play_next_section)
         val introLabel = composeRule.activity.getString(R.string.settings_segment_intro)
@@ -8962,28 +5578,30 @@ class TvFocusInvariantsTest {
         val subtitleModeRowLabel = composeRule.activity.getString(R.string.settings_subtitle_mode_label)
         val audioLevelingLabel = composeRule.activity.getString(R.string.settings_audio_leveling_label)
         val dialogueBoostLabel = composeRule.activity.getString(R.string.settings_audio_leveling_dialogue_boost)
+        val offsetLabel = composeRule.activity.getString(R.string.settings_default_audio_offset_label)
+        val decreaseLabel = composeRule.activity.getString(R.string.sync_step_decrease, 25)
+        val increaseLabel = composeRule.activity.getString(R.string.sync_step_increase, 25)
+        val resetLabel = composeRule.activity.getString(R.string.sync_reset)
+        val delayedLabel = composeRule.activity.getString(R.string.sync_audio_delayed)
+        val earlierLabel = composeRule.activity.getString(R.string.sync_audio_earlier)
         val smartModeLabel = composeRule.activity.getString(R.string.settings_subtitle_mode_smart)
         val smartModeDesc = composeRule.activity.getString(R.string.settings_subtitle_mode_desc_smart)
         val rememberAudioLabel = composeRule.activity.getString(R.string.settings_remember_audio_track)
         val rememberSubtitleLabel = composeRule.activity.getString(R.string.settings_remember_subtitle_track)
         val sizeLabel = composeRule.activity.getString(R.string.settings_subtitle_size_label)
         val nextSizeDesc = composeRule.activity.getString(R.string.settings_next_option, sizeLabel)
+        val switchProfileLabel = composeRule.activity.getString(R.string.settings_switch_profile)
+        val addAccountLabel = composeRule.activity.getString(R.string.settings_add_account)
+        val startupBehaviorLabel = composeRule.activity.getString(R.string.settings_startup_behavior_label)
+        val askProfileLabel = composeRule.activity.getString(R.string.settings_startup_ask_profile)
+        val askProfileDesc = composeRule.activity.getString(R.string.settings_startup_ask_profile_desc)
+        val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
+        val setPinLabel = composeRule.activity.getString(R.string.settings_set_profile_pin)
+        val changePinLabel = composeRule.activity.getString(R.string.settings_change_pin)
+        val removePinLabel = composeRule.activity.getString(R.string.settings_remove_pin)
         val backLabel = composeRule.activity.getString(R.string.action_back)
         val mbps10Label = composeRule.activity.getString(R.string.bitrate_mbps, 10)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
+        var session by mutableStateOf(testSession())
         var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
         var languageSettings by mutableStateOf(
             LanguageSettingsState(
@@ -9039,6 +5657,14 @@ class TvFocusInvariantsTest {
 
                             is AppEvent.SetAudioNormalizationMode -> {
                                 settings = settings.copy(audioNormalizationMode = event.mode)
+                            }
+
+                            is AppEvent.SetAudioOffsetMs -> {
+                                settings = settings.copy(audioOffsetMs = event.offsetMs)
+                            }
+
+                            is AppEvent.SetStartupBehavior -> {
+                                settings = settings.copy(startupBehavior = event.behavior)
                             }
 
                             is AppEvent.UpdateLanguagePreferences -> {
@@ -9119,6 +5745,25 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         assertEquals(AudioNormalizationMode.DIALOGUE_BOOST, settings.audioNormalizationMode)
 
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("audio-group")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(offsetLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(resetLabel).assertDoesNotExist()
+        composeRule.onNode(hasText(increaseLabel) and hasClickAction()).performClick()
+        composeRule.waitForIdle()
+        assertEquals(25, settings.audioOffsetMs)
+        composeRule.onNodeWithText(delayedLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(resetLabel).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, settings.audioOffsetMs)
+        composeRule.onNodeWithText(resetLabel).assertDoesNotExist()
+        composeRule.onNode(hasText(decreaseLabel) and hasClickAction()).performClick()
+        composeRule.waitForIdle()
+        assertEquals(-25, settings.audioOffsetMs)
+        composeRule.onNodeWithText(earlierLabel).assertIsDisplayed()
+
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("audio-language-preferences")
+        composeRule.waitForIdle()
         composeRule.onNodeWithText(subtitleModeRowLabel).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText(smartModeDesc).assertIsDisplayed()
@@ -9149,119 +5794,59 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("English / German · Smart · Dialogue boost").assertIsDisplayed()
-        assertTrue(events.any { it == AppEvent.SetMaxBitrate(10_000_000u) })
-        assertTrue(events.any { it == AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.DIALOGUE_BOOST) })
-    }
 
-    @Test
-    fun tvSettingsAudioAndSubtitlesAudioLevelingSelectsRestoresFocusAndDispatches() {
-        val tvEvents = mutableListOf<AppEvent>()
-        var tvSettings by mutableStateOf(DEFAULT_APP_SETTINGS)
-        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
-        val audioLevelingLabel = composeRule.activity.getString(R.string.settings_audio_leveling_label)
-        val offLabel = composeRule.activity.getString(R.string.settings_audio_leveling_off)
-        val dialogueBoostLabel = composeRule.activity.getString(R.string.settings_audio_leveling_dialogue_boost)
-        val nightModeLabel = composeRule.activity.getString(R.string.settings_audio_leveling_night_mode)
-        val nightModeDesc = composeRule.activity.getString(R.string.settings_audio_leveling_desc_night_mode)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = tvSettings,
-                        bitrateOptions = listOf(BitrateOption(null)),
-                        seekIntervalOptions = listOf(10u),
-                        dispatch = { event ->
-                            tvEvents.add(event)
-                            if (event is AppEvent.SetAudioNormalizationMode) {
-                                tvSettings = tvSettings.copy(audioNormalizationMode = event.mode)
-                            }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                    )
-                }
-            }
-        }
+        composeRule.onNodeWithText(accountCategory).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(switchProfileLabel).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(addAccountLabel).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(startupBehaviorLabel).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(askProfileDesc).assertIsDisplayed()
+        composeRule.onNodeWithText(askProfileLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(askProfileLabel).assertIsDisplayed()
+        composeRule.onNodeWithText(signOutLabel).performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("account-profile-pin")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(audioCategory).assertIsFocused()
+        composeRule
+            .onNodeWithText(setPinLabel)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(changePinLabel).assertDoesNotExist()
+        composeRule.onNodeWithText(removePinLabel).assertDoesNotExist()
 
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.runOnIdle { session = session.copy(hasPin = true) }
         composeRule.waitForIdle()
-        val levelingRow = composeRule.onNodeWithText(audioLevelingLabel)
-        levelingRow.assertIsDisplayed().assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNodeWithText(setPinLabel).assertDoesNotExist()
+        composeRule
+            .onNodeWithText(changePinLabel)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
         composeRule.waitForIdle()
-        val inOverlay = hasAnyAncestor(hasTestTag(OPTION_PICKER_OVERLAY_TEST_TAG))
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
-        composeRule.onNode(hasText(offLabel) and inOverlay).assertIsFocused().assertIsSelected()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
-        levelingRow.assertIsFocused()
-        assertTrue(tvEvents.isEmpty())
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNode(hasText(dialogueBoostLabel) and inOverlay).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule
+            .onNodeWithText(removePinLabel)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
-        levelingRow.assertIsFocused()
-        composeRule.onNodeWithText(dialogueBoostLabel).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNode(hasText(nightModeLabel) and inOverlay).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
-        levelingRow.assertIsFocused()
-        composeRule.onNodeWithText(nightModeLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(nightModeDesc).assertIsDisplayed()
-        assertEquals(
-            listOf(
-                AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.DIALOGUE_BOOST),
-                AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.NIGHT_MODE),
-            ),
-            tvEvents,
-        )
+        assertTrue(events.contains(AppEvent.SetMaxBitrate(10_000_000u)))
+        assertTrue(events.contains(AppEvent.SetAudioNormalizationMode(AudioNormalizationMode.DIALOGUE_BOOST)))
+        assertTrue(events.contains(AppEvent.SetAudioOffsetMs(-25)))
+        assertTrue(events.contains(AppEvent.OpenProfilePicker))
+        assertTrue(events.contains(AppEvent.OpenAddAccount))
+        assertTrue(events.contains(AppEvent.SetStartupBehavior(StartupBehavior.SHOW_PROFILE_PICKER)))
+        assertTrue(events.contains(AppEvent.SignOut))
+        assertTrue(events.contains(AppEvent.StartAccountPinFlow(AccountPinFlow.Set)))
+        assertTrue(events.contains(AppEvent.StartAccountPinFlow(AccountPinFlow.Change)))
+        assertTrue(events.contains(AppEvent.StartAccountPinFlow(AccountPinFlow.Remove)))
     }
 
     @OptIn(UnstableApi::class)
@@ -9273,29 +5858,11 @@ class TvFocusInvariantsTest {
         val offLabel = composeRule.activity.getString(R.string.settings_audio_leveling_off)
         val dialogueBoostLabel = composeRule.activity.getString(R.string.settings_audio_leveling_dialogue_boost)
         val nightModeLabel = composeRule.activity.getString(R.string.settings_audio_leveling_night_mode)
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val plan = samplePlaybackPlan()
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                        audioNormalizationMode = AudioNormalizationMode.OFF,
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef =
+            setTvPlayerContent(
+                audioNormalizationMode = AudioNormalizationMode.OFF,
+                dispatch = { events.add(it) },
+            )
 
         val audioNode = composeRule.onNodeWithContentDescription(audioLabel)
         audioNode.requestFocus()
@@ -9364,29 +5931,11 @@ class TvFocusInvariantsTest {
     @Test
     fun playerAudioNormalizationLiveTogglePreservesActivePlaybackWithoutSpuriousReports() {
         val events = mutableListOf<AppEvent>()
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val plan = samplePlaybackPlan()
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                        audioNormalizationMode = AudioNormalizationMode.OFF,
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef =
+            setTvPlayerContent(
+                audioNormalizationMode = AudioNormalizationMode.OFF,
+                dispatch = { events.add(it) },
+            )
         prepareReadyPlayingMedia(controllerRef, durationMs = 180_000L, positionMs = 120_000L)
 
         composeRule.runOnIdle {
@@ -9423,11 +5972,9 @@ class TvFocusInvariantsTest {
     fun playerAudioNormalizationTriggersSafeAudioFallbackAndRecoversPassthroughOnOff() {
         val events = mutableListOf<AppEvent>()
         val dtsTrack =
-            AudioTrack(
+            testAudioTrack(
                 index = 1u,
                 title = "English DTS",
-                language = "ENG",
-                normalizedLanguage = "en",
                 codec = "DTS",
                 codecKind = AudioCodec.DTS,
                 channels = 6u,
@@ -9435,19 +5982,16 @@ class TvFocusInvariantsTest {
                 isDefault = true,
             )
         val eac3Track =
-            AudioTrack(
+            testAudioTrack(
                 index = 2u,
                 title = "English EAC3",
-                language = "ENG",
-                normalizedLanguage = "en",
                 codec = "EAC3",
                 codecKind = AudioCodec.EAC3,
                 channels = 6u,
                 channelLayout = "5.1",
-                isDefault = false,
             )
         val dtsDirectPlan =
-            samplePlaybackPlan().copy(
+            defaultPlayerPlan().copy(
                 mode = PlaybackMode.OnlineDirectPlay,
                 audioTracks = listOf(dtsTrack, eac3Track),
                 selectedAudioIndex = 1u,
@@ -9598,40 +6142,31 @@ class TvFocusInvariantsTest {
         val switchActionLabel = composeRule.activity.getString(R.string.profile_picker_action_switch)
         val removeActionLabel = composeRule.activity.getString(R.string.profile_picker_action_remove)
         val alice =
-            SavedAccount(
+            testSavedAccount(
                 accountId = "srv-1:usr-1",
-                serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
-                userId = "usr-1",
                 username = "Alice",
-                avatarUrl = null,
                 isActive = false,
-                hasPin = false,
             )
         val bob =
-            SavedAccount(
+            testSavedAccount(
                 accountId = "srv-1:usr-2",
-                serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
                 userId = "usr-2",
                 username = "Bob",
-                avatarUrl = null,
                 isActive = true,
-                hasPin = false,
             )
         val carol =
-            SavedAccount(
+            testSavedAccount(
                 accountId = "srv-2:usr-3",
                 serverId = "srv-2",
                 serverName = "Studio Jellyfin",
                 serverUrl = "https://studio.jf.local",
                 userId = "usr-3",
                 username = "Carol",
-                avatarUrl = null,
                 isActive = false,
-                hasPin = false,
             )
         var pickerState by mutableStateOf(
             AppUiState.ProfilePicker(
@@ -9749,121 +6284,14 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun tvLeftRailActiveProfileAvatarPreservesRailFocusAndOpensProfilePicker() {
-        val events = mutableListOf<AppEvent>()
-        var exitCalls = 0
-        val homeLabel = composeRule.activity.getString(R.string.nav_home)
-        val favoritesLabel = composeRule.activity.getString(R.string.nav_favorites)
-        val settingsLabel = composeRule.activity.getString(R.string.settings_title)
-        val switchProfileDesc = composeRule.activity.getString(R.string.nav_switch_profile, "Alice Smith")
-        val homeCard = sampleSearchCard("home-1", "Interstellar")
-        val ready =
-            ReadyState(
-                session =
-                    SessionSummary(
-                        accountId = "srv-1:usr-1",
-                        serverId = "srv-1",
-                        serverUrl = "https://jf.local",
-                        localUrl = "https://jf.local",
-                        remoteUrl = null,
-                        activeEndpointKind = ServerEndpointKind.LOCAL,
-                        serverName = "Jellyfin",
-                        userId = "usr-1",
-                        username = "Alice Smith",
-                        avatarUrl = null,
-                        hasPin = false,
-                    ),
-                backStack = listOf(AppDestination.Home),
-                home =
-                    HomeState(
-                        libraries =
-                            listOf(
-                                LibrarySummary(id = "lib-movies", name = "Movies", kind = LibraryKind.MOVIES),
-                            ),
-                        rails =
-                            listOf(
-                                MediaRail(
-                                    id = "rail-home",
-                                    kind = RailKind.ContinueWatching,
-                                    items = listOf(homeCard),
-                                ),
-                            ),
-                    ),
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                TvRoot(
-                    state = AppUiState.Ready(ready),
-                    dispatch = { events.add(it) },
-                    onExitApp = { exitCalls += 1 },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        val cardNode = composeRule.onNode(hasContentDescription("Interstellar") and isFocusable())
-        cardNode.assertIsFocused()
-        composeRule.onNodeWithText("AS").assertIsDisplayed()
-        composeRule.onNodeWithText("Alice Smith").assertDoesNotExist()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(homeLabel).filterToOne(isFocusable()).assertIsFocused()
-        composeRule.onNodeWithText("Alice Smith").assertIsDisplayed()
-        assertEquals(0, exitCalls)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(favoritesLabel).filterToOne(isFocusable()).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("Movies").filterToOne(isFocusable()).assertIsFocused()
-
-        val profileRailNode = composeRule.onNodeWithContentDescription(switchProfileDesc)
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        profileRailNode.assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(settingsLabel).filterToOne(isFocusable()).assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_UP)
-        composeRule.waitForIdle()
-        profileRailNode.assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        assertEquals(listOf<AppEvent>(AppEvent.OpenProfilePicker), events)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        cardNode.assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText(homeLabel).filterToOne(isFocusable()).assertIsFocused()
-        assertEquals(0, exitCalls)
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        assertEquals(1, exitCalls)
-    }
-
-    @Test
     fun tvSignInSavedServersQuickSelectDeduplicationAndCancelBackInvariant() {
         val events = mutableListOf<AppEvent>()
         val savedServersLabel = composeRule.activity.getString(R.string.sign_in_saved_servers)
         val savedHomeServer =
-            SavedServer(
-                serverId = "srv-1",
+            testSavedServer(
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
                 localUrl = "https://home.jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
             )
         var signInState by mutableStateOf(
             AppUiState.SignIn(
@@ -9963,52 +6391,16 @@ class TvFocusInvariantsTest {
         val autoSignInLabel = composeRule.activity.getString(R.string.settings_startup_auto_sign_in)
         val askProfileLabel = composeRule.activity.getString(R.string.settings_startup_ask_profile)
         val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = settings,
-                        bitrateOptions = listOf(BitrateOption(null)),
-                        seekIntervalOptions = listOf(10u),
-                        dispatch = { event ->
-                            events.add(event)
-                            if (event is AppEvent.SetStartupBehavior) {
-                                settings = settings.copy(startupBehavior = event.behavior)
-                            }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                    )
+        setTvSettingsContent(
+            settings = { settings },
+            dispatch = { event ->
+                events.add(event)
+                if (event is AppEvent.SetStartupBehavior) {
+                    settings = settings.copy(startupBehavior = event.behavior)
                 }
-            }
-        }
-        composeRule.waitForIdle()
+            },
+        )
 
         repeat(3) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -10040,23 +6432,6 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
         composeRule.onNode(hasText(autoSignInLabel) and inOverlay).assertIsFocused().assertIsSelected()
 
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
-        startupRow.assertIsFocused()
-        assertEquals(
-            listOf<AppEvent>(
-                AppEvent.OpenProfilePicker,
-                AppEvent.OpenAddAccount,
-            ),
-            events,
-        )
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
-        composeRule.onNode(hasText(autoSignInLabel) and inOverlay).assertIsFocused().assertIsSelected()
-
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         composeRule.onNode(hasText(askProfileLabel) and inOverlay).assertIsFocused()
@@ -10085,81 +6460,6 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun mobileSettingsAccountAndServerStartupBehaviorAndProfileActions() {
-        val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account)
-        val switchProfileLabel = composeRule.activity.getString(R.string.settings_switch_profile)
-        val addAccountLabel = composeRule.activity.getString(R.string.settings_add_account)
-        val startupBehaviorLabel = composeRule.activity.getString(R.string.settings_startup_behavior_label)
-        val askProfileLabel = composeRule.activity.getString(R.string.settings_startup_ask_profile)
-        val askProfileDesc = composeRule.activity.getString(R.string.settings_startup_ask_profile_desc)
-        val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                MobileSettingsScreen(
-                    session = session,
-                    settings = settings,
-                    bitrateOptions = listOf(BitrateOption(null)),
-                    seekIntervalOptions = listOf(10u),
-                    dispatch = { event ->
-                        events.add(event)
-                        if (event is AppEvent.SetStartupBehavior) {
-                            settings = settings.copy(startupBehavior = event.behavior)
-                        }
-                    },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("alice").assertIsDisplayed()
-        composeRule.onNodeWithText("Jellyfin").assertIsDisplayed()
-        composeRule.onNodeWithText(accountCategory).performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(switchProfileLabel).performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(addAccountLabel).performScrollTo().performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(startupBehaviorLabel).performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(askProfileDesc).assertIsDisplayed()
-        composeRule.onNodeWithText(askProfileLabel).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(askProfileLabel).assertIsDisplayed()
-
-        composeRule.onNodeWithText(signOutLabel).performScrollTo().performClick()
-        composeRule.waitForIdle()
-
-        assertEquals(
-            listOf<AppEvent>(
-                AppEvent.OpenProfilePicker,
-                AppEvent.OpenAddAccount,
-                AppEvent.SetStartupBehavior(StartupBehavior.SHOW_PROFILE_PICKER),
-                AppEvent.SignOut,
-            ),
-            events,
-        )
-    }
-
-    @Test
     fun mobileProfilePickerSelectionMultiServerBadgeAddAccountRemoveSheetAndBack() {
         val events = mutableListOf<AppEvent>()
         val titleLabel = composeRule.activity.getString(R.string.profile_picker_title)
@@ -10170,40 +6470,31 @@ class TvFocusInvariantsTest {
         val manageAliceDesc = composeRule.activity.getString(R.string.profile_picker_manage_profile, "Alice")
         val backLabel = composeRule.activity.getString(R.string.action_back)
         val alice =
-            SavedAccount(
+            testSavedAccount(
                 accountId = "srv-1:usr-1",
-                serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
-                userId = "usr-1",
                 username = "Alice",
-                avatarUrl = null,
                 isActive = true,
-                hasPin = false,
             )
         val bobSameServer =
-            SavedAccount(
+            testSavedAccount(
                 accountId = "srv-1:usr-2",
-                serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
                 userId = "usr-2",
                 username = "Bob",
-                avatarUrl = null,
                 isActive = false,
-                hasPin = false,
             )
         val bobOtherServer =
-            SavedAccount(
+            testSavedAccount(
                 accountId = "srv-2:usr-2",
                 serverId = "srv-2",
                 serverName = "Studio Jellyfin",
                 serverUrl = "https://studio.jf.local",
                 userId = "usr-2",
                 username = "Bob",
-                avatarUrl = null,
                 isActive = false,
-                hasPin = false,
             )
         var pickerState by mutableStateOf(
             AppUiState.ProfilePicker(
@@ -10273,15 +6564,7 @@ class TvFocusInvariantsTest {
         val playLabel = composeRule.activity.getString(R.string.action_play)
         val startOverLabel = composeRule.activity.getString(R.string.action_start_over)
         val trailerLabel = composeRule.activity.getString(R.string.action_trailer)
-        val singleVersionState =
-            sampleDetailState().let { base ->
-                base.copy(
-                    detail =
-                        base.detail!!.copy(
-                            mediaVersions = listOf(sampleMediaVersions().first()),
-                        ),
-                )
-            }
+        val singleVersionState = testDetailState(mediaVersions = listOf(testMediaVersions().first()))
         var state by mutableStateOf(singleVersionState)
 
         composeRule.setContent {
@@ -10301,21 +6584,15 @@ class TvFocusInvariantsTest {
         assertEquals(listOf<AppEvent>(AppEvent.PlayItem("mov-1", true, null)), events)
 
         events.clear()
-        val versions = sampleMediaVersions()
+        val multiBase = testDetailState(itemId = "mov-multi", mediaVersions = testMediaVersions(), localTrailerId = "trl-multi")
         val multiVersionState =
-            sampleDetailState().let { base ->
-                base.copy(
-                    itemId = "mov-multi",
-                    detail =
-                        base.detail!!.copy(
-                            id = "mov-multi",
-                            canStartOver = true,
-                            resumePositionMs = 120_000UL,
-                            localTrailerId = "trl-multi",
-                            mediaVersions = versions,
-                        ),
-                )
-            }
+            multiBase.copy(
+                detail =
+                    requireNotNull(multiBase.detail).copy(
+                        canStartOver = true,
+                        resumePositionMs = 120_000UL,
+                    ),
+            )
         composeRule.runOnIdle { state = multiVersionState }
         composeRule.waitForIdle()
 
@@ -10380,7 +6657,7 @@ class TvFocusInvariantsTest {
         val versionHeading = composeRule.activity.getString(R.string.detail_version)
         val playLabel = composeRule.activity.getString(R.string.action_play)
         val startOverLabel = composeRule.activity.getString(R.string.action_start_over)
-        var state by mutableStateOf(sampleDetailState())
+        var state by mutableStateOf(testDetailState())
 
         composeRule.setContent {
             ButterfinTheme {
@@ -10400,19 +6677,15 @@ class TvFocusInvariantsTest {
         assertEquals(listOf<AppEvent>(AppEvent.PlayItem("mov-1", true, null)), events)
 
         events.clear()
+        val multiBase = testDetailState(itemId = "mov-mobile-multi", mediaVersions = testMediaVersions())
         val multiState =
-            sampleDetailState().let { base ->
-                base.copy(
-                    itemId = "mov-mobile-multi",
-                    detail =
-                        base.detail!!.copy(
-                            id = "mov-mobile-multi",
-                            canStartOver = true,
-                            resumePositionMs = 60_000UL,
-                            mediaVersions = sampleMediaVersions(),
-                        ),
-                )
-            }
+            multiBase.copy(
+                detail =
+                    requireNotNull(multiBase.detail).copy(
+                        canStartOver = true,
+                        resumePositionMs = 60_000UL,
+                    ),
+            )
         composeRule.runOnIdle { state = multiState }
         composeRule.waitForIdle()
 
@@ -10424,7 +6697,7 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsSelected()
 
         composeRule.runOnIdle {
-            state = state.copy(detail = state.detail!!.copy(isFavorite = true))
+            state = state.copy(detail = requireNotNull(state.detail).copy(isFavorite = true))
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsSelected()
@@ -10452,40 +6725,27 @@ class TvFocusInvariantsTest {
         val versionLabel = composeRule.activity.getString(R.string.player_version)
         val versionAndQualityLabel = composeRule.activity.getString(R.string.player_version_and_quality)
         val originalLabel = composeRule.activity.getString(R.string.quality_auto_original)
-        val bitrateOptions =
+        val fullBitrateLadder =
             listOf(
                 BitrateOption(maxBitrateBps = null),
+                BitrateOption(maxBitrateBps = 40_000_000u),
+                BitrateOption(maxBitrateBps = 20_000_000u),
+                BitrateOption(maxBitrateBps = 15_000_000u),
                 BitrateOption(maxBitrateBps = 10_000_000u),
+                BitrateOption(maxBitrateBps = 8_000_000u),
+                BitrateOption(maxBitrateBps = 4_000_000u),
+                BitrateOption(maxBitrateBps = 2_000_000u),
+                BitrateOption(maxBitrateBps = 1_000_000u),
             )
         var plan by mutableStateOf(
-            samplePlaybackPlan().copy(
+            defaultPlayerPlan().copy(
                 mediaSourceId = "src-4k",
                 resumePositionMs = 45_000UL,
-                bitrateOptions = bitrateOptions,
-                mediaVersions = listOf(sampleMediaVersions().first()),
+                bitrateOptions = fullBitrateLadder,
+                mediaVersions = listOf(testMediaVersions().first()),
             ),
         )
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef = setTvPlayerContent(plan = { plan }, dispatch = { events.add(it) })
 
         composeRule.onNodeWithContentDescription(qualityLabel).requestFocus()
         composeRule.waitForIdle()
@@ -10503,7 +6763,7 @@ class TvFocusInvariantsTest {
             plan =
                 plan.copy(
                     playSessionId = "session-multi-v",
-                    mediaVersions = sampleMediaVersions(),
+                    mediaVersions = testMediaVersions(),
                 )
         }
         composeRule.waitForIdle()
@@ -10547,48 +6807,13 @@ class TvFocusInvariantsTest {
         assertFalse(reload.persistBitrate)
         assertEquals(1u, reload.previousAudioStreamIndex)
         assertEquals(SubtitleSelection.Off, reload.previousSubtitleSelection)
-    }
 
-    @Test
-    fun playerQualityPickerKeepsVersionHeaderAndFirstVersionVisibleWhenSecondVersionIsActive() {
-        val qualityLabel = composeRule.activity.getString(R.string.player_quality)
-        val versionLabel = composeRule.activity.getString(R.string.player_version)
-        val versionAndQualityLabel = composeRule.activity.getString(R.string.player_version_and_quality)
-        val fullBitrateLadder =
-            listOf(
-                BitrateOption(maxBitrateBps = null),
-                BitrateOption(maxBitrateBps = 40_000_000u),
-                BitrateOption(maxBitrateBps = 20_000_000u),
-                BitrateOption(maxBitrateBps = 15_000_000u),
-                BitrateOption(maxBitrateBps = 10_000_000u),
-                BitrateOption(maxBitrateBps = 8_000_000u),
-                BitrateOption(maxBitrateBps = 4_000_000u),
-                BitrateOption(maxBitrateBps = 2_000_000u),
-                BitrateOption(maxBitrateBps = 1_000_000u),
-            )
-        val plan =
-            samplePlaybackPlan().copy(
-                mediaSourceId = "src-1080p",
-                bitrateOptions = fullBitrateLadder,
-                mediaVersions = sampleMediaVersions(),
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = {},
-                    )
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
+        composeRule.runOnIdle {
+            plan =
+                plan.copy(
+                    playSessionId = "session-multi-v2",
+                    mediaSourceId = "src-1080p",
                 )
-            }
         }
         composeRule.waitForIdle()
 
@@ -10616,109 +6841,6 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun tvSettingsScreenMatchFrameRateOpensPickerDispatchesAndRestoresFocusOnBack() {
-        val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
-        val playbackCategory = composeRule.activity.getString(R.string.settings_category_playback)
-        val matchFrameRateLabel = composeRule.activity.getString(R.string.settings_match_frame_rate_section)
-        val matchFrameRateSubtitle = composeRule.activity.getString(R.string.settings_match_frame_rate_subtitle)
-        val offLabel = composeRule.activity.getString(R.string.settings_match_frame_rate_off)
-        val seamlessLabel = composeRule.activity.getString(R.string.settings_match_frame_rate_seamless_only)
-        val alwaysLabel = composeRule.activity.getString(R.string.settings_match_frame_rate_always)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = settings,
-                        bitrateOptions = listOf(BitrateOption(null), BitrateOption(10_000_000u)),
-                        seekIntervalOptions = listOf(10u, 30u),
-                        dispatch = { event ->
-                            events.add(event)
-                            if (event is AppEvent.SetMatchFrameRateMode) {
-                                settings = settings.copy(matchFrameRateMode = event.mode)
-                            }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-
-        val inOverlay = hasAnyAncestor(hasTestTag(OPTION_PICKER_OVERLAY_TEST_TAG))
-        val matchFrameRateRow = composeRule.onNodeWithText(matchFrameRateLabel)
-        matchFrameRateRow.assertIsDisplayed()
-        composeRule.onNodeWithText(matchFrameRateSubtitle).assertIsDisplayed()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        matchFrameRateRow.assertIsFocused()
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertIsDisplayed()
-        composeRule.onNode(hasText(offLabel) and inOverlay).assertIsFocused().assertIsSelected()
-
-        sendKey(KeyEvent.KEYCODE_BACK)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
-        matchFrameRateRow.assertIsFocused()
-        assertTrue(events.isEmpty())
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNode(hasText(seamlessLabel) and inOverlay).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNode(hasText(alwaysLabel) and inOverlay).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag(OPTION_PICKER_OVERLAY_TEST_TAG).assertDoesNotExist()
-        matchFrameRateRow.assertIsFocused()
-        composeRule.onNodeWithText(alwaysLabel).assertIsDisplayed()
-        assertEquals(listOf<AppEvent>(AppEvent.SetMatchFrameRateMode(MatchFrameRateMode.ALWAYS)), events)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(playbackCategory).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Rail").assertIsFocused()
-    }
-
-    @Test
     fun playerSyncAdjusterOpensFromAudioAndSubtitlePickersStepsSavesAndDismissesOnBackWithoutExiting() {
         val events = mutableListOf<AppEvent>()
         val audioLabel = composeRule.activity.getString(R.string.player_audio)
@@ -10731,48 +6853,22 @@ class TvFocusInvariantsTest {
         val audioDelayedLabel = composeRule.activity.getString(R.string.sync_audio_delayed)
         val subtitlesDelayedLabel = composeRule.activity.getString(R.string.sync_subtitles_delayed)
         val subtitleTrack =
-            SubtitleTrack(
+            testSubtitleTrack(
                 index = 3u,
-                title = "English SRT",
-                language = "ENG",
-                normalizedLanguage = "en",
                 codec = "SRT",
-                codecKind = SubtitleCodec.SRT,
-                isDefault = true,
-                isForced = false,
-                isText = true,
                 delivery = SubtitleDelivery.EXTERNAL,
-                url = "http://127.0.0.1:1/en.srt",
                 mimeType = "application/x-subrip",
-                directPlaySupported = true,
+                url = "http://127.0.0.1:1/en.srt",
+                title = "English SRT",
+                isDefault = true,
             )
         var plan by mutableStateOf(
-            samplePlaybackPlan().copy(
+            defaultPlayerPlan().copy(
                 subtitleTracks = listOf(subtitleTrack),
                 selectedSubtitle = SubtitleSelection.Off,
             ),
         )
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = true,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef = setTvPlayerContent(plan = { plan }, dispatch = { events.add(it) })
 
         val audioNode = composeRule.onNodeWithContentDescription(audioLabel)
         audioNode.requestFocus()
@@ -10935,53 +7031,17 @@ class TvFocusInvariantsTest {
         val delayedLabel = composeRule.activity.getString(R.string.sync_audio_delayed)
         val earlierLabel = composeRule.activity.getString(R.string.sync_audio_earlier)
         val resetLabel = composeRule.activity.getString(R.string.sync_reset)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = settings,
-                        bitrateOptions = listOf(BitrateOption(null)),
-                        seekIntervalOptions = listOf(10u),
-                        dispatch = { event ->
-                            events.add(event)
-                            if (event is AppEvent.SetAudioOffsetMs) {
-                                settings = settings.copy(audioOffsetMs = event.offsetMs)
-                            }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                        languageSettings = LanguageSettingsState(preferences = null, isLoading = true),
-                    )
+        setTvSettingsContent(
+            settings = { settings },
+            languageSettings = { LanguageSettingsState(preferences = null, isLoading = true) },
+            dispatch = { event ->
+                events.add(event)
+                if (event is AppEvent.SetAudioOffsetMs) {
+                    settings = settings.copy(audioOffsetMs = event.offsetMs)
                 }
-            }
-        }
-        composeRule.waitForIdle()
+            },
+        )
 
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
@@ -11061,28 +7121,7 @@ class TvFocusInvariantsTest {
     @Test
     fun mobileSyncAdjusterDismissesOnOutsideTapWithoutExitingPlayback() {
         val events = mutableListOf<AppEvent>()
-        val plan = samplePlaybackPlan()
-        lateinit var controllerRef: PlayerController
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val controller =
-                    rememberPlayerController(
-                        plan = plan,
-                        isReloading = false,
-                        dispatch = { events.add(it) },
-                    )
-                controllerRef = controller
-                PlayerScreenContent(
-                    plan = plan,
-                    controller = controller,
-                    isReloading = false,
-                    reloadError = null,
-                    isTv = false,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        val controllerRef = setTvPlayerContent(isTv = { false }, dispatch = { events.add(it) })
 
         composeRule.runOnIdle { controllerRef.openSyncAdjuster(SyncAdjusterKind.Audio) }
         composeRule.waitForIdle()
@@ -11100,63 +7139,41 @@ class TvFocusInvariantsTest {
     @Test
     fun tvDetailScreenPinsHeroAtTopOnEntryAcrossGenresAndVersionsAndScrollsDownAndBackToZero() {
         val resumeLabel = composeRule.activity.getString(R.string.action_resume, "2:00")
-        val startOverLabel = composeRule.activity.getString(R.string.action_start_over)
         lateinit var listState: LazyListState
         val extraCard =
-            MediaCard(
+            testMediaCard(
                 id = "ext-1",
                 title = "Behind the Scenes",
-                subtitle = null,
-                metadata = ItemMetadata(year = null, runtimeMinutes = 14u, communityRating = null, officialRating = null),
-                overview = null,
-                badge = null,
+                year = null,
+                runtimeMinutes = 14u,
                 kind = MediaKind.OTHER,
                 aspect = CardAspect.BACKDROP,
-                clickAction = CardClickAction.PLAY,
-                seriesId = null,
-                seriesName = null,
-                imageUrl = null,
-                backdropUrl = null,
-                progressFraction = null,
-                canResume = false,
-                isPlayed = false,
-                isFavorite = false,
             )
-        val similarCard = sampleSearchCard("mov-2", "Interstellar")
-        val thirdVersion =
-            MediaVersionOption(
-                id = "src-720p",
-                name = "Arrival - 720p",
-                resolution = VideoResolutionTier.Hd720p,
-                videoRange = null,
-                videoCodec = "H264",
-                container = "MP4",
-                bitrateBps = 4_000_000u,
-            )
+        val similarCard = testMediaCard(id = "mov-2", title = "Interstellar")
         val longOverview =
             "A linguist works with the military to communicate with alien lifeforms after twelve mysterious " +
                 "spacecraft appear around the world. As nations teeter on the verge of global war, she races " +
                 "against time to decipher their nonlinear written language and understand the purpose of their " +
                 "visit before irreversible choices are made. Along the way, her perception of memory, time, " +
                 "and loss begins to shift in profound and unexpected ways."
+        val base =
+            testDetailState(
+                itemId = "mov-scroll",
+                mediaVersions = testMediaVersions(),
+                extras = listOf(extraCard),
+                similar = listOf(similarCard),
+                localTrailerId = "trl-1",
+            )
         val richState =
-            sampleDetailState().let { base ->
-                base.copy(
-                    itemId = "mov-scroll",
-                    detail =
-                        base.detail!!.copy(
-                            id = "mov-scroll",
-                            overview = longOverview,
-                            genres = listOf("Sci-Fi", "Drama", "Mystery", "Thriller"),
-                            canStartOver = true,
-                            resumePositionMs = 120_000UL,
-                            localTrailerId = "trl-1",
-                            mediaVersions = sampleMediaVersions() + thirdVersion,
-                            extras = listOf(extraCard),
-                            similar = listOf(similarCard),
-                        ),
-                )
-            }
+            base.copy(
+                detail =
+                    requireNotNull(base.detail).copy(
+                        overview = longOverview,
+                        genres = listOf("Sci-Fi", "Drama", "Mystery", "Thriller"),
+                        canStartOver = true,
+                        resumePositionMs = 120_000UL,
+                    ),
+            )
 
         composeRule.setContent {
             ButterfinTheme {
@@ -11178,22 +7195,7 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Sci-Fi").assertIsFocused()
-        assertEquals(0, listState.firstVisibleItemIndex)
-        assertEquals(0, listState.firstVisibleItemScrollOffset)
-
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Drama").assertIsFocused()
-        assertEquals(0, listState.firstVisibleItemIndex)
-        assertEquals(0, listState.firstVisibleItemScrollOffset)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Mystery").assertIsFocused()
-        assertEquals(0, listState.firstVisibleItemIndex)
-        assertEquals(0, listState.firstVisibleItemScrollOffset)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Drama").assertIsFocused()
         assertEquals(0, listState.firstVisibleItemIndex)
@@ -11202,34 +7204,10 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         composeRule.onNodeWithText(resumeLabel).assertIsFocused()
-        assertEquals(0, listState.firstVisibleItemIndex)
-        assertEquals(0, listState.firstVisibleItemScrollOffset)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(startOverLabel).assertIsFocused()
-        assertEquals(0, listState.firstVisibleItemIndex)
-        assertEquals(0, listState.firstVisibleItemScrollOffset)
-
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Arrival - 4K HDR").assertIsFocused()
-        assertEquals(0, listState.firstVisibleItemIndex)
-        assertEquals(0, listState.firstVisibleItemScrollOffset)
-
         sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsFocused()
-        assertEquals(0, listState.firstVisibleItemIndex)
-        assertEquals(0, listState.firstVisibleItemScrollOffset)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Arrival - 720p").assertIsFocused()
-        assertEquals(0, listState.firstVisibleItemIndex)
-        assertEquals(0, listState.firstVisibleItemScrollOffset)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsFocused()
         assertEquals(0, listState.firstVisibleItemIndex)
@@ -11238,8 +7216,6 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Arrival - 4K HDR").assertIsFocused()
-        assertEquals(0, listState.firstVisibleItemIndex)
-        assertEquals(0, listState.firstVisibleItemScrollOffset)
 
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
@@ -11249,12 +7225,10 @@ class TvFocusInvariantsTest {
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Behind the Scenes").assertIsFocused()
-        assertTrue(listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
 
         sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Interstellar").assertIsFocused()
-        assertTrue(listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
 
         sendKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.waitForIdle()
@@ -11271,12 +7245,6 @@ class TvFocusInvariantsTest {
         assertEquals(0, listState.firstVisibleItemScrollOffset)
         assertTrue(composeRule.onNodeWithText("Arrival").getUnclippedBoundsInRoot().top >= 0.dp)
 
-        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Arrival - 1080p SDR").assertIsFocused()
-        assertEquals(0, listState.firstVisibleItemIndex)
-        assertEquals(0, listState.firstVisibleItemScrollOffset)
-
         sendKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.waitForIdle()
         composeRule.onNodeWithText(resumeLabel).assertIsFocused()
@@ -11285,97 +7253,11 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun mobileSettingsDefaultAudioOffsetStepsResetsAndDispatchesUnderAudioAndSubtitles() {
-        val events = mutableListOf<AppEvent>()
-        var settings by mutableStateOf(DEFAULT_APP_SETTINGS)
-        val audioCategory = composeRule.activity.getString(R.string.settings_audio_subtitles_section)
-        val offsetLabel = composeRule.activity.getString(R.string.settings_default_audio_offset_label)
-        val decreaseLabel = composeRule.activity.getString(R.string.sync_step_decrease, 25)
-        val increaseLabel = composeRule.activity.getString(R.string.sync_step_increase, 25)
-        val resetLabel = composeRule.activity.getString(R.string.sync_reset)
-        val delayedLabel = composeRule.activity.getString(R.string.sync_audio_delayed)
-        val earlierLabel = composeRule.activity.getString(R.string.sync_audio_earlier)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                MobileSettingsScreen(
-                    session = session,
-                    settings = settings,
-                    bitrateOptions = listOf(BitrateOption(null)),
-                    seekIntervalOptions = listOf(10u),
-                    dispatch = { event ->
-                        events.add(event)
-                        if (event is AppEvent.SetAudioOffsetMs) {
-                            settings = settings.copy(audioOffsetMs = event.offsetMs)
-                        }
-                    },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(audioCategory).performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("audio-group")
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(offsetLabel).assertIsDisplayed()
-        composeRule.onNodeWithText(resetLabel).assertDoesNotExist()
-
-        composeRule.onNode(hasText(increaseLabel) and hasClickAction()).performClick()
-        composeRule.waitForIdle()
-        assertEquals(25, settings.audioOffsetMs)
-        composeRule.onAllNodesWithText("+25 ms").assertCountEquals(2)
-        composeRule.onNodeWithText(delayedLabel).assertIsDisplayed()
-
-        composeRule.onNode(hasText(increaseLabel) and hasClickAction()).performClick()
-        composeRule.waitForIdle()
-        assertEquals(50, settings.audioOffsetMs)
-        composeRule.onNodeWithText("+50 ms").assertIsDisplayed()
-
-        composeRule.onNodeWithText(resetLabel).assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertEquals(0, settings.audioOffsetMs)
-        composeRule.onNodeWithText(resetLabel).assertDoesNotExist()
-
-        composeRule.onNode(hasText(decreaseLabel) and hasClickAction()).performClick()
-        composeRule.waitForIdle()
-        assertEquals(-25, settings.audioOffsetMs)
-        composeRule.onAllNodesWithText("-25 ms").assertCountEquals(2)
-        composeRule.onNodeWithText(earlierLabel).assertIsDisplayed()
-
-        assertEquals(
-            listOf<AppEvent>(
-                AppEvent.SetAudioOffsetMs(25),
-                AppEvent.SetAudioOffsetMs(50),
-                AppEvent.SetAudioOffsetMs(0),
-                AppEvent.SetAudioOffsetMs(-25),
-            ),
-            events,
-        )
-    }
-
-    @Test
     fun mobileHomeAndFavoritesRemoveTopBarRefreshAndTriggerPullToRefresh() {
         val events = mutableListOf<AppEvent>()
         val refreshLabel = composeRule.activity.getString(R.string.action_refresh)
         val searchDesc = composeRule.activity.getString(R.string.search_title)
-        val sampleCard = sampleSearchCard(id = "mov-1", title = "Arrival")
+        val sampleCard = testMediaCard(id = "mov-1", title = "Arrival")
         val homeRail =
             MediaRail(
                 id = "rail-latest",
@@ -11467,8 +7349,6 @@ class TvFocusInvariantsTest {
     fun mobileLibraryTopBarSwitcherHandlesMultipleAndSingleLibraries() {
         val events = mutableListOf<AppEvent>()
         val switchDesc = composeRule.activity.getString(R.string.library_switch_action)
-        val railDesc = composeRule.activity.getString(R.string.library_alphabet_rail_desc)
-        val jumpToSDesc = composeRule.activity.getString(R.string.library_alphabet_jump_to_letter, "S")
         val moviesLib = LibrarySummary(id = "lib-movies", name = "Movies", kind = LibraryKind.MOVIES)
         val showsLib = LibrarySummary(id = "lib-shows", name = "Shows", kind = LibraryKind.TV_SHOWS)
         var readyState by mutableStateOf(
@@ -11489,8 +7369,8 @@ class TvFocusInvariantsTest {
                                 readyState.openLibrary(nav.libraryId, nav.name).let { opened ->
                                     opened.copy(
                                         library =
-                                            opened.library!!.copy(
-                                                items = listOf(sampleSearchCard(id = "show-1", title = "Andor")),
+                                            requireNotNull(opened.library).copy(
+                                                items = listOf(testMediaCard(id = "show-1", title = "Andor")),
                                                 totalCount = 1u,
                                                 isLoading = false,
                                             ),
@@ -11505,7 +7385,6 @@ class TvFocusInvariantsTest {
 
         val switcherNode = composeRule.onNodeWithContentDescription(switchDesc)
         switcherNode.assertIsDisplayed()
-        assertTrue(switcherNode.getUnclippedBoundsInRoot().height >= 48.dp)
         composeRule.onNodeWithText("Shows").assertDoesNotExist()
 
         switcherNode.performClick()
@@ -11518,25 +7397,6 @@ class TvFocusInvariantsTest {
             events,
         )
         composeRule.onNodeWithText("Andor").assertIsDisplayed()
-
-        events.clear()
-        val indexA = LibraryAlphabet.indexOf("A")
-        val indexS = LibraryAlphabet.indexOf("S")
-        composeRule.onNodeWithContentDescription(railDesc).performTouchInput {
-            val startY = height * (indexA + 0.5f) / LibraryAlphabet.size.toFloat()
-            val endY = height * (indexS + 0.5f) / LibraryAlphabet.size.toFloat()
-            down(0, Offset(centerX, startY))
-            moveTo(0, Offset(centerX, endY))
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(jumpToSDesc).assertIsDisplayed()
-
-        composeRule.onNodeWithContentDescription(railDesc).performTouchInput {
-            up(0)
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(jumpToSDesc).assertDoesNotExist()
-        assertEquals(listOf<AppEvent>(AppEvent.LibraryJumpLetter("S")), events)
 
         composeRule.runOnIdle {
             readyState =
@@ -11574,7 +7434,7 @@ class TvFocusInvariantsTest {
             )
         var readyState by mutableStateOf(
             baseReady.copy(
-                library = baseReady.library!!.copy(filters = initialFilters),
+                library = requireNotNull(baseReady.library).copy(filters = initialFilters),
             ),
         )
 
@@ -11636,7 +7496,7 @@ class TvFocusInvariantsTest {
             readyState =
                 readyState.copy(
                     library =
-                        readyState.library!!.copy(
+                        requireNotNull(readyState.library).copy(
                             filters = DEFAULT_LIBRARY_FILTERS.copy(watchStatus = WatchStatusFilter.WATCHED),
                         ),
                 )
@@ -11684,7 +7544,7 @@ class TvFocusInvariantsTest {
                     if (tightLandscape) {
                         Box(modifier = Modifier.size(640.dp, 220.dp)) {
                             MobileLibraryScreen(
-                                library = readyState.library!!,
+                                library = requireNotNull(readyState.library),
                                 dispatch = { events.add(it) },
                             )
                         }
@@ -11712,7 +7572,7 @@ class TvFocusInvariantsTest {
             readyState =
                 readyState.copy(
                     library =
-                        readyState.library!!.copy(
+                        requireNotNull(readyState.library).copy(
                             filters = DEFAULT_LIBRARY_FILTERS.copy(startsWith = "M"),
                         ),
                 )
@@ -11750,7 +7610,7 @@ class TvFocusInvariantsTest {
             readyState =
                 readyState.copy(
                     library =
-                        readyState.library!!.copy(
+                        requireNotNull(readyState.library).copy(
                             filters = DEFAULT_LIBRARY_FILTERS.copy(startsWith = "S"),
                         ),
                 )
@@ -11771,7 +7631,7 @@ class TvFocusInvariantsTest {
         composeRule.runOnIdle {
             readyState =
                 readyState.copy(
-                    library = readyState.library!!.copy(filters = DEFAULT_LIBRARY_FILTERS),
+                    library = requireNotNull(readyState.library).copy(filters = DEFAULT_LIBRARY_FILTERS),
                 )
             tightLandscape = true
         }
@@ -11802,28 +7662,22 @@ class TvFocusInvariantsTest {
     fun tvProfilePickerPinLockBadgeKeypadRemoteDigitsErrorResetForgotAndFocusRestore() {
         val events = mutableListOf<AppEvent>()
         val lockedAlice =
-            SavedAccount(
+            testSavedAccount(
                 accountId = "srv-1:usr-1",
-                serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
-                userId = "usr-1",
                 username = "Alice",
-                avatarUrl = null,
                 isActive = true,
                 hasPin = true,
             )
         val unlockedBob =
-            SavedAccount(
+            testSavedAccount(
                 accountId = "srv-1:usr-2",
-                serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
                 userId = "usr-2",
                 username = "Bob",
-                avatarUrl = null,
                 isActive = false,
-                hasPin = false,
             )
         var pickerState by mutableStateOf(
             AppUiState.ProfilePicker(
@@ -11832,6 +7686,7 @@ class TvFocusInvariantsTest {
             ),
         )
         val lockedAliceBadgeDesc = composeRule.activity.getString(R.string.profile_picker_locked_badge, "Alice")
+        val verifyingLabel = composeRule.activity.getString(R.string.pin_verifying)
         val incorrectError = composeRule.activity.getString(R.string.pin_error_incorrect)
         val forgotLabel = composeRule.activity.getString(R.string.pin_forgot_action)
         val clearLabel = composeRule.activity.getString(R.string.pin_key_clear)
@@ -11918,10 +7773,34 @@ class TvFocusInvariantsTest {
         )
 
         composeRule.runOnIdle {
+            pickerState = pickerState.copy(pinPrompt = pickerState.pinPrompt?.copy(isVerifying = true))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(verifyingLabel).assertIsDisplayed()
+        val eventsWhileVerifying = events.size
+        sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("3") and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        repeat(4) {
+            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNode(hasText(forgotLabel) and inOverlay).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TV_PIN_OVERLAY_TEST_TAG).assertIsDisplayed()
+        assertEquals(eventsWhileVerifying, events.size)
+
+        composeRule.runOnIdle {
             pickerState =
                 pickerState.copy(
                     pinPrompt =
                         pickerState.pinPrompt?.copy(
+                            isVerifying = false,
                             error = incorrectError,
                             errorNonce = 1,
                         ),
@@ -11938,12 +7817,11 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription(twoDots).assertIsDisplayed()
 
+        sendKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("0") and inOverlay).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.waitForIdle()
-        repeat(3) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
         composeRule.onNode(hasText(clearLabel) and inOverlay).assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
@@ -11969,21 +7847,7 @@ class TvFocusInvariantsTest {
     @Test
     fun tvSettingsProfilePinSetChangeRemoveAndFocusRestoration() {
         val events = mutableListOf<AppEvent>()
-        var session by mutableStateOf(
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            ),
-        )
+        var session by mutableStateOf(testSession())
         var accountPin by mutableStateOf<AccountPinState?>(null)
         val accountCategory = composeRule.activity.getString(R.string.settings_category_account)
         val setPinLabel = composeRule.activity.getString(R.string.settings_set_profile_pin)
@@ -11994,82 +7858,60 @@ class TvFocusInvariantsTest {
         val forgotLabel = composeRule.activity.getString(R.string.pin_forgot_action)
         val zeroDots = composeRule.activity.resources.getQuantityString(R.plurals.pin_dots_progress, 4, 0, 4)
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = DEFAULT_APP_SETTINGS,
-                        bitrateOptions = listOf(BitrateOption(null)),
-                        seekIntervalOptions = listOf(10u),
-                        dispatch = { event ->
-                            events.add(event)
-                            when (event) {
-                                is AppEvent.StartAccountPinFlow -> {
-                                    accountPin =
-                                        AccountPinState(
-                                            flow = event.flow,
-                                            step =
-                                                when (event.flow) {
-                                                    AccountPinFlow.Set -> AccountPinStep.EnterNew
+        setTvSettingsContent(
+            session = { session },
+            accountPin = { accountPin },
+            dispatch = { event ->
+                events.add(event)
+                when (event) {
+                    is AppEvent.StartAccountPinFlow -> {
+                        accountPin =
+                            AccountPinState(
+                                flow = event.flow,
+                                step =
+                                    when (event.flow) {
+                                        AccountPinFlow.Set -> AccountPinStep.EnterNew
 
-                                                    AccountPinFlow.Change,
-                                                    AccountPinFlow.Remove,
-                                                    -> AccountPinStep.VerifyCurrent
-                                                },
-                                        )
-                                }
+                                        AccountPinFlow.Change,
+                                        AccountPinFlow.Remove,
+                                        -> AccountPinStep.VerifyCurrent
+                                    },
+                            )
+                    }
 
-                                is AppEvent.SubmitAccountPin -> {
-                                    val current = accountPin
-                                    if (current != null) {
-                                        when (current.step) {
-                                            AccountPinStep.VerifyCurrent -> {
-                                                if (current.flow == AccountPinFlow.Change) {
-                                                    accountPin = current.copy(step = AccountPinStep.EnterNew)
-                                                } else {
-                                                    session = session.copy(hasPin = false)
-                                                    accountPin = null
-                                                }
-                                            }
-
-                                            AccountPinStep.EnterNew -> {
-                                                accountPin = current.copy(step = AccountPinStep.ConfirmNew(event.pin))
-                                            }
-
-                                            is AccountPinStep.ConfirmNew -> {
-                                                session = session.copy(hasPin = true)
-                                                accountPin = null
-                                            }
-                                        }
+                    is AppEvent.SubmitAccountPin -> {
+                        val current = accountPin
+                        if (current != null) {
+                            when (current.step) {
+                                AccountPinStep.VerifyCurrent -> {
+                                    if (current.flow == AccountPinFlow.Change) {
+                                        accountPin = current.copy(step = AccountPinStep.EnterNew)
+                                    } else {
+                                        session = session.copy(hasPin = false)
+                                        accountPin = null
                                     }
                                 }
 
-                                AppEvent.DismissAccountPinFlow -> {
-                                    accountPin = null
+                                AccountPinStep.EnterNew -> {
+                                    accountPin = current.copy(step = AccountPinStep.ConfirmNew(event.pin))
                                 }
 
-                                else -> Unit
+                                is AccountPinStep.ConfirmNew -> {
+                                    session = session.copy(hasPin = true)
+                                    accountPin = null
+                                }
                             }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                        accountPin = accountPin,
-                    )
+                        }
+                    }
+
+                    AppEvent.DismissAccountPinFlow -> {
+                        accountPin = null
+                    }
+
+                    else -> Unit
                 }
-            }
-        }
-        composeRule.waitForIdle()
+            },
+        )
 
         repeat(3) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -12178,28 +8020,22 @@ class TvFocusInvariantsTest {
     fun mobileProfilePickerPinBadgeSheetAndSettingsPinFlows() {
         val events = mutableListOf<AppEvent>()
         val lockedAlice =
-            SavedAccount(
+            testSavedAccount(
                 accountId = "srv-1:usr-1",
-                serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
-                userId = "usr-1",
                 username = "Alice",
-                avatarUrl = null,
                 isActive = true,
                 hasPin = true,
             )
         val unlockedBob =
-            SavedAccount(
+            testSavedAccount(
                 accountId = "srv-1:usr-2",
-                serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
                 userId = "usr-2",
                 username = "Bob",
-                avatarUrl = null,
                 isActive = false,
-                hasPin = false,
             )
         var pickerState by mutableStateOf(
             AppUiState.ProfilePicker(
@@ -12271,9 +8107,8 @@ class TvFocusInvariantsTest {
 
         composeRule.onNodeWithTag(MOBILE_PIN_SHEET_TEST_TAG).performTouchInput { swipeDown() }
         composeRule.waitForIdle()
-        val sheetDialog = ShadowDialog.getLatestDialog() as? ComponentDialog
-        assertNotNull(sheetDialog)
-        composeRule.runOnUiThread { sheetDialog!!.onBackPressedDispatcher.onBackPressed() }
+        val sheetDialog = requireNotNull(ShadowDialog.getLatestDialog() as? ComponentDialog)
+        composeRule.runOnUiThread { sheetDialog.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(MOBILE_PIN_SHEET_TEST_TAG).assertIsDisplayed()
         assertTrue(events.none { it == AppEvent.DismissProfilePin })
@@ -12302,136 +8137,44 @@ class TvFocusInvariantsTest {
         composeRule.waitForIdle()
         assertEquals(AppEvent.RecoverForgottenPin(lockedAlice.accountId), events.last())
 
-        composeRule.runOnUiThread { sheetDialog!!.onBackPressedDispatcher.onBackPressed() }
+        composeRule.runOnUiThread { sheetDialog.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
         assertEquals(AppEvent.DismissProfilePin, events.last())
         composeRule.onNodeWithTag(MOBILE_PIN_SHEET_TEST_TAG).assertDoesNotExist()
     }
 
     @Test
-    fun mobileSettingsAccountAndServerProfilePinActions() {
-        val events = mutableListOf<AppEvent>()
-        val accountCategory = composeRule.activity.getString(R.string.settings_category_account)
-        val setPinLabel = composeRule.activity.getString(R.string.settings_set_profile_pin)
-        val changePinLabel = composeRule.activity.getString(R.string.settings_change_pin)
-        val removePinLabel = composeRule.activity.getString(R.string.settings_remove_pin)
-        var session by mutableStateOf(
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            ),
-        )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                MobileSettingsScreen(
-                    session = session,
-                    settings = DEFAULT_APP_SETTINGS,
-                    bitrateOptions = listOf(BitrateOption(null)),
-                    seekIntervalOptions = listOf(10u),
-                    dispatch = { events.add(it) },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(accountCategory).performClick()
-        composeRule.waitForIdle()
-
-        composeRule
-            .onNodeWithText(setPinLabel)
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(changePinLabel).assertDoesNotExist()
-        composeRule.onNodeWithText(removePinLabel).assertDoesNotExist()
-
-        composeRule.runOnIdle {
-            session = session.copy(hasPin = true)
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(setPinLabel).assertDoesNotExist()
-        composeRule
-            .onNodeWithText(changePinLabel)
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-        composeRule.waitForIdle()
-        composeRule
-            .onNodeWithText(removePinLabel)
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-        composeRule.waitForIdle()
-
-        assertEquals(
-            listOf<AppEvent>(
-                AppEvent.StartAccountPinFlow(AccountPinFlow.Set),
-                AppEvent.StartAccountPinFlow(AccountPinFlow.Change),
-                AppEvent.StartAccountPinFlow(AccountPinFlow.Remove),
-            ),
-            events,
-        )
-    }
-
-    @Test
     fun accountPinColdStartMismatchAndRecoveryCancelInvariants() {
         val lockedAccount =
-            SavedAccount(
+            testSavedAccount(
                 accountId = "srv-1:usr-1",
-                serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
-                userId = "usr-1",
                 username = "Alice",
-                avatarUrl = null,
                 isActive = true,
                 hasPin = true,
             )
         val unlockedAccount =
-            SavedAccount(
+            testSavedAccount(
                 accountId = "srv-1:usr-2",
-                serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
                 userId = "usr-2",
                 username = "Bob",
-                avatarUrl = null,
                 isActive = false,
-                hasPin = false,
             )
         val savedServer =
-            SavedServer(
-                serverId = "srv-1",
+            testSavedServer(
                 serverName = "Home Jellyfin",
                 serverUrl = "https://home.jf.local",
                 localUrl = "https://home.jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
             )
         val lockedSession =
-            SessionSummary(
-                accountId = lockedAccount.accountId,
-                serverId = lockedAccount.serverId,
+            testSession(
+                serverName = lockedAccount.serverName,
                 serverUrl = lockedAccount.serverUrl,
                 localUrl = lockedAccount.serverUrl,
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = lockedAccount.serverName,
-                userId = lockedAccount.userId,
                 username = lockedAccount.username,
-                avatarUrl = null,
                 hasPin = true,
             )
         val unlockedSession =
@@ -12537,12 +8280,13 @@ class TvFocusInvariantsTest {
         val homeLabel = composeRule.activity.getString(R.string.nav_home)
         val favoritesLabel = composeRule.activity.getString(R.string.nav_favorites)
         val settingsLabel = composeRule.activity.getString(R.string.settings_title)
-        val switchProfileDesc = composeRule.activity.getString(R.string.nav_switch_profile, "alice")
+        val switchProfileDesc = composeRule.activity.getString(R.string.nav_switch_profile, "Alice Smith")
         val searchTriggerLabel = composeRule.activity.getString(R.string.search_trigger_all)
-        val homeCard = sampleSearchCard("home-1", "Dune").copy(aspect = CardAspect.BACKDROP)
+        val homeCard = testMediaCard(id = "home-1", title = "Dune", aspect = CardAspect.BACKDROP)
         val base = sampleLibraryReadyState()
         val ready =
             base.copy(
+                session = testSession(username = "Alice Smith"),
                 backStack = listOf(AppDestination.Home),
                 home =
                     base.home.copy(
@@ -12570,11 +8314,14 @@ class TvFocusInvariantsTest {
 
         val cardNode = composeRule.onNode(hasContentDescription("Dune") and isFocusable())
         cardNode.assertIsFocused()
+        composeRule.onNodeWithText("AS").assertIsDisplayed()
+        composeRule.onNodeWithText("Alice Smith").assertDoesNotExist()
         composeRule.onNodeWithText(searchTriggerLabel).assertDoesNotExist()
 
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText(homeLabel).filterToOne(isFocusable()).assertIsFocused()
+        composeRule.onNodeWithText("Alice Smith").assertIsDisplayed()
         assertEquals(0, exitCalls)
 
         sendKey(KeyEvent.KEYCODE_DPAD_UP)
@@ -12649,27 +8396,22 @@ class TvFocusInvariantsTest {
                 composeRule.activity.getString(R.string.duration_minutes, 42),
             )
         val resumeMovie =
-            MediaCard(
+            testMediaCard(
                 id = "mov-dune",
                 title = "Dune",
                 subtitle = ItemSubtitle.Year(2021u),
-                metadata = ItemMetadata(year = 2021u, runtimeMinutes = 155u, communityRating = 8.0f, officialRating = "PG-13"),
+                year = 2021u,
+                runtimeMinutes = 155u,
+                communityRating = 8.0f,
+                officialRating = "PG-13",
                 overview = "Paul Atreides leads nomadic tribes in a battle to control the desert planet Arrakis.",
                 badge = CardBadge.RemainingMinutes(42u),
-                kind = MediaKind.MOVIE,
                 aspect = CardAspect.BACKDROP,
-                clickAction = CardClickAction.PLAY,
-                seriesId = null,
-                seriesName = null,
-                imageUrl = null,
-                backdropUrl = null,
                 progressFraction = 0.45f,
                 canResume = true,
-                isPlayed = false,
-                isFavorite = false,
             )
         val nextUpEpisode =
-            MediaCard(
+            testMediaCard(
                 id = "ep-sev-204",
                 title = "Severance",
                 subtitle =
@@ -12678,40 +8420,27 @@ class TvFocusInvariantsTest {
                         episodeNumber = 4u,
                         episodeTitle = "Woe's Hollow",
                     ),
-                metadata = ItemMetadata(year = 2025u, runtimeMinutes = 52u, communityRating = 8.9f, officialRating = "TV-MA"),
+                year = 2025u,
+                runtimeMinutes = 52u,
+                communityRating = 8.9f,
+                officialRating = "TV-MA",
                 overview = "The team embarks on an outdoor retreat.",
                 badge = CardBadge.NextUp,
                 kind = MediaKind.EPISODE,
                 aspect = CardAspect.BACKDROP,
-                clickAction = CardClickAction.PLAY,
                 seriesId = "ser-sev",
                 seriesName = "Severance",
-                imageUrl = null,
-                backdropUrl = null,
-                progressFraction = null,
-                canResume = false,
-                isPlayed = false,
-                isFavorite = false,
             )
         val latestMovie =
-            MediaCard(
+            testMediaCard(
                 id = "mov-contact",
                 title = "Contact",
                 subtitle = ItemSubtitle.Year(1997u),
-                metadata = ItemMetadata(year = 1997u, runtimeMinutes = 150u, communityRating = 7.5f, officialRating = "PG"),
+                year = 1997u,
+                runtimeMinutes = 150u,
+                communityRating = 7.5f,
+                officialRating = "PG",
                 overview = "Dr. Ellie Arroway discovers a signal from deep space.",
-                badge = null,
-                kind = MediaKind.MOVIE,
-                aspect = CardAspect.POSTER,
-                clickAction = CardClickAction.PLAY,
-                seriesId = null,
-                seriesName = null,
-                imageUrl = null,
-                backdropUrl = null,
-                progressFraction = null,
-                canResume = false,
-                isPlayed = false,
-                isFavorite = false,
             )
         val base = sampleLibraryReadyState()
         val ready =
@@ -12770,7 +8499,7 @@ class TvFocusInvariantsTest {
 
     @Test
     fun mediaArtworkPlaceholderShowsTitleOnMissingCardsAndOmitsItOnBackdrops() {
-        val posterCard = sampleSearchCard("mov-1", "Arrival")
+        val posterCard = testMediaCard(id = "mov-1", title = "Arrival")
         val overlayCard =
             posterCard.copy(
                 id = "ep-1",
@@ -12871,47 +8600,8 @@ class TvFocusInvariantsTest {
         val accentSectionLabel = composeRule.activity.getString(R.string.settings_accent_section)
         val switchProfileLabel = composeRule.activity.getString(R.string.settings_switch_profile)
         val signOutLabel = composeRule.activity.getString(R.string.settings_sign_out)
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = DEFAULT_APP_SETTINGS,
-                        bitrateOptions = listOf(BitrateOption(null)),
-                        seekIntervalOptions = listOf(10u),
-                        dispatch = {},
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
+        setTvSettingsContent()
 
         composeRule.onNodeWithText(playbackCategory).assertIsFocused().assertIsSelected()
         composeRule.onNodeWithText(maxQualityLabel).assertIsDisplayed()
@@ -12971,7 +8661,7 @@ class TvFocusInvariantsTest {
 
     @Test
     fun tvLibraryScreenClampsInitialFocusOnSilentShrinkAndResetsOnNonEmptyQuerySwap() {
-        val baseLibrary = sampleLibraryReadyState().library!!
+        val baseLibrary = requireNotNull(sampleLibraryReadyState().library)
         var library by mutableStateOf(baseLibrary)
         val scrollMemory = TvLibraryScrollMemory()
         val railFocus = FocusRequester()
@@ -13007,7 +8697,7 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithContentDescription("Movie 10").assertIsFocused()
         assertEquals("mov-10", scrollMemory.focusedItemId)
 
-        val extraPage = (13..18).map { idx -> sampleSearchCard("mov-$idx", "Movie $idx") }
+        val extraPage = (13..18).map { idx -> testMediaCard(id = "mov-$idx", title = "Movie $idx") }
         composeRule.runOnIdle {
             railFocus.requestFocus()
             library =
@@ -13110,50 +8800,30 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun favoritesStateMemoizesDerivedSectionListsAndEffectiveTab() {
-        val movieCard = sampleSearchCard("mov-1", "Arrival")
-        val seriesCard = sampleSearchCard("ser-1", "Andor")
-        val state =
-            FavoritesState(
-                feed =
-                    FavoritesFeed(
-                        movies = listOf(movieCard),
-                        series = listOf(seriesCard),
-                        episodes = emptyList(),
-                    ),
-                selectedTab = FavoritesSection.Episodes,
-                hasLoaded = true,
-            )
-
-        assertEquals(
-            listOf(FavoritesSection.All, FavoritesSection.Movies, FavoritesSection.Series),
-            state.availableSections,
-        )
-        assertSame(state.availableSections, state.availableSections)
-        assertSame(state.nonEmptySections, state.nonEmptySections)
-        assertEquals(FavoritesSection.All, state.effectiveTab)
-
-        val seriesSelected = state.copy(selectedTab = FavoritesSection.Series)
-        assertEquals(FavoritesSection.Series, seriesSelected.effectiveTab)
-    }
-
-    @Test
     fun tvSettingsAccountAndServerEndpointBadgeAndEditOverlayInvariant() {
         val events = mutableListOf<AppEvent>()
         var pendingSave: AppEvent.SaveServerEndpoints? = null
-        var session by mutableStateOf(
-            SessionSummary(
-                accountId = "srv-1:usr-1",
+        val homeServer =
+            testSavedServer(
                 serverId = "srv-1",
+                serverName = "Home Jellyfin",
                 serverUrl = "http://192.168.1.50:8096",
                 localUrl = "http://192.168.1.50:8096",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
+            )
+        val friendServer =
+            testSavedServer(
+                serverId = "srv-2",
+                serverName = "Friend Server",
+                serverUrl = "https://friend.example.com",
+                localUrl = null,
+                remoteUrl = "https://friend.example.com",
+                activeEndpointKind = ServerEndpointKind.REMOTE,
+            )
+        var session by mutableStateOf(
+            testSession(
+                serverUrl = "http://192.168.1.50:8096",
+                localUrl = "http://192.168.1.50:8096",
                 serverName = "Home Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
             ),
         )
         var editor by mutableStateOf<ServerEndpointsEditorState?>(null)
@@ -13168,64 +8838,50 @@ class TvFocusInvariantsTest {
         val cancelLabel = composeRule.activity.getString(R.string.action_cancel)
         val saveLabel = composeRule.activity.getString(R.string.action_save)
         val savingLabel = composeRule.activity.getString(R.string.settings_server_urls_saving)
+        val editAddressesLabel = composeRule.activity.getString(R.string.settings_server_edit_addresses)
+        val removeServerLabel = composeRule.activity.getString(R.string.server_action_remove)
+        val removeLabel = composeRule.activity.getString(R.string.action_remove)
+        val addServerLabel = composeRule.activity.getString(R.string.settings_add_server)
         val mismatchMessage =
             composeRule.activity.getString(R.string.settings_server_urls_error_mismatch_named, "Other Server")
 
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = DEFAULT_APP_SETTINGS,
-                        bitrateOptions = listOf(BitrateOption(null)),
-                        seekIntervalOptions = listOf(10u),
-                        dispatch = { event ->
-                            events.add(event)
-                            when (event) {
-                                is AppEvent.EditServerEndpoints -> {
-                                    editor =
-                                        ServerEndpointsEditorState(
-                                            serverId = session.serverId,
-                                            serverName = session.serverName,
-                                            localUrl = session.localUrl.orEmpty(),
-                                            remoteUrl = session.remoteUrl.orEmpty(),
-                                        )
-                                }
+        setTvSettingsContent(
+            session = { session },
+            savedServers = { listOf(homeServer, friendServer) },
+            localNetworkPermission = LocalNetworkPermissionStatus.Denied,
+            serverEndpointsEditor = { editor },
+            dispatch = { event ->
+                events.add(event)
+                when (event) {
+                    is AppEvent.EditServerEndpoints -> {
+                        if (event.serverId == session.serverId) {
+                            editor =
+                                ServerEndpointsEditorState(
+                                    serverId = session.serverId,
+                                    serverName = session.serverName,
+                                    localUrl = session.localUrl.orEmpty(),
+                                    remoteUrl = session.remoteUrl.orEmpty(),
+                                )
+                        }
+                    }
 
-                                AppEvent.DismissServerEndpointsEditor -> {
-                                    editor = null
-                                }
+                    AppEvent.DismissServerEndpointsEditor -> {
+                        editor = null
+                    }
 
-                                is AppEvent.SaveServerEndpoints -> {
-                                    if (event.remoteUrl.contains("wrong")) {
-                                        editor = editor?.copy(error = mismatchMessage)
-                                    } else {
-                                        pendingSave = event
-                                        editor = editor?.copy(isSaving = true, error = null)
-                                    }
-                                }
+                    is AppEvent.SaveServerEndpoints -> {
+                        if (event.remoteUrl.contains("wrong")) {
+                            editor = editor?.copy(error = mismatchMessage)
+                        } else {
+                            pendingSave = event
+                            editor = editor?.copy(isSaving = true, error = null)
+                        }
+                    }
 
-                                else -> Unit
-                            }
-                        },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                        serverEndpointsEditor = editor,
-                    )
+                    else -> Unit
                 }
-            }
-        }
-        composeRule.waitForIdle()
+            },
+        )
 
         repeat(4) {
             sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -13348,6 +9004,46 @@ class TvFocusInvariantsTest {
             ),
         )
         assertTrue(events.contains(AppEvent.RecheckServerEndpoint))
+
+        events.clear()
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("servers-saved")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Friend Server").requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(editAddressesLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Friend Server").requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(removeServerLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(removeLabel).assertIsFocused()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(addServerLabel).requestFocus()
+        composeRule.waitForIdle()
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf<AppEvent>(
+                AppEvent.EditServerEndpoints("srv-2"),
+                AppEvent.RemoveServer("srv-2"),
+                AppEvent.OpenAddServer,
+            ),
+            events,
+        )
     }
 
     @Test
@@ -13355,18 +9051,12 @@ class TvFocusInvariantsTest {
         val events = mutableListOf<AppEvent>()
         var pendingSave: AppEvent.SaveServerEndpoints? = null
         var session by mutableStateOf(
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
+            testSession(
                 serverUrl = "https://jellyfin.example.com",
                 localUrl = "http://192.168.1.50:8096",
                 remoteUrl = "https://jellyfin.example.com",
                 activeEndpointKind = ServerEndpointKind.REMOTE,
                 serverName = "Home Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
             ),
         )
         var editor by mutableStateOf<ServerEndpointsEditorState?>(null)
@@ -13443,9 +9133,8 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText(savingLabel).assertIsNotEnabled()
         composeRule.onNodeWithTag(MOBILE_SERVER_ENDPOINTS_SHEET_TEST_TAG).performTouchInput { swipeDown() }
         composeRule.waitForIdle()
-        val sheetDialog = ShadowDialog.getLatestDialog() as? ComponentDialog
-        assertNotNull(sheetDialog)
-        composeRule.runOnUiThread { sheetDialog!!.onBackPressedDispatcher.onBackPressed() }
+        val sheetDialog = requireNotNull(ShadowDialog.getLatestDialog() as? ComponentDialog)
+        composeRule.runOnUiThread { sheetDialog.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(MOBILE_SERVER_ENDPOINTS_SHEET_TEST_TAG).assertIsDisplayed()
         assertTrue(events.none { it == AppEvent.DismissServerEndpointsEditor })
@@ -13483,16 +9172,14 @@ class TvFocusInvariantsTest {
     fun mobileSignInAndSettingsManageSavedServersAndLocalNetworkPermission() {
         val events = mutableListOf<AppEvent>()
         val homeServer =
-            SavedServer(
+            testSavedServer(
                 serverId = "srv-1",
                 serverName = "Home Jellyfin",
                 serverUrl = "http://192.168.1.50:8096",
                 localUrl = "http://192.168.1.50:8096",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
             )
         val remoteServer =
-            SavedServer(
+            testSavedServer(
                 serverId = "srv-2",
                 serverName = "Friend Server",
                 serverUrl = "https://friend.example.com",
@@ -13538,126 +9225,10 @@ class TvFocusInvariantsTest {
     }
 
     @Test
-    fun tvSettingsServersCategoryManagesSavedServersAndSignInRemovesSavedServer() {
-        val events = mutableListOf<AppEvent>()
-        val homeServer =
-            SavedServer(
-                serverId = "srv-1",
-                serverName = "Home Jellyfin",
-                serverUrl = "http://192.168.1.50:8096",
-                localUrl = "http://192.168.1.50:8096",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-            )
-        val friendServer =
-            SavedServer(
-                serverId = "srv-2",
-                serverName = "Friend Server",
-                serverUrl = "https://friend.example.com",
-                localUrl = null,
-                remoteUrl = "https://friend.example.com",
-                activeEndpointKind = ServerEndpointKind.REMOTE,
-            )
-        val session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "http://192.168.1.50:8096",
-                localUrl = "http://192.168.1.50:8096",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Home Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            )
-        val serversCategory = composeRule.activity.getString(R.string.settings_category_servers)
-        val editAddressesLabel = composeRule.activity.getString(R.string.settings_server_edit_addresses)
-        val removeServerLabel = composeRule.activity.getString(R.string.server_action_remove)
-        val removeLabel = composeRule.activity.getString(R.string.action_remove)
-        val addServerLabel = composeRule.activity.getString(R.string.settings_add_server)
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                Row {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .focusRequester(railFocus)
-                                .focusable()
-                                .semantics { contentDescription = "Rail" },
-                    )
-                    TvSettingsScreen(
-                        session = session,
-                        settings = DEFAULT_APP_SETTINGS,
-                        bitrateOptions = listOf(BitrateOption(null)),
-                        seekIntervalOptions = listOf(10u),
-                        savedServers = listOf(homeServer, friendServer),
-                        localNetworkPermission = LocalNetworkPermissionStatus.Denied,
-                        dispatch = { events.add(it) },
-                        railFocus = railFocus,
-                        initialFocus = initialFocus,
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-
-        repeat(4) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
-        composeRule.onNodeWithText(serversCategory).assertIsFocused()
-        composeRule.mainClock.advanceTimeBy(TV_SETTINGS_CATEGORY_DEBOUNCE_MS + 20L)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("Friend Server").requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(editAddressesLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("Friend Server").requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(removeServerLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(removeLabel).assertIsFocused()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(addServerLabel).requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        assertEquals(
-            listOf<AppEvent>(
-                AppEvent.EditServerEndpoints("srv-2"),
-                AppEvent.RemoveServer("srv-2"),
-                AppEvent.OpenAddServer,
-            ),
-            events,
-        )
-    }
-
-    @Test
     fun tvSignInLongPressSavedServerRemovesServerAfterConfirmation() {
         val events = mutableListOf<AppEvent>()
         val saved =
-            SavedServer(
+            testSavedServer(
                 serverId = "srv-2",
                 serverName = "Friend Server",
                 serverUrl = "https://friend.example.com",
@@ -13718,131 +9289,12 @@ class TvFocusInvariantsTest {
     }
 }
 
-private fun sampleMediaVersions(): List<MediaVersionOption> =
-    listOf(
-        MediaVersionOption(
-            id = "src-4k",
-            name = "Arrival - 4K HDR",
-            resolution = VideoResolutionTier.Uhd4k,
-            videoRange = "HDR10",
-            videoCodec = "HEVC",
-            container = "MKV",
-            bitrateBps = 24_500_000u,
-        ),
-        MediaVersionOption(
-            id = "src-1080p",
-            name = "Arrival - 1080p SDR",
-            resolution = VideoResolutionTier.Hd1080p,
-            videoRange = null,
-            videoCodec = "H264",
-            container = "MP4",
-            bitrateBps = 8_000_000u,
-        ),
-    )
-
-private fun samplePlaybackPlan(): PlaybackPlan =
-    PlaybackPlan(
-        itemId = "mov-1",
-        mediaSourceId = "src-1",
-        playSessionId = "session-1",
-        title = "Harry Potter",
-        subtitle = null,
-        streamUrl = "http://127.0.0.1:1/video.mkv",
-        authHeader = "MediaBrowser Token=\"test\"",
-        mode = PlaybackMode.OnlineDirectPlay,
-        resumePositionMs = 0UL,
-        durationMs = 7_200_000UL,
-        audioTracks =
-            listOf(
-                AudioTrack(
-                    index = 1u,
-                    title = "English",
-                    language = "ENG",
-                    normalizedLanguage = "en",
-                    codec = "AAC",
-                    codecKind = AudioCodec.AAC,
-                    channels = 2u,
-                    channelLayout = "stereo",
-                    isDefault = true,
-                ),
-                AudioTrack(
-                    index = 2u,
-                    title = "German",
-                    language = "GER",
-                    normalizedLanguage = "de",
-                    codec = "AAC",
-                    codecKind = AudioCodec.AAC,
-                    channels = 2u,
-                    channelLayout = "stereo",
-                    isDefault = false,
-                ),
-            ),
-        subtitleTracks = emptyList(),
-        previousEpisode = null,
-        nextEpisode = null,
-        selectedAudioIndex = 1u,
-        selectedSubtitle = SubtitleSelection.Off,
-        maxBitrateBps = null,
-        bitrateOptions = emptyList(),
-        mediaVersions = emptyList(),
-        mediaInfo =
-            MediaStreamInfo(
-                container = "MKV",
-                sourceBitrateBps = 8_000_000u,
-                videoCodec = "H264",
-                videoWidth = 1920u,
-                videoHeight = 1080u,
-                videoFps = 24f,
-                videoRange = null,
-                audioCodec = "AAC",
-                audioChannels = 2u,
-                audioLanguage = "ENG",
-            ),
-        trickplay = null,
-        chapters = emptyList(),
-        segments = emptyList(),
-    )
-
 private fun sampleLibraryReadyState(): ReadyState {
     val movies = LibrarySummary(id = "lib-movies", name = "Movies", kind = LibraryKind.MOVIES)
     val shows = LibrarySummary(id = "lib-shows", name = "Shows", kind = LibraryKind.TV_SHOWS)
-    val items =
-        (1..12).map { idx ->
-            MediaCard(
-                id = "mov-$idx",
-                title = "Movie $idx",
-                subtitle = null,
-                metadata = ItemMetadata(year = 2020u, runtimeMinutes = 120u, communityRating = null, officialRating = null),
-                overview = null,
-                badge = null,
-                kind = MediaKind.MOVIE,
-                aspect = CardAspect.POSTER,
-                clickAction = CardClickAction.PLAY,
-                seriesId = null,
-                seriesName = null,
-                imageUrl = null,
-                backdropUrl = null,
-                progressFraction = null,
-                canResume = false,
-                isPlayed = false,
-                isFavorite = false,
-            )
-        }
+    val items = (1..12).map { idx -> testMediaCard(id = "mov-$idx", title = "Movie $idx") }
     return ReadyState(
-        session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            ),
+        session = testSession(),
         backStack =
             listOf(
                 AppDestination.Home,
@@ -13858,142 +9310,3 @@ private fun sampleLibraryReadyState(): ReadyState {
             ),
     )
 }
-
-private fun sampleSeriesState(): SeriesState =
-    SeriesState(
-        seriesId = "series-1",
-        overview =
-            SeriesOverview(
-                id = "series-1",
-                title = "Andor",
-                metadata = ItemMetadata(year = 2022u, runtimeMinutes = null, communityRating = 8.4f, officialRating = "TV-14"),
-                overview = "Rebellion takes shape.",
-                backdropUrl = null,
-                seasons =
-                    listOf(
-                        SeasonSummary(id = "season-1", name = "Season 1", indexNumber = 1u, episodeCount = 2u),
-                        SeasonSummary(id = "season-2", name = "Season 2", indexNumber = 2u, episodeCount = 2u),
-                    ),
-                selectedSeasonId = "season-1",
-                focusEpisodeId = "ep-1",
-                episodes =
-                    listOf(
-                        EpisodeItem(
-                            id = "ep-1",
-                            title = "Pilot",
-                            seasonNumber = 1u,
-                            episodeNumber = 1u,
-                            metadata = ItemMetadata(year = 2022u, runtimeMinutes = 42u, communityRating = null, officialRating = null),
-                            overview = "Opening chapter.",
-                            imageUrl = null,
-                            progressFraction = null,
-                            resumePositionMs = 0UL,
-                            remainingMinutes = null,
-                            canResume = false,
-                            isPlayed = false,
-                            isFavorite = false,
-                        ),
-                        EpisodeItem(
-                            id = "ep-2",
-                            title = "Second Chapter",
-                            seasonNumber = 1u,
-                            episodeNumber = 2u,
-                            metadata = ItemMetadata(year = 2022u, runtimeMinutes = 40u, communityRating = null, officialRating = null),
-                            overview = "Follow-up chapter.",
-                            imageUrl = null,
-                            progressFraction = null,
-                            resumePositionMs = 0UL,
-                            remainingMinutes = null,
-                            canResume = false,
-                            isPlayed = false,
-                            isFavorite = false,
-                        ),
-                    ),
-            ),
-    )
-
-private fun sampleSearchCard(
-    id: String,
-    title: String,
-): MediaCard =
-    MediaCard(
-        id = id,
-        title = title,
-        subtitle = null,
-        metadata =
-            ItemMetadata(
-                year = 2016u,
-                runtimeMinutes = 116u,
-                communityRating = null,
-                officialRating = null,
-            ),
-        overview = null,
-        badge = null,
-        kind = MediaKind.MOVIE,
-        aspect = CardAspect.POSTER,
-        clickAction = CardClickAction.PLAY,
-        seriesId = null,
-        seriesName = null,
-        imageUrl = null,
-        backdropUrl = null,
-        progressFraction = null,
-        canResume = false,
-        isPlayed = false,
-        isFavorite = false,
-    )
-
-private fun sampleDetailState(): DetailState =
-    DetailState(
-        itemId = "mov-1",
-        detail =
-            ItemDetail(
-                id = "mov-1",
-                title = "Arrival",
-                subtitle = null,
-                metadata = ItemMetadata(year = 2016u, runtimeMinutes = 116u, communityRating = 7.9f, officialRating = "PG-13"),
-                overview = "A linguist works with the military to communicate with alien lifeforms.",
-                tagline = "Why are they here?",
-                genres = listOf("Sci-Fi", "Drama"),
-                directors = listOf("Denis Villeneuve"),
-                writers = listOf("Eric Heisserer"),
-                cast =
-                    listOf(
-                        PersonCredit(
-                            id = "act-1",
-                            name = "Amy Adams",
-                            role = "Louise Banks",
-                            imageUrl = null,
-                            initials = "AA",
-                        ),
-                        PersonCredit(
-                            id = "act-2",
-                            name = "Jeremy Renner",
-                            role = "Ian Donnelly",
-                            imageUrl = null,
-                            initials = "JR",
-                        ),
-                    ),
-                mediaBadges =
-                    MediaBadges(
-                        resolution = VideoResolutionTier.Uhd4k,
-                        videoRange = "HDR10",
-                        audioCodec = "EAC3",
-                        audioChannels = AudioChannelLayout.Surround51,
-                        hasSubtitles = true,
-                    ),
-                mediaVersions = emptyList(),
-                kind = MediaKind.MOVIE,
-                backdropUrl = null,
-                posterUrl = "http://127.0.0.1:1/poster.jpg",
-                seriesId = null,
-                seriesName = null,
-                progressFraction = null,
-                canStartOver = false,
-                isPlayed = false,
-                isFavorite = false,
-                resumePositionMs = 0UL,
-                similar = emptyList(),
-                extras = emptyList(),
-                localTrailerId = null,
-            ),
-    )

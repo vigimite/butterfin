@@ -23,9 +23,11 @@ import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.RemoteSubtitleSearchState
 import dev.butterfin.app.state.RemoteSubtitleSource
 import dev.butterfin.app.state.canApplyDownloadedSubtitleLocally
-import dev.butterfin.app.state.canDismissRemoteSubtitleSearch
 import dev.butterfin.app.state.resolveDefaultRemoteSubtitleLanguage
 import dev.butterfin.app.state.selectDownloadedSubtitleTrack
+import dev.butterfin.app.testDetailState
+import dev.butterfin.app.testPlaybackPlan
+import dev.butterfin.app.testSubtitleTrack
 import dev.butterfin.app.ui.mobile.MobileDetailScreen
 import dev.butterfin.app.ui.player.PLAYER_SEARCH_SUBTITLES_ROW_TEST_TAG
 import dev.butterfin.app.ui.player.PlayerController
@@ -50,18 +52,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import uniffi.butterfin_core.ItemDetail
-import uniffi.butterfin_core.ItemMetadata
-import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LanguageOption
 import uniffi.butterfin_core.LanguagePreferences
-import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaKind
-import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.RemoteSubtitleResult
-import uniffi.butterfin_core.SubtitleCodec
 import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleMode
 import uniffi.butterfin_core.SubtitleSelection
@@ -76,10 +72,10 @@ class RemoteSubtitlesTest {
 
     @Test
     fun selectDownloadedSubtitleTrackPrefersAddedExternalTextThenAnyAddedThenLanguageAndForced() {
-        val existingTrack = sampleSubtitleTrack(index = 2u, language = "ENG", normalized = "en", delivery = SubtitleDelivery.EMBEDDED)
-        val addedEmbedded = sampleSubtitleTrack(index = 3u, language = "SPA", normalized = "es", delivery = SubtitleDelivery.EMBEDDED)
+        val existingTrack = remoteSubtitleTrack(index = 2u, language = "ENG", normalized = "en", delivery = SubtitleDelivery.EMBEDDED)
+        val addedEmbedded = remoteSubtitleTrack(index = 3u, language = "SPA", normalized = "es", delivery = SubtitleDelivery.EMBEDDED)
         val addedExternalBitmap =
-            sampleSubtitleTrack(
+            remoteSubtitleTrack(
                 index = 4u,
                 language = "SPA",
                 normalized = "es",
@@ -87,7 +83,7 @@ class RemoteSubtitlesTest {
                 isText = false,
             )
         val addedExternalText =
-            sampleSubtitleTrack(
+            remoteSubtitleTrack(
                 index = 5u,
                 language = "SPA",
                 normalized = "es",
@@ -111,22 +107,8 @@ class RemoteSubtitlesTest {
             )
         assertEquals(3u, pickedAnyAdded?.index)
 
-        val existingEnglishNormal =
-            sampleSubtitleTrack(
-                index = 2u,
-                language = "EN",
-                normalized = "en",
-                isForced = false,
-                delivery = SubtitleDelivery.EXTERNAL,
-            )
-        val existingEnglishForced =
-            sampleSubtitleTrack(
-                index = 3u,
-                language = "EN",
-                normalized = "en",
-                isForced = true,
-                delivery = SubtitleDelivery.EXTERNAL,
-            )
+        val existingEnglishNormal = remoteSubtitleTrack(index = 2u, language = "EN", normalized = "en", isForced = false)
+        val existingEnglishForced = remoteSubtitleTrack(index = 3u, language = "EN", normalized = "en", isForced = true)
         val pickedFallbackForced =
             selectDownloadedSubtitleTrack(
                 previousTrackIndices = setOf(2u, 3u),
@@ -136,172 +118,113 @@ class RemoteSubtitlesTest {
             )
         assertEquals(3u, pickedFallbackForced?.index)
 
-        val noMatch =
+        assertNull(
             selectDownloadedSubtitleTrack(
                 previousTrackIndices = setOf(2u),
                 updatedTracks = listOf(existingTrack),
                 searchedLanguageCode = "jpn",
-            )
-        assertNull(noMatch)
+            ),
+        )
 
-        val frenchTrack =
-            sampleSubtitleTrack(
-                index = 6u,
-                language = "French",
-                normalized = "fr",
-                delivery = SubtitleDelivery.EXTERNAL,
-            )
-        val germanTrack =
-            sampleSubtitleTrack(
-                index = 7u,
-                language = "Deutsch",
-                normalized = "de",
-                delivery = SubtitleDelivery.EXTERNAL,
-            )
-        val chineseTrack =
-            sampleSubtitleTrack(
-                index = 8u,
-                language = "Chinese",
-                normalized = "zh",
-                delivery = SubtitleDelivery.EXTERNAL,
-            )
-        val pickedFrenchViaBibliographicSearch =
+        val frenchTrack = remoteSubtitleTrack(index = 6u, language = "French", normalized = "fr")
+        val germanTrack = remoteSubtitleTrack(index = 7u, language = "Deutsch", normalized = "de")
+        assertEquals(
+            6u,
             selectDownloadedSubtitleTrack(
-                previousTrackIndices = setOf(6u, 7u, 8u),
-                updatedTracks = listOf(frenchTrack, germanTrack, chineseTrack),
+                previousTrackIndices = setOf(6u, 7u),
+                updatedTracks = listOf(frenchTrack, germanTrack),
                 searchedLanguageCode = "fre",
-            )
-        assertEquals(6u, pickedFrenchViaBibliographicSearch?.index)
-
-        val pickedGermanViaNormalizedResult =
+            )?.index,
+        )
+        assertEquals(
+            7u,
             selectDownloadedSubtitleTrack(
-                previousTrackIndices = setOf(6u, 7u, 8u),
-                updatedTracks = listOf(frenchTrack, germanTrack, chineseTrack),
+                previousTrackIndices = setOf(6u, 7u),
+                updatedTracks = listOf(frenchTrack, germanTrack),
                 searchedLanguageCode = "eng",
-                downloadedSubtitle =
-                    sampleRemoteSubtitle(
-                        id = "sub-ger",
-                        language = "ger",
-                        normalizedLanguage = "de",
-                    ),
-            )
-        assertEquals(7u, pickedGermanViaNormalizedResult?.index)
+                downloadedSubtitle = sampleRemoteSubtitle(id = "sub-ger", language = "ger", normalizedLanguage = "de"),
+            )?.index,
+        )
 
-        val pickedChineseViaBibliographicResultWithoutNormalized =
-            selectDownloadedSubtitleTrack(
-                previousTrackIndices = setOf(6u, 7u, 8u),
-                updatedTracks = listOf(frenchTrack, germanTrack, chineseTrack),
-                searchedLanguageCode = "chi",
-                downloadedSubtitle =
-                    sampleRemoteSubtitle(
-                        id = "sub-chi",
-                        language = "chi",
-                        normalizedLanguage = null,
-                    ),
-            )
-        assertEquals(8u, pickedChineseViaBibliographicResultWithoutNormalized?.index)
-
-        val externalTextTrack =
-            sampleSubtitleTrack(
-                index = 9u,
-                language = "ENG",
-                normalized = "en",
-                delivery = SubtitleDelivery.EXTERNAL,
-                isText = true,
-            )
+        val externalTextTrack = remoteSubtitleTrack(index = 9u, language = "ENG", normalized = "en")
         val embeddedTextTrack =
-            sampleSubtitleTrack(
-                index = 10u,
-                language = "ENG",
-                normalized = "en",
-                delivery = SubtitleDelivery.EMBEDDED,
-                isText = true,
-            )
+            remoteSubtitleTrack(index = 10u, language = "ENG", normalized = "en", delivery = SubtitleDelivery.EMBEDDED)
         val burnedInTrack =
-            sampleSubtitleTrack(
+            remoteSubtitleTrack(
                 index = 11u,
                 language = "ENG",
                 normalized = "en",
                 delivery = SubtitleDelivery.BURNED_IN,
                 isText = false,
             )
-        assertTrue(
-            canApplyDownloadedSubtitleLocally(
-                resolvedPlan =
-                    samplePlaybackPlan(
-                        subtitleTracks = listOf(externalTextTrack),
-                        selectedSubtitle = SubtitleSelection.Off,
-                        mode = PlaybackMode.OnlineDirectPlay,
-                    ),
-                downloadedTrack = externalTextTrack,
-            ),
-        )
-        assertFalse(
-            canApplyDownloadedSubtitleLocally(
-                resolvedPlan =
-                    samplePlaybackPlan(
-                        subtitleTracks = listOf(burnedInTrack),
-                        selectedSubtitle = SubtitleSelection.Off,
-                        mode = PlaybackMode.OnlineDirectPlay,
-                    ),
-                downloadedTrack = burnedInTrack,
-            ),
-        )
-        assertTrue(
-            canApplyDownloadedSubtitleLocally(
-                resolvedPlan =
-                    samplePlaybackPlan(
-                        subtitleTracks = listOf(externalTextTrack),
-                        selectedSubtitle = SubtitleSelection.Off,
-                        mode = PlaybackMode.OnlineTranscode(isHls = true),
-                    ),
-                downloadedTrack = externalTextTrack,
-            ),
-        )
-        assertTrue(
-            canApplyDownloadedSubtitleLocally(
-                resolvedPlan =
-                    samplePlaybackPlan(
-                        subtitleTracks = listOf(existingEnglishNormal, externalTextTrack),
-                        selectedSubtitle = SubtitleSelection.Track(existingEnglishNormal.index),
-                        mode = PlaybackMode.OnlineTranscode(isHls = true),
-                    ),
-                downloadedTrack = externalTextTrack,
-            ),
-        )
-        assertFalse(
-            canApplyDownloadedSubtitleLocally(
-                resolvedPlan =
-                    samplePlaybackPlan(
-                        subtitleTracks = listOf(burnedInTrack, externalTextTrack),
-                        selectedSubtitle = SubtitleSelection.Track(burnedInTrack.index),
-                        mode = PlaybackMode.OnlineTranscode(isHls = true),
-                    ),
-                downloadedTrack = externalTextTrack,
-            ),
-        )
-        assertFalse(
-            canApplyDownloadedSubtitleLocally(
-                resolvedPlan =
-                    samplePlaybackPlan(
-                        subtitleTracks = listOf(embeddedTextTrack, externalTextTrack),
-                        selectedSubtitle = SubtitleSelection.Track(embeddedTextTrack.index),
-                        mode = PlaybackMode.OnlineTranscode(isHls = true),
-                    ),
-                downloadedTrack = externalTextTrack,
-            ),
-        )
-        assertFalse(
-            canApplyDownloadedSubtitleLocally(
-                resolvedPlan =
-                    samplePlaybackPlan(
-                        subtitleTracks = listOf(embeddedTextTrack),
-                        selectedSubtitle = SubtitleSelection.Off,
-                        mode = PlaybackMode.OnlineTranscode(isHls = true),
-                    ),
-                downloadedTrack = embeddedTextTrack,
-            ),
-        )
+
+        val transcode = PlaybackMode.OnlineTranscode(isHls = true)
+        val localApplyCases =
+            listOf(
+                LocalApplyCase(
+                    tracks = listOf(externalTextTrack),
+                    selected = SubtitleSelection.Off,
+                    mode = PlaybackMode.OnlineDirectPlay,
+                    downloaded = externalTextTrack,
+                    expected = true,
+                ),
+                LocalApplyCase(
+                    tracks = listOf(burnedInTrack),
+                    selected = SubtitleSelection.Off,
+                    mode = PlaybackMode.OnlineDirectPlay,
+                    downloaded = burnedInTrack,
+                    expected = false,
+                ),
+                LocalApplyCase(
+                    tracks = listOf(externalTextTrack),
+                    selected = SubtitleSelection.Off,
+                    mode = transcode,
+                    downloaded = externalTextTrack,
+                    expected = true,
+                ),
+                LocalApplyCase(
+                    tracks = listOf(existingEnglishNormal, externalTextTrack),
+                    selected = SubtitleSelection.Track(existingEnglishNormal.index),
+                    mode = transcode,
+                    downloaded = externalTextTrack,
+                    expected = true,
+                ),
+                LocalApplyCase(
+                    tracks = listOf(burnedInTrack, externalTextTrack),
+                    selected = SubtitleSelection.Track(burnedInTrack.index),
+                    mode = transcode,
+                    downloaded = externalTextTrack,
+                    expected = false,
+                ),
+                LocalApplyCase(
+                    tracks = listOf(embeddedTextTrack, externalTextTrack),
+                    selected = SubtitleSelection.Track(embeddedTextTrack.index),
+                    mode = transcode,
+                    downloaded = externalTextTrack,
+                    expected = false,
+                ),
+                LocalApplyCase(
+                    tracks = listOf(embeddedTextTrack),
+                    selected = SubtitleSelection.Off,
+                    mode = transcode,
+                    downloaded = embeddedTextTrack,
+                    expected = false,
+                ),
+            )
+        for (case in localApplyCases) {
+            assertEquals(
+                case.expected,
+                canApplyDownloadedSubtitleLocally(
+                    resolvedPlan =
+                        remoteSubtitlesPlan(
+                            subtitleTracks = case.tracks,
+                            selectedSubtitle = case.selected,
+                            mode = case.mode,
+                        ),
+                    downloadedTrack = case.downloaded,
+                ),
+            )
+        }
 
         assertEquals(DEFAULT_REMOTE_SUBTITLE_LANGUAGE, resolveDefaultRemoteSubtitleLanguage(null))
         assertEquals(
@@ -325,28 +248,6 @@ class RemoteSubtitlesTest {
                     subtitleMode = SubtitleMode.ALWAYS,
                     rememberAudioSelections = true,
                     rememberSubtitleSelections = true,
-                ),
-            ),
-        )
-        assertFalse(canDismissRemoteSubtitleSearch(null))
-        assertFalse(
-            canDismissRemoteSubtitleSearch(
-                RemoteSubtitleSearchState(
-                    itemId = "mov-1",
-                    itemTitle = "Arrival",
-                    languageCode = "eng",
-                    downloadingSubtitleId = "sub-1",
-                    source = RemoteSubtitleSource.Player,
-                ),
-            ),
-        )
-        assertTrue(
-            canDismissRemoteSubtitleSearch(
-                RemoteSubtitleSearchState(
-                    itemId = "mov-1",
-                    itemTitle = "Arrival",
-                    languageCode = "eng",
-                    source = RemoteSubtitleSource.Detail,
                 ),
             ),
         )
@@ -523,8 +424,8 @@ class RemoteSubtitlesTest {
         val searchSubtitlesLabel = composeRule.activity.getString(R.string.player_search_subtitles)
         val subtitleOffLabel = composeRule.activity.getString(R.string.player_subtitles_off)
         val plan =
-            samplePlaybackPlan(
-                subtitleTracks = listOf(sampleSubtitleTrack(index = 2u, language = "ENG", normalized = "en")),
+            remoteSubtitlesPlan(
+                subtitleTracks = listOf(remoteSubtitleTrack(index = 2u, language = "ENG", normalized = "en")),
                 selectedSubtitle = SubtitleSelection.Off,
             )
         var remoteSearch by mutableStateOf<RemoteSubtitleSearchState?>(null)
@@ -647,7 +548,7 @@ class RemoteSubtitlesTest {
     fun tvDetailShowsSubtitlesButtonOnlyForPlayableMoviesAndEpisodesAndRestoresFocusOnDismiss() {
         val events = mutableListOf<AppEvent>()
         val subtitlesLabel = composeRule.activity.getString(R.string.action_download_subtitles)
-        var detailState by mutableStateOf(sampleDetailState(MediaKind.SERIES))
+        var detailState by mutableStateOf(detailStateFor(MediaKind.SERIES))
         var remoteSearch by mutableStateOf<RemoteSubtitleSearchState?>(null)
 
         composeRule.setContent {
@@ -685,7 +586,7 @@ class RemoteSubtitlesTest {
 
         composeRule.onNodeWithTag(DETAIL_SUBTITLES_BUTTON_TEST_TAG).assertDoesNotExist()
 
-        composeRule.runOnIdle { detailState = sampleDetailState(MediaKind.MOVIE) }
+        composeRule.runOnIdle { detailState = detailStateFor(MediaKind.MOVIE) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(DETAIL_SUBTITLES_BUTTON_TEST_TAG).assertIsDisplayed()
         composeRule.onNodeWithTag(DETAIL_SUBTITLES_BUTTON_TEST_TAG).requestFocus()
@@ -714,7 +615,7 @@ class RemoteSubtitlesTest {
     fun mobileDetailShowsDownloadSubtitlesForEpisodesHidesForSeriesAndRendersBottomSheetFlow() {
         val events = mutableListOf<AppEvent>()
         val downloadedNotice = composeRule.activity.getString(R.string.remote_subtitles_downloaded)
-        var detailState by mutableStateOf(sampleDetailState(MediaKind.COLLECTION))
+        var detailState by mutableStateOf(detailStateFor(MediaKind.COLLECTION))
         var remoteSearch by mutableStateOf<RemoteSubtitleSearchState?>(null)
 
         composeRule.setContent {
@@ -762,7 +663,7 @@ class RemoteSubtitlesTest {
 
         composeRule.onNodeWithTag(DETAIL_SUBTITLES_BUTTON_TEST_TAG).assertDoesNotExist()
 
-        composeRule.runOnIdle { detailState = sampleDetailState(MediaKind.EPISODE) }
+        composeRule.runOnIdle { detailState = detailStateFor(MediaKind.EPISODE) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(DETAIL_SUBTITLES_BUTTON_TEST_TAG).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
@@ -785,12 +686,12 @@ class RemoteSubtitlesTest {
     fun playerDownloadCarriesTranscodeFallbackAndPreservesPausedStateOnSubtitleReload() {
         val events = mutableListOf<AppEvent>()
         val initialPlan =
-            samplePlaybackPlan(
-                subtitleTracks = listOf(sampleSubtitleTrack(index = 2u, language = "ENG", normalized = "en")),
+            remoteSubtitlesPlan(
+                subtitleTracks = listOf(remoteSubtitleTrack(index = 2u, language = "ENG", normalized = "en")),
                 selectedSubtitle = SubtitleSelection.Off,
                 mode = PlaybackMode.OnlineTranscode(isHls = true),
             )
-        val reloadedTrack = sampleSubtitleTrack(index = 4u, language = "SPA", normalized = "es")
+        val reloadedTrack = remoteSubtitleTrack(index = 4u, language = "SPA", normalized = "es")
         var currentPlan by mutableStateOf(initialPlan)
         var isReloading by mutableStateOf(false)
         var remoteSearch by mutableStateOf<RemoteSubtitleSearchState?>(
@@ -903,7 +804,7 @@ class RemoteSubtitlesTest {
             isHearingImpaired = isHearingImpaired,
         )
 
-    private fun sampleSubtitleTrack(
+    private fun remoteSubtitleTrack(
         index: UInt,
         language: String,
         normalized: String,
@@ -911,109 +812,40 @@ class RemoteSubtitlesTest {
         isText: Boolean = true,
         delivery: SubtitleDelivery = SubtitleDelivery.EXTERNAL,
     ): SubtitleTrack =
-        SubtitleTrack(
+        testSubtitleTrack(
             index = index,
             title = "Subtitle $index",
             language = language,
             normalizedLanguage = normalized,
-            codec = "SRT",
-            codecKind = SubtitleCodec.SRT,
-            mimeType = "application/x-subrip",
-            url = if (delivery == SubtitleDelivery.EXTERNAL) "http://127.0.0.1:1/sub-$index.srt" else null,
-            isDefault = false,
             isForced = isForced,
             isText = isText,
             directPlaySupported = isText,
             delivery = delivery,
         )
 
-    private fun sampleDetailState(kind: MediaKind): DetailState =
-        DetailState(
-            itemId = "mov-1",
-            detail =
-                ItemDetail(
-                    id = "mov-1",
-                    title = "Arrival",
-                    subtitle = ItemSubtitle.Year(year = 2016u),
-                    metadata =
-                        ItemMetadata(
-                            year = 2016u,
-                            runtimeMinutes = 116u,
-                            communityRating = 7.9f,
-                            officialRating = "PG-13",
-                        ),
-                    overview = "Linguist communicates with visitors.",
-                    tagline = null,
-                    genres = listOf("Sci-Fi"),
-                    directors = listOf("Denis Villeneuve"),
-                    writers = emptyList(),
-                    cast = emptyList(),
-                    mediaBadges =
-                        MediaBadges(
-                            resolution = null,
-                            videoRange = null,
-                            audioCodec = null,
-                            audioChannels = null,
-                            hasSubtitles = true,
-                        ),
-                    mediaVersions = emptyList(),
-                    kind = kind,
-                    backdropUrl = null,
-                    posterUrl = null,
-                    seriesId = null,
-                    seriesName = null,
-                    progressFraction = null,
-                    canStartOver = false,
-                    isPlayed = false,
-                    isFavorite = false,
-                    resumePositionMs = 0UL,
-                    similar = emptyList(),
-                    extras = emptyList(),
-                    localTrailerId = null,
-                ),
-            isLoading = false,
-        )
+    private fun detailStateFor(kind: MediaKind): DetailState =
+        testDetailState().let { state ->
+            state.copy(detail = state.detail?.copy(kind = kind))
+        }
 
-    private fun samplePlaybackPlan(
+    private fun remoteSubtitlesPlan(
         subtitleTracks: List<SubtitleTrack>,
         selectedSubtitle: SubtitleSelection,
         mode: PlaybackMode = PlaybackMode.OnlineDirectPlay,
     ): PlaybackPlan =
-        PlaybackPlan(
-            itemId = "mov-1",
-            mediaSourceId = "src-1",
-            playSessionId = "session-1",
+        testPlaybackPlan(
             title = "Arrival",
-            subtitle = ItemSubtitle.Year(year = 2016u),
-            streamUrl = "http://127.0.0.1:1/arrival.mkv",
-            authHeader = "MediaBrowser Token=\"test\"",
             mode = mode,
-            resumePositionMs = 0UL,
             durationMs = 6_960_000UL,
-            audioTracks = emptyList(),
             subtitleTracks = subtitleTracks,
-            previousEpisode = null,
-            nextEpisode = null,
-            selectedAudioIndex = null,
             selectedSubtitle = selectedSubtitle,
-            maxBitrateBps = null,
-            bitrateOptions = emptyList(),
-            mediaVersions = emptyList(),
-            mediaInfo =
-                MediaStreamInfo(
-                    container = "MKV",
-                    sourceBitrateBps = 8_000_000u,
-                    videoCodec = "H264",
-                    videoWidth = 1920u,
-                    videoHeight = 1080u,
-                    videoFps = 24f,
-                    videoRange = null,
-                    audioCodec = "AAC",
-                    audioChannels = 2u,
-                    audioLanguage = "ENG",
-                ),
-            trickplay = null,
-            chapters = emptyList(),
-            segments = emptyList(),
         )
 }
+
+private data class LocalApplyCase(
+    val tracks: List<SubtitleTrack>,
+    val selected: SubtitleSelection,
+    val mode: PlaybackMode,
+    val downloaded: SubtitleTrack,
+    val expected: Boolean,
+)

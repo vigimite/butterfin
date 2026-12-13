@@ -635,12 +635,6 @@ internal class SyncOffsetTextRenderer(
     private var resolutionEpoch: Long = 0L
     private var lastEmittedCues: List<Cue> = emptyList()
 
-    internal var cueResolutionCount: Int = 0
-        private set
-
-    internal var cueDecodeCount: Int = 0
-        private set
-
     internal val bufferedPacketCount: Int
         get() = cueWindow.size
 
@@ -1072,7 +1066,6 @@ internal class SyncOffsetTextRenderer(
     }
 
     private fun resolveActiveCues(shiftedPositionUs: Long): List<Cue> {
-        cueResolutionCount += 1
         resolutionEpoch += 1L
         val currentEpoch = resolutionEpoch
         var activeBitmapBytes = 0
@@ -1174,7 +1167,6 @@ internal class SyncOffsetTextRenderer(
     private fun ensureDecoded(packet: BufferedCuePacket): CuesWithTiming? {
         packet.decoded?.let { return it }
         val bytes = packet.encodedBytes ?: return null
-        cueDecodeCount += 1
         val decoded = cueDecoder.decode(packet.startTimeUs, bytes, 0, bytes.size)
         val bitmapBytes = estimateBitmapBytes(decoded.cues)
         packet.decoded = decoded

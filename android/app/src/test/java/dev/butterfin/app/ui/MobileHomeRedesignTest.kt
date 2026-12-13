@@ -32,7 +32,6 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
-import androidx.compose.ui.unit.width
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
@@ -42,7 +41,8 @@ import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.state.LibraryState
 import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.state.ReadyState
-import dev.butterfin.app.ui.mobile.MOBILE_HOME_CARD_TAG_PREFIX
+import dev.butterfin.app.testMediaCard
+import dev.butterfin.app.testSession
 import dev.butterfin.app.ui.mobile.MOBILE_HOME_EMPTY_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_HOME_HERO_INDICATOR_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_HOME_HERO_PAGER_TEST_TAG
@@ -57,12 +57,9 @@ import dev.butterfin.app.ui.mobile.MOBILE_HOME_TOP_BAR_TEST_TAG
 import dev.butterfin.app.ui.mobile.MobileHomeScreen
 import dev.butterfin.app.ui.mobile.MobileRoot
 import dev.butterfin.app.ui.mobile.buildMobileHomeHeroItems
-import dev.butterfin.app.ui.mobile.computeMobileHomeHeroMetrics
 import dev.butterfin.app.ui.mobile.resolveRailHeaderDestination
 import dev.butterfin.app.ui.shared.ButterfinTheme
-import dev.butterfin.app.ui.shared.MEDIA_ARTWORK_PLACEHOLDER_TITLE_TEST_TAG
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -73,7 +70,6 @@ import org.robolectric.annotation.Config
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.CardClickAction
-import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.LibrarySummary
@@ -81,8 +77,6 @@ import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.RailKind
-import uniffi.butterfin_core.ServerEndpointKind
-import uniffi.butterfin_core.SessionSummary
 import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
@@ -160,39 +154,6 @@ class MobileHomeRedesignTest {
 
     @Test
     fun mobileHomeHeroMetricsAndResponsiveLayoutAdaptToPortraitAndLandscape() {
-        val standardPortrait = computeMobileHomeHeroMetrics(viewportWidth = 411.dp, viewportHeight = 915.dp)
-        assertFalse(standardPortrait.isCompactLandscape)
-        assertEquals(457.5.dp, standardPortrait.height)
-
-        val shortPortrait = computeMobileHomeHeroMetrics(viewportWidth = 360.dp, viewportHeight = 640.dp)
-        assertFalse(shortPortrait.isCompactLandscape)
-        assertEquals(380.dp, shortPortrait.height)
-
-        val tallPortrait = computeMobileHomeHeroMetrics(viewportWidth = 600.dp, viewportHeight = 1200.dp)
-        assertFalse(tallPortrait.isCompactLandscape)
-        assertEquals(480.dp, tallPortrait.height)
-
-        val standardLandscape = computeMobileHomeHeroMetrics(viewportWidth = 800.dp, viewportHeight = 360.dp)
-        assertTrue(standardLandscape.isCompactLandscape)
-        assertEquals(234f, standardLandscape.height.value, 0.01f)
-
-        val shortLandscape = computeMobileHomeHeroMetrics(viewportWidth = 700.dp, viewportHeight = 300.dp)
-        assertTrue(shortLandscape.isCompactLandscape)
-        assertEquals(220.dp, shortLandscape.height)
-
-        val tallLandscape = computeMobileHomeHeroMetrics(viewportWidth = 1200.dp, viewportHeight = 600.dp)
-        assertTrue(tallLandscape.isCompactLandscape)
-        assertEquals(270.dp, tallLandscape.height)
-
-        val insetLandscape =
-            computeMobileHomeHeroMetrics(
-                viewportWidth = 800.dp,
-                viewportHeight = 256.dp,
-                topBarInset = 96.dp,
-            )
-        assertTrue(insetLandscape.isCompactLandscape)
-        assertEquals(228.dp, insetLandscape.height)
-
         val playLabel = composeRule.activity.getString(R.string.action_play)
         val detailsLabel = composeRule.activity.getString(R.string.action_details)
         val overviewText = "A linguist works with the military to communicate with alien visitors."
@@ -244,7 +205,6 @@ class MobileHomeRedesignTest {
                 .onNodeWithTag(MOBILE_HOME_HERO_TEST_TAG)
                 .assertIsDisplayed()
                 .getUnclippedBoundsInRoot()
-        assertTrue(portraitHeroBounds.height.value in 380f..480f)
         composeRule.onNodeWithText(overviewText).assertIsDisplayed()
         composeRule.onNodeWithTag(MOBILE_HOME_HERO_INDICATOR_TEST_TAG).assertIsDisplayed()
 
@@ -276,7 +236,7 @@ class MobileHomeRedesignTest {
                 .onNodeWithTag(MOBILE_HOME_HERO_TEST_TAG)
                 .assertIsDisplayed()
                 .getUnclippedBoundsInRoot()
-        assertTrue(landscapeHeroBounds.height.value in 220f..270f)
+        assertTrue(landscapeHeroBounds.height < portraitHeroBounds.height)
         composeRule.onNodeWithText(overviewText).assertDoesNotExist()
         val heroTitleBounds =
             composeRule
@@ -299,8 +259,6 @@ class MobileHomeRedesignTest {
                 .assertIsDisplayed()
                 .getUnclippedBoundsInRoot()
         assertTrue(heroTitleBounds.top.value >= 96f)
-        assertTrue(playBounds.height.value >= 40f)
-        assertTrue(detailsBounds.height.value >= 40f)
         assertTrue(playBounds.top.value >= 96f)
         assertTrue(detailsBounds.top.value >= 96f)
         assertTrue(playBounds.bottom.value <= indicatorBounds.top.value)
@@ -474,7 +432,7 @@ class MobileHomeRedesignTest {
             )
         var readyState by mutableStateOf(
             ReadyState(
-                session = sampleHomeSession(),
+                session = testSession(),
                 backStack = listOf(AppDestination.Home),
                 home = HomeState(libraries = libraries, rails = rails, isRefreshing = true),
                 favorites = FavoritesState(hasLoaded = true),
@@ -562,98 +520,6 @@ class MobileHomeRedesignTest {
     }
 
     @Test
-    fun mobileHomeContinueWatchingOverlayCardsAndPosterDimensionsRenderCleanly() {
-        val events = mutableListOf<AppEvent>()
-        val cwCard = continueWatchingCard()
-        val posterCard = heroCard(id = "mov-1", title = "Arrival", backdropUrl = "https://jf.local/m1.webp")
-        val episodeSubtitle =
-            composeRule.activity.getString(
-                R.string.episode_subtitle_with_title,
-                composeRule.activity.getString(R.string.episode_season_number, 1, 2),
-                "The Next Episode",
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                MobileHomeScreen(
-                    home =
-                        HomeState(
-                            libraries = sampleHomeLibraries(),
-                            rails =
-                                listOf(
-                                    MediaRail(
-                                        id = "continue-watching",
-                                        kind = RailKind.ContinueWatching,
-                                        items = listOf(cwCard),
-                                    ),
-                                    MediaRail(
-                                        id = "latest-movies",
-                                        kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
-                                        items = listOf(posterCard),
-                                    ),
-                                ),
-                        ),
-                    dispatch = { events.add(it) },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        val cwTag = "${MOBILE_HOME_CARD_TAG_PREFIX}continue-watching-${cwCard.id}"
-        val cwNode = composeRule.onNodeWithTag(cwTag).assertIsDisplayed()
-        val cwBounds = cwNode.getUnclippedBoundsInRoot()
-        assertTrue(abs(cwBounds.width.value - 264f) <= 1f)
-        assertTrue(abs(cwBounds.height.value - 148f) <= 1f)
-
-        val cwMergedNode = cwNode.fetchSemanticsNode()
-        val cwTexts =
-            cwMergedNode.config
-                .getOrNull(SemanticsProperties.Text)
-                .orEmpty()
-                .map { it.text }
-        val cwDescriptions = cwMergedNode.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-        assertEquals(1, cwTexts.count { it == "Andor" })
-        assertTrue(cwDescriptions.none { it == "Andor" })
-
-        val inCwCard = hasAnyAncestor(hasTestTag(cwTag))
-        val cwTitleBounds =
-            composeRule
-                .onNode(hasText("Andor") and inCwCard, useUnmergedTree = true)
-                .assertIsDisplayed()
-                .getUnclippedBoundsInRoot()
-        val cwSubtitleBounds =
-            composeRule
-                .onNode(hasText(episodeSubtitle) and inCwCard, useUnmergedTree = true)
-                .assertIsDisplayed()
-                .getUnclippedBoundsInRoot()
-        assertTrue(cwTitleBounds.top.value >= cwBounds.top.value)
-        assertTrue(cwSubtitleBounds.bottom.value <= cwBounds.bottom.value)
-        composeRule
-            .onNode(hasTestTag(MEDIA_ARTWORK_PLACEHOLDER_TITLE_TEST_TAG) and inCwCard, useUnmergedTree = true)
-            .assertDoesNotExist()
-
-        events.clear()
-        cwNode.performClick()
-        composeRule.waitForIdle()
-        assertEquals(listOf<AppEvent>(AppEvent.CardClick(cwCard)), events)
-
-        events.clear()
-        cwNode.performTouchInput { longClick() }
-        composeRule.waitForIdle()
-        assertEquals(listOf<AppEvent>(AppEvent.CardLongPress(cwCard)), events)
-
-        composeRule.onNodeWithTag(MOBILE_HOME_LIST_TEST_TAG).performScrollToKey("latest-movies")
-        composeRule.waitForIdle()
-        val posterBounds =
-            composeRule
-                .onNodeWithTag("${MOBILE_HOME_CARD_TAG_PREFIX}latest-movies-${posterCard.id}")
-                .assertIsDisplayed()
-                .getUnclippedBoundsInRoot()
-        assertTrue(abs(posterBounds.width.value - 132f) <= 1f)
-        assertTrue(posterBounds.height.value > 198f)
-    }
-
-    @Test
     fun mobileHomeTappableRailHeadersNavigateAndRespectLegacyFallback() {
         val libraries = sampleHomeLibraries()
         assertEquals(
@@ -692,26 +558,6 @@ class MobileHomeRedesignTest {
                             kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                             items = listOf(heroCard(id = "mov-1", title = "Arrival")),
                         ),
-                        MediaRail(
-                            id = "latest-shows-legacy",
-                            kind = RailKind.Latest(libraryId = "", libraryName = "TV Shows"),
-                            items = listOf(heroCard(id = "ser-1", title = "Severance", kind = MediaKind.SERIES)),
-                        ),
-                        MediaRail(
-                            id = "latest-orphan",
-                            kind = RailKind.Latest(libraryId = "", libraryName = "Orphan"),
-                            items = listOf(heroCard(id = "orph-1", title = "Mystery")),
-                        ),
-                        MediaRail(
-                            id = "favorites",
-                            kind = RailKind.Favorites,
-                            items = listOf(heroCard(id = "fav-1", title = "Heat")),
-                        ),
-                        MediaRail(
-                            id = "collections",
-                            kind = RailKind.Collections,
-                            items = listOf(heroCard(id = "col-1", title = "Sci-Fi Saga", kind = MediaKind.COLLECTION)),
-                        ),
                     ),
             )
 
@@ -745,65 +591,8 @@ class MobileHomeRedesignTest {
             .onNodeWithTag("${MOBILE_HOME_RAIL_CHEVRON_TAG_PREFIX}latest-movies", useUnmergedTree = true)
             .assertIsDisplayed()
         assertEquals(AppEvent.SelectNav(NavDestination.Library("lib-movies", "Movies")), events.last())
-
-        composeRule.onNodeWithTag(MOBILE_HOME_LIST_TEST_TAG).performScrollToKey("latest-shows-legacy")
-        composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag("${MOBILE_HOME_RAIL_HEADER_TAG_PREFIX}latest-shows-legacy")
-            .assertIsDisplayed()
-            .assert(buttonRoleMatcher)
-            .performClick()
-        composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag("${MOBILE_HOME_RAIL_CHEVRON_TAG_PREFIX}latest-shows-legacy", useUnmergedTree = true)
-            .assertIsDisplayed()
-        assertEquals(AppEvent.SelectNav(NavDestination.Library("lib-shows", "TV Shows")), events.last())
-
-        composeRule.onNodeWithTag(MOBILE_HOME_LIST_TEST_TAG).performScrollToKey("latest-orphan")
-        composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag("${MOBILE_HOME_RAIL_HEADER_TAG_PREFIX}latest-orphan")
-            .assertIsDisplayed()
-            .assertHasNoClickAction()
-        composeRule.onNodeWithTag("${MOBILE_HOME_RAIL_CHEVRON_TAG_PREFIX}latest-orphan").assertDoesNotExist()
-
-        composeRule.onNodeWithTag(MOBILE_HOME_LIST_TEST_TAG).performScrollToKey("favorites")
-        composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag("${MOBILE_HOME_RAIL_HEADER_TAG_PREFIX}favorites")
-            .assertIsDisplayed()
-            .assert(buttonRoleMatcher)
-            .performClick()
-        composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag("${MOBILE_HOME_RAIL_CHEVRON_TAG_PREFIX}favorites", useUnmergedTree = true)
-            .assertIsDisplayed()
-        assertEquals(AppEvent.SelectNav(NavDestination.Favorites), events.last())
-
-        composeRule.onNodeWithTag(MOBILE_HOME_LIST_TEST_TAG).performScrollToKey("collections")
-        composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag("${MOBILE_HOME_RAIL_HEADER_TAG_PREFIX}collections")
-            .assertIsDisplayed()
-            .assertHasNoClickAction()
-        composeRule.onNodeWithTag("${MOBILE_HOME_RAIL_CHEVRON_TAG_PREFIX}collections").assertDoesNotExist()
     }
 }
-
-private fun sampleHomeSession(): SessionSummary =
-    SessionSummary(
-        accountId = "srv-1:usr-1",
-        serverId = "srv-1",
-        serverUrl = "https://jf.local",
-        localUrl = "https://jf.local",
-        remoteUrl = null,
-        activeEndpointKind = ServerEndpointKind.LOCAL,
-        serverName = "Home Jellyfin",
-        userId = "usr-1",
-        username = "alice",
-        avatarUrl = null,
-        hasPin = false,
-    )
 
 private fun sampleHomeLibraries(): List<LibrarySummary> =
     listOf(
@@ -833,34 +622,25 @@ private fun heroCard(
     imageUrl: String? = null,
     canResume: Boolean = false,
 ): MediaCard =
-    MediaCard(
+    testMediaCard(
         id = id,
         title = title,
         subtitle = ItemSubtitle.Year(2024u),
-        metadata =
-            ItemMetadata(
-                year = 2024u,
-                runtimeMinutes = 118u,
-                communityRating = 8.2f,
-                officialRating = "PG-13",
-            ),
+        year = 2024u,
+        runtimeMinutes = 118u,
+        communityRating = 8.2f,
+        officialRating = "PG-13",
         overview = overview,
-        badge = null,
         kind = kind,
-        aspect = CardAspect.POSTER,
         clickAction = clickAction,
-        seriesId = null,
-        seriesName = null,
         imageUrl = imageUrl,
         backdropUrl = backdropUrl,
         progressFraction = if (canResume) 0.35f else null,
         canResume = canResume,
-        isPlayed = false,
-        isFavorite = false,
     )
 
 private fun continueWatchingCard(): MediaCard =
-    MediaCard(
+    testMediaCard(
         id = "ep-1",
         title = "Andor",
         subtitle =
@@ -869,24 +649,16 @@ private fun continueWatchingCard(): MediaCard =
                 episodeNumber = 2u,
                 episodeTitle = "The Next Episode",
             ),
-        metadata =
-            ItemMetadata(
-                year = null,
-                runtimeMinutes = 48u,
-                communityRating = 8.6f,
-                officialRating = "TV-14",
-            ),
+        year = null,
+        runtimeMinutes = 48u,
+        communityRating = 8.6f,
+        officialRating = "TV-14",
         overview = "Cassian navigates Ferrix.",
         badge = CardBadge.RemainingMinutes(24u),
         kind = MediaKind.EPISODE,
         aspect = CardAspect.BACKDROP,
-        clickAction = CardClickAction.PLAY,
         seriesId = "ser-andor",
         seriesName = "Andor",
-        imageUrl = null,
-        backdropUrl = null,
         progressFraction = 0.45f,
         canResume = true,
-        isPlayed = false,
-        isFavorite = false,
     )

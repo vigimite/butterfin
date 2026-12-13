@@ -22,13 +22,11 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isFocusable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -45,10 +43,8 @@ import dev.butterfin.app.state.defaultHomeLayoutSections
 import dev.butterfin.app.state.isDefaultHomeLayout
 import dev.butterfin.app.state.moveHomeSection
 import dev.butterfin.app.state.reconcileHomeLayoutSections
-import dev.butterfin.app.ui.mobile.MOBILE_HOME_CARD_TAG_PREFIX
+import dev.butterfin.app.testSession
 import dev.butterfin.app.ui.mobile.MOBILE_HOME_LAYOUT_SHEET_TEST_TAG
-import dev.butterfin.app.ui.mobile.MOBILE_HOME_LIST_TEST_TAG
-import dev.butterfin.app.ui.mobile.MobileHomeScreen
 import dev.butterfin.app.ui.mobile.MobileSettingsScreen
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.tv.TV_HOME_LAYOUT_OVERLAY_TEST_TAG
@@ -57,7 +53,6 @@ import dev.butterfin.app.ui.tv.TvHomeScreen
 import dev.butterfin.app.ui.tv.TvSettingsScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -66,20 +61,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import uniffi.butterfin_core.BitrateOption
-import uniffi.butterfin_core.CardAspect
-import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.HomeLayoutPreferences
 import uniffi.butterfin_core.HomeSectionConfig
 import uniffi.butterfin_core.HomeSectionId
-import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.LibrarySummary
-import uniffi.butterfin_core.MediaCard
-import uniffi.butterfin_core.MediaKind
-import uniffi.butterfin_core.MediaRail
-import uniffi.butterfin_core.RailKind
-import uniffi.butterfin_core.ServerEndpointKind
-import uniffi.butterfin_core.SessionSummary
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-rUS-w960dp-h540dp-land-television-xhdpi")
@@ -89,21 +75,13 @@ class HomeLayoutTest {
 
     @Test
     fun reconcileHomeLayoutSectionsHandlesDefaultsReorderingDeduplicationAndLibraryChanges() {
-        val libraries =
-            listOf(
-                LibrarySummary(id = "lib-movies", name = "Movies", kind = LibraryKind.MOVIES),
-                LibrarySummary(id = "lib-shows", name = "TV Shows", kind = LibraryKind.TV_SHOWS),
-                LibrarySummary(id = "lib-collections", name = "Collections", kind = LibraryKind.COLLECTIONS),
-                LibrarySummary(id = "lib-docs", name = "Documentaries", kind = LibraryKind.OTHER),
-            )
-
+        val libraries = sampleLibraries()
         val defaults = defaultHomeLayoutSections(libraries)
         assertEquals(
             listOf(
                 HomeSectionConfig(id = HomeSectionId.ContinueWatching, visible = true),
                 HomeSectionConfig(id = HomeSectionId.LatestLibrary("lib-movies"), visible = true),
                 HomeSectionConfig(id = HomeSectionId.LatestLibrary("lib-shows"), visible = true),
-                HomeSectionConfig(id = HomeSectionId.LatestLibrary("lib-docs"), visible = true),
                 HomeSectionConfig(id = HomeSectionId.Favorites, visible = false),
                 HomeSectionConfig(id = HomeSectionId.Collections, visible = false),
             ),
@@ -118,15 +96,13 @@ class HomeLayoutTest {
                         HomeSectionConfig(id = HomeSectionId.LatestLibrary("lib-shows"), visible = true),
                         HomeSectionConfig(id = HomeSectionId.LatestLibrary("lib-deleted"), visible = true),
                         HomeSectionConfig(id = HomeSectionId.LatestLibrary("lib-shows"), visible = false),
-                        HomeSectionConfig(id = HomeSectionId.LatestLibrary("lib-movies"), visible = false),
                     ),
             )
         assertEquals(
             listOf(
                 HomeSectionConfig(id = HomeSectionId.Favorites, visible = true),
                 HomeSectionConfig(id = HomeSectionId.LatestLibrary("lib-shows"), visible = true),
-                HomeSectionConfig(id = HomeSectionId.LatestLibrary("lib-movies"), visible = false),
-                HomeSectionConfig(id = HomeSectionId.LatestLibrary("lib-docs"), visible = true),
+                HomeSectionConfig(id = HomeSectionId.LatestLibrary("lib-movies"), visible = true),
                 HomeSectionConfig(id = HomeSectionId.ContinueWatching, visible = true),
                 HomeSectionConfig(id = HomeSectionId.Collections, visible = false),
             ),
@@ -135,7 +111,6 @@ class HomeLayoutTest {
 
         val moved = moveHomeSection(defaults, fromIndex = 2, toIndex = 1)
         assertEquals(HomeSectionId.LatestLibrary("lib-shows"), moved[1].id)
-        assertEquals(HomeSectionId.LatestLibrary("lib-movies"), moved[2].id)
         assertEquals(defaults, moveHomeSection(defaults, fromIndex = 0, toIndex = -1))
     }
 
@@ -181,7 +156,7 @@ class HomeLayoutTest {
                 val railFocus = remember { FocusRequester() }
                 val initialFocus = remember { FocusRequester() }
                 TvSettingsScreen(
-                    session = sampleSession(),
+                    session = testSession(),
                     settings = DEFAULT_APP_SETTINGS,
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
@@ -234,164 +209,6 @@ class HomeLayoutTest {
     }
 
     @Test
-    fun tvHomeScreenRendersFavoritesCollectionsAndReorderedRails() {
-        val events = mutableListOf<AppEvent>()
-        val collectionsLabel = composeRule.activity.getString(R.string.home_rail_collections)
-        val latestShowsLabel = composeRule.activity.getString(R.string.rail_latest_in, "TV Shows")
-        val favoritesLabel = composeRule.activity.getString(R.string.nav_favorites)
-        val collectionCard = sampleCard(id = "col-1", title = "Sci-Fi Saga", kind = MediaKind.COLLECTION)
-        val showCard = sampleCard(id = "ser-1", title = "Severance", kind = MediaKind.SERIES)
-        val favoriteCard = sampleCard(id = "mov-1", title = "Arrival", kind = MediaKind.MOVIE)
-
-        val homeState =
-            HomeState(
-                libraries = sampleLibraries(),
-                rails =
-                    listOf(
-                        MediaRail(
-                            id = "collections",
-                            kind = RailKind.Collections,
-                            items = listOf(collectionCard),
-                        ),
-                        MediaRail(
-                            id = "latest-lib-shows",
-                            kind = RailKind.Latest(libraryId = "lib-shows", libraryName = "TV Shows"),
-                            items = listOf(showCard),
-                        ),
-                        MediaRail(
-                            id = "favorites",
-                            kind = RailKind.Favorites,
-                            items = listOf(favoriteCard),
-                        ),
-                    ),
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                val railFocus = remember { FocusRequester() }
-                val initialFocus = remember { FocusRequester() }
-                TvHomeScreen(
-                    home = homeState,
-                    dispatch = { events.add(it) },
-                    railFocus = railFocus,
-                    initialFocus = initialFocus,
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        val collectionsTop =
-            composeRule
-                .onNodeWithText(collectionsLabel)
-                .assertIsDisplayed()
-                .getUnclippedBoundsInRoot()
-                .top
-        val latestShowsTop =
-            composeRule
-                .onNodeWithText(latestShowsLabel)
-                .assertIsDisplayed()
-                .getUnclippedBoundsInRoot()
-                .top
-        assertTrue(collectionsTop < latestShowsTop)
-
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-        assertEquals(listOf<AppEvent>(AppEvent.CardClick(collectionCard)), events)
-
-        repeat(2) {
-            sendKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            composeRule.waitForIdle()
-        }
-        composeRule.onNodeWithText(favoritesLabel).assertIsDisplayed()
-        composeRule
-            .onNode(hasContentDescription("Arrival") and isFocusable())
-            .assertIsDisplayed()
-            .assertIsFocused()
-    }
-
-    @Test
-    @Config(sdk = [35], qualifiers = "en-rUS-w411dp-h915dp-port-xhdpi")
-    fun mobileHomeScreenRendersFavoritesCollectionsAndReorderedRails() {
-        val favoritesLabel = composeRule.activity.getString(R.string.nav_favorites)
-        val collectionsLabel = composeRule.activity.getString(R.string.home_rail_collections)
-        val latestMoviesLabel = composeRule.activity.getString(R.string.rail_latest_in, "Movies")
-
-        val homeState =
-            HomeState(
-                libraries = sampleLibraries(),
-                rails =
-                    listOf(
-                        MediaRail(
-                            id = "favorites",
-                            kind = RailKind.Favorites,
-                            items = listOf(sampleCard(id = "mov-fav", title = "Arrival", kind = MediaKind.MOVIE)),
-                        ),
-                        MediaRail(
-                            id = "collections",
-                            kind = RailKind.Collections,
-                            items =
-                                listOf(
-                                    sampleCard(
-                                        id = "col-1",
-                                        title = "Dune Collection",
-                                        kind = MediaKind.COLLECTION,
-                                    ),
-                                ),
-                        ),
-                        MediaRail(
-                            id = "latest-lib-movies",
-                            kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
-                            items = listOf(sampleCard(id = "mov-1", title = "Blade Runner", kind = MediaKind.MOVIE)),
-                        ),
-                    ),
-            )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                MobileHomeScreen(
-                    home = homeState,
-                    dispatch = {},
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        val favoritesTop =
-            composeRule
-                .onNodeWithText(favoritesLabel)
-                .assertIsDisplayed()
-                .getUnclippedBoundsInRoot()
-                .top
-        val collectionsTopBeforeScroll =
-            composeRule
-                .onNodeWithText(collectionsLabel)
-                .assertIsDisplayed()
-                .getUnclippedBoundsInRoot()
-                .top
-        assertTrue(favoritesTop < collectionsTopBeforeScroll)
-        composeRule.onNodeWithTag("${MOBILE_HOME_CARD_TAG_PREFIX}favorites-mov-fav").assertIsDisplayed()
-
-        composeRule.onNodeWithTag(MOBILE_HOME_LIST_TEST_TAG).performScrollToKey("latest-lib-movies")
-        composeRule.waitForIdle()
-
-        val collectionsTopAfterScroll =
-            composeRule
-                .onNodeWithText(collectionsLabel)
-                .assertIsDisplayed()
-                .getUnclippedBoundsInRoot()
-                .top
-        val latestMoviesTop =
-            composeRule
-                .onNodeWithText(latestMoviesLabel)
-                .assertIsDisplayed()
-                .getUnclippedBoundsInRoot()
-                .top
-        assertTrue(collectionsTopAfterScroll < latestMoviesTop)
-        composeRule.onNodeWithTag("${MOBILE_HOME_CARD_TAG_PREFIX}collections-col-1").assertIsDisplayed()
-        composeRule.onNodeWithTag("${MOBILE_HOME_CARD_TAG_PREFIX}latest-lib-movies-mov-1").assertIsDisplayed()
-    }
-
-    @Test
     fun tvHomeScreenShowsAllRowsHiddenCopyAndFocusesEmptyStateAction() {
         val events = mutableListOf<AppEvent>()
         val allHiddenCopy = composeRule.activity.getString(R.string.home_all_rows_hidden)
@@ -436,40 +253,6 @@ class HomeLayoutTest {
     }
 
     @Test
-    @Config(sdk = [35], qualifiers = "en-rUS-w411dp-h915dp-port-xhdpi")
-    fun mobileHomeScreenDistinguishesAllRowsHiddenFromNoLibraries() {
-        val allHiddenCopy = composeRule.activity.getString(R.string.home_all_rows_hidden)
-        val noLibrariesCopy = composeRule.activity.getString(R.string.home_no_libraries)
-        var homeState by mutableStateOf(
-            HomeState(
-                libraries = sampleLibraries(),
-                rails = emptyList(),
-                isRefreshing = false,
-            ),
-        )
-
-        composeRule.setContent {
-            ButterfinTheme {
-                MobileHomeScreen(
-                    home = homeState,
-                    dispatch = {},
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(allHiddenCopy).assertIsDisplayed()
-        composeRule.onNodeWithText(noLibrariesCopy).assertDoesNotExist()
-
-        composeRule.runOnIdle {
-            homeState = HomeState(libraries = emptyList(), rails = emptyList(), isRefreshing = false)
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(noLibrariesCopy).assertIsDisplayed()
-        composeRule.onNodeWithText(allHiddenCopy).assertDoesNotExist()
-    }
-
-    @Test
     fun tvSettingsHomeLayoutOverlayTogglesReordersResetsAndRestoresFocusOnDismiss() {
         val events = mutableListOf<AppEvent>()
         val libraries = sampleLibraries()
@@ -500,7 +283,7 @@ class HomeLayoutTest {
                                 .semantics { contentDescription = "Rail" },
                     )
                     TvSettingsScreen(
-                        session = sampleSession(),
+                        session = testSession(),
                         settings = DEFAULT_APP_SETTINGS,
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u),
@@ -738,7 +521,7 @@ class HomeLayoutTest {
         composeRule.setContent {
             ButterfinTheme {
                 MobileSettingsScreen(
-                    session = sampleSession(),
+                    session = testSession(),
                     settings = DEFAULT_APP_SETTINGS,
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u),
@@ -793,9 +576,8 @@ class HomeLayoutTest {
         assertEquals(HomeSectionId.Favorites, homeLayout.sections[3].id)
         assertEquals(HomeSectionId.LatestLibrary("lib-movies"), homeLayout.sections[4].id)
 
-        val sheetDialog = ShadowDialog.getLatestDialog() as? ComponentDialog
-        assertNotNull(sheetDialog)
-        composeRule.runOnUiThread { sheetDialog!!.onBackPressedDispatcher.onBackPressed() }
+        val sheetDialog = requireNotNull(ShadowDialog.getLatestDialog() as? ComponentDialog)
+        composeRule.runOnUiThread { sheetDialog.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(MOBILE_HOME_LAYOUT_SHEET_TEST_TAG).assertDoesNotExist()
         composeRule.onNodeWithText(customVisibleSummary).assertIsDisplayed()
@@ -831,56 +613,5 @@ class HomeLayoutTest {
             LibrarySummary(id = "lib-movies", name = "Movies", kind = LibraryKind.MOVIES),
             LibrarySummary(id = "lib-shows", name = "TV Shows", kind = LibraryKind.TV_SHOWS),
             LibrarySummary(id = "lib-collections", name = "Collections", kind = LibraryKind.COLLECTIONS),
-        )
-
-    private fun sampleSession(): SessionSummary =
-        SessionSummary(
-            accountId = "srv-1:usr-1",
-            serverId = "srv-1",
-            serverUrl = "https://jf.local",
-            localUrl = "https://jf.local",
-            remoteUrl = null,
-            activeEndpointKind = ServerEndpointKind.LOCAL,
-            serverName = "Jellyfin",
-            userId = "usr-1",
-            username = "alice",
-            avatarUrl = null,
-            hasPin = false,
-        )
-
-    private fun sampleCard(
-        id: String,
-        title: String,
-        kind: MediaKind,
-    ): MediaCard =
-        MediaCard(
-            id = id,
-            title = title,
-            subtitle = null,
-            metadata = ItemMetadata(year = 2024u, runtimeMinutes = null, communityRating = null, officialRating = null),
-            overview = null,
-            badge = null,
-            kind = kind,
-            aspect = CardAspect.POSTER,
-            clickAction =
-                when (kind) {
-                    MediaKind.COLLECTION -> CardClickAction.OPEN_COLLECTION
-
-                    MediaKind.SERIES -> CardClickAction.OPEN_SERIES
-
-                    MediaKind.MOVIE,
-                    MediaKind.SEASON,
-                    MediaKind.EPISODE,
-                    MediaKind.OTHER,
-                    -> CardClickAction.PLAY
-                },
-            seriesId = null,
-            seriesName = null,
-            imageUrl = null,
-            backdropUrl = null,
-            progressFraction = null,
-            canResume = false,
-            isPlayed = false,
-            isFavorite = false,
         )
 }

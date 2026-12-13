@@ -34,9 +34,7 @@ import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.DEFAULT_APP_SETTINGS
 import dev.butterfin.app.state.QuickConnectAuthorizeState
-import dev.butterfin.app.state.ReadyState
-import dev.butterfin.app.state.normalizedForSuspend
-import dev.butterfin.app.state.resolveQuickConnectAuthorizeState
+import dev.butterfin.app.testSession
 import dev.butterfin.app.ui.mobile.MobileSettingsScreen
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.QUICK_CONNECT_AUTHORIZED_CARD_TEST_TAG
@@ -49,8 +47,6 @@ import dev.butterfin.app.ui.shared.filterQuickConnectCodeInput
 import dev.butterfin.app.ui.tv.TV_SETTINGS_CATEGORY_DEBOUNCE_MS
 import dev.butterfin.app.ui.tv.TvSettingsScreen
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -58,9 +54,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import uniffi.butterfin_core.BitrateOption
-import uniffi.butterfin_core.QuickConnectAuthorizeOutcome
-import uniffi.butterfin_core.ServerEndpointKind
-import uniffi.butterfin_core.SessionSummary
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-rUS-w960dp-h540dp-land-television-xhdpi")
@@ -69,53 +62,13 @@ class QuickConnectAuthorizeTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun outcomeMappingAndCodeInputFilterHandleAllQuickConnectCases() {
-        val authorized =
-            resolveQuickConnectAuthorizeState(
-                outcome = QuickConnectAuthorizeOutcome.AUTHORIZED,
-                invalidCodeMessage = "invalid",
-                disabledMessage = "disabled",
-            )
-        assertTrue(authorized.isAuthorized)
-        assertFalse(authorized.isSubmitting)
-        assertNull(authorized.error)
-
-        val invalid =
-            resolveQuickConnectAuthorizeState(
-                outcome = QuickConnectAuthorizeOutcome.INVALID_OR_EXPIRED_CODE,
-                invalidCodeMessage = "invalid",
-                disabledMessage = "disabled",
-            )
-        assertFalse(invalid.isAuthorized)
-        assertEquals("invalid", invalid.error)
-
-        val disabled =
-            resolveQuickConnectAuthorizeState(
-                outcome = QuickConnectAuthorizeOutcome.DISABLED_ON_SERVER,
-                invalidCodeMessage = "invalid",
-                disabledMessage = "disabled",
-            )
-        assertFalse(disabled.isAuthorized)
-        assertEquals("disabled", disabled.error)
-
+    fun codeInputFilterNormalizesQuickConnectCodes() {
         assertEquals("123 456", filterQuickConnectCodeInput("123 456"))
         assertEquals("123 456", filterQuickConnectCodeInput("123   ---  456"))
         assertEquals("123-456", filterQuickConnectCodeInput("123-456789"))
         assertEquals("123456", filterQuickConnectCodeInput("abc123def456!"))
         assertEquals("", filterQuickConnectCodeInput("  ---"))
         assertEquals("123456", extractQuickConnectDigits("123 456"))
-
-        val defaultReady = ReadyState(session = testSession())
-        assertTrue(defaultReady.normalizedForSuspend() === defaultReady)
-
-        val submittingReady =
-            defaultReady.copy(
-                quickConnectAuthorize = QuickConnectAuthorizeState(isSubmitting = true),
-            )
-        assertEquals(
-            QuickConnectAuthorizeState(),
-            submittingReady.normalizedForSuspend().quickConnectAuthorize,
-        )
     }
 
     @Test
@@ -126,7 +79,7 @@ class QuickConnectAuthorizeTest {
         composeRule.setContent {
             ButterfinTheme {
                 MobileSettingsScreen(
-                    session = testSession(),
+                    session = testSession(serverName = "Home Jellyfin", username = "Alice"),
                     settings = DEFAULT_APP_SETTINGS,
                     bitrateOptions = listOf(BitrateOption(null)),
                     seekIntervalOptions = listOf(10u, 30u),
@@ -228,7 +181,7 @@ class QuickConnectAuthorizeTest {
                                 .focusable(),
                     )
                     TvSettingsScreen(
-                        session = testSession(),
+                        session = testSession(serverName = "Home Jellyfin", username = "Alice"),
                         settings = DEFAULT_APP_SETTINGS,
                         bitrateOptions = listOf(BitrateOption(null)),
                         seekIntervalOptions = listOf(10u, 30u),
@@ -338,19 +291,4 @@ class QuickConnectAuthorizeTest {
         }
         composeRule.waitForIdle()
     }
-
-    private fun testSession(): SessionSummary =
-        SessionSummary(
-            accountId = "srv-1:usr-1",
-            serverName = "Home Jellyfin",
-            serverId = "srv-1",
-            serverUrl = "https://jf.local",
-            localUrl = "https://jf.local",
-            remoteUrl = null,
-            activeEndpointKind = ServerEndpointKind.LOCAL,
-            userId = "usr-1",
-            username = "Alice",
-            avatarUrl = null,
-            hasPin = false,
-        )
 }

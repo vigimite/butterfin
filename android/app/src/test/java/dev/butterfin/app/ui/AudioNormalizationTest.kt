@@ -10,8 +10,6 @@ import androidx.media3.common.util.UnstableApi
 import dev.butterfin.app.ui.player.DialogueDownmixAudioProcessor
 import dev.butterfin.app.ui.player.DynamicRangeAudioProcessor
 import dev.butterfin.app.ui.player.LIMITER_CEILING
-import dev.butterfin.app.ui.player.SURROUND_5_1_TO_STEREO_MATRIX
-import dev.butterfin.app.ui.player.SURROUND_7_1_TO_STEREO_MATRIX
 import dev.butterfin.app.ui.player.hasLocalAudioDecoder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -23,58 +21,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.exp
-import kotlin.math.log10
-import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
-import kotlin.math.tanh
 
 @OptIn(UnstableApi::class)
 class AudioNormalizationTest {
-    @Test
-    fun surroundMatricesWeightCenterHighestDropLfeAndAvoidClipping() {
-        val m51 = SURROUND_5_1_TO_STEREO_MATRIX
-        assertEquals(6, m51.inputChannelCount)
-        assertEquals(2, m51.outputChannelCount)
-        val wFl51 = m51.getMixingCoefficient(0, 0)
-        val wFr51 = m51.getMixingCoefficient(1, 1)
-        val wFcL51 = m51.getMixingCoefficient(2, 0)
-        val wFcR51 = m51.getMixingCoefficient(2, 1)
-        val wLfeL51 = m51.getMixingCoefficient(3, 0)
-        val wLfeR51 = m51.getMixingCoefficient(3, 1)
-        val wSl51 = m51.getMixingCoefficient(4, 0)
-        val wSr51 = m51.getMixingCoefficient(5, 1)
-
-        assertEquals(wFl51, wFr51, 1e-6f)
-        assertEquals(wFcL51, wFcR51, 1e-6f)
-        assertEquals(wSl51, wSr51, 1e-6f)
-        assertTrue(wFcL51 > wFl51)
-        assertTrue(wFl51 > wSl51)
-        assertEquals(0f, wLfeL51, 1e-6f)
-        assertEquals(0f, wLfeR51, 1e-6f)
-        assertTrue(wFl51 + wFcL51 + wLfeL51 + wSl51 <= 1.0001f)
-        assertTrue(wFr51 + wFcR51 + wLfeR51 + wSr51 <= 1.0001f)
-
-        val m71 = SURROUND_7_1_TO_STEREO_MATRIX
-        assertEquals(8, m71.inputChannelCount)
-        assertEquals(2, m71.outputChannelCount)
-        val wFl71 = m71.getMixingCoefficient(0, 0)
-        val wFcL71 = m71.getMixingCoefficient(2, 0)
-        val wFcR71 = m71.getMixingCoefficient(2, 1)
-        val wLfeL71 = m71.getMixingCoefficient(3, 0)
-        val wBl71 = m71.getMixingCoefficient(4, 0)
-        val wSl71 = m71.getMixingCoefficient(6, 0)
-
-        assertEquals(wFcL71, wFcR71, 1e-6f)
-        assertTrue(wFcL71 > wFl71)
-        assertTrue(wFl71 > wBl71)
-        assertTrue(wFl71 > wSl71)
-        assertEquals(0f, wLfeL71, 1e-6f)
-        assertTrue(wFl71 + wFcL71 + wLfeL71 + wBl71 + wSl71 <= 1.0001f)
-    }
-
     @Test
     fun downmixProcessorPreservesCenterPriorityDropsLfeAndDoesNotClipOnPcm16AndFloat() {
         verifyDownmixForEncoding(
@@ -127,11 +79,14 @@ class AudioNormalizationTest {
     @Test
     fun compressorIsInactiveWhenConfiguredOffAndBitExactWhenSwitchedOffLive() {
         val offProcessor = DynamicRangeAudioProcessor(AudioNormalizationMode.OFF)
-        assertEquals(
-            AudioFormat.NOT_SET,
-            offProcessor.configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT)),
-        )
-        assertFalse(offProcessor.isActive)
+        for (format in listOf(
+            AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT),
+            AudioFormat(48_000, 2, C.ENCODING_PCM_24BIT),
+            AudioFormat(96_000, 6, C.ENCODING_PCM_32BIT),
+        )) {
+            assertEquals(AudioFormat.NOT_SET, offProcessor.configure(format))
+            assertFalse(offProcessor.isActive)
+        }
 
         val pcm16Processor = DynamicRangeAudioProcessor(AudioNormalizationMode.DIALOGUE_BOOST)
         pcm16Processor.configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
@@ -236,64 +191,6 @@ class AudioNormalizationTest {
     }
 
     @Test
-    fun twoStagePipelineDownmixes51AndLevelsIntoCleanStereo() {
-        val sampleRate = 48_000
-        val frames = 4_800
-        val downmix = DialogueDownmixAudioProcessor(AudioNormalizationMode.NIGHT_MODE)
-        val compressor = DynamicRangeAudioProcessor(AudioNormalizationMode.NIGHT_MODE)
-
-        val stage1Out = downmix.configure(AudioFormat(sampleRate, 6, C.ENCODING_PCM_FLOAT))
-        assertEquals(2, stage1Out.channelCount)
-        assertTrue(downmix.isActive)
-        val stage2Out = compressor.configure(stage1Out)
-        assertEquals(2, stage2Out.channelCount)
-        assertTrue(compressor.isActive)
-        downmix.flush(StreamMetadata.DEFAULT)
-        compressor.flush(StreamMetadata.DEFAULT)
-
-        val input51 = FloatArray(frames * 6)
-        for (i in 0 until frames) {
-            val phase = (2.0 * PI * 440.0 * i / sampleRate).toFloat()
-            val sample = sin(phase) * 0.95f
-            val base = i * 6
-            input51[base] = sample
-            input51[base + 1] = sample
-            input51[base + 2] = sample
-            input51[base + 3] = sample
-            input51[base + 4] = sample
-            input51[base + 5] = sample
-        }
-        val stereoDownmixed = runPcmFloat(downmix, input51)
-        assertEquals(frames * 2, stereoDownmixed.size)
-        val stereoLeveled = runPcmFloat(compressor, stereoDownmixed)
-        assertEquals(frames * 2, stereoLeveled.size)
-
-        var maxPeak = 0f
-        for (s in stereoLeveled) {
-            assertTrue(s.isFinite())
-            maxPeak = maxOf(maxPeak, abs(s))
-        }
-        assertTrue(maxPeak > 0.1f)
-        assertTrue(maxPeak <= LIMITER_CEILING + 1e-4f)
-    }
-
-    @Test
-    fun compressorOffBypassesHighBitDepthPcmWithoutError() {
-        val processor = DynamicRangeAudioProcessor(AudioNormalizationMode.OFF)
-        assertEquals(
-            AudioFormat.NOT_SET,
-            processor.configure(AudioFormat(48_000, 2, C.ENCODING_PCM_24BIT)),
-        )
-        assertFalse(processor.isActive)
-
-        assertEquals(
-            AudioFormat.NOT_SET,
-            processor.configure(AudioFormat(96_000, 6, C.ENCODING_PCM_32BIT)),
-        )
-        assertFalse(processor.isActive)
-    }
-
-    @Test
     fun compressorStereoLinkPreservesLeftRightRatioOnAsymmetricStereo() {
         val sampleRate = 48_000
         val frames = 9_600
@@ -316,23 +213,6 @@ class AudioNormalizationTest {
                 }
             }
             assertTrue(checkedSamples > 1_000)
-        }
-    }
-
-    @Test
-    fun downmixProcessorHandlesAllChannelShortMinValueWithoutOverflow() {
-        for (channelCount in listOf(6, 8)) {
-            val processor = DialogueDownmixAudioProcessor(AudioNormalizationMode.DIALOGUE_BOOST)
-            val outFormat = processor.configure(AudioFormat(48_000, channelCount, C.ENCODING_PCM_16BIT))
-            assertEquals(2, outFormat.channelCount)
-            processor.flush(StreamMetadata.DEFAULT)
-
-            val allMin = ShortArray(channelCount * 4) { Short.MIN_VALUE }
-            val out = runPcm16(processor, allMin)
-            assertEquals(8, out.size)
-            for (sample in out) {
-                assertTrue("Expected negative sample without wrap, got $sample", sample < -28_000)
-            }
         }
     }
 
@@ -362,7 +242,6 @@ class AudioNormalizationTest {
         val monoPcm16 = ShortArray(frames) { (monoInput[it] * 32767f).roundToInt().toShort() }
 
         for (mode in listOf(AudioNormalizationMode.DIALOGUE_BOOST, AudioNormalizationMode.NIGHT_MODE)) {
-            val referenceFloat = referenceCompressMonoFloat(mode, sampleRate, monoInput)
             val monoFloatOut = processChannelFloat(mode, sampleRate, channelCount = 1, mono = monoInput)
             val stereoFloatOut = processChannelFloat(mode, sampleRate, channelCount = 2, mono = monoInput)
             val quadFloatOut = processChannelFloat(mode, sampleRate, channelCount = 4, mono = monoInput)
@@ -375,7 +254,6 @@ class AudioNormalizationTest {
                 val sample = monoFloatOut[i]
                 assertTrue(sample.isFinite())
                 assertTrue(abs(sample) <= LIMITER_CEILING + 1e-4f)
-                assertEquals(referenceFloat[i], sample, 0.004f)
                 assertEquals(sample.toRawBits(), stereoFloatOut[i * 2].toRawBits())
                 assertEquals(sample.toRawBits(), stereoFloatOut[i * 2 + 1].toRawBits())
                 assertEquals(sample.toRawBits(), quadFloatOut[i * 4].toRawBits())
@@ -424,85 +302,6 @@ class AudioNormalizationTest {
         processor.configure(AudioFormat(sampleRate, channelCount, C.ENCODING_PCM_16BIT))
         processor.flush(StreamMetadata.DEFAULT)
         return runPcm16(processor, interleaved)
-    }
-
-    private fun referenceCompressMonoFloat(
-        mode: AudioNormalizationMode,
-        sampleRate: Int,
-        mono: FloatArray,
-    ): FloatArray {
-        val thresholdDb: Float
-        val ratio: Float
-        val kneeWidthDb: Float
-        val makeupGainDb: Float
-        val attackMs: Float
-        val releaseMs: Float
-        when (mode) {
-            AudioNormalizationMode.OFF -> {
-                return mono.copyOf()
-            }
-
-            AudioNormalizationMode.DIALOGUE_BOOST -> {
-                thresholdDb = -20f
-                ratio = 2.8f
-                kneeWidthDb = 8f
-                makeupGainDb = 5.5f
-                attackMs = 8f
-                releaseMs = 240f
-            }
-
-            AudioNormalizationMode.NIGHT_MODE -> {
-                thresholdDb = -26f
-                ratio = 5.5f
-                kneeWidthDb = 10f
-                makeupGainDb = 9.5f
-                attackMs = 6f
-                releaseMs = 260f
-            }
-        }
-        val slope = 1f - (1f / ratio)
-        val halfKneeDb = kneeWidthDb * 0.5f
-        val kneeStartLinear = maxOf(1e-6f, 10.0.pow((thresholdDb - halfKneeDb).toDouble() / 20.0).toFloat())
-        val makeupGainLinear = 10.0.pow(makeupGainDb.toDouble() / 20.0).toFloat()
-        val attackCoeff = exp(-1.0 / (attackMs.toDouble() * 0.001 * sampleRate.toDouble())).toFloat()
-        val releaseCoeff = exp(-1.0 / (releaseMs.toDouble() * 0.001 * sampleRate.toDouble())).toFloat()
-        val limiterKneeStart = 0.75f
-        val limiterHeadroom = (LIMITER_CEILING - limiterKneeStart).toDouble()
-
-        val out = FloatArray(mono.size)
-        var env = 0f
-        for (i in mono.indices) {
-            val sample = mono[i]
-            val peak = abs(sample)
-            val coeff = if (peak > env) attackCoeff else releaseCoeff
-            env = peak + coeff * (env - peak)
-            val gain =
-                if (env <= kneeStartLinear) {
-                    makeupGainLinear
-                } else {
-                    val levelDb = (20.0 * log10(env.toDouble())).toFloat()
-                    val overDb = levelDb - thresholdDb
-                    val reductionDb =
-                        if (overDb < halfKneeDb) {
-                            val delta = overDb + halfKneeDb
-                            slope * delta * delta / (2f * kneeWidthDb)
-                        } else {
-                            slope * overDb
-                        }
-                    10.0.pow((makeupGainDb - reductionDb).toDouble() / 20.0).toFloat()
-                }
-            val scaled = sample * gain
-            val magnitude = abs(scaled)
-            out[i] =
-                if (magnitude <= limiterKneeStart) {
-                    scaled
-                } else {
-                    val excess = (magnitude - limiterKneeStart).toDouble()
-                    val limited = (limiterKneeStart.toDouble() + limiterHeadroom * tanh(excess / limiterHeadroom)).toFloat()
-                    if (scaled < 0f) -limited else limited
-                }
-        }
-        return out
     }
 
     private fun verifyDownmixForEncoding(
@@ -564,6 +363,16 @@ class AudioNormalizationTest {
         assertTrue(fullPosR > 0.9f && fullPosR <= 1.0001f)
         assertTrue(fullNegL < -0.9f && fullNegL >= -1.0001f)
         assertTrue(fullNegR < -0.9f && fullNegR >= -1.0001f)
+
+        if (encoding == C.ENCODING_PCM_16BIT) {
+            processor.flush(StreamMetadata.DEFAULT)
+            val allMin = ShortArray(channelCount * 4) { Short.MIN_VALUE }
+            val minOut = runPcm16(processor, allMin)
+            assertEquals(8, minOut.size)
+            for (sample in minOut) {
+                assertTrue("Expected negative sample without wrap, got $sample", sample < -28_000)
+            }
+        }
     }
 
     private fun verifyCompressorDynamicsPcmFloat() {

@@ -25,13 +25,15 @@ import dev.butterfin.app.state.HomeState
 import dev.butterfin.app.state.ItemContextMenu
 import dev.butterfin.app.state.ReadyState
 import dev.butterfin.app.state.withItemResumeCleared
+import dev.butterfin.app.testMediaCard
+import dev.butterfin.app.testSession
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.ContextMenuAction
 import dev.butterfin.app.ui.shared.buildContextMenuActions
-import dev.butterfin.app.ui.tv.TvContextMenuOverlay
 import dev.butterfin.app.ui.tv.TvRoot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -40,14 +42,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.CardBadge
-import uniffi.butterfin_core.CardClickAction
-import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.RailKind
-import uniffi.butterfin_core.ServerEndpointKind
-import uniffi.butterfin_core.SessionSummary
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
@@ -58,156 +56,62 @@ class ContextMenuActionsTest {
     @Test
     fun buildContextMenuActionsIncludesRemoveFromContinueWatchingOnlyForResumablePlayableItems() {
         val events = mutableListOf<AppEvent>()
-        var resumableMovieActions = emptyList<ContextMenuAction>()
-        var resumableEpisodeActions = emptyList<ContextMenuAction>()
-        var unwatchedMovieActions = emptyList<ContextMenuAction>()
-        var nextUpEpisodeActions = emptyList<ContextMenuAction>()
-        var seriesActions = emptyList<ContextMenuAction>()
-        var seasonActions = emptyList<ContextMenuAction>()
-        var collectionActions = emptyList<ContextMenuAction>()
-
         val expectedLabel = composeRule.activity.getString(R.string.action_remove_continue_watching)
-
-        composeRule.setContent {
-            ButterfinTheme {
-                resumableMovieActions =
-                    buildContextMenuActions(
-                        menu =
-                            ItemContextMenu(
-                                itemId = "mov-1",
-                                title = "Arrival",
-                                kind = MediaKind.MOVIE,
-                                canResume = true,
-                            ),
-                        dispatch = events::add,
-                    )
-                resumableEpisodeActions =
-                    buildContextMenuActions(
-                        menu =
-                            ItemContextMenu(
-                                itemId = "ep-1",
-                                title = "Pilot",
-                                kind = MediaKind.EPISODE,
-                                seriesId = "ser-1",
-                                seriesName = "Andor",
-                                canResume = true,
-                                showGoToSeries = true,
-                            ),
-                        dispatch = events::add,
-                    )
-                unwatchedMovieActions =
-                    buildContextMenuActions(
-                        menu =
-                            ItemContextMenu(
-                                itemId = "mov-2",
-                                title = "Dune",
-                                kind = MediaKind.MOVIE,
-                                canResume = false,
-                            ),
-                        dispatch = events::add,
-                    )
-                nextUpEpisodeActions =
-                    buildContextMenuActions(
-                        menu =
-                            ItemContextMenu(
-                                itemId = "ep-2",
-                                title = "Episode 2",
-                                kind = MediaKind.EPISODE,
-                                seriesId = "ser-1",
-                                canResume = false,
-                                showGoToSeries = true,
-                            ),
-                        dispatch = events::add,
-                    )
-                seriesActions =
-                    buildContextMenuActions(
-                        menu =
-                            ItemContextMenu(
-                                itemId = "ser-1",
-                                title = "Andor",
-                                kind = MediaKind.SERIES,
-                                canResume = true,
-                            ),
-                        dispatch = events::add,
-                    )
-                seasonActions =
-                    buildContextMenuActions(
-                        menu =
-                            ItemContextMenu(
-                                itemId = "sea-1",
-                                title = "Season 1",
-                                kind = MediaKind.SEASON,
-                                seriesId = "ser-1",
-                                canResume = true,
-                            ),
-                        dispatch = events::add,
-                    )
-                collectionActions =
-                    buildContextMenuActions(
-                        menu =
-                            ItemContextMenu(
-                                itemId = "col-1",
-                                title = "Sci-Fi",
-                                kind = MediaKind.COLLECTION,
-                                canResume = true,
-                            ),
-                        dispatch = events::add,
-                    )
-            }
-        }
-        composeRule.waitForIdle()
-
-        val movieRemove = resumableMovieActions.single { it.key == "remove-continue-watching" }
-        assertEquals(expectedLabel, movieRemove.label)
-        assertFalse(movieRemove.accented)
-
-        val episodeRemove = resumableEpisodeActions.single { it.key == "remove-continue-watching" }
-        assertEquals(expectedLabel, episodeRemove.label)
-
-        movieRemove.onSelect()
-        episodeRemove.onSelect()
-        assertEquals(
+        val cases =
             listOf(
-                AppEvent.RemoveFromContinueWatching("mov-1"),
-                AppEvent.RemoveFromContinueWatching("ep-1"),
-            ),
-            events,
-        )
-
-        assertTrue(unwatchedMovieActions.none { it.key == "remove-continue-watching" })
-        assertTrue(nextUpEpisodeActions.none { it.key == "remove-continue-watching" })
-        assertTrue(seriesActions.none { it.key == "remove-continue-watching" })
-        assertTrue(seasonActions.none { it.key == "remove-continue-watching" })
-        assertTrue(collectionActions.none { it.key == "remove-continue-watching" })
-    }
-
-    @Test
-    fun tvContextMenuOverlayDispatchesRemoveFromContinueWatchingWhenSelected() {
-        val events = mutableListOf<AppEvent>()
-        val removeLabel = composeRule.activity.getString(R.string.action_remove_continue_watching)
+                ItemContextMenu(itemId = "mov-1", title = "Arrival", kind = MediaKind.MOVIE, canResume = true) to true,
+                ItemContextMenu(
+                    itemId = "ep-1",
+                    title = "Pilot",
+                    kind = MediaKind.EPISODE,
+                    seriesId = "ser-1",
+                    seriesName = "Andor",
+                    canResume = true,
+                    showGoToSeries = true,
+                ) to true,
+                ItemContextMenu(itemId = "mov-2", title = "Dune", kind = MediaKind.MOVIE, canResume = false) to false,
+                ItemContextMenu(
+                    itemId = "ep-2",
+                    title = "Episode 2",
+                    kind = MediaKind.EPISODE,
+                    seriesId = "ser-1",
+                    canResume = false,
+                    showGoToSeries = true,
+                ) to false,
+                ItemContextMenu(itemId = "ser-1", title = "Andor", kind = MediaKind.SERIES, canResume = true) to false,
+                ItemContextMenu(
+                    itemId = "sea-1",
+                    title = "Season 1",
+                    kind = MediaKind.SEASON,
+                    seriesId = "ser-1",
+                    canResume = true,
+                ) to false,
+                ItemContextMenu(itemId = "col-1", title = "Sci-Fi", kind = MediaKind.COLLECTION, canResume = true) to false,
+            )
+        var actionLists = emptyList<List<ContextMenuAction>>()
 
         composeRule.setContent {
             ButterfinTheme {
-                TvContextMenuOverlay(
-                    menu =
-                        ItemContextMenu(
-                            itemId = "mov-42",
-                            title = "Arrival",
-                            kind = MediaKind.MOVIE,
-                            canResume = true,
-                        ),
-                    dispatch = events::add,
-                )
+                actionLists = cases.map { (menu, _) -> buildContextMenuActions(menu = menu, dispatch = events::add) }
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText(removeLabel).assertIsDisplayed().requestFocus()
-        composeRule.waitForIdle()
-        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.waitForIdle()
-
-        assertEquals(listOf(AppEvent.RemoveFromContinueWatching("mov-42")), events)
+        val expectedEvents = mutableListOf<AppEvent>()
+        for ((index, actions) in actionLists.withIndex()) {
+            val (menu, expectRemove) = cases[index]
+            val removeAction = actions.singleOrNull { it.key == "remove-continue-watching" }
+            if (expectRemove) {
+                val action = requireNotNull(removeAction)
+                assertEquals(expectedLabel, action.label)
+                assertFalse(action.accented)
+                action.onSelect()
+                expectedEvents.add(AppEvent.RemoveFromContinueWatching(menu.itemId))
+            } else {
+                assertNull(removeAction)
+            }
+        }
+        assertEquals(expectedEvents, events)
     }
 
     @Test
@@ -368,20 +272,7 @@ private fun sampleHomeReadyState(
     latest: List<MediaCard>,
 ): ReadyState =
     ReadyState(
-        session =
-            SessionSummary(
-                accountId = "srv-1:usr-1",
-                serverId = "srv-1",
-                serverUrl = "https://jf.local",
-                localUrl = "https://jf.local",
-                remoteUrl = null,
-                activeEndpointKind = ServerEndpointKind.LOCAL,
-                serverName = "Jellyfin",
-                userId = "usr-1",
-                username = "alice",
-                avatarUrl = null,
-                hasPin = false,
-            ),
+        session = testSession(),
         backStack = listOf(AppDestination.Home),
         home =
             HomeState(
@@ -405,58 +296,23 @@ private fun sampleResumeCard(
     id: String,
     title: String,
 ): MediaCard =
-    MediaCard(
+    testMediaCard(
         id = id,
         title = title,
-        subtitle = null,
-        metadata =
-            ItemMetadata(
-                year = 2021u,
-                runtimeMinutes = 120u,
-                communityRating = null,
-                officialRating = null,
-            ),
-        overview = null,
+        year = 2021u,
         badge = CardBadge.RemainingMinutes(45u),
-        kind = MediaKind.MOVIE,
         aspect = CardAspect.BACKDROP,
-        clickAction = CardClickAction.PLAY,
-        seriesId = null,
-        seriesName = null,
-        imageUrl = null,
-        backdropUrl = null,
         progressFraction = 0.5f,
         canResume = true,
-        isPlayed = false,
-        isFavorite = false,
     )
 
 private fun samplePosterCard(
     id: String,
     title: String,
 ): MediaCard =
-    MediaCard(
+    testMediaCard(
         id = id,
         title = title,
-        subtitle = null,
-        metadata =
-            ItemMetadata(
-                year = 2022u,
-                runtimeMinutes = 110u,
-                communityRating = null,
-                officialRating = null,
-            ),
-        overview = null,
-        badge = null,
-        kind = MediaKind.MOVIE,
-        aspect = CardAspect.POSTER,
-        clickAction = CardClickAction.PLAY,
-        seriesId = null,
-        seriesName = null,
-        imageUrl = null,
-        backdropUrl = null,
-        progressFraction = null,
-        canResume = false,
-        isPlayed = false,
-        isFavorite = false,
+        year = 2022u,
+        runtimeMinutes = 110u,
     )

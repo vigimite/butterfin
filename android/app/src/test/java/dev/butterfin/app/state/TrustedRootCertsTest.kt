@@ -64,7 +64,7 @@ class TrustedRootCertsTest {
     }
 
     @Test
-    fun extractsValidX509DerFromStandardKeyStore() {
+    fun extractsValidX509DerFromStandardKeyStoreAndSkipsCorruptAliases() {
         val systemCaDer = Base64.getDecoder().decode(TEST_SYSTEM_CA_B64)
         val userCaDer = Base64.getDecoder().decode(TEST_USER_CA_B64)
         val systemCert = parseX509Certificate(systemCaDer)
@@ -76,19 +76,10 @@ class TrustedRootCertsTest {
                 setCertificateEntry("system:root-ca", systemCert)
                 setCertificateEntry("user:private-ca", userCert)
             }
-
-        val extracted = loadPlatformTrustedRootCertsDer { keyStore }
-        assertEquals(2, extracted.size)
-        assertTrue(extracted.any { it.contentEquals(systemCaDer) })
-        assertTrue(extracted.any { it.contentEquals(userCaDer) })
-    }
-
-    @Test
-    fun skipsEmptyNonX509AndFailingAliasesWhilePreservingValidCerts() {
-        val systemCaDer = Base64.getDecoder().decode(TEST_SYSTEM_CA_B64)
-        val userCaDer = Base64.getDecoder().decode(TEST_USER_CA_B64)
-        val systemCert = parseX509Certificate(systemCaDer)
-        val userCert = parseX509Certificate(userCaDer)
+        val fromStandard = loadPlatformTrustedRootCertsDer { keyStore }
+        assertEquals(2, fromStandard.size)
+        assertTrue(fromStandard.any { it.contentEquals(systemCaDer) })
+        assertTrue(fromStandard.any { it.contentEquals(userCaDer) })
 
         val emptyCert = OverrideEncodedX509Certificate(userCert) { ByteArray(0) }
         val failingEncodingCert =

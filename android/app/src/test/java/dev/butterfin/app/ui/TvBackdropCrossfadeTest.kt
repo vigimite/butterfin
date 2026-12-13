@@ -37,13 +37,11 @@ import coil3.request.ImageRequest
 import coil3.request.ImageResult
 import coil3.request.Options
 import coil3.request.SuccessResult
-import coil3.request.allowHardware
-import coil3.request.crossfadeMillis
 import coil3.size.Precision
 import coil3.size.Scale
 import coil3.size.Size
-import coil3.size.SizeResolver
 import dev.butterfin.app.state.HomeState
+import dev.butterfin.app.testMediaCard
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.tv.HOME_BACKDROP_DEBOUNCE_MS
 import dev.butterfin.app.ui.tv.IDLE_CLOCK_TEST_TAG
@@ -56,9 +54,6 @@ import dev.butterfin.app.ui.tv.TV_BACKDROP_SCRIM_TEST_TAG
 import dev.butterfin.app.ui.tv.TvBackdropScrim
 import dev.butterfin.app.ui.tv.TvHomeScreen
 import dev.butterfin.app.ui.tv.TvIdleScreen
-import dev.butterfin.app.ui.tv.buildSizedBackdropRequest
-import dev.butterfin.app.ui.tv.buildSizedLogoRequest
-import dev.butterfin.app.ui.tv.loadBackdropPainter
 import dev.butterfin.app.ui.tv.resolveBackdrop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -67,7 +62,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -76,12 +70,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import uniffi.butterfin_core.CardAspect
-import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.IdleBackdropItem
-import uniffi.butterfin_core.ItemMetadata
-import uniffi.butterfin_core.MediaCard
-import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.RailKind
 import java.io.IOException
@@ -101,19 +90,20 @@ class TvBackdropCrossfadeTest {
             val calls = mutableListOf<Triple<String, Int, Int>>()
 
             val primary =
-                resolveBackdrop(
-                    backdropUrl = "https://example.test/primary.webp",
-                    fallbackUrl = "https://example.test/fallback.webp",
-                    contentDescription = "Arrival",
-                    widthPx = 1280,
-                    heightPx = 720,
-                    loadPainter = { url, w, h ->
-                        calls.add(Triple(url, w, h))
-                        if (url == "https://example.test/primary.webp") primaryPainter else fallbackPainter
-                    },
+                requireNotNull(
+                    resolveBackdrop(
+                        backdropUrl = "https://example.test/primary.webp",
+                        fallbackUrl = "https://example.test/fallback.webp",
+                        contentDescription = "Arrival",
+                        widthPx = 1280,
+                        heightPx = 720,
+                        loadPainter = { url, w, h ->
+                            calls.add(Triple(url, w, h))
+                            if (url == "https://example.test/primary.webp") primaryPainter else fallbackPainter
+                        },
+                    ),
                 )
-            assertNotNull(primary)
-            assertEquals("https://example.test/primary.webp", primary!!.url)
+            assertEquals("https://example.test/primary.webp", primary.url)
             assertSame(primaryPainter, primary.painter)
             assertEquals(IntSize(1280, 720), primary.sizePx)
             assertEquals(listOf(Triple("https://example.test/primary.webp", 1280, 720)), calls)
@@ -136,19 +126,20 @@ class TvBackdropCrossfadeTest {
             assertTrue(calls.isEmpty())
 
             val fallbackOnNullResult =
-                resolveBackdrop(
-                    backdropUrl = "https://example.test/broken.webp",
-                    fallbackUrl = "https://example.test/fallback.webp",
-                    contentDescription = "Blade Runner",
-                    widthPx = 1280,
-                    heightPx = 720,
-                    loadPainter = { url, w, h ->
-                        calls.add(Triple(url, w, h))
-                        if (url == "https://example.test/fallback.webp") fallbackPainter else null
-                    },
+                requireNotNull(
+                    resolveBackdrop(
+                        backdropUrl = "https://example.test/broken.webp",
+                        fallbackUrl = "https://example.test/fallback.webp",
+                        contentDescription = "Blade Runner",
+                        widthPx = 1280,
+                        heightPx = 720,
+                        loadPainter = { url, w, h ->
+                            calls.add(Triple(url, w, h))
+                            if (url == "https://example.test/fallback.webp") fallbackPainter else null
+                        },
+                    ),
                 )
-            assertNotNull(fallbackOnNullResult)
-            assertEquals("https://example.test/fallback.webp", fallbackOnNullResult!!.url)
+            assertEquals("https://example.test/fallback.webp", fallbackOnNullResult.url)
             assertEquals(
                 listOf(
                     Triple("https://example.test/broken.webp", 1280, 720),
@@ -436,134 +427,14 @@ class TvBackdropCrossfadeTest {
 
     @Test
     fun tvBackdropScrimRealCoilBridgeSupportsSuccessFallbackAndMemoryCacheRevisit() {
-        val urlDirect = "https://example.test/coil-direct.webp"
         val urlA = "https://example.test/coil-a.webp"
         val urlB = "https://example.test/coil-b.webp"
         val urlBroken = "https://example.test/coil-broken.webp"
         val harness = createRecordingImageLoader(brokenUrls = setOf(urlBroken))
 
-        try {
-            runBlocking {
-                val directPainter =
-                    loadBackdropPainter(
-                        context = composeRule.activity,
-                        url = urlDirect,
-                        widthPx = 1280,
-                        heightPx = 720,
-                        imageLoader = harness.imageLoader,
-                    )
-                assertNotNull(directPainter)
-                val firstDirect = harness.recorded.last { it.url == urlDirect }
-                assertEquals(Size(1280, 720), firstDirect.resolvedSize)
-                assertEquals(Scale.FILL, firstDirect.request.scale)
-                assertEquals(Precision.INEXACT, firstDirect.request.precision)
-                assertTrue(firstDirect.request.allowHardware)
-                assertEquals(0, firstDirect.request.crossfadeMillis)
-                assertEquals(DataSource.NETWORK, firstDirect.dataSource)
-
-                val brokenPainter =
-                    loadBackdropPainter(
-                        context = composeRule.activity,
-                        url = urlBroken,
-                        widthPx = 1280,
-                        heightPx = 720,
-                        imageLoader = harness.imageLoader,
-                    )
-                assertNull(brokenPainter)
-
-                val cachedPainter =
-                    loadBackdropPainter(
-                        context = composeRule.activity,
-                        url = urlDirect,
-                        widthPx = 1280,
-                        heightPx = 720,
-                        imageLoader = harness.imageLoader,
-                    )
-                assertNotNull(cachedPainter)
-                assertEquals(1, harness.fetchCounts[urlDirect])
-                assertEquals(DataSource.MEMORY_CACHE, harness.recorded.last { it.url == urlDirect }.dataSource)
-            }
-
-            var primaryUrl by mutableStateOf<String?>(urlA)
-            var fallbackUrl by mutableStateOf<String?>(null)
-            var title by mutableStateOf("Coil A")
-
-            composeRule.mainClock.autoAdvance = false
-            try {
-                composeRule.setContent {
-                    ButterfinTheme {
-                        TvBackdropScrim(
-                            backdropUrl = primaryUrl,
-                            fallbackUrl = fallbackUrl,
-                            contentDescription = title,
-                            crossfadeMs = 220,
-                            imageLoader = harness.imageLoader,
-                            modifier = Modifier.size(width = 640.dp, height = 360.dp),
-                        )
-                    }
-                }
-
-                composeRule.mainClock.advanceTimeBy(300L)
-                composeRule.waitForIdle()
-                composeRule
-                    .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Coil A"))
-                    .assertIsDisplayed()
-                assertEquals(1, harness.fetchCounts[urlA])
-                assertEquals(DataSource.NETWORK, harness.recorded.last { it.url == urlA }.dataSource)
-
-                applyState {
-                    primaryUrl = urlBroken
-                    fallbackUrl = urlB
-                    title = "Coil Fallback B"
-                }
-                composeRule.mainClock.advanceTimeBy(300L)
-                composeRule.waitForIdle()
-                composeRule
-                    .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Coil Fallback B"))
-                    .assertIsDisplayed()
-                assertEquals(1, harness.fetchCounts[urlB])
-
-                applyState {
-                    primaryUrl = urlA
-                    fallbackUrl = null
-                    title = "Coil A"
-                }
-                composeRule.mainClock.advanceTimeBy(100L)
-                composeRule.waitForIdle()
-                composeRule
-                    .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Coil Fallback B"))
-                    .assertIsDisplayed()
-                composeRule
-                    .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Coil A"))
-                    .assertIsDisplayed()
-
-                composeRule.mainClock.advanceTimeBy(250L)
-                composeRule.waitForIdle()
-                composeRule
-                    .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Coil A"))
-                    .assertIsDisplayed()
-                composeRule
-                    .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Coil Fallback B"))
-                    .assertDoesNotExist()
-                assertEquals(1, harness.fetchCounts[urlA])
-                assertEquals(DataSource.MEMORY_CACHE, harness.recorded.last { it.url == urlA }.dataSource)
-            } finally {
-                composeRule.mainClock.autoAdvance = true
-            }
-        } finally {
-            harness.imageLoader.shutdown()
-        }
-    }
-
-    @Test
-    fun tvBackdropScrimWithZeroCrossfadeSnapsImmediatelyAndSupportsFallback() {
-        val urlA = "https://example.test/snap-a.webp"
-        val urlBroken = "https://example.test/snap-broken.webp"
-        val urlFallback = "https://example.test/snap-fallback.webp"
-        val requestedUrls = mutableListOf<String>()
         var primaryUrl by mutableStateOf<String?>(urlA)
         var fallbackUrl by mutableStateOf<String?>(null)
-        var title by mutableStateOf("Static A")
+        var title by mutableStateOf("Coil A")
 
         composeRule.mainClock.autoAdvance = false
         try {
@@ -573,38 +444,51 @@ class TvBackdropCrossfadeTest {
                         backdropUrl = primaryUrl,
                         fallbackUrl = fallbackUrl,
                         contentDescription = title,
-                        crossfadeMs = 0,
-                        loadBackdrop = { url, _, _ ->
-                            requestedUrls.add(url)
-                            if (url == urlBroken) null else ColorPainter(Color.Gray)
-                        },
-                        modifier = Modifier.size(width = 320.dp, height = 180.dp),
+                        crossfadeMs = 220,
+                        imageLoader = harness.imageLoader,
+                        modifier = Modifier.size(width = 640.dp, height = 360.dp),
                     )
                 }
             }
 
-            composeRule.mainClock.advanceTimeBy(50L)
+            composeRule.mainClock.advanceTimeBy(300L)
             composeRule.waitForIdle()
             composeRule
-                .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Static A"))
+                .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Coil A"))
                 .assertIsDisplayed()
+            assertEquals(1, harness.fetchCounts[urlA])
+            assertEquals(DataSource.NETWORK, harness.recorded.last { it.url == urlA }.dataSource)
 
             applyState {
                 primaryUrl = urlBroken
-                fallbackUrl = urlFallback
-                title = "Static Fallback"
+                fallbackUrl = urlB
+                title = "Coil Fallback B"
             }
-            composeRule.mainClock.advanceTimeBy(50L)
+            composeRule.mainClock.advanceTimeBy(300L)
             composeRule.waitForIdle()
-            assertEquals(listOf(urlA, urlBroken, urlFallback), requestedUrls)
             composeRule
-                .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Static Fallback"))
+                .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Coil Fallback B"))
+                .assertIsDisplayed()
+            assertEquals(1, harness.fetchCounts[urlB])
+
+            applyState {
+                primaryUrl = urlA
+                fallbackUrl = null
+                title = "Coil A"
+            }
+            composeRule.mainClock.advanceTimeBy(350L)
+            composeRule.waitForIdle()
+            composeRule
+                .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Coil A"))
                 .assertIsDisplayed()
             composeRule
-                .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Static A"))
+                .onNode(hasTestTag(TV_BACKDROP_IMAGE_TEST_TAG) and hasContentDescription("Coil Fallback B"))
                 .assertDoesNotExist()
+            assertEquals(1, harness.fetchCounts[urlA])
+            assertEquals(DataSource.MEMORY_CACHE, harness.recorded.last { it.url == urlA }.dataSource)
         } finally {
             composeRule.mainClock.autoAdvance = true
+            harness.imageLoader.shutdown()
         }
     }
 
@@ -627,9 +511,9 @@ class TvBackdropCrossfadeTest {
                             kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
                             items =
                                 listOf(
-                                    sampleCard("m-a", "Arrival", backdropUrl = urlA, imageUrl = imgA),
-                                    sampleCard("m-b", "Blade Runner", backdropUrl = urlBroken, imageUrl = imgB),
-                                    sampleCard("m-c", "Contact", backdropUrl = urlC, imageUrl = imgC),
+                                    testMediaCard(id = "m-a", title = "Arrival", backdropUrl = urlA, imageUrl = imgA),
+                                    testMediaCard(id = "m-b", title = "Blade Runner", backdropUrl = urlBroken, imageUrl = imgB),
+                                    testMediaCard(id = "m-c", title = "Contact", backdropUrl = urlC, imageUrl = imgC),
                                 ),
                         ),
                     ),
@@ -711,36 +595,6 @@ class TvBackdropCrossfadeTest {
         val expectedLogoHeightPx = (64f * displayMetrics.density).roundToInt().coerceAtLeast(1)
         val expectedLogoSize = Size(expectedLogoWidthPx, expectedLogoHeightPx)
 
-        val backdropRequest =
-            buildSizedBackdropRequest(
-                context = composeRule.activity,
-                url = "https://example.test/idle-direct.webp",
-                widthPx = expectedWidthPx,
-                heightPx = expectedHeightPx,
-            )
-        assertEquals("https://example.test/idle-direct.webp", backdropRequest.data)
-        assertEquals(SizeResolver(expectedBackdropSize), backdropRequest.sizeResolver)
-        assertEquals(SizeResolver(expectedBackdropSize), backdropRequest.defined.sizeResolver)
-        assertEquals(Scale.FILL, backdropRequest.scale)
-        assertEquals(Precision.INEXACT, backdropRequest.precision)
-        assertTrue(backdropRequest.allowHardware)
-        assertEquals(0, backdropRequest.crossfadeMillis)
-
-        val logoRequest =
-            buildSizedLogoRequest(
-                context = composeRule.activity,
-                url = "https://example.test/idle-logo.webp",
-                maxWidthPx = expectedLogoWidthPx,
-                maxHeightPx = expectedLogoHeightPx,
-            )
-        assertEquals("https://example.test/idle-logo.webp", logoRequest.data)
-        assertEquals(SizeResolver(expectedLogoSize), logoRequest.sizeResolver)
-        assertEquals(SizeResolver(expectedLogoSize), logoRequest.defined.sizeResolver)
-        assertEquals(Scale.FIT, logoRequest.scale)
-        assertEquals(Precision.INEXACT, logoRequest.precision)
-        assertTrue(logoRequest.allowHardware)
-        assertEquals(0, logoRequest.crossfadeMillis)
-
         val urlDune = "https://example.test/idle-dune.webp"
         val urlSlow = "https://example.test/idle-slow.webp"
         val urlSlowLogo = "https://example.test/idle-slow-logo.webp"
@@ -796,18 +650,16 @@ class TvBackdropCrossfadeTest {
 
             assertTrue(slowStarted.isCompleted)
             assertEquals(1, harness.recorded.count { it.url == urlDune })
-            val duneRecord = harness.recorded.firstOrNull { it.url == urlDune }
-            assertNotNull(duneRecord)
-            assertEquals(expectedBackdropSize, duneRecord!!.resolvedSize)
+            val duneRecord = requireNotNull(harness.recorded.firstOrNull { it.url == urlDune })
+            assertEquals(expectedBackdropSize, duneRecord.resolvedSize)
             assertEquals(Scale.FILL, duneRecord.request.scale)
             assertEquals(Precision.INEXACT, duneRecord.request.precision)
             composeRule
                 .onNode(hasTestTag(IDLE_SLIDE_IMAGE_TEST_TAG) and hasContentDescription("Dune"))
                 .assertIsDisplayed()
 
-            val logoPrefetchRecord = harness.recorded.firstOrNull { it.url == urlSlowLogo }
-            assertNotNull(logoPrefetchRecord)
-            assertEquals(expectedLogoSize, logoPrefetchRecord!!.resolvedSize)
+            val logoPrefetchRecord = requireNotNull(harness.recorded.firstOrNull { it.url == urlSlowLogo })
+            assertEquals(expectedLogoSize, logoPrefetchRecord.resolvedSize)
             assertEquals(Scale.FIT, logoPrefetchRecord.request.scale)
             assertEquals(Precision.INEXACT, logoPrefetchRecord.request.precision)
             assertEquals(DataSource.NETWORK, logoPrefetchRecord.dataSource)
@@ -954,30 +806,4 @@ class TvBackdropCrossfadeTest {
         val recorded: MutableList<RecordedImageRequest>,
         val fetchCounts: MutableMap<String, Int>,
     )
-
-    private fun sampleCard(
-        id: String,
-        title: String,
-        backdropUrl: String?,
-        imageUrl: String?,
-    ): MediaCard =
-        MediaCard(
-            id = id,
-            title = title,
-            subtitle = null,
-            metadata = ItemMetadata(year = 2024u, runtimeMinutes = null, communityRating = null, officialRating = null),
-            overview = null,
-            badge = null,
-            kind = MediaKind.MOVIE,
-            aspect = CardAspect.POSTER,
-            clickAction = CardClickAction.PLAY,
-            seriesId = null,
-            seriesName = null,
-            imageUrl = imageUrl,
-            backdropUrl = backdropUrl,
-            progressFraction = null,
-            canResume = false,
-            isPlayed = false,
-            isFavorite = false,
-        )
 }

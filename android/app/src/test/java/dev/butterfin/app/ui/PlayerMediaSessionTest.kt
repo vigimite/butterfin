@@ -10,16 +10,17 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.test.core.app.ApplicationProvider
+import dev.butterfin.app.prepareReadyPlayingMedia
 import dev.butterfin.app.state.AppEvent
+import dev.butterfin.app.testPlaybackPlan
 import dev.butterfin.app.ui.player.MEDIA_SESSION_ID
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.buildPlaybackMediaMetadata
-import dev.butterfin.app.ui.player.parseArtworkUri
+import dev.butterfin.app.waitUntilPaused
+import dev.butterfin.app.waitUntilPlaying
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -32,12 +33,8 @@ import uniffi.butterfin_core.AdjacentEpisode
 import uniffi.butterfin_core.DownloadQuality
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.MediaKind
-import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackMode
-import uniffi.butterfin_core.PlaybackPlan
-import uniffi.butterfin_core.SubtitleSelection
-import java.time.Duration
 
 @OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -49,12 +46,12 @@ class PlayerMediaSessionTest {
 
         val movieArtUrl = "https://jf.local/Items/mov-1/Images/Primary?maxWidth=320&quality=85&format=webp&tag=abc"
         val moviePlan =
-            mediaSessionTestPlan(
+            testPlaybackPlan(
                 itemId = "mov-1",
                 playSessionId = "sess-mov-1",
                 title = "Blade Runner 2049",
                 subtitle = ItemSubtitle.Year(2017u),
-                durationMs = 9_800_000L,
+                durationMs = 9_800_000UL,
                 artworkUrl = movieArtUrl,
                 mediaKind = MediaKind.MOVIE,
             )
@@ -72,7 +69,7 @@ class PlayerMediaSessionTest {
         val episodeArtUrl =
             "http://192.168.1.10:8096/Items/ep-4/Images/Primary?maxWidth=560&quality=85&format=webp&tag=e4"
         val episodePlan =
-            mediaSessionTestPlan(
+            testPlaybackPlan(
                 itemId = "ep-4",
                 playSessionId = "sess-ep-4",
                 title = "Severance",
@@ -109,18 +106,46 @@ class PlayerMediaSessionTest {
         assertNull(untitledEpisodeMetadata.artworkUri)
         assertEquals(MediaMetadata.MEDIA_TYPE_TV_SHOW, untitledEpisodeMetadata.mediaType)
 
+        val localPoster = "file:///data/user/0/dev.butterfin.app/files/downloads/dl-1/poster.webp"
         val invalidArtworkMetadata =
             buildPlaybackMediaMetadata(
                 context,
                 moviePlan.copy(
                     subtitle = null,
-                    artworkUrl = "file:///data/local/poster.jpg",
+                    artworkUrl = localPoster,
                     mediaKind = MediaKind.OTHER,
                 ),
             )
         assertNull(invalidArtworkMetadata.artworkUri)
         assertNull(invalidArtworkMetadata.subtitle)
         assertEquals(MediaMetadata.MEDIA_TYPE_VIDEO, invalidArtworkMetadata.mediaType)
+
+        val offlineOriginal =
+            moviePlan.copy(
+                artworkUrl = localPoster,
+                mode = PlaybackMode.OfflineOriginal(downloadId = "dl-1"),
+            )
+        assertEquals(localPoster.toUri(), buildPlaybackMediaMetadata(context, offlineOriginal).artworkUri)
+        assertEquals(
+            localPoster.toUri(),
+            buildPlaybackMediaMetadata(
+                context,
+                moviePlan.copy(
+                    artworkUrl = localPoster,
+                    mode =
+                        PlaybackMode.OfflineTranscoded(
+                            downloadId = "dl-1",
+                            quality = DownloadQuality.HIGH1080P,
+                        ),
+                ),
+            ).artworkUri,
+        )
+        assertNull(
+            buildPlaybackMediaMetadata(
+                context,
+                offlineOriginal.copy(artworkUrl = "content://media/external/images/1"),
+            ).artworkUri,
+        )
 
         val blankArtworkFallbackMetadata =
             buildPlaybackMediaMetadata(
@@ -135,101 +160,6 @@ class PlayerMediaSessionTest {
     }
 
     @Test
-    fun parseArtworkUriAllowsLocalFilesOnlyForOfflinePlayback() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val localPoster = "file:///data/user/0/dev.butterfin.app/files/downloads/dl-1/poster.webp"
-        val httpPoster = "https://jf.local/Items/mov-1/Images/Primary"
-
-        assertEquals(httpPoster.toUri(), parseArtworkUri(httpPoster, allowLocalFile = false))
-        assertEquals(httpPoster.toUri(), parseArtworkUri(httpPoster, allowLocalFile = true))
-        assertNull(parseArtworkUri(localPoster, allowLocalFile = false))
-        assertEquals(localPoster.toUri(), parseArtworkUri(localPoster, allowLocalFile = true))
-        assertNull(parseArtworkUri("content://media/external/images/1", allowLocalFile = true))
-        assertNull(parseArtworkUri("   ", allowLocalFile = true))
-
-        val basePlan =
-            mediaSessionTestPlan(
-                itemId = "mov-offline",
-                playSessionId = "sess-offline",
-                title = "Dune",
-                artworkUrl = localPoster,
-                mediaKind = MediaKind.MOVIE,
-            )
-        assertNull(buildPlaybackMediaMetadata(context, basePlan).artworkUri)
-        assertEquals(
-            localPoster.toUri(),
-            buildPlaybackMediaMetadata(
-                context,
-                basePlan.copy(mode = PlaybackMode.OfflineOriginal(downloadId = "dl-1")),
-            ).artworkUri,
-        )
-        assertEquals(
-            localPoster.toUri(),
-            buildPlaybackMediaMetadata(
-                context,
-                basePlan.copy(
-                    mode =
-                        PlaybackMode.OfflineTranscoded(
-                            downloadId = "dl-1",
-                            quality = DownloadQuality.HIGH1080P,
-                        ),
-                ),
-            ).artworkUri,
-        )
-    }
-
-    @Test
-    fun mediaItemPopulatesMetadataOnAttachAndUpdatesAcrossApplyPlan() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val moviePlan =
-            mediaSessionTestPlan(
-                itemId = "mov-1",
-                playSessionId = "sess-mov-1",
-                title = "Arrival",
-                subtitle = ItemSubtitle.Year(2016u),
-                artworkUrl = "https://jf.local/Items/mov-1/Images/Primary?maxWidth=320&quality=85&format=webp&tag=m1",
-                mediaKind = MediaKind.MOVIE,
-            )
-        val episodePlan =
-            mediaSessionTestPlan(
-                itemId = "ep-2",
-                playSessionId = "sess-ep-2",
-                title = "Severance",
-                subtitle = ItemSubtitle.Episode(seasonNumber = 1u, episodeNumber = 2u, episodeTitle = "Half Loop"),
-                artworkUrl = "https://jf.local/Items/ep-2/Images/Primary?maxWidth=560&quality=85&format=webp&tag=e2",
-                mediaKind = MediaKind.EPISODE,
-            )
-
-        val controller =
-            PlayerController(
-                context = context,
-                initialPlan = moviePlan,
-                dispatch = {},
-            )
-        val detach = controller.attach()
-        try {
-            val initialItem = controller.player.currentMediaItem
-            assertNotNull(initialItem)
-            assertEquals("mov-1", initialItem!!.mediaId)
-            assertEquals("Arrival", initialItem.mediaMetadata.title)
-            assertEquals("2016", initialItem.mediaMetadata.subtitle)
-            assertEquals(MediaMetadata.MEDIA_TYPE_MOVIE, initialItem.mediaMetadata.mediaType)
-            assertEquals(moviePlan.artworkUrl!!.toUri(), initialItem.mediaMetadata.artworkUri)
-
-            controller.applyPlan(episodePlan)
-            val updatedItem = controller.player.currentMediaItem
-            assertNotNull(updatedItem)
-            assertEquals("ep-2", updatedItem!!.mediaId)
-            assertEquals("Half Loop", updatedItem.mediaMetadata.title)
-            assertEquals("Severance · S1 E2", updatedItem.mediaMetadata.subtitle)
-            assertEquals(MediaMetadata.MEDIA_TYPE_TV_SHOW, updatedItem.mediaMetadata.mediaType)
-            assertEquals(episodePlan.artworkUrl!!.toUri(), updatedItem.mediaMetadata.artworkUri)
-        } finally {
-            detach()
-        }
-    }
-
-    @Test
     fun forwardingPlayerAdvertisesNextAndPreviousCommandsAccuratelyAcrossApplyPlan() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val ep1 = AdjacentEpisode(id = "ep-1", seasonNumber = 1u, episodeNumber = 1u, title = "Ep 1", imageUrl = null)
@@ -237,7 +167,7 @@ class PlayerMediaSessionTest {
         val ep3 = AdjacentEpisode(id = "ep-3", seasonNumber = 1u, episodeNumber = 3u, title = "Ep 3", imageUrl = null)
 
         val moviePlan =
-            mediaSessionTestPlan(
+            testPlaybackPlan(
                 itemId = "mov-1",
                 playSessionId = "sess-mov",
                 title = "Dune",
@@ -246,7 +176,7 @@ class PlayerMediaSessionTest {
                 mediaKind = MediaKind.MOVIE,
             )
         val episode1Plan =
-            mediaSessionTestPlan(
+            testPlaybackPlan(
                 itemId = "ep-1",
                 playSessionId = "sess-ep-1",
                 title = "Show",
@@ -255,7 +185,7 @@ class PlayerMediaSessionTest {
                 mediaKind = MediaKind.EPISODE,
             )
         val episode2Plan =
-            mediaSessionTestPlan(
+            testPlaybackPlan(
                 itemId = "ep-2",
                 playSessionId = "sess-ep-2",
                 title = "Show",
@@ -264,7 +194,7 @@ class PlayerMediaSessionTest {
                 mediaKind = MediaKind.EPISODE,
             )
         val finalePlan =
-            mediaSessionTestPlan(
+            testPlaybackPlan(
                 itemId = "ep-3",
                 playSessionId = "sess-ep-3",
                 title = "Show",
@@ -378,21 +308,25 @@ class PlayerMediaSessionTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val nextEpisode =
             AdjacentEpisode(id = "ep-3", seasonNumber = 1u, episodeNumber = 3u, title = "Ep 3", imageUrl = null)
+        val movieArtUrl = "https://jf.local/Items/mov-1/Images/Primary?maxWidth=320&quality=85&format=webp&tag=m1"
+        val episodeArtUrl = "https://jf.local/Items/ep-2/Images/Primary?maxWidth=560&quality=85&format=webp&tag=e2"
         val moviePlan =
-            mediaSessionTestPlan(
+            testPlaybackPlan(
                 itemId = "mov-1",
                 playSessionId = "sess-mov-1",
                 title = "Dune",
                 subtitle = ItemSubtitle.Year(2021u),
+                artworkUrl = movieArtUrl,
                 mediaKind = MediaKind.MOVIE,
             )
         val episodePlan =
-            mediaSessionTestPlan(
+            testPlaybackPlan(
                 itemId = "ep-2",
                 playSessionId = "sess-ep-2",
                 title = "Severance",
                 subtitle = ItemSubtitle.Episode(seasonNumber = 1u, episodeNumber = 2u, episodeTitle = "Half Loop"),
                 nextEpisode = nextEpisode,
+                artworkUrl = episodeArtUrl,
                 mediaKind = MediaKind.EPISODE,
             )
 
@@ -440,6 +374,12 @@ class PlayerMediaSessionTest {
         val detach = controller.attach()
         try {
             shadowOf(Looper.getMainLooper()).idle()
+            val initialItem = requireNotNull(controller.player.currentMediaItem)
+            assertEquals("mov-1", initialItem.mediaId)
+            assertEquals("Dune", initialItem.mediaMetadata.title)
+            assertEquals("2021", initialItem.mediaMetadata.subtitle)
+            assertEquals(MediaMetadata.MEDIA_TYPE_MOVIE, initialItem.mediaMetadata.mediaType)
+            assertEquals(movieArtUrl.toUri(), initialItem.mediaMetadata.artworkUri)
             assertTrue("Dune" in metadataTitles)
             assertTrue(commandSnapshots.isNotEmpty())
             assertTrue(eventPlayers.isNotEmpty())
@@ -461,6 +401,12 @@ class PlayerMediaSessionTest {
             commandSnapshots.clear()
             controller.applyPlan(episodePlan)
             shadowOf(Looper.getMainLooper()).idle()
+            val updatedItem = requireNotNull(controller.player.currentMediaItem)
+            assertEquals("ep-2", updatedItem.mediaId)
+            assertEquals("Half Loop", updatedItem.mediaMetadata.title)
+            assertEquals("Severance · S1 E2", updatedItem.mediaMetadata.subtitle)
+            assertEquals(MediaMetadata.MEDIA_TYPE_TV_SHOW, updatedItem.mediaMetadata.mediaType)
+            assertEquals(episodeArtUrl.toUri(), updatedItem.mediaMetadata.artworkUri)
             assertTrue("Half Loop" in metadataTitles)
             assertTrue(Player.EVENT_MEDIA_METADATA_CHANGED in eventFlags)
             assertTrue(Player.EVENT_AVAILABLE_COMMANDS_CHANGED in eventFlags)
@@ -480,13 +426,13 @@ class PlayerMediaSessionTest {
         val nextEpisode =
             AdjacentEpisode(id = "ep-3", seasonNumber = 1u, episodeNumber = 3u, title = "Ep 3", imageUrl = null)
         val plan =
-            mediaSessionTestPlan(
+            testPlaybackPlan(
                 itemId = "ep-2",
                 playSessionId = "sess-ep-2",
                 title = "Severance",
                 subtitle = ItemSubtitle.Episode(seasonNumber = 1u, episodeNumber = 2u, episodeTitle = "Half Loop"),
-                resumePositionMs = 60_000L,
-                durationMs = 600_000L,
+                resumePositionMs = 60_000UL,
+                durationMs = 600_000UL,
                 previousEpisode = prevEpisode,
                 nextEpisode = nextEpisode,
                 mediaKind = MediaKind.EPISODE,
@@ -528,26 +474,23 @@ class PlayerMediaSessionTest {
             events.clear()
             controller.sessionPlayer.seekTo(180_000L)
             shadowOf(Looper.getMainLooper()).idle()
-            val seekReport = events.filterIsInstance<AppEvent.ReportPlayback>().lastOrNull()
-            assertNotNull(seekReport)
-            assertEquals(180_000L, seekReport!!.positionMs)
+            val seekReport = requireNotNull(events.filterIsInstance<AppEvent.ReportPlayback>().lastOrNull())
+            assertEquals(180_000L, seekReport.positionMs)
             assertEquals(PlaybackEvent.PROGRESS, seekReport.event)
             assertTrue(controller.player.currentPosition in 179_000L..185_000L)
 
             events.clear()
             controller.sessionPlayer.seekForward()
             shadowOf(Looper.getMainLooper()).idle()
-            val forwardReport = events.filterIsInstance<AppEvent.ReportPlayback>().lastOrNull()
-            assertNotNull(forwardReport)
-            assertTrue(forwardReport!!.positionMs in 224_000L..230_000L)
+            val forwardReport = requireNotNull(events.filterIsInstance<AppEvent.ReportPlayback>().lastOrNull())
+            assertTrue(forwardReport.positionMs in 224_000L..230_000L)
             assertEquals(PlaybackEvent.PROGRESS, forwardReport.event)
 
             events.clear()
             controller.sessionPlayer.seekBack()
             shadowOf(Looper.getMainLooper()).idle()
-            val backReport = events.filterIsInstance<AppEvent.ReportPlayback>().lastOrNull()
-            assertNotNull(backReport)
-            assertTrue(backReport!!.positionMs in 209_000L..216_000L)
+            val backReport = requireNotNull(events.filterIsInstance<AppEvent.ReportPlayback>().lastOrNull())
+            assertTrue(backReport.positionMs in 209_000L..216_000L)
             assertEquals(PlaybackEvent.PROGRESS, backReport.event)
 
             var notifiedBackMs: Long? = null
@@ -595,9 +538,8 @@ class PlayerMediaSessionTest {
             events.clear()
             controller.sessionPlayer.seekToDefaultPosition()
             shadowOf(Looper.getMainLooper()).idle()
-            val resetReport = events.filterIsInstance<AppEvent.ReportPlayback>().lastOrNull()
-            assertNotNull(resetReport)
-            assertEquals(0L, resetReport!!.positionMs)
+            val resetReport = requireNotNull(events.filterIsInstance<AppEvent.ReportPlayback>().lastOrNull())
+            assertEquals(0L, resetReport.positionMs)
             assertEquals(PlaybackEvent.PROGRESS, resetReport.event)
 
             events.clear()
@@ -660,7 +602,7 @@ class PlayerMediaSessionTest {
     @Test
     fun mediaSessionAttachesReleasesBeforePlayerAndAllowsImmediateRecreation() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val plan = mediaSessionTestPlan(itemId = "mov-life", playSessionId = "sess-life", title = "Dune")
+        val plan = testPlaybackPlan(itemId = "mov-life", playSessionId = "sess-life", title = "Dune")
 
         val unattachedController =
             PlayerController(
@@ -678,13 +620,11 @@ class PlayerMediaSessionTest {
                 dispatch = {},
             )
         val detachFirst = firstController.attach()
-        val firstSession = firstController.mediaSession
-        assertNotNull(firstSession)
-        assertEquals(MEDIA_SESSION_ID, firstSession!!.id)
+        val firstSession = requireNotNull(firstController.mediaSession)
+        assertEquals(MEDIA_SESSION_ID, firstSession.id)
         assertSame(firstController.sessionPlayer, firstSession.player)
-        val sessionActivity = firstSession.sessionActivity
-        assertNotNull(sessionActivity)
-        val launchFlags = shadowOf(sessionActivity!!).savedIntent.flags
+        val sessionActivity = requireNotNull(firstSession.sessionActivity)
+        val launchFlags = shadowOf(sessionActivity).savedIntent.flags
         assertTrue((launchFlags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
         assertTrue((launchFlags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
         assertTrue((launchFlags and Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0)
@@ -703,9 +643,8 @@ class PlayerMediaSessionTest {
             )
         val detachSecond = secondController.attach()
         try {
-            val secondSession = secondController.mediaSession
-            assertNotNull(secondSession)
-            assertEquals(MEDIA_SESSION_ID, secondSession!!.id)
+            val secondSession = requireNotNull(secondController.mediaSession)
+            assertEquals(MEDIA_SESSION_ID, secondSession.id)
             assertSame(secondController.sessionPlayer, secondSession.player)
 
             secondController.sessionPlayer.stop()
@@ -729,87 +668,4 @@ class PlayerMediaSessionTest {
         assertNull(secondController.mediaSession)
         assertTrue(secondController.player.isReleased)
     }
-
-    private fun prepareReadyPlayingMedia(
-        controller: PlayerController,
-        durationMs: Long,
-        positionMs: Long,
-    ) {
-        controller.player.setMediaSource(SilenceMediaSource(durationMs * 1_000L), positionMs)
-        controller.player.playWhenReady = true
-        controller.player.prepare()
-        waitUntilPlaying(controller)
-    }
-
-    private fun waitUntilPlaying(controller: PlayerController) {
-        val deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos()
-        while (!(controller.player.isPlaying && controller.hudState.isPlaying) && System.nanoTime() < deadline) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(5L)
-        }
-        assertTrue(controller.player.isPlaying)
-        assertTrue(controller.hudState.isPlaying)
-    }
-
-    private fun waitUntilPaused(controller: PlayerController) {
-        val deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos()
-        while ((controller.player.isPlaying || controller.hudState.isPlaying) && System.nanoTime() < deadline) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(5L)
-        }
-        assertFalse(controller.player.isPlaying)
-        assertFalse(controller.hudState.isPlaying)
-    }
 }
-
-private fun mediaSessionTestPlan(
-    itemId: String,
-    playSessionId: String,
-    title: String,
-    subtitle: ItemSubtitle? = null,
-    resumePositionMs: Long = 0L,
-    durationMs: Long? = 600_000L,
-    previousEpisode: AdjacentEpisode? = null,
-    nextEpisode: AdjacentEpisode? = null,
-    artworkUrl: String? = null,
-    mediaKind: MediaKind? = null,
-): PlaybackPlan =
-    PlaybackPlan(
-        itemId = itemId,
-        mediaSourceId = "src-$itemId",
-        playSessionId = playSessionId,
-        title = title,
-        subtitle = subtitle,
-        streamUrl = "http://127.0.0.1:1/$itemId.mkv",
-        authHeader = "MediaBrowser Token=\"test\"",
-        mode = PlaybackMode.OnlineDirectPlay,
-        resumePositionMs = resumePositionMs.toULong(),
-        durationMs = durationMs?.toULong(),
-        audioTracks = emptyList(),
-        subtitleTracks = emptyList(),
-        previousEpisode = previousEpisode,
-        nextEpisode = nextEpisode,
-        selectedAudioIndex = null,
-        selectedSubtitle = SubtitleSelection.Off,
-        maxBitrateBps = null,
-        bitrateOptions = emptyList(),
-        mediaVersions = emptyList(),
-        mediaInfo =
-            MediaStreamInfo(
-                container = "MKV",
-                sourceBitrateBps = 8_000_000u,
-                videoCodec = "H264",
-                videoWidth = 1920u,
-                videoHeight = 1080u,
-                videoFps = 24f,
-                videoRange = null,
-                audioCodec = "AAC",
-                audioChannels = 2u,
-                audioLanguage = "ENG",
-            ),
-        trickplay = null,
-        chapters = emptyList(),
-        segments = emptyList(),
-        artworkUrl = artworkUrl,
-        mediaKind = mediaKind,
-    )

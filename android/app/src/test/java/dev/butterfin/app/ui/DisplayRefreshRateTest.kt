@@ -55,7 +55,7 @@ class DisplayRefreshRateTest {
     }
 
     @Test
-    fun rejectsNonIntegerRatiosAndPreservesPhysicalResolution() {
+    fun rejectsNonIntegerRatiosInvalidRatesAndPreservesPhysicalResolution() {
         val sixtyOnly = listOf(mode4k60, mode4k5994)
         assertNull(selectBestDisplayMode(mode4k60, sixtyOnly, 24.0f))
         assertNull(selectBestDisplayMode(mode4k60, sixtyOnly, 23.976f))
@@ -67,12 +67,8 @@ class DisplayRefreshRateTest {
 
         val mixedResolutions = listOf(mode1080p24, mode4k24, mode4k60)
         assertEquals(mode4k24, selectBestDisplayMode(mode4k60, mixedResolutions, 24.0f))
-    }
 
-    @Test
-    fun rejectsInvalidZeroNegativeAndNonFiniteFrameRates() {
         val supported = listOf(mode4k60, mode4k24, mode4k23976)
-
         assertNull(selectBestDisplayMode(mode4k60, supported, 0f))
         assertNull(selectBestDisplayMode(mode4k60, supported, -1f))
         assertNull(selectBestDisplayMode(mode4k60, supported, Float.NaN))
@@ -82,7 +78,7 @@ class DisplayRefreshRateTest {
     }
 
     @Test
-    fun controllerAppliesOnlyInAlwaysModeAvoidsRedundantWritesAndRestoresIdempotently() {
+    fun controllerAppliesRestoresSwitchesToNativeAndHandlesInvalidRatesOrMissingDisplay() {
         val host =
             FakeDisplayModeHost(
                 current = mode4k60,
@@ -124,35 +120,34 @@ class DisplayRefreshRateTest {
             host.writes,
         )
         assertEquals(0, host.preferredModeId)
-    }
 
-    @Test
-    fun controllerSwitchesAppliedModeToNativeRateAndRestoresOnInvalidFrameRate() {
-        val host =
+        val nativeHost =
             FakeDisplayModeHost(
                 current = mode4k60,
                 supported = listOf(mode4k60, mode4k24),
             )
-        val controller = DisplayRefreshRateController(host)
+        val nativeController = DisplayRefreshRateController(nativeHost)
+        nativeController.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 24.0f)
+        nativeController.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 60.0f)
+        assertEquals(listOf(mode4k24.modeId, mode4k60.modeId), nativeHost.writes)
+        assertEquals(mode4k60.modeId, nativeHost.preferredModeId)
+        nativeController.restore()
+        assertEquals(listOf(mode4k24.modeId, mode4k60.modeId, 0), nativeHost.writes)
+        assertEquals(0, nativeHost.preferredModeId)
 
-        controller.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 24.0f)
-        assertEquals(listOf(mode4k24.modeId), host.writes)
+        nativeController.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 24.0f)
+        nativeController.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, -1f)
+        assertEquals(0, nativeHost.preferredModeId)
 
-        controller.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 60.0f)
-        assertEquals(listOf(mode4k24.modeId, mode4k60.modeId), host.writes)
-        assertEquals(mode4k60.modeId, host.preferredModeId)
+        nativeController.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 24.0f)
+        nativeController.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 0f)
+        assertEquals(0, nativeHost.preferredModeId)
 
-        controller.restore()
-        assertEquals(listOf(mode4k24.modeId, mode4k60.modeId, 0), host.writes)
-        assertEquals(0, host.preferredModeId)
-
-        controller.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 24.0f)
-        controller.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, -1f)
-        assertEquals(0, host.preferredModeId)
-
-        controller.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 24.0f)
-        controller.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 0f)
-        assertEquals(0, host.preferredModeId)
+        val missingHost = FakeDisplayModeHost(current = null, supported = emptyList())
+        val missingController = DisplayRefreshRateController(missingHost)
+        missingController.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 24.0f)
+        missingController.restore()
+        assertEquals(emptyList<Int>(), missingHost.writes)
     }
 
     @Test
@@ -180,16 +175,6 @@ class DisplayRefreshRateTest {
         externalHost.current = mode4k60
         externalController.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 60.0f)
         assertEquals(listOf(mode4k24.modeId, 0, mode4k24.modeId, 0), externalHost.writes)
-    }
-
-    @Test
-    fun controllerHandlesMissingDisplayGracefully() {
-        val host = FakeDisplayModeHost(current = null, supported = emptyList())
-        val controller = DisplayRefreshRateController(host)
-
-        controller.applyForVideoFrameRate(MatchFrameRateMode.ALWAYS, 24.0f)
-        controller.restore()
-        assertEquals(emptyList<Int>(), host.writes)
     }
 
     private class FakeDisplayModeHost(

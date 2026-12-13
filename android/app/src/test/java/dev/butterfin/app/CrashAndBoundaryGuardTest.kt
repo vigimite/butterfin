@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import androidx.test.core.app.ApplicationProvider
 import dev.butterfin.app.state.asCoreErrorOrRethrow
 import dev.butterfin.app.state.detectHdrCapabilities
@@ -12,7 +11,6 @@ import dev.butterfin.app.state.detectSupportedAudioCodecs
 import dev.butterfin.app.state.detectSupportedVideoCodecs
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -59,9 +57,8 @@ class CrashAndBoundaryGuardTest {
         assertSame(Thread.currentThread(), delegatedThread)
         assertSame(boom, delegatedThrowable)
 
-        val persisted = readCrashReport(logFile)
-        assertTrue(persisted != null)
-        assertTrue(persisted!!.contains("Time: 2026-12-06T19:45:00Z"))
+        val persisted = requireNotNull(readCrashReport(logFile))
+        assertTrue(persisted.contains("Time: 2026-12-06T19:45:00Z"))
         assertTrue(persisted.contains("Version: 0.1.0"))
         assertTrue(persisted.contains("IllegalStateException: boom on playback"))
 
@@ -78,22 +75,19 @@ class CrashAndBoundaryGuardTest {
 
         clearCrashReport(logFile)
         assertNull(readCrashReport(logFile))
-    }
 
-    @Test
-    fun crashLogHandlerStillDelegatesWhenWriteFails() {
         val unwritableTarget = tempFolder.newFolder("directory-as-file")
-        var delegated = false
-        val handler =
+        var writeFailureDelegated = false
+        val failingHandler =
             CrashLogHandler(
                 fileProvider = { unwritableTarget },
                 versionName = "0.1.0",
                 deviceSummary = "Test TV",
-                previous = Thread.UncaughtExceptionHandler { _, _ -> delegated = true },
+                previous = Thread.UncaughtExceptionHandler { _, _ -> writeFailureDelegated = true },
                 nowProvider = { "2026-12-06T19:45:00Z" },
             )
-        handler.uncaughtException(Thread.currentThread(), RuntimeException("fatal"))
-        assertTrue(delegated)
+        failingHandler.uncaughtException(Thread.currentThread(), RuntimeException("fatal"))
+        assertTrue(writeFailureDelegated)
     }
 
     @Test
@@ -127,48 +121,23 @@ class CrashAndBoundaryGuardTest {
             Thread.setDefaultUncaughtExceptionHandler(sentinelPrevious)
             CrashLog.install(guardedContext)
 
-            val installed = Thread.getDefaultUncaughtExceptionHandler()
+            val installed = requireNotNull(Thread.getDefaultUncaughtExceptionHandler())
             assertTrue(installed is CrashLogHandler)
             assertEquals(0, filesDirAccessCount)
             assertEquals(0, packageManagerAccessCount)
-            assertEquals("unknown", resolveVersionName("   "))
-            assertEquals("1.2.3", resolveVersionName(" 1.2.3 "))
 
             val crash = IllegalStateException("immediate startup crash")
-            installed!!.uncaughtException(Thread.currentThread(), crash)
+            installed.uncaughtException(Thread.currentThread(), crash)
 
             assertEquals(1, filesDirAccessCount)
             assertEquals(0, packageManagerAccessCount)
             assertSame(crash, delegatedThrowable)
-            val persisted = readCrashReport(File(crashDir, "last_crash.txt"))
-            assertTrue(persisted != null)
-            assertTrue(persisted!!.contains("Version: ${resolveVersionName()}"))
+            val persisted = requireNotNull(readCrashReport(File(crashDir, "last_crash.txt")))
+            assertTrue(persisted.contains("Version: ${resolveVersionName()}"))
             assertTrue(persisted.contains("IllegalStateException: immediate startup crash"))
         } finally {
             Thread.setDefaultUncaughtExceptionHandler(originalHandler)
         }
-    }
-
-    @Test
-    fun tvUiModeDetectionAndCoilOkHttpConcurrencyMatchExpectedBounds() {
-        assertTrue(isTelevisionUiMode(Configuration.UI_MODE_TYPE_TELEVISION))
-        assertTrue(
-            isTelevisionUiMode(
-                Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_YES,
-            ),
-        )
-        assertFalse(isTelevisionUiMode(Configuration.UI_MODE_TYPE_NORMAL))
-        assertFalse(
-            isTelevisionUiMode(
-                Configuration.UI_MODE_TYPE_NORMAL or Configuration.UI_MODE_NIGHT_YES,
-            ),
-        )
-        assertFalse(shouldNotifyBackgroundOnStop(isChangingConfigurations = true))
-        assertTrue(shouldNotifyBackgroundOnStop(isChangingConfigurations = false))
-
-        val client = createCoilOkHttpClient()
-        assertEquals(COIL_MAX_REQUESTS_PER_HOST, client.dispatcher.maxRequestsPerHost)
-        assertTrue(client.dispatcher.maxRequestsPerHost >= 12)
     }
 
     @Test

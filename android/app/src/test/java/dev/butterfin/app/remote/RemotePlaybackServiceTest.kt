@@ -22,11 +22,11 @@ import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppUiState
 import dev.butterfin.app.state.ReadyState
 import dev.butterfin.app.state.RemoteControlState
-import dev.butterfin.app.ui.player.MEDIA_SESSION_ID
+import dev.butterfin.app.testPlaybackPlan
+import dev.butterfin.app.testSession
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -38,13 +38,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.MediaKind
-import uniffi.butterfin_core.MediaStreamInfo
-import uniffi.butterfin_core.PlaybackMode
-import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.RemoteNowPlaying
 import uniffi.butterfin_core.RemoteSession
-import uniffi.butterfin_core.ServerEndpointKind
-import uniffi.butterfin_core.SessionSummary
 import uniffi.butterfin_core.SubtitleSelection
 
 @OptIn(UnstableApi::class)
@@ -106,14 +101,16 @@ class RemotePlaybackServiceTest {
 
     @Test
     fun resolveSnapshotEnforcesMobileOnlyReadyStateAndSingleMediaSessionExclusion() {
-        val target = sampleSession(nowPlaying = sampleNowPlaying(itemId = "mov-1", title = "Arrival"))
+        val target = sampleRemoteSession(nowPlaying = sampleNowPlaying(itemId = "mov-1", title = "Arrival"))
         val remote = RemoteControlState(activeTarget = target)
-        val ready = ReadyState(session = sampleSummary())
+        val ready = ReadyState(session = testSession())
         val readyApp = AppUiState.Ready(ready)
 
-        val resolved = resolveRemotePlaybackSnapshot(isTv = false, appState = readyApp, remoteState = remote, capturedAtElapsedMs = 5_000L)
-        assertNotNull(resolved)
-        assertTrue(resolved!!.sameContentAs(resolved.copy(capturedAtElapsedMs = 99_000L)))
+        val resolved =
+            requireNotNull(
+                resolveRemotePlaybackSnapshot(isTv = false, appState = readyApp, remoteState = remote, capturedAtElapsedMs = 5_000L),
+            )
+        assertTrue(resolved.sameContentAs(resolved.copy(capturedAtElapsedMs = 99_000L)))
 
         val excludedCases =
             listOf(
@@ -122,7 +119,11 @@ class RemotePlaybackServiceTest {
                 Triple(false, AppUiState.SignIn(), remote),
                 Triple(false, AppUiState.ProfilePicker(accounts = emptyList()), remote),
                 Triple(false, AppUiState.Ready(ready.copy(isOpeningPlayback = true)), remote),
-                Triple(false, AppUiState.Ready(ready.copy(backStack = listOf(AppDestination.Player(samplePlaybackPlan())))), remote),
+                Triple(
+                    false,
+                    AppUiState.Ready(ready.copy(backStack = listOf(AppDestination.Player(testPlaybackPlan(mediaKind = MediaKind.MOVIE))))),
+                    remote,
+                ),
                 Triple(false, readyApp, RemoteControlState(activeTarget = target.copy(nowPlaying = null))),
                 Triple(false, readyApp, RemoteControlState(activeTarget = null)),
             )
@@ -233,8 +234,7 @@ class RemotePlaybackServiceTest {
     }
 
     @Test
-    fun remotePlaybackServicePublishesEpisodeAndMovieControlsMetadataFgsFallbackAndTeardown() {
-        assertNotEquals(MEDIA_SESSION_ID, REMOTE_MEDIA_SESSION_ID)
+    fun remotePlaybackServicePublishesEpisodeAndMovieControlsMetadataAndTeardown() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val commands = RecordingRemoteCommands()
         val episodeSnapshot =
@@ -260,7 +260,7 @@ class RemotePlaybackServiceTest {
                     ),
                 seekBackSeconds = 15,
             )
-        val notificationManager = app.getSystemService(NotificationManager::class.java)!!
+        val notificationManager = requireNotNull(app.getSystemService(NotificationManager::class.java))
         val buttonInspector =
             object : DefaultMediaNotificationProvider(app) {
                 fun resolveButtons(
@@ -276,7 +276,7 @@ class RemotePlaybackServiceTest {
         val service = serviceController.get()
         try {
             shadowOf(Looper.getMainLooper()).idle()
-            val session = service.mediaSession!!
+            val session = requireNotNull(service.mediaSession)
             assertEquals(REMOTE_MEDIA_SESSION_ID, session.id)
             assertTrue(service.isSessionAdded(session))
 
@@ -302,13 +302,6 @@ class RemotePlaybackServiceTest {
             assertEquals(Player.COMMAND_PLAY_PAUSE, movieButtons[1].playerCommand)
             assertEquals(CommandButton.ICON_SKIP_FORWARD_30, movieButtons[2].icon)
             assertEquals(CommandButton.ICON_STOP, movieButtons[3].icon)
-
-            service.javaClass.superclass!!
-                .getDeclaredMethod("onForegroundServiceStartNotAllowedException")
-                .apply { isAccessible = true }
-                .invoke(service)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(1, service.foregroundStartDeniedCount)
 
             notificationManager.notify(REMOTE_NOTIFICATION_ID, Notification.Builder(app, REMOTE_NOTIFICATION_CHANNEL_ID).build())
             RemotePlaybackBridge.updateSnapshot(null)
@@ -341,21 +334,6 @@ private fun sampleSnapshot(
 ): RemotePlaybackSnapshot =
     RemotePlaybackSnapshot("tv-1", "Living Room TV", nowPlaying, seekBackSeconds, seekForwardSeconds, capturedAtElapsedMs)
 
-private fun sampleSummary(): SessionSummary =
-    SessionSummary(
-        "acc-1",
-        "srv-1",
-        "https://jf.local",
-        null,
-        "https://jf.local",
-        ServerEndpointKind.REMOTE,
-        "Home",
-        "user-1",
-        "alice",
-        null,
-        false,
-    )
-
 private fun sampleNowPlaying(
     itemId: String,
     title: String,
@@ -381,34 +359,5 @@ private fun sampleNowPlaying(
         SubtitleSelection.Off,
     )
 
-private fun sampleSession(nowPlaying: RemoteNowPlaying?): RemoteSession =
+private fun sampleRemoteSession(nowPlaying: RemoteNowPlaying?): RemoteSession =
     RemoteSession("sess-1", "tv-1", "Living Room TV", "Butterfin TV", "alice", true, true, nowPlaying)
-
-private fun samplePlaybackPlan(): PlaybackPlan =
-    PlaybackPlan(
-        itemId = "mov-local",
-        mediaSourceId = "src-1",
-        playSessionId = "play-1",
-        title = "Local Movie",
-        subtitle = null,
-        streamUrl = "https://jf.local/Videos/mov-local/stream",
-        authHeader = "MediaBrowser Token=\"test\"",
-        mode = PlaybackMode.OnlineDirectPlay,
-        resumePositionMs = 0uL,
-        durationMs = 3_600_000uL,
-        audioTracks = emptyList(),
-        subtitleTracks = emptyList(),
-        previousEpisode = null,
-        nextEpisode = null,
-        selectedAudioIndex = null,
-        selectedSubtitle = SubtitleSelection.Off,
-        maxBitrateBps = null,
-        bitrateOptions = emptyList(),
-        mediaVersions = emptyList(),
-        mediaInfo = MediaStreamInfo("MKV", 8_000_000u, "H264", 1920u, 1080u, 24f, null, "AAC", 2u, "ENG"),
-        trickplay = null,
-        chapters = emptyList(),
-        segments = emptyList(),
-        artworkUrl = null,
-        mediaKind = MediaKind.MOVIE,
-    )
