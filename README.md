@@ -22,6 +22,7 @@ Most Jellyfin clients feel sluggish on low-power Android TV sticks or get crowde
 - **Playback:** Direct Play & HDR with transcode fallback, bitrate caps, multi-version switching, and Stats for Nerds.
 - **Player controls:** Trickplay previews, chapters, intro/recap/credits auto-skip, Up Next, TV frame-rate matching, and mobile PiP & gestures.
 - **Remote control:** native Jellyfin WebSocket remote control, mobile Play On TV, and mobile lock-screen controls.
+- **Offline downloads:** download movies and episodes on mobile (original or transcoded) with queue management, Wi-Fi-only mode, and offline playback progress sync.
 - **Audio & subtitles:** Dialogue Boost, Night Mode, live audio/subtitle sync, per-series track memory, custom styling, and in-app subtitle downloads.
 - **Accounts & failover:** multi-user profiles with PIN lock and automatic LAN / remote URL failover.
 - **Customization:** 6 accent themes, ambient TV idle screen, configurable time/date formats, and admin library rescans.
@@ -44,7 +45,7 @@ Most Jellyfin clients feel sluggish on low-power Android TV sticks or get crowde
 | **Picture-in-Picture** | ✅ | ✅ | — | — | ✅ |
 | **In-app subtitle download** | ✅ | Web UI | — | ✅ | ✅ |
 | **Remote control (Play On)** | ✅ | ✅ | Target | Partial | — |
-| **Offline downloads** | — | ✅ | — | — | ✅ |
+| **Offline downloads** | ✅ *(mobile)* | ✅ | — | — | ✅ |
 | **Chromecast** | — | ✅ | — | — | ✅ |
 | **Live TV & DVR** | — | ✅ | ✅ | ✅ | ✅ |
 | **Music** | — | ✅ | ✅ | ✅ | ✅ |
@@ -110,7 +111,6 @@ You can also sideload the universal APK directly from [GitHub Releases](https://
 
 ## Roadmap
 
-- **Offline downloads:** download movies and episodes for offline playback in the Android mobile app.
 - **Seerr integration:** browse and request media directly through Seerr (Jellyseerr / Overseerr).
 
 ## Development

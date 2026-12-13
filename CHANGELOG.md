@@ -5,6 +5,21 @@ All notable changes to Butterfin are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0](https://github.com/vigimite/butterfin/compare/v0.2.0...v0.3.0) - 2026-12-13
+
+### Features
+
+- Open details on card click, align detail screens, and remove internal shims
+- Add mobile offline downloads
+
+### Bug Fixes
+
+- Prevent TV long-press from swallowing next short click and support Menu key
+
+### Performance
+
+- Add Compose stability checks and tighten Android rendering and memory paths
+
 ## [0.2.0](https://github.com/vigimite/butterfin/compare/v0.1.2...v0.2.0) - 2026-12-12
 
 ### Features

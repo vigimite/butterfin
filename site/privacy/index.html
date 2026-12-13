@@ -72,7 +72,7 @@
 
       <section>
         <h2>Connections to Your Jellyfin Server</h2>
-        <p>Butterfin is an independent open-source Bring-Your-Own-Server client and is not affiliated with or endorsed by Jellyfin. All network requests made by the app go directly to the Jellyfin server URL(s) that you manually enter, including sign-in (username/password or Quick Connect), library browsing, media streaming, playback progress reporting, remote playback control over your server's WebSocket, and optional subtitle search/download requests proxied by your Jellyfin server.</p>
+        <p>Butterfin is an independent open-source Bring-Your-Own-Server client and is not affiliated with or endorsed by Jellyfin. All network requests made by the app go directly to the Jellyfin server URL(s) that you manually enter, including sign-in (username/password or Quick Connect), library browsing, media streaming, offline downloads on mobile, playback progress reporting (including deferred sync after offline playback), remote playback control over your server's WebSocket, and optional subtitle search/download requests proxied by your Jellyfin server.</p>
         <p>When you configure an HTTPS server URL, network traffic between Butterfin and your Jellyfin server is encrypted in transit using TLS. Data handled by your Jellyfin server is governed solely by your server administrator's configuration and policies.</p>
       </section>
 
@@ -82,7 +82,7 @@
         <ul>
           <li>Server URLs (local and remote endpoints), server identifiers, and Jellyfin access tokens.</li>
           <li>User profile names, optional locally hashed 4-digit profile PINs, and display/playback preferences.</li>
-          <li>Cached home/library metadata, artwork disk cache, and a local crash log file written only on-device for user-initiated troubleshooting.</li>
+          <li>Cached home/library metadata, artwork disk cache, optional mobile offline downloaded media and queued playback progress reports, and a local crash log file written only on-device for user-initiated troubleshooting.</li>
         </ul>
         <p>Android cloud backup and device-to-device data extraction are disabled in Butterfin so your Jellyfin access tokens and local database are not uploaded to cloud backup services.</p>
       </section>
@@ -93,15 +93,15 @@
         <ul>
           <li><code>INTERNET</code>: connects directly to your configured Jellyfin server(s) over your local network or the internet.</li>
           <li><code>ACCESS_LOCAL_NETWORK</code>: discovers and connects to Jellyfin servers on your local network on supported Android versions.</li>
-          <li><code>FOREGROUND_SERVICE</code> and <code>FOREGROUND_SERVICE_MEDIA_PLAYBACK</code>: keeps mobile lock-screen and media notification controls active while you remote-control playback on another Jellyfin device.</li>
-          <li><code>POST_NOTIFICATIONS</code>: optional runtime permission on Android 13+ used only to display the active remote playback media notification on mobile.</li>
+          <li><code>FOREGROUND_SERVICE</code>, <code>FOREGROUND_SERVICE_DATA_SYNC</code>, and <code>FOREGROUND_SERVICE_MEDIA_PLAYBACK</code>: keeps mobile offline downloads running reliably in the background and keeps lock-screen/media notification controls active while you remote-control playback on another Jellyfin device.</li>
+          <li><code>POST_NOTIFICATIONS</code>: optional runtime permission on Android 13+ used only to display mobile download progress and active remote playback media notifications.</li>
         </ul>
         <p>Standard AndroidX and Media3 dependencies also include <code>ACCESS_NETWORK_STATE</code>, <code>WAKE_LOCK</code>, and an internal non-exported receiver signature permission for normal media playback operation.</p>
       </section>
 
       <section>
         <h2>Deleting Your Data</h2>
-        <p>You can remove saved accounts, tokens, and cached data at any time by signing out or removing servers inside Butterfin, clearing the app's storage in Android system settings, or uninstalling the app.</p>
+        <p>You can remove downloaded media, saved accounts, tokens, and cached data at any time by deleting downloads, signing out, or removing servers inside Butterfin, clearing the app's storage in Android system settings, or uninstalling the app.</p>
       </section>
 
       <section>

@@ -11,6 +11,7 @@ Butterfin (`butterfin.dev`, `dev.butterfin.app`) — native Jellyfin client with
 - Build APK (only when asked): `just build [dev|release|debug]`
 - Install & launch on target emulator (only when asked): `just run [dev|release|debug]`
 - Boot local emulator: `just emu [tv|phone]`
+- Update `CHANGELOG.md` for a release: `git-cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md`
 
 Lint once at the end of a change (`just check`), not between intermediate edits.
 
@@ -59,4 +60,5 @@ Treat frame pacing, memory footprint, and startup latency as first-class constra
 - **Do not rebuild or install APKs** unless explicitly asked.
 - **Do not touch physical ADB devices** (including wireless mDNS `._adb-tls-connect._tcp` TVs/phones) unless explicitly asked; target local emulators explicitly (`-s emulator-5554` or `ANDROID_SERIAL`).
 - **Do not edit generated outputs** under `android/app/src/main/jniLibs/`, `android/app/src/main/java/uniffi/`, `target/`, or `build/`.
+- **Do not edit `CHANGELOG.md` manually** — always generate release entries with `git-cliff` (`cliff.toml`).
 - **Ask before adding** new external crates or Android dependencies.
