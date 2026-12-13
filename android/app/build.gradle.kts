@@ -104,6 +104,7 @@ android {
         versionCode = releaseVersionCode
         versionName = releaseVersionName
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
+        manifestPlaceholders["appLabel"] = "@string/app_name"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -122,6 +123,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Butterfin Debug"
+        }
         release {
             signingConfig =
                 if (releaseKeystoreFile != null) {
@@ -138,6 +143,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+        }
+        create("dev") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            manifestPlaceholders["appLabel"] = "Butterfin Dev"
         }
     }
 

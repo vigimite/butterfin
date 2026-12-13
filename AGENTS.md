@@ -8,8 +8,8 @@ Butterfin (`butterfin.dev`, `dev.butterfin.app`) — native Jellyfin client with
 - Format Rust and Kotlin/Gradle files: `just fmt`
 - Activate versioned git hooks: `just setup-hooks`
 - Fast Rust check during work: `cargo test`
-- Build APK (only when asked): `just build [release|debug]`
-- Install & launch on target emulator (only when asked): `just run [release|debug]`
+- Build APK (only when asked): `just build [dev|release|debug]`
+- Install & launch on target emulator (only when asked): `just run [dev|release|debug]`
 - Boot local emulator: `just emu [tv|phone]`
 
 Lint once at the end of a change (`just check`), not between intermediate edits.

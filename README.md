@@ -124,7 +124,7 @@ rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-and
 
 just setup-hooks    # activate versioned .githooks/ (pre-commit & pre-push)
 just fmt            # format Rust and Kotlin/Gradle files
-just build          # build release APK (or: just build debug)
+just build          # build dev APK (side-by-side with Play Store; or: release|debug)
 just emu            # start TV emulator (or: just emu phone)
 just target         # select active ADB target (or: just target <serial|ip:port|emu>)
 just run            # install & launch on selected target (or set ANDROID_SERIAL)

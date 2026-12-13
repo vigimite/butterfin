@@ -20,16 +20,17 @@ check:
 perf-check:
     nix develop -c bash -euo pipefail -c 'gradle -p android :app:compileDebugKotlin --rerun :app:verifyComposeStability -PbutterfinComposeReports=true && gradle -p android :app:testDebugUnitTest --tests "*PerfTest"'
 
-# Build Rust core, UniFFI Kotlin bindings, and Android APK (release|debug)
-build profile="release":
+# Build Rust core, UniFFI Kotlin bindings, and Android APK (dev|release|debug)
+build profile="dev":
     #!/usr/bin/env bash
     set -euo pipefail
     nix develop -c bash -euo pipefail -c '
         profile="$1"
         case "$profile" in
+            dev) flag="--release"; dir="release"; task="assembleDev" ;;
             release) flag="--release"; dir="release"; task="assembleRelease" ;;
             debug) flag=""; dir="debug"; task="assembleDebug" ;;
-            *) echo "Unknown profile: $profile (expected release or debug)" >&2; exit 1 ;;
+            *) echo "Unknown profile: $profile (expected dev, release, or debug)" >&2; exit 1 ;;
         esac
         # Cross-compile Rust library for supported Android ABIs
         cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 26 \
@@ -116,12 +117,18 @@ target value="":
         fi
     '
 
-# Install and launch the APK on the selected target (release|debug)
-run profile="release":
+# Install and launch the APK on the selected target (dev|release|debug)
+run profile="dev":
     #!/usr/bin/env bash
     set -euo pipefail
     nix develop -c bash -euo pipefail -c '
         profile="$1"
+        case "$profile" in
+            dev) app_id="dev.butterfin.app.dev"; aot_compile=1 ;;
+            release) app_id="dev.butterfin.app"; aot_compile=1 ;;
+            debug) app_id="dev.butterfin.app.debug"; aot_compile=0 ;;
+            *) echo "Unknown profile: $profile (expected dev, release, or debug)" >&2; exit 1 ;;
+        esac
         apk="android/app/build/outputs/apk/${profile}/app-${profile}.apk"
         if [ ! -f "$apk" ]; then
             echo "APK not found at $apk. Build it first with: just build $profile" >&2
@@ -145,13 +152,13 @@ run profile="release":
             fi
         fi
         export ANDROID_SERIAL="$target"
-        echo "Deploying (${profile}) to ${ANDROID_SERIAL}..."
+        echo "Deploying (${profile} -> ${app_id}) to ${ANDROID_SERIAL}..."
         adb install -r "$apk"
         # Force ART AOT compilation for realistic release performance
-        if [ "$profile" = "release" ]; then
-            adb shell cmd package compile -m speed -f dev.butterfin.app >/dev/null
+        if [ "$aot_compile" = "1" ]; then
+            adb shell cmd package compile -m speed -f "$app_id" >/dev/null
         fi
-        adb shell am start -n dev.butterfin.app/.MainActivity
+        adb shell am start -n "${app_id}/dev.butterfin.app.MainActivity"
     ' _ "{{profile}}"
 
 # Create (if needed) and boot the Android TV or phone emulator (tv|phone)
