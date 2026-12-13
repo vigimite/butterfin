@@ -353,17 +353,19 @@ private fun TvServerConnectStep(
                             key = { _, server -> "saved-${server.serverId}" },
                             contentType = { _, _ -> "saved-server" },
                         ) { index, server ->
+                            val longPressKeyHandler = remember { TvLongPressKeyHandler() }
+                            val openServerMenu = {
+                                if (!isBusy) {
+                                    onManageSavedServer(server)
+                                }
+                            }
                             Card(
                                 onClick = {
                                     if (!isBusy) {
                                         dispatch(AppEvent.ConnectServer(server.serverUrl))
                                     }
                                 },
-                                onLongClick = {
-                                    if (!isBusy) {
-                                        onManageSavedServer(server)
-                                    }
-                                },
+                                onLongClick = openServerMenu,
                                 shape = savedServerCardShape,
                                 colors = savedServerCardColors,
                                 scale = savedServerCardScale,
@@ -372,7 +374,13 @@ private fun TvServerConnectStep(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .then(
+                                        .onPreviewKeyEvent { keyEvent ->
+                                            longPressKeyHandler.handle(
+                                                keyEvent = keyEvent,
+                                                enabled = !isBusy,
+                                                onLongPress = openServerMenu,
+                                            )
+                                        }.then(
                                             if (index == 0) {
                                                 Modifier.focusRequester(firstServerFocus)
                                             } else {

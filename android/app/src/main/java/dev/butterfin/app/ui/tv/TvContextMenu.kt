@@ -90,6 +90,76 @@ internal class ConfirmKeyGuard {
     }
 }
 
+internal class TvLongPressKeyHandler {
+    private var suppressConfirmUp: Boolean = false
+
+    fun handle(
+        keyEvent: KeyEvent,
+        enabled: Boolean = true,
+        onLongPress: () -> Unit,
+    ): Boolean {
+        val native = keyEvent.nativeKeyEvent
+        if (native.keyCode == AndroidKeyEvent.KEYCODE_MENU) {
+            return when (keyEvent.type) {
+                KeyEventType.KeyDown -> {
+                    if (enabled && native.repeatCount == 0) {
+                        onLongPress()
+                    }
+                    true
+                }
+
+                KeyEventType.KeyUp -> {
+                    true
+                }
+
+                else -> {
+                    false
+                }
+            }
+        }
+        if (!isConfirmKeyCode(native.keyCode)) {
+            return false
+        }
+        return when (keyEvent.type) {
+            KeyEventType.KeyDown -> {
+                when (native.repeatCount) {
+                    0 -> {
+                        suppressConfirmUp = false
+                        false
+                    }
+
+                    1 -> {
+                        if (!enabled) {
+                            false
+                        } else {
+                            suppressConfirmUp = true
+                            onLongPress()
+                            true
+                        }
+                    }
+
+                    else -> {
+                        suppressConfirmUp
+                    }
+                }
+            }
+
+            KeyEventType.KeyUp -> {
+                if (suppressConfirmUp) {
+                    suppressConfirmUp = false
+                    true
+                } else {
+                    false
+                }
+            }
+
+            else -> {
+                false
+            }
+        }
+    }
+}
+
 private fun isConfirmKeyCode(keyCode: Int): Boolean =
     when (keyCode) {
         AndroidKeyEvent.KEYCODE_DPAD_CENTER,

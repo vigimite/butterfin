@@ -280,18 +280,20 @@ internal fun TvProfilePickerScreen(
                         key = { account -> "account-${account.accountId}" },
                         contentType = { "profile-tile" },
                     ) { account ->
+                        val longPressKeyHandler = remember { TvLongPressKeyHandler() }
+                        val openAccountMenu = {
+                            if (!state.isBusy) {
+                                lastMenuAccountId = account.accountId
+                                menuAccount = account
+                            }
+                        }
                         Card(
                             onClick = {
                                 if (!state.isBusy) {
                                     dispatch(AppEvent.SelectProfile(account.accountId))
                                 }
                             },
-                            onLongClick = {
-                                if (!state.isBusy) {
-                                    lastMenuAccountId = account.accountId
-                                    menuAccount = account
-                                }
-                            },
+                            onLongClick = openAccountMenu,
                             shape = tileCardShape,
                             colors = tileCardColors,
                             scale = tileCardScale,
@@ -300,7 +302,13 @@ internal fun TvProfilePickerScreen(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .focusRequester(tileFocusFor(account.accountId)),
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        longPressKeyHandler.handle(
+                                            keyEvent = keyEvent,
+                                            enabled = !state.isBusy,
+                                            onLongPress = openAccountMenu,
+                                        )
+                                    }.focusRequester(tileFocusFor(account.accountId)),
                         ) {
                             TvProfileTileContent(
                                 account = account,

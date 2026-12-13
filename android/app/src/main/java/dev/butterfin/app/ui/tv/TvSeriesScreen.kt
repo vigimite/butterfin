@@ -37,6 +37,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -532,6 +533,7 @@ private fun TvEpisodeRow(
 ) {
     val colors = ButterfinTheme.colors
     val anchorRef = remember { AnchorBoundsRef() }
+    val longPressKeyHandler = remember { TvLongPressKeyHandler() }
     val accentBorder =
         remember(colors.accent) {
             Border(BorderStroke(2.dp, colors.accent))
@@ -550,7 +552,12 @@ private fun TvEpisodeRow(
         modifier =
             modifier
                 .fillMaxWidth()
-                .captureAnchorBounds(anchorRef),
+                .captureAnchorBounds(anchorRef)
+                .onPreviewKeyEvent { keyEvent ->
+                    longPressKeyHandler.handle(keyEvent) {
+                        onLongClick(anchorRef.snapshot())
+                    }
+                },
     ) {
         Row(
             modifier =

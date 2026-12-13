@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -184,6 +185,7 @@ internal fun TvMediaCard(
             typography.labelSmall.copy(color = colors.mutedText)
         }
     val anchorRef = remember { AnchorBoundsRef() }
+    val longPressKeyHandler = remember { TvLongPressKeyHandler() }
     val accentBorder =
         remember(colors.accent) {
             Border(BorderStroke(2.dp, colors.accent), shape = TV_CARD_SHAPE)
@@ -215,7 +217,11 @@ internal fun TvMediaCard(
                     .fillMaxWidth()
                     .aspectRatio(cardAspectRatio)
                     .captureAnchorBounds(anchorRef)
-                    .semantics { contentDescription = card.title }
+                    .onPreviewKeyEvent { keyEvent ->
+                        longPressKeyHandler.handle(keyEvent) {
+                            onLongClick(anchorRef.snapshot())
+                        }
+                    }.semantics { contentDescription = card.title }
                     .then(
                         if (focusRequester != null) {
                             Modifier.focusRequester(focusRequester)

@@ -1160,7 +1160,8 @@ class TvFocusInvariantsTest {
         card7Node.assertIsFocused()
         val card7BoundsDp = card7Node.getUnclippedBoundsInRoot()
 
-        card7Node.performSemanticsAction(SemanticsActions.OnLongClick)
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount = 0)
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount = 1)
         composeRule.waitForIdle()
 
         val longPress7 = events.filterIsInstance<AppEvent.CardLongPress>().single()
@@ -1175,18 +1176,12 @@ class TvFocusInvariantsTest {
         assertTrue(thumbnailNode.getUnclippedBoundsInRoot().left >= card7BoundsDp.right)
         assertTrue(playNode.getUnclippedBoundsInRoot().left >= card7BoundsDp.right)
 
-        composeRule.runOnUiThread {
-            val activity = composeRule.activity
-            activity.dispatchKeyEvent(
-                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 1),
-            )
-            activity.dispatchKeyEvent(
-                KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0),
-            )
-        }
+        sendKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, repeatCount = 2)
+        sendKeyUp(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
 
         assertTrue(events.none { it is AppEvent.PlayItem })
+        assertTrue(events.none { it is AppEvent.CardClick })
         composeRule.onNodeWithText(playLabel).assertIsDisplayed().assertIsFocused()
 
         sendKey(KeyEvent.KEYCODE_BACK)
@@ -1196,6 +1191,10 @@ class TvFocusInvariantsTest {
         assertEquals(1, events.count { it is AppEvent.DismissContextMenu })
         card7Node.assertIsFocused()
 
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf("mov-7"), events.filterIsInstance<AppEvent.CardClick>().map { it.card.id })
+
         repeat(5) {
             sendKey(KeyEvent.KEYCODE_DPAD_RIGHT)
             composeRule.waitForIdle()
@@ -1204,22 +1203,40 @@ class TvFocusInvariantsTest {
         card12Node.assertIsFocused()
         val card12BoundsDp = card12Node.getUnclippedBoundsInRoot()
 
-        card12Node.performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.runOnUiThread {
+            val activity = composeRule.activity
+            activity.dispatchKeyEvent(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 0),
+            )
+            activity.dispatchKeyEvent(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 1),
+            )
+            activity.dispatchKeyEvent(
+                KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0),
+            )
+        }
         composeRule.waitForIdle()
         val flippedPlayNode = composeRule.onNodeWithText(playLabel).assertIsDisplayed().assertIsFocused()
         assertTrue(flippedPlayNode.getUnclippedBoundsInRoot().right <= card12BoundsDp.left)
+        assertEquals(1, events.count { it is AppEvent.CardClick })
 
         sendKey(KeyEvent.KEYCODE_BACK)
         composeRule.waitForIdle()
         card12Node.assertIsFocused()
 
-        card12Node.performSemanticsAction(SemanticsActions.OnLongClick)
+        sendKey(KeyEvent.KEYCODE_MENU)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(playLabel).assertIsFocused()
+        composeRule.onNodeWithText(playLabel).assertIsDisplayed().assertIsFocused()
+        assertEquals(3, events.count { it is AppEvent.CardLongPress })
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
 
         assertEquals(listOf(AppEvent.PlayItem("mov-12", false)), events.filterIsInstance<AppEvent.PlayItem>())
+        card12Node.assertIsFocused()
+
+        sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        assertEquals(listOf("mov-7", "mov-12"), events.filterIsInstance<AppEvent.CardClick>().map { it.card.id })
     }
 
     @Test
