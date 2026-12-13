@@ -21,9 +21,20 @@ import java.util.concurrent.TimeUnit
 
 private const val LOW_RAM_MEMORY_CACHE_PERCENT = 0.14
 private const val STANDARD_MEMORY_CACHE_PERCENT = 0.22
+internal const val CONSTRAINED_MEMORY_CLASS_MB = 192
 private const val DISK_CACHE_MAX_BYTES = 128L * 1024L * 1024L
 internal const val COIL_MAX_REQUESTS_PER_HOST = 16
 private const val COIL_CONNECTION_POOL_KEEP_ALIVE_MINUTES = 5L
+
+internal fun resolveCoilMemoryCachePercent(
+    isLowRamDevice: Boolean,
+    memoryClassMb: Int,
+): Double =
+    if (isLowRamDevice || memoryClassMb in 1..CONSTRAINED_MEMORY_CLASS_MB) {
+        LOW_RAM_MEMORY_CACHE_PERCENT
+    } else {
+        STANDARD_MEMORY_CACHE_PERCENT
+    }
 
 internal fun createCoilOkHttpClient(): OkHttpClient {
     val dispatcher =
@@ -63,13 +74,11 @@ class ButterfinApplication :
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         val activityManager = getSystemService(ActivityManager::class.java)
-        val isLowRam = activityManager?.isLowRamDevice == true
         val memPercent =
-            if (isLowRam) {
-                LOW_RAM_MEMORY_CACHE_PERCENT
-            } else {
-                STANDARD_MEMORY_CACHE_PERCENT
-            }
+            resolveCoilMemoryCachePercent(
+                isLowRamDevice = activityManager?.isLowRamDevice == true,
+                memoryClassMb = activityManager?.memoryClass ?: 0,
+            )
         return ImageLoader
             .Builder(context)
             .allowHardware(true)

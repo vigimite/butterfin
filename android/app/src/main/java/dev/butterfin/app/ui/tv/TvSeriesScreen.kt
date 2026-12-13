@@ -1,7 +1,6 @@
 package dev.butterfin.app.ui.tv
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -194,10 +193,7 @@ internal fun TvSeriesScreen(
     }
 
     Column(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(colors.background),
+        modifier = Modifier.fillMaxSize(),
     ) {
         Box(
             modifier =

@@ -51,6 +51,7 @@ import coil3.request.allowRgb565
 import coil3.size.Precision
 import coil3.size.Scale
 import coil3.toBitmap
+import dev.butterfin.app.CONSTRAINED_MEMORY_CLASS_MB
 import dev.butterfin.app.R
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.formatTimestampMs
@@ -71,7 +72,6 @@ import kotlin.math.roundToInt
 
 private const val TRICKPLAY_AUTH_HEADER = "Authorization"
 private const val SCRUB_MS_PER_SECOND = 1_000L
-private const val CONSTRAINED_MEMORY_CLASS_MB = 192
 internal const val DEFAULT_MAX_CACHED_TILES = 3
 internal const val LOW_RAM_MAX_CACHED_TILES = 2
 internal const val TRICKPLAY_FETCH_DEBOUNCE_MS = 120L

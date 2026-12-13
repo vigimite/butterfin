@@ -87,6 +87,7 @@ import androidx.media3.extractor.text.CueDecoder
 import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
+import dev.butterfin.app.CONSTRAINED_MEMORY_CLASS_MB
 import dev.butterfin.app.MainActivity
 import dev.butterfin.app.R
 import dev.butterfin.app.state.AppEvent
@@ -154,7 +155,6 @@ private const val TEXT_CUE_EVICTION_INTERVAL_US = 2_000_000L
 private const val TEXT_CUE_MAX_BUFFERED_PACKETS = 512
 private const val TEXT_CUE_MAX_ENCODED_BYTES = 4 * 1024 * 1024
 private const val BYTES_PER_MIB = 1024 * 1024
-private const val CONSTRAINED_MEMORY_CLASS_MB = 192
 private const val LOW_RAM_TARGET_BUFFER_BYTES = 24 * BYTES_PER_MIB
 private const val CONSTRAINED_TARGET_BUFFER_BYTES = 32 * BYTES_PER_MIB
 private const val STANDARD_TARGET_BUFFER_BYTES = 48 * BYTES_PER_MIB

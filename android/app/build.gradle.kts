@@ -196,6 +196,11 @@ composeCompiler {
     stabilityConfigurationFiles.add(
         layout.projectDirectory.file("compose_stability.conf"),
     )
+    if (providers.gradleProperty("butterfinComposeReports").orNull == "true") {
+        val reportDir = layout.buildDirectory.dir("compose_compiler")
+        reportsDestination.set(reportDir)
+        metricsDestination.set(reportDir)
+    }
 }
 
 dependencies {
@@ -226,4 +231,111 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.compose.ui.test.junit4)
+}
+
+val composeStabilityReportDir = layout.buildDirectory.dir("compose_compiler")
+val composeReportsEnabled = providers.gradleProperty("butterfinComposeReports").orNull == "true"
+
+tasks.register("verifyComposeStability") {
+    group = "verification"
+    description = "Verify Compose compiler stability and skippability metrics."
+    dependsOn("compileDebugKotlin")
+    val reportDirProvider = composeStabilityReportDir
+    val enabled = composeReportsEnabled
+    doLast {
+        check(enabled) {
+            "Pass -PbutterfinComposeReports=true so Compose compiler reports are generated."
+        }
+        val dir = reportDirProvider.get().asFile
+        val csvFile = dir.resolve("app-composables.csv")
+        val classesFile = dir.resolve("app-classes.txt")
+        val composablesFile = dir.resolve("app-composables.txt")
+        val moduleJsonFile = dir.resolve("debug/app-module.json")
+        check(csvFile.isFile && classesFile.isFile && composablesFile.isFile) {
+            "Compose compiler reports missing under ${dir.absolutePath}. Run with --rerun on :app:compileDebugKotlin."
+        }
+
+        val rawCsvLines = csvFile.readLines().filter { it.isNotBlank() }
+        check(rawCsvLines.size > 1) {
+            "Compose composables CSV is empty: ${csvFile.absolutePath}"
+        }
+        val header = rawCsvLines.first().split(',')
+        val packageCol = header.indexOf("package")
+        val nameCol = header.indexOf("name")
+        val skippableCol = header.indexOf("skippable")
+        val restartableCol = header.indexOf("restartable")
+        check(packageCol >= 0 && nameCol >= 0 && skippableCol >= 0 && restartableCol >= 0) {
+            "Unexpected Compose composables CSV header: ${rawCsvLines.first()}"
+        }
+        val requiredCols = maxOf(packageCol, nameCol, skippableCol, restartableCol) + 1
+        val csvLines = rawCsvLines.drop(1)
+        check(csvLines.any { it.startsWith("dev.butterfin.app.ui.tv.TvHomeScreen,") }) {
+            "Compose report looks overwritten by unit tests (${csvLines.size} rows). Re-run :app:compileDebugKotlin --rerun without test tasks."
+        }
+        val nonSkippable =
+            csvLines.mapNotNull { line ->
+                val cols = line.split(',')
+                if (cols.size >= requiredCols && cols[restartableCol] == "1" && cols[skippableCol] == "0") {
+                    "${cols[packageCol]}.${cols[nameCol]}"
+                } else {
+                    null
+                }
+            }
+        check(nonSkippable.isEmpty()) {
+            "Restartable non-skippable composables found: ${nonSkippable.joinToString()}"
+        }
+
+        val uiStateSuffixes =
+            listOf(
+                "State",
+                "Holder",
+                "Chrome",
+                "Memory",
+                "Flag",
+                "Spec",
+                "Info",
+                "Item",
+                "Config",
+                "Metrics",
+                "Summary",
+                "Badge",
+                "Option",
+            )
+        val unstableUiClasses =
+            classesFile.readLines().mapNotNull { line ->
+                if (!line.startsWith("unstable class dev.butterfin.app.")) return@mapNotNull null
+                val className = line.removePrefix("unstable class ").substringBefore(' ').trim()
+                val simpleName = className.substringAfterLast('.')
+                if (uiStateSuffixes.any { simpleName.endsWith(it) }) className else null
+            }
+        check(unstableUiClasses.isEmpty()) {
+            "Unstable Compose UI state/holder classes found: ${unstableUiClasses.joinToString()}"
+        }
+
+        val allowedUnstableParams =
+            setOf(
+                "unstable keys: Array<out Any?>",
+                "unstable stepKey: Any? = @static <expression>",
+                "unstable sessionKey: Any?",
+                "unstable numberFormatter: NumberFormat",
+            )
+        val unexpectedUnstableParams = mutableListOf<String>()
+        var currentComposable: String? = null
+        for (rawLine in composablesFile.readLines()) {
+            val trimmed = rawLine.trim()
+            if ("fun dev.butterfin.app." in trimmed && trimmed.endsWith("(")) {
+                currentComposable = trimmed.substringAfter("fun ").substringBefore("(")
+            } else if (trimmed.startsWith(")")) {
+                currentComposable = null
+            } else if (currentComposable != null && trimmed.startsWith("unstable ") && trimmed !in allowedUnstableParams) {
+                unexpectedUnstableParams.add("$currentComposable -> $trimmed")
+            }
+        }
+        check(unexpectedUnstableParams.isEmpty()) {
+            "Unexpected unstable composable parameters found:\n${unexpectedUnstableParams.joinToString("\n")}"
+        }
+
+        val summary = if (moduleJsonFile.isFile) moduleJsonFile.readText() else ""
+        logger.lifecycle("Compose stability OK (${csvLines.size} named composables verified).\n$summary")
+    }
 }

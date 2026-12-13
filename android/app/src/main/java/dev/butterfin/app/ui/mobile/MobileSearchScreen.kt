@@ -213,7 +213,7 @@ internal fun MobileSearchScreen(
                             items(
                                 items = search.results,
                                 key = { it.id },
-                                contentType = { it.aspect },
+                                contentType = { "poster-card" },
                             ) { card ->
                                 MobileMediaCard(
                                     card = card,

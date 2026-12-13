@@ -283,6 +283,7 @@ private class PendingTapState {
     }
 }
 
+@Stable
 internal class BrightnessOverrideMemory {
     var initialBrightness: Float? = null
     var overrideBrightness: Float? = null

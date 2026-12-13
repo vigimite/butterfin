@@ -143,7 +143,6 @@ import dev.butterfin.app.ui.shared.audioNormalizationModeDescription
 import dev.butterfin.app.ui.shared.audioNormalizationModeLabel
 import dev.butterfin.app.ui.shared.audioSyncHintLabel
 import dev.butterfin.app.ui.shared.bitrateOptionLabel
-import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.butterfinColors
 import dev.butterfin.app.ui.shared.currentDisplayLocale
 import dev.butterfin.app.ui.shared.dateFormatOptionLabel
@@ -587,10 +586,7 @@ internal fun TvSettingsScreen(
     }
 
     Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .butterfinAmbientBackground(colors),
+        modifier = Modifier.fillMaxSize(),
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
             TvSettingsCategoryRail(

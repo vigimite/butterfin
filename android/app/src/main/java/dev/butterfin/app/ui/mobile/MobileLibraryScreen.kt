@@ -433,7 +433,7 @@ internal fun MobileLibraryScreen(
                                 items(
                                     items = library.items,
                                     key = { it.id },
-                                    contentType = { it.aspect },
+                                    contentType = { "poster-card" },
                                 ) { card ->
                                     MobileMediaCard(
                                         card = card,
@@ -956,7 +956,7 @@ private fun MobileBrowseGridScreen(
                             items(
                                 items = items,
                                 key = { it.id },
-                                contentType = { it.aspect },
+                                contentType = { "poster-card" },
                             ) { card ->
                                 MobileMediaCard(
                                     card = card,

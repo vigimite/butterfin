@@ -83,6 +83,7 @@ import dev.butterfin.app.ui.shared.mediaVersionSpecLine
 import dev.butterfin.app.ui.shared.playActionLabel
 import dev.butterfin.app.ui.shared.resolveSelectedMediaSourceId
 import dev.butterfin.app.ui.shared.supportsDetailSubtitleSearch
+import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.DownloadDeleteScope
 import uniffi.butterfin_core.DownloadItem
 import uniffi.butterfin_core.DownloadStatus
@@ -1117,7 +1118,7 @@ private fun MobileDetailMediaRail(
             items(
                 items = items,
                 key = { it.id },
-                contentType = { it.aspect },
+                contentType = { if (forcePoster) CardAspect.POSTER else it.aspect },
             ) { card ->
                 MobileMediaCard(
                     card = card,

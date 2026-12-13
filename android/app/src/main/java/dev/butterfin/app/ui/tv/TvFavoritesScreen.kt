@@ -49,9 +49,9 @@ import dev.butterfin.app.state.FavoritesSection
 import dev.butterfin.app.state.FavoritesState
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
-import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.favoritesSectionLabel
 import dev.butterfin.app.ui.shared.requestFocusSafely
+import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
 
 private const val POSTER_GRID_COLUMNS = 6
@@ -117,7 +117,6 @@ internal fun TvFavoritesScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                .butterfinAmbientBackground(colors)
                 .padding(top = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -416,7 +415,7 @@ internal fun TvFavoritesScreen(
                                         itemsIndexed(
                                             items = cards,
                                             key = { _, card -> card.id },
-                                            contentType = { _, card -> card.aspect },
+                                            contentType = { _, card -> if (forcePoster) CardAspect.POSTER else card.aspect },
                                         ) { index, card ->
                                             Box(contentAlignment = Alignment.TopStart) {
                                                 TvMediaCard(
@@ -477,7 +476,9 @@ private fun TvFavoritesRail(
                 itemsIndexed(
                     items = cards,
                     key = { _, card -> card.id },
-                    contentType = { _, card -> card.aspect },
+                    contentType = { _, card ->
+                        if (section != FavoritesSection.Episodes) CardAspect.POSTER else card.aspect
+                    },
                 ) { cardIndex, card ->
                     TvMediaCard(
                         card = card,

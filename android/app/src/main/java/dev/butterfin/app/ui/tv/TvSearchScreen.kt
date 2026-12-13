@@ -54,7 +54,6 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.SearchState
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
-import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.searchScopeLabel
 import dev.butterfin.app.ui.shared.searchScopePlaceholder
@@ -109,7 +108,6 @@ internal fun TvSearchScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                .butterfinAmbientBackground(colors)
                 .padding(top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -219,7 +217,7 @@ internal fun TvSearchScreen(
                         itemsIndexed(
                             items = state.results,
                             key = { _, card -> card.id },
-                            contentType = { _, card -> card.aspect },
+                            contentType = { _, _ -> "poster-card" },
                         ) { index, card ->
                             TvMediaCard(
                                 card = card,

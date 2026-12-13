@@ -169,6 +169,16 @@ data class DownloadsState(
         completedCount = doneCount
         completedBytes = doneBytes
     }
+
+    internal fun withUpdated(
+        items: List<DownloadItem>,
+        activeMetricsByDownloadId: Map<String, DownloadTransferMetrics>,
+    ): DownloadsState =
+        if (this.items == items && this.activeMetricsByDownloadId == activeMetricsByDownloadId) {
+            this
+        } else {
+            DownloadsState(items = items, activeMetricsByDownloadId = activeMetricsByDownloadId)
+        }
 }
 
 internal fun buildDownloadWorkConstraints(wifiOnly: Boolean): Constraints =
@@ -305,7 +315,11 @@ class DownloadCoordinator internal constructor(
                 val items = core.listDownloads()
                 currentCoroutineContext().ensureActive()
                 if (!isSessionActive) return@withLock emptyList()
-                val nextState = DownloadsState(items = items, activeMetricsByDownloadId = computeMetrics(items))
+                val nextState =
+                    _state.value.withUpdated(
+                        items = items,
+                        activeMetricsByDownloadId = computeMetrics(items),
+                    )
                 if (!isSessionActive) return@withLock emptyList()
                 _state.value = nextState
                 items
@@ -395,7 +409,11 @@ class DownloadCoordinator internal constructor(
             items.mapNotNullTo(HashSet()) { item ->
                 item.downloadId.takeIf { item.status == DownloadStatus.DOWNLOADING }
             }
-        val nextState = DownloadsState(items, _state.value.activeMetricsByDownloadId.filterKeys { it in activeIds })
+        val nextState =
+            _state.value.withUpdated(
+                items = items,
+                activeMetricsByDownloadId = _state.value.activeMetricsByDownloadId.filterKeys { it in activeIds },
+            )
         if (!isSessionActive) return emptyList()
         _state.value = nextState
         return items

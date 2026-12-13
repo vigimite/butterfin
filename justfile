@@ -16,6 +16,10 @@ check:
     cargo clippy --all-targets -- -D warnings
     nix develop -c bash -euo pipefail -c 'ktlint --relative "android/**/*.kt" "android/**/*.kts" "!android/app/src/main/java/uniffi/**" "!android/**/build/**" && gradle -p android lintDebug testDebugUnitTest'
 
+# Verify Compose compiler stability/skippability metrics and recomposition tests
+perf-check:
+    nix develop -c bash -euo pipefail -c 'gradle -p android :app:compileDebugKotlin --rerun :app:verifyComposeStability -PbutterfinComposeReports=true && gradle -p android :app:testDebugUnitTest --tests "*PerfTest"'
+
 # Build Rust core, UniFFI Kotlin bindings, and Android APK (release|debug)
 build profile="release":
     #!/usr/bin/env bash

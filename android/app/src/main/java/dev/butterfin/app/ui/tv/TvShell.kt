@@ -88,6 +88,7 @@ import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinMark
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.UserAvatar
+import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import uniffi.butterfin_core.DateFormatPreference
 import uniffi.butterfin_core.IdleBackdropItem
@@ -107,6 +108,7 @@ private const val RAIL_ANIMATION_MS = 180
 private const val IDLE_OVERLAY_ENTER_FADE_MS = 600
 private const val IDLE_OVERLAY_EXIT_FADE_MS = 220
 
+@Stable
 private class FocusFlag(
     var isFocused: Boolean = false,
 )
@@ -367,17 +369,37 @@ private fun TvReadyContent(
         }
     }
 
+    val colors = ButterfinTheme.colors
+    val rootBackgroundModifier =
+        when (dest) {
+            is AppDestination.Player -> {
+                Modifier
+            }
+
+            AppDestination.Home,
+            AppDestination.Downloads,
+            is AppDestination.Detail,
+            is AppDestination.Series,
+            -> {
+                Modifier.background(colors.background)
+            }
+
+            AppDestination.Favorites,
+            is AppDestination.Library,
+            AppDestination.Search,
+            AppDestination.Settings,
+            is AppDestination.Collection,
+            is AppDestination.Genre,
+            -> {
+                Modifier.butterfinAmbientBackground(colors)
+            }
+        }
+
     Box(
         modifier =
             Modifier
                 .fillMaxSize()
-                .then(
-                    if (dest !is AppDestination.Player) {
-                        Modifier.background(ButterfinTheme.colors.background)
-                    } else {
-                        Modifier
-                    },
-                ),
+                .then(rootBackgroundModifier),
     ) {
         if (dest is AppDestination.Player) {
             PlayerScreen(

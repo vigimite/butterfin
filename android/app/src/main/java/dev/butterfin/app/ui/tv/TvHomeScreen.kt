@@ -62,13 +62,9 @@ internal const val HOME_BACKDROP_DEBOUNCE_MS = 150L
 private val STATUS_PILL_SHAPE = RoundedCornerShape(8.dp)
 
 private enum class TvHomeCardContentType {
-    ContinueWatching,
-    FavoritesPoster,
-    FavoritesBackdrop,
-    CollectionsPoster,
-    CollectionsBackdrop,
-    LatestPoster,
-    LatestBackdrop,
+    Overlay,
+    Poster,
+    Backdrop,
 }
 
 @Stable
@@ -299,11 +295,13 @@ internal fun TvHomeScreen(
                         key = { _, rail -> rail.id },
                         contentType = { _, rail ->
                             when (rail.kind) {
-                                RailKind.ContinueWatching -> "continue-watching-rail"
-                                RailKind.Downloads -> "downloads-rail"
-                                RailKind.Favorites -> "favorites-rail"
-                                RailKind.Collections -> "collections-rail"
-                                is RailKind.Latest -> "latest-rail"
+                                RailKind.ContinueWatching -> "overlay-rail"
+
+                                RailKind.Downloads,
+                                RailKind.Favorites,
+                                RailKind.Collections,
+                                is RailKind.Latest,
+                                -> "standard-rail"
                             }
                         },
                     ) { index, rail ->
@@ -371,7 +369,6 @@ private fun TvHomeBackdrop(
         fallbackUrl = settledBackdrop.fallbackUrl,
         contentDescription = settledBackdrop.title,
         crossfadeMs = 220,
-        fillBackgroundWhenEmpty = false,
         loadBackdrop = loadBackdrop,
         modifier = modifier,
     )
@@ -522,29 +519,15 @@ private fun TvHomeRail(
                     items = rail.items,
                     key = { _, card -> card.id },
                     contentType = { _, card ->
-                        when (rail.kind) {
-                            RailKind.ContinueWatching -> TvHomeCardContentType.ContinueWatching
+                        when (captionMode) {
+                            TvCardCaptionMode.Overlay -> TvHomeCardContentType.Overlay
 
-                            RailKind.Favorites -> {
-                                when (card.aspect) {
-                                    CardAspect.POSTER -> TvHomeCardContentType.FavoritesPoster
-                                    CardAspect.BACKDROP -> TvHomeCardContentType.FavoritesBackdrop
-                                }
-                            }
-
-                            RailKind.Collections -> {
-                                when (card.aspect) {
-                                    CardAspect.POSTER -> TvHomeCardContentType.CollectionsPoster
-                                    CardAspect.BACKDROP -> TvHomeCardContentType.CollectionsBackdrop
-                                }
-                            }
-
-                            RailKind.Downloads,
-                            is RailKind.Latest,
+                            TvCardCaptionMode.TitleOnly,
+                            TvCardCaptionMode.Standard,
                             -> {
                                 when (card.aspect) {
-                                    CardAspect.POSTER -> TvHomeCardContentType.LatestPoster
-                                    CardAspect.BACKDROP -> TvHomeCardContentType.LatestBackdrop
+                                    CardAspect.POSTER -> TvHomeCardContentType.Poster
+                                    CardAspect.BACKDROP -> TvHomeCardContentType.Backdrop
                                 }
                             }
                         }

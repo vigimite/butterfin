@@ -7,7 +7,10 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
 import dev.butterfin.app.R
+import dev.butterfin.app.downloads.DownloadTransferMetrics
+import dev.butterfin.app.downloads.DownloadsState
 import dev.butterfin.app.prepareReadyPlayingMedia
+import dev.butterfin.app.resolveCoilMemoryCachePercent
 import dev.butterfin.app.testDetailState
 import dev.butterfin.app.testEpisodeItem
 import dev.butterfin.app.testMediaCard
@@ -24,6 +27,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -34,11 +38,15 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.DiscoveredServer
+import uniffi.butterfin_core.DownloadItem
+import uniffi.butterfin_core.DownloadQuality
+import uniffi.butterfin_core.DownloadStatus
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
 import uniffi.butterfin_core.LanguagePreferences
 import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.MediaCard
+import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.RailKind
 import uniffi.butterfin_core.SeriesOverview
@@ -859,6 +867,85 @@ class LifecycleAndStatePerfTest {
         assertFalse(isLikelyLocalServerInput("https://media.example.com:8920"))
         assertFalse(isLikelyLocalServerInput("8.8.8.8:8096"))
         assertFalse(isLikelyLocalServerInput("   "))
+    }
+
+    @Test
+    fun coilMemoryCachePercentUsesLowRamTierForConstrainedHeapDevices() {
+        assertEquals(0.14, resolveCoilMemoryCachePercent(isLowRamDevice = true, memoryClassMb = 256), 0.0001)
+        assertEquals(0.14, resolveCoilMemoryCachePercent(isLowRamDevice = false, memoryClassMb = 192), 0.0001)
+        assertEquals(0.14, resolveCoilMemoryCachePercent(isLowRamDevice = false, memoryClassMb = 128), 0.0001)
+        assertEquals(0.22, resolveCoilMemoryCachePercent(isLowRamDevice = false, memoryClassMb = 256), 0.0001)
+        assertEquals(0.22, resolveCoilMemoryCachePercent(isLowRamDevice = false, memoryClassMb = 0), 0.0001)
+    }
+
+    @Test
+    fun downloadsStateWithUpdatedSkipsRebuildOnUnchangedPoll() {
+        val activeItem =
+            DownloadItem(
+                downloadId = "dl-mov",
+                itemId = "mov-1",
+                mediaKind = MediaKind.MOVIE,
+                title = "Arrival",
+                subtitle = null,
+                seriesId = null,
+                seriesName = null,
+                seasonNumber = null,
+                episodeNumber = null,
+                quality = DownloadQuality.HIGH1080P,
+                status = DownloadStatus.DOWNLOADING,
+                failureReason = null,
+                progressFraction = 0.25f,
+                bytesDownloaded = 250_000uL,
+                estimatedTotalBytes = 1_000_000uL,
+                posterPath = null,
+                resumePositionMs = 0uL,
+            )
+        val initialMetrics = mapOf("dl-mov" to DownloadTransferMetrics(bytesPerSecond = 500_000L, remainingSeconds = 10L))
+        val initial = DownloadsState(items = listOf(activeItem), activeMetricsByDownloadId = initialMetrics)
+
+        assertSame(initial, initial.withUpdated(initial.items, initialMetrics))
+
+        val progressed =
+            initial.withUpdated(
+                items = listOf(activeItem.copy(progressFraction = 0.5f, bytesDownloaded = 500_000uL)),
+                activeMetricsByDownloadId = initialMetrics,
+            )
+        assertNotSame(initial, progressed)
+        assertEquals(500_000uL, progressed.activeDownloadingItem?.bytesDownloaded)
+    }
+
+    @Test
+    fun playbackLoopTicksUpdateTimelineWithoutMutatingHudState() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val controller =
+            PlayerController(
+                context = context,
+                initialPlan = testPlaybackPlan(title = "Arrival"),
+                dispatch = {},
+            )
+        val detach = controller.attach()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        var ticks = 0
+        try {
+            prepareReadyPlayingMedia(controller, durationMs = 600_000L, positionMs = 30_000L)
+            controller.bumpHud()
+            if (!controller.hudState.showStatsForNerds) {
+                controller.toggleStatsForNerds()
+            }
+            val stableHudState = controller.hudState
+
+            val loopJob = scope.launch { controller.runPlaybackLoop(onTick = { ticks += 1 }) }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1_600))
+
+            assertTrue(ticks >= 3)
+            assertEquals(600_000L, controller.timeline.durationMs)
+            assertTrue(controller.timeline.positionMs >= 30_000L)
+            assertSame(stableHudState, controller.hudState)
+            loopJob.cancel()
+        } finally {
+            scope.cancel()
+            detach()
+        }
     }
 }
 

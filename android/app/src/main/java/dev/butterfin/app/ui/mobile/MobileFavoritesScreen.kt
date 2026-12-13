@@ -40,6 +40,7 @@ import dev.butterfin.app.state.FavoritesState
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.favoritesSectionLabel
+import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
 
 internal const val MOBILE_FAVORITES_PULL_REFRESH_TEST_TAG = "mobile-favorites-pull-refresh"
@@ -241,7 +242,7 @@ internal fun MobileFavoritesScreen(
                                     items(
                                         items = cards,
                                         key = { it.id },
-                                        contentType = { it.aspect },
+                                        contentType = { if (!isEpisodes) CardAspect.POSTER else it.aspect },
                                     ) { card ->
                                         MobileMediaCard(
                                             card = card,
@@ -280,7 +281,7 @@ private fun MobileFavoritesRail(
             items(
                 items = cards,
                 key = { it.id },
-                contentType = { it.aspect },
+                contentType = { if (section != FavoritesSection.Episodes) CardAspect.POSTER else it.aspect },
             ) { card ->
                 MobileMediaCard(
                     card = card,

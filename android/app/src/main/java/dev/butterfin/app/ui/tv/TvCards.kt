@@ -9,7 +9,6 @@ import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -86,6 +85,8 @@ import dev.butterfin.app.ui.shared.AnchorBoundsRef
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
+import dev.butterfin.app.ui.shared.TV_MEDIA_CARD_SHAPE
+import dev.butterfin.app.ui.shared.TV_MEDIA_CARD_TITLE_STYLE
 import dev.butterfin.app.ui.shared.captureAnchorBounds
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.remainingBadgeText
@@ -98,7 +99,9 @@ import uniffi.butterfin_core.MediaCard
 private val PILL_SHAPE = RoundedCornerShape(999.dp)
 private val PILL_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = PILL_SHAPE)
 private val CIRCLE_FOCUSED_BORDER = Border(BorderStroke(2.dp, Color.White), shape = CircleShape)
-private val TV_CARD_SHAPE = RoundedCornerShape(12.dp)
+private val TV_CARD_SHAPE_SPEC = CardDefaults.shape(shape = TV_MEDIA_CARD_SHAPE)
+private val TV_CARD_SCALE = CardDefaults.scale(focusedScale = 1.06f)
+private val TV_CARD_NO_GLOW = CardDefaults.glow()
 private val TV_POSTER_CARD_WIDTH = 140.dp
 private val TV_LANDSCAPE_CARD_WIDTH = 264.dp
 private const val TV_POSTER_ASPECT_RATIO = 2f / 3f
@@ -177,19 +180,9 @@ internal fun TvMediaCard(
     captionMode: TvCardCaptionMode = TvCardCaptionMode.Standard,
     focusRequester: FocusRequester? = null,
 ) {
-    val colors = ButterfinTheme.colors
-    val typography = MaterialTheme.typography
-    val titleStyle = remember(typography) { typography.labelLarge.copy(color = Color.White) }
-    val subtitleStyle =
-        remember(typography, colors.mutedText) {
-            typography.labelSmall.copy(color = colors.mutedText)
-        }
+    val cardChrome = ButterfinTheme.cardChrome
     val anchorRef = remember { AnchorBoundsRef() }
     val longPressKeyHandler = remember { TvLongPressKeyHandler() }
-    val accentBorder =
-        remember(colors.accent) {
-            Border(BorderStroke(2.dp, colors.accent), shape = TV_CARD_SHAPE)
-        }
     val usePoster =
         forcePoster ||
             when (card.aspect) {
@@ -204,14 +197,10 @@ internal fun TvMediaCard(
         Card(
             onClick = onClick,
             onLongClick = { onLongClick(anchorRef.snapshot()) },
-            shape = CardDefaults.shape(shape = TV_CARD_SHAPE),
-            scale = CardDefaults.scale(focusedScale = 1.06f),
-            border =
-                CardDefaults.border(
-                    border = if (highlighted) accentBorder else Border.None,
-                    focusedBorder = accentBorder,
-                ),
-            glow = CardDefaults.glow(),
+            shape = TV_CARD_SHAPE_SPEC,
+            scale = TV_CARD_SCALE,
+            border = if (highlighted) cardChrome.tvCardHighlightedBorder else cardChrome.tvCardDefaultBorder,
+            glow = TV_CARD_NO_GLOW,
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -267,7 +256,7 @@ internal fun TvMediaCard(
                 Spacer(Modifier.height(6.dp))
                 BasicText(
                     text = card.title,
-                    style = titleStyle,
+                    style = TV_MEDIA_CARD_TITLE_STYLE,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -277,7 +266,7 @@ internal fun TvMediaCard(
                 Spacer(Modifier.height(6.dp))
                 BasicText(
                     text = card.title,
-                    style = titleStyle,
+                    style = TV_MEDIA_CARD_TITLE_STYLE,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -285,7 +274,7 @@ internal fun TvMediaCard(
                 if (!subtitle.isNullOrBlank()) {
                     BasicText(
                         text = subtitle,
-                        style = subtitleStyle,
+                        style = cardChrome.tvSubtitleStyle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -706,7 +695,6 @@ internal fun TvBackdropScrim(
     modifier: Modifier = Modifier,
     fallbackUrl: String? = null,
     crossfadeMs: Int = 200,
-    fillBackgroundWhenEmpty: Boolean = true,
     imageLoader: ImageLoader? = null,
     loadBackdrop: BackdropPainterLoader? = null,
 ) {
@@ -765,24 +753,14 @@ internal fun TvBackdropScrim(
 
     val transition = updateTransition(targetState = displayedBackdrop, label = "tvBackdropScrim")
     val hasScrimContent = transition.currentState != null || transition.targetState != null
-    val showEmptyBackground =
-        fillBackgroundWhenEmpty &&
-            (transition.currentState == null || transition.targetState == null)
 
     Box(
         modifier =
-            modifier
-                .then(
-                    if (showEmptyBackground) {
-                        Modifier.background(background)
-                    } else {
-                        Modifier
-                    },
-                ).onSizeChanged { size ->
-                    if (size.width > 0 && size.height > 0 && size != targetSizePx) {
-                        targetSizePx = size
-                    }
-                },
+            modifier.onSizeChanged { size ->
+                if (size.width > 0 && size.height > 0 && size != targetSizePx) {
+                    targetSizePx = size
+                }
+            },
     ) {
         transition.Crossfade(
             animationSpec = if (crossfadeMs <= 0) snap() else tween(durationMillis = crossfadeMs),

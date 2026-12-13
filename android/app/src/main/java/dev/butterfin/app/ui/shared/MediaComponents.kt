@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -84,6 +85,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.createBitmap
+import androidx.tv.material3.Border
+import androidx.tv.material3.CardBorder
+import androidx.tv.material3.CardDefaults
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -1291,15 +1295,6 @@ private fun durationMinutesText(minutes: UInt): String {
     }
 }
 
-val LocalButterfinColors = staticCompositionLocalOf { ButterfinColors() }
-
-object ButterfinTheme {
-    val colors: ButterfinColors
-        @Composable
-        @ReadOnlyComposable
-        get() = LocalButterfinColors.current
-}
-
 private val BUTTERFIN_M3_TYPOGRAPHY =
     M3Typography().let { defaults ->
         M3Typography(
@@ -1321,6 +1316,77 @@ private val BUTTERFIN_TV_TYPOGRAPHY =
                 ),
         )
     }
+
+@Immutable
+internal data class ButterfinCardChrome(
+    val placeholderPainter: ColorPainter,
+    val tvSubtitleStyle: TextStyle,
+    val tvCardDefaultBorder: CardBorder,
+    val tvCardHighlightedBorder: CardBorder,
+    val mobileSubtitleStyle: TextStyle,
+)
+
+internal val TV_MEDIA_CARD_SHAPE = RoundedCornerShape(12.dp)
+internal val TV_MEDIA_CARD_TITLE_STYLE = BUTTERFIN_TV_TYPOGRAPHY.labelLarge.copy(color = Color.White)
+internal val MOBILE_MEDIA_CARD_TITLE_STYLE = BUTTERFIN_M3_TYPOGRAPHY.bodyMedium.copy(color = Color.White)
+
+val LocalButterfinColors = staticCompositionLocalOf { ButterfinColors() }
+internal val LocalButterfinCardChrome =
+    staticCompositionLocalOf<ButterfinCardChrome> { error("ButterfinTheme is required") }
+
+object ButterfinTheme {
+    val colors: ButterfinColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalButterfinColors.current
+
+    internal val cardChrome: ButterfinCardChrome
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalButterfinCardChrome.current
+}
+
+@Composable
+private fun rememberButterfinCardChrome(colors: ButterfinColors): ButterfinCardChrome {
+    val placeholderPainter = remember(colors.cardPlaceholder) { ColorPainter(colors.cardPlaceholder) }
+    val tvSubtitleStyle =
+        remember(colors.mutedText) {
+            BUTTERFIN_TV_TYPOGRAPHY.labelSmall.copy(color = colors.mutedText)
+        }
+    val mobileSubtitleStyle =
+        remember(colors.mutedText) {
+            BUTTERFIN_M3_TYPOGRAPHY.bodySmall.copy(color = colors.mutedText)
+        }
+    val accentBorder =
+        remember(colors.accent) {
+            Border(BorderStroke(2.dp, colors.accent), shape = TV_MEDIA_CARD_SHAPE)
+        }
+    val tvCardDefaultBorder =
+        CardDefaults.border(
+            border = Border.None,
+            focusedBorder = accentBorder,
+        )
+    val tvCardHighlightedBorder =
+        CardDefaults.border(
+            border = accentBorder,
+            focusedBorder = accentBorder,
+        )
+    return remember(
+        placeholderPainter,
+        tvSubtitleStyle,
+        mobileSubtitleStyle,
+        tvCardDefaultBorder,
+        tvCardHighlightedBorder,
+    ) {
+        ButterfinCardChrome(
+            placeholderPainter = placeholderPainter,
+            tvSubtitleStyle = tvSubtitleStyle,
+            tvCardDefaultBorder = tvCardDefaultBorder,
+            tvCardHighlightedBorder = tvCardHighlightedBorder,
+            mobileSubtitleStyle = mobileSubtitleStyle,
+        )
+    }
+}
 
 @Composable
 fun ButterfinTheme(
@@ -1367,8 +1433,13 @@ fun ButterfinTheme(
             TvMaterialTheme(
                 colorScheme = tvScheme,
                 typography = BUTTERFIN_TV_TYPOGRAPHY,
-                content = content,
-            )
+            ) {
+                val cardChrome = rememberButterfinCardChrome(colors)
+                CompositionLocalProvider(
+                    LocalButterfinCardChrome provides cardChrome,
+                    content = content,
+                )
+            }
         }
     }
 }
@@ -1595,7 +1666,6 @@ fun MediaArtwork(
     showPlaceholder: Boolean = true,
     compactPlaceholder: Boolean = false,
 ) {
-    val colors = ButterfinTheme.colors
     val context = LocalContext.current
     var loadFailed by remember(url) { mutableStateOf(false) }
     val request =
@@ -1611,7 +1681,7 @@ fun MediaArtwork(
     val displayPlaceholder = showPlaceholder && (request == null || loadFailed)
     val placeholderPainter =
         if (showPlaceholder && !displayPlaceholder && request != null) {
-            remember(colors.cardPlaceholder) { ColorPainter(colors.cardPlaceholder) }
+            ButterfinTheme.cardChrome.placeholderPainter
         } else {
             null
         }

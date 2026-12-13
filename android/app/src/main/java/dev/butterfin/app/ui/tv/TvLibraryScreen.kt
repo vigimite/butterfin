@@ -57,7 +57,6 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.LibraryAlphabet
 import dev.butterfin.app.ui.shared.LibraryPaginationEffect
 import dev.butterfin.app.ui.shared.buildActiveFilterPills
-import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.librarySortTriggerLabel
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.searchScopeLabel
@@ -191,10 +190,7 @@ internal fun TvLibraryScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .butterfinAmbientBackground(colors),
+            modifier = Modifier.fillMaxSize(),
         ) {
             ProvideTvPivotScroll(parentFraction = 0.22f) {
                 LazyVerticalGrid(
@@ -469,7 +465,7 @@ internal fun TvLibraryScreen(
                             itemsIndexed(
                                 items = library.items,
                                 key = { _, card -> "$queryEpoch:${card.id}" },
-                                contentType = { _, card -> card.aspect },
+                                contentType = { _, _ -> "poster-card" },
                             ) { index, card ->
                                 TvMediaCard(
                                     card = card,
@@ -708,7 +704,6 @@ private fun TvBrowseGridScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                .butterfinAmbientBackground(colors)
                 .padding(top = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -823,7 +818,7 @@ private fun TvBrowseGridScreen(
                             itemsIndexed(
                                 items = items,
                                 key = { _, card -> card.id },
-                                contentType = { _, card -> card.aspect },
+                                contentType = { _, _ -> "poster-card" },
                             ) { index, card ->
                                 TvMediaCard(
                                     card = card,

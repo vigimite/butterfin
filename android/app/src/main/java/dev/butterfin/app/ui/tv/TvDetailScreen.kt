@@ -82,6 +82,7 @@ import dev.butterfin.app.ui.shared.playActionLabel
 import dev.butterfin.app.ui.shared.requestFocusSafely
 import dev.butterfin.app.ui.shared.resolveSelectedMediaSourceId
 import dev.butterfin.app.ui.shared.supportsDetailSubtitleSearch
+import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
@@ -218,7 +219,6 @@ internal fun TvDetailScreen(
                 backdropUrl = detail.backdropUrl,
                 fallbackUrl = detail.posterUrl,
                 contentDescription = detail.title,
-                fillBackgroundWhenEmpty = false,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -1203,7 +1203,7 @@ private fun TvDetailMediaRail(
             itemsIndexed(
                 items = items,
                 key = { _, card -> card.id },
-                contentType = { _, card -> card.aspect },
+                contentType = { _, card -> if (forcePoster) CardAspect.POSTER else card.aspect },
             ) { index, card ->
                 TvMediaCard(
                     card = card,

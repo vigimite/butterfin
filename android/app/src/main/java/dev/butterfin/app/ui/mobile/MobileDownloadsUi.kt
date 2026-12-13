@@ -197,7 +197,7 @@ internal fun downloadPauseOrRetryUi(status: DownloadStatus): DownloadTransferAct
     }
 
 @Immutable
-private data class CompactDownloadBadge(
+internal data class CompactDownloadBadge(
     val status: DownloadStatus,
     val progressPercent: Int,
     val seriesCompletedCount: Int = 0,
@@ -418,7 +418,7 @@ internal fun MobileDownloadStatusBadge(
     }
 }
 
-private fun resolveCompactDownloadBadge(
+internal fun resolveCompactDownloadBadge(
     state: DownloadsState,
     itemId: String,
     mediaKind: MediaKind,
