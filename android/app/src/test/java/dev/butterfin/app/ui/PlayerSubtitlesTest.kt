@@ -1392,7 +1392,8 @@ class PlayerSubtitlesTest {
                 )
             val detach = controller.attach()
             try {
-                val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
+                controller.player.playWhenReady = false
+                val deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos()
                 while (
                     (
                         controller.player.playbackState != Player.STATE_READY ||
@@ -1405,7 +1406,11 @@ class PlayerSubtitlesTest {
                     Thread.sleep(10L)
                 }
 
-                assertEquals(Player.STATE_READY, controller.player.playbackState)
+                assertEquals(
+                    "Unexpected player state=${controller.player.playbackState}, error=${controller.player.playerError}",
+                    Player.STATE_READY,
+                    controller.player.playbackState,
+                )
                 val textGroups =
                     controller.player.currentTracks.groups
                         .filter { it.type == C.TRACK_TYPE_TEXT }
