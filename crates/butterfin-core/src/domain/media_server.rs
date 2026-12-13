@@ -1,15 +1,21 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
+use tokio::sync::watch;
+
 use crate::domain::{
-    ActiveSession, ButterfinError, DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed,
-    GenreQuery, HomeFeed, HomeLayoutPreferences, IdleBackdropItem, ImageWidths, ItemDetail, ItemId,
-    LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage,
-    LibraryQuery, LibraryScanStatus, MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest,
-    PublicUser, QuickConnectAuthorizeOutcome, QuickConnectSession, QuickConnectStatus,
-    RemoteGeneralCommand, RemotePlaystateCommand, RemoteSession, RemoteSubtitleQuery,
-    RemoteSubtitleResult, SearchQuery, SeriesOverview, ServerInfo, ServerUrl,
+    ActiveSession, AudioCodecPreference, ButterfinError, DeviceIdentity, DiscoveredServer,
+    DownloadPlanRequest, EpisodeItem, FavoritesFeed, GenreQuery, HdrCapabilities, HomeFeed,
+    HomeLayoutPreferences, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption,
+    LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage, LibraryQuery,
+    LibraryScanStatus, MediaCard, PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser,
+    QuickConnectAuthorizeOutcome, QuickConnectSession, QuickConnectStatus, RemoteGeneralCommand,
+    RemotePlaystateCommand, RemoteSession, RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery,
+    SeriesDownloadCandidate, SeriesOverview, ServerDownloadPlan, ServerInfo, ServerItemUserData,
+    ServerUrl, StreamFileOutcome, StreamFileRequest, TransferError, TransferProgressCallback,
+    VideoCodecPreference,
 };
 
 pub(crate) trait MediaServer: Send + Sync {
@@ -292,4 +298,60 @@ pub(crate) trait MediaServer: Send + Sync {
         target_session_id: &str,
         command: RemoteGeneralCommand,
     ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+
+    fn download_plan(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        request: &DownloadPlanRequest,
+        widths: ImageWidths,
+    ) -> impl Future<Output = Result<ServerDownloadPlan, ButterfinError>> + Send;
+
+    #[allow(clippy::too_many_arguments)]
+    fn series_download_candidates(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        series_id: &ItemId,
+        season_id: Option<&ItemId>,
+        hdr: HdrCapabilities,
+        audio_codecs: &AudioCodecPreference,
+        video_codecs: &VideoCodecPreference,
+    ) -> impl Future<Output = Result<Vec<SeriesDownloadCandidate>, ButterfinError>> + Send;
+
+    fn stop_active_encoding(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        play_session_id: &str,
+    ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+
+    fn items_user_data(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_ids: &[String],
+    ) -> impl Future<Output = Result<HashMap<String, ServerItemUserData>, ButterfinError>> + Send;
+
+    fn update_item_resume_position(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_id: &ItemId,
+        position_ms: u64,
+    ) -> impl Future<Output = Result<(), ButterfinError>> + Send;
+
+    fn fetch_download_bytes(
+        &self,
+        url: &str,
+        auth_header: Option<&str>,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> impl Future<Output = Result<Vec<u8>, TransferError>> + Send;
+
+    fn stream_download_file<'a>(
+        &'a self,
+        request: StreamFileRequest<'a>,
+        cancel: &'a mut watch::Receiver<bool>,
+        on_progress: TransferProgressCallback<'a>,
+    ) -> impl Future<Output = Result<StreamFileOutcome, TransferError>> + Send;
 }

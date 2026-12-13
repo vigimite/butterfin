@@ -58,7 +58,7 @@ import uniffi.butterfin_core.LanguagePreferences
 import uniffi.butterfin_core.MediaBadges
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaStreamInfo
-import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.RemoteSubtitleResult
 import uniffi.butterfin_core.SubtitleCodec
@@ -231,7 +231,7 @@ class RemoteSubtitlesTest {
                     samplePlaybackPlan(
                         subtitleTracks = listOf(externalTextTrack),
                         selectedSubtitle = SubtitleSelection.Off,
-                        playMethod = PlayMethod.DIRECT_PLAY,
+                        mode = PlaybackMode.OnlineDirectPlay,
                     ),
                 downloadedTrack = externalTextTrack,
             ),
@@ -242,7 +242,7 @@ class RemoteSubtitlesTest {
                     samplePlaybackPlan(
                         subtitleTracks = listOf(burnedInTrack),
                         selectedSubtitle = SubtitleSelection.Off,
-                        playMethod = PlayMethod.DIRECT_PLAY,
+                        mode = PlaybackMode.OnlineDirectPlay,
                     ),
                 downloadedTrack = burnedInTrack,
             ),
@@ -253,7 +253,7 @@ class RemoteSubtitlesTest {
                     samplePlaybackPlan(
                         subtitleTracks = listOf(externalTextTrack),
                         selectedSubtitle = SubtitleSelection.Off,
-                        playMethod = PlayMethod.TRANSCODE,
+                        mode = PlaybackMode.OnlineTranscode(isHls = true),
                     ),
                 downloadedTrack = externalTextTrack,
             ),
@@ -264,7 +264,7 @@ class RemoteSubtitlesTest {
                     samplePlaybackPlan(
                         subtitleTracks = listOf(existingEnglishNormal, externalTextTrack),
                         selectedSubtitle = SubtitleSelection.Track(existingEnglishNormal.index),
-                        playMethod = PlayMethod.TRANSCODE,
+                        mode = PlaybackMode.OnlineTranscode(isHls = true),
                     ),
                 downloadedTrack = externalTextTrack,
             ),
@@ -275,7 +275,7 @@ class RemoteSubtitlesTest {
                     samplePlaybackPlan(
                         subtitleTracks = listOf(burnedInTrack, externalTextTrack),
                         selectedSubtitle = SubtitleSelection.Track(burnedInTrack.index),
-                        playMethod = PlayMethod.TRANSCODE,
+                        mode = PlaybackMode.OnlineTranscode(isHls = true),
                     ),
                 downloadedTrack = externalTextTrack,
             ),
@@ -286,7 +286,7 @@ class RemoteSubtitlesTest {
                     samplePlaybackPlan(
                         subtitleTracks = listOf(embeddedTextTrack, externalTextTrack),
                         selectedSubtitle = SubtitleSelection.Track(embeddedTextTrack.index),
-                        playMethod = PlayMethod.TRANSCODE,
+                        mode = PlaybackMode.OnlineTranscode(isHls = true),
                     ),
                 downloadedTrack = externalTextTrack,
             ),
@@ -297,7 +297,7 @@ class RemoteSubtitlesTest {
                     samplePlaybackPlan(
                         subtitleTracks = listOf(embeddedTextTrack),
                         selectedSubtitle = SubtitleSelection.Off,
-                        playMethod = PlayMethod.TRANSCODE,
+                        mode = PlaybackMode.OnlineTranscode(isHls = true),
                     ),
                 downloadedTrack = embeddedTextTrack,
             ),
@@ -788,7 +788,7 @@ class RemoteSubtitlesTest {
             samplePlaybackPlan(
                 subtitleTracks = listOf(sampleSubtitleTrack(index = 2u, language = "ENG", normalized = "en")),
                 selectedSubtitle = SubtitleSelection.Off,
-                playMethod = PlayMethod.TRANSCODE,
+                mode = PlaybackMode.OnlineTranscode(isHls = true),
             )
         val reloadedTrack = sampleSubtitleTrack(index = 4u, language = "SPA", normalized = "es")
         var currentPlan by mutableStateOf(initialPlan)
@@ -977,7 +977,7 @@ class RemoteSubtitlesTest {
     private fun samplePlaybackPlan(
         subtitleTracks: List<SubtitleTrack>,
         selectedSubtitle: SubtitleSelection,
-        playMethod: PlayMethod = PlayMethod.DIRECT_PLAY,
+        mode: PlaybackMode = PlaybackMode.OnlineDirectPlay,
     ): PlaybackPlan =
         PlaybackPlan(
             itemId = "mov-1",
@@ -987,8 +987,7 @@ class RemoteSubtitlesTest {
             subtitle = ItemSubtitle.Year(year = 2016u),
             streamUrl = "http://127.0.0.1:1/arrival.mkv",
             authHeader = "MediaBrowser Token=\"test\"",
-            playMethod = playMethod,
-            isHls = false,
+            mode = mode,
             resumePositionMs = 0UL,
             durationMs = 6_960_000UL,
             audioTracks = emptyList(),

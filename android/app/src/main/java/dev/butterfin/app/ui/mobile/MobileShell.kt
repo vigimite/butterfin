@@ -29,7 +29,9 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,6 +49,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -67,6 +72,8 @@ import androidx.compose.ui.unit.dp
 import dev.butterfin.app.PipAction
 import dev.butterfin.app.PlayerPipState
 import dev.butterfin.app.R
+import dev.butterfin.app.downloads.DownloadsState
+import dev.butterfin.app.downloads.formatBytesCompact
 import dev.butterfin.app.state.AppDestination
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.AppUiState
@@ -75,16 +82,23 @@ import dev.butterfin.app.state.NavDestination
 import dev.butterfin.app.state.ReadyState
 import dev.butterfin.app.state.RemoteControlState
 import dev.butterfin.app.state.RemoteSubtitleSource
+import dev.butterfin.app.state.toSafeLong
 import dev.butterfin.app.ui.player.PlayerScreen
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
+import dev.butterfin.app.ui.shared.ContextMenuAction
 import dev.butterfin.app.ui.shared.buildContextMenuActions
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.topRoundedSheetBorder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import uniffi.butterfin_core.DownloadDeleteScope
+import uniffi.butterfin_core.DownloadStatus
+import uniffi.butterfin_core.DownloadTarget
 import uniffi.butterfin_core.LibrarySummary
+import uniffi.butterfin_core.MediaKind
+import uniffi.butterfin_core.PlaybackPreference
 import uniffi.butterfin_core.SearchScope
 
 private val MOBILE_MENU_SHEET_CORNER_RADIUS = 18.dp
@@ -99,6 +113,7 @@ private const val HOME_TOP_BAR_TRANSITION_MS = 220
 private const val HOME_TOP_BAR_SCROLLED_ALPHA = 0.94f
 private val MOBILE_HOME_TOP_BAR_HEIGHT = 64.dp
 private val EMPTY_REMOTE_CONTROL_STATE: StateFlow<RemoteControlState> = MutableStateFlow(RemoteControlState())
+private val EMPTY_DOWNLOADS_STATE: StateFlow<DownloadsState> = MutableStateFlow(DownloadsState())
 internal const val MOBILE_HOME_TOP_BAR_TEST_TAG = "mobile-home-top-bar"
 internal const val MOBILE_HOME_TOP_BAR_OVERLAY_TEST_TAG = "mobile-home-top-bar-overlay"
 internal const val MOBILE_HOME_TOP_BAR_SCROLLED_TEST_TAG = "mobile-home-top-bar-scrolled"
@@ -118,53 +133,62 @@ fun MobileRoot(
     state: AppUiState,
     dispatch: (AppEvent) -> Unit,
     remoteControl: StateFlow<RemoteControlState> = EMPTY_REMOTE_CONTROL_STATE,
+    downloads: StateFlow<DownloadsState> = EMPTY_DOWNLOADS_STATE,
     isInPictureInPictureMode: Boolean = false,
     shouldSuppressAutoPauseOnStop: () -> Boolean = { false },
     onPipStateChanged: (PlayerPipState) -> Unit = {},
     onRegisterPipHandlers: (((PipAction) -> Unit)?, (() -> Unit)?) -> Unit = { _, _ -> },
 ) {
-    when (state) {
-        is AppUiState.Booting -> {
-            Scaffold(
-                modifier = Modifier.fillMaxSize(),
-                contentWindowInsets = mobileScaffoldWindowInsets(),
-            ) { innerPadding ->
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(color = ButterfinTheme.colors.accent)
+    val downloadsHolder = remember(downloads) { DownloadsStateHolder(downloads.value) }
+    LaunchedEffect(downloads, downloadsHolder) {
+        downloads.collect { downloadsHolder.state = it }
+    }
+    CompositionLocalProvider(
+        LocalDownloadsStateHolder provides downloadsHolder,
+    ) {
+        when (state) {
+            is AppUiState.Booting -> {
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    contentWindowInsets = mobileScaffoldWindowInsets(),
+                ) { innerPadding ->
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = ButterfinTheme.colors.accent)
+                    }
                 }
             }
-        }
 
-        is AppUiState.ProfilePicker -> {
-            MobileProfilePickerScreen(
-                state = state,
-                dispatch = dispatch,
-            )
-        }
+            is AppUiState.ProfilePicker -> {
+                MobileProfilePickerScreen(
+                    state = state,
+                    dispatch = dispatch,
+                )
+            }
 
-        is AppUiState.SignIn -> {
-            MobileSignInScreen(
-                state = state,
-                dispatch = dispatch,
-            )
-        }
+            is AppUiState.SignIn -> {
+                MobileSignInScreen(
+                    state = state,
+                    dispatch = dispatch,
+                )
+            }
 
-        is AppUiState.Ready -> {
-            MobileReadyShell(
-                ready = state.ready,
-                dispatch = dispatch,
-                remoteControl = remoteControl,
-                isInPictureInPictureMode = isInPictureInPictureMode,
-                shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
-                onPipStateChanged = onPipStateChanged,
-                onRegisterPipHandlers = onRegisterPipHandlers,
-            )
+            is AppUiState.Ready -> {
+                MobileReadyShell(
+                    ready = state.ready,
+                    dispatch = dispatch,
+                    remoteControl = remoteControl,
+                    isInPictureInPictureMode = isInPictureInPictureMode,
+                    shouldSuppressAutoPauseOnStop = shouldSuppressAutoPauseOnStop,
+                    onPipStateChanged = onPipStateChanged,
+                    onRegisterPipHandlers = onRegisterPipHandlers,
+                )
+            }
         }
     }
 }
@@ -188,6 +212,10 @@ private fun MobileReadyShell(
             val contextMenu = ready.contextMenu
             if (contextMenu != null && dest !is AppDestination.Player) {
                 MobileContextMenuOverlay(menu = contextMenu, dispatch = dispatch)
+            }
+            val downloadSheet = ready.downloadSheet
+            if (downloadSheet != null && dest !is AppDestination.Player) {
+                MobileDownloadBottomSheet(sheet = downloadSheet, dispatch = dispatch)
             }
             if (dest !is AppDestination.Player) {
                 MobileRemoteOverlays(
@@ -282,6 +310,11 @@ private fun MobileReadyShell(
                 )
             }
 
+            AppDestination.Downloads -> {
+                BackHandler { dispatch(AppEvent.NavigateBack) }
+                MobileDownloadsScreen(dispatch = dispatch)
+            }
+
             AppDestination.Home,
             AppDestination.Favorites,
             is AppDestination.Library,
@@ -301,13 +334,46 @@ private fun MobileReadyShell(
     }
 }
 
+@Immutable
+private data class ContextMenuDownloadSlice(
+    val downloadId: String,
+    val status: DownloadStatus,
+    val completedBytes: Long,
+    val completedResumeMs: ULong,
+)
+
 @Composable
-private fun MobileContextMenuOverlay(
+internal fun MobileContextMenuOverlay(
     menu: ItemContextMenu,
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    val actions = buildContextMenuActions(menu, dispatch)
+    val download by rememberDownloadsSlice(menu.itemId) { state ->
+        state.byItemId[menu.itemId]?.let { item ->
+            val isCompleted = item.status == DownloadStatus.COMPLETED
+            ContextMenuDownloadSlice(
+                downloadId = item.downloadId,
+                status = item.status,
+                completedBytes = if (isCompleted) item.bytesDownloaded.toSafeLong() else 0L,
+                completedResumeMs = if (isCompleted) item.resumePositionMs else 0uL,
+            )
+        }
+    }
+    val effectiveCanResume = menu.canResume || (download?.completedResumeMs ?: 0uL) > 0uL
+    val effectiveMenu = if (effectiveCanResume == menu.canResume) menu else menu.copy(canResume = effectiveCanResume)
+    val baseActions = buildContextMenuActions(effectiveMenu, dispatch)
+    val downloadActions = buildMobileDownloadContextActions(effectiveMenu, download, dispatch)
+    val actions =
+        if (downloadActions.isEmpty()) {
+            baseActions
+        } else {
+            val insertAt = baseActions.indexOfFirst { it.key == "details" }.let { if (it >= 0) it else baseActions.size }
+            buildList(baseActions.size + downloadActions.size) {
+                addAll(baseActions.subList(0, insertAt))
+                addAll(downloadActions)
+                addAll(baseActions.subList(insertAt, baseActions.size))
+            }
+        }
     val dismiss = { dispatch(AppEvent.DismissContextMenu) }
 
     BackHandler(onBack = dismiss)
@@ -338,6 +404,7 @@ private fun MobileContextMenuOverlay(
                         indication = null,
                         onClick = {},
                     ).navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -399,6 +466,108 @@ private fun MobileContextMenuOverlay(
     }
 }
 
+@Composable
+private fun buildMobileDownloadContextActions(
+    menu: ItemContextMenu,
+    download: ContextMenuDownloadSlice?,
+    dispatch: (AppEvent) -> Unit,
+): List<ContextMenuAction> =
+    buildList {
+        when (menu.kind) {
+            MediaKind.MOVIE,
+            MediaKind.EPISODE,
+            -> {
+                when (download?.status) {
+                    null -> {
+                        add(
+                            ContextMenuAction(
+                                key = "download",
+                                label = stringResource(R.string.action_download),
+                                icon = ButterfinIcons.Download,
+                                onSelect = {
+                                    dispatch(AppEvent.OpenDownloadSheet(DownloadTarget.SingleItem(menu.itemId, null)))
+                                },
+                            ),
+                        )
+                    }
+
+                    DownloadStatus.COMPLETED -> {
+                        add(
+                            ContextMenuAction(
+                                key = "stream-online",
+                                label = stringResource(R.string.action_stream_from_server),
+                                icon = ButterfinIcons.Play,
+                                onSelect = {
+                                    dispatch(AppEvent.PlayItem(menu.itemId, menu.canResume, preference = PlaybackPreference.FORCE_ONLINE))
+                                },
+                            ),
+                        )
+                        add(
+                            ContextMenuAction(
+                                key = "remove-download",
+                                label = stringResource(R.string.action_remove_download_size, formatBytesCompact(download.completedBytes)),
+                                icon = ButterfinIcons.Delete,
+                                onSelect = {
+                                    dispatch(AppEvent.DismissContextMenu)
+                                    dispatch(AppEvent.DeleteDownloads(DownloadDeleteScope.Item(download.downloadId)))
+                                },
+                            ),
+                        )
+                    }
+
+                    DownloadStatus.QUEUED,
+                    DownloadStatus.DOWNLOADING,
+                    DownloadStatus.PAUSED,
+                    DownloadStatus.FAILED,
+                    -> {
+                        downloadPauseOrRetryUi(download.status)?.let { action ->
+                            add(
+                                ContextMenuAction(
+                                    key = if (action.pauseTarget) "pause-download" else "resume-download",
+                                    label = stringResource(action.labelRes),
+                                    icon = action.icon,
+                                    onSelect = {
+                                        dispatch(AppEvent.DismissContextMenu)
+                                        dispatch(AppEvent.SetDownloadPaused(download.downloadId, paused = action.pauseTarget))
+                                    },
+                                ),
+                            )
+                        }
+                        add(
+                            ContextMenuAction(
+                                key = "cancel-download",
+                                label = stringResource(R.string.action_cancel),
+                                icon = ButterfinIcons.Close,
+                                onSelect = {
+                                    dispatch(AppEvent.DismissContextMenu)
+                                    dispatch(AppEvent.DeleteDownloads(DownloadDeleteScope.Item(download.downloadId)))
+                                },
+                            ),
+                        )
+                    }
+                }
+            }
+
+            MediaKind.SERIES -> {
+                add(
+                    ContextMenuAction(
+                        key = "download-series",
+                        label = stringResource(R.string.action_download),
+                        icon = ButterfinIcons.Download,
+                        onSelect = {
+                            dispatch(AppEvent.OpenDownloadSheet(DownloadTarget.SeriesBatch(menu.seriesId ?: menu.itemId, null)))
+                        },
+                    ),
+                )
+            }
+
+            MediaKind.SEASON,
+            MediaKind.COLLECTION,
+            MediaKind.OTHER,
+            -> Unit
+        }
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MobileTabbedScaffold(
@@ -410,8 +579,8 @@ private fun MobileTabbedScaffold(
     val colors = ButterfinTheme.colors
     val homeListState = key(ready.session.accountId) { rememberLazyListState() }
     val homeHeroItems =
-        remember(ready.home.rails) {
-            buildMobileHomeHeroItems(ready.home.rails)
+        remember(ready.home.rails, ready.home.isOffline) {
+            buildMobileHomeHeroItems(ready.home.rails, isOffline = ready.home.isOffline)
         }
     val hasHomeHero = homeHeroItems.isNotEmpty()
     val targetLibrary =
@@ -446,6 +615,7 @@ private fun MobileTabbedScaffold(
                         listState = homeListState,
                         hasHero = hasHomeHero,
                         remoteControl = remoteControl,
+                        onOpenDownloads = { dispatch(AppEvent.OpenDownloads) },
                         onOpenRemotePicker = { dispatch(AppEvent.OpenRemoteDevicePicker) },
                         onOpenSearch = { dispatch(AppEvent.OpenSearch(SearchScope.ALL)) },
                     )
@@ -511,6 +681,10 @@ private fun MobileTabbedScaffold(
                         },
                         actions = {
                             if (activeNav is NavDestination.Favorites || activeNav is NavDestination.Library) {
+                                MobileDownloadsTopBarButton(
+                                    onClick = { dispatch(AppEvent.OpenDownloads) },
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                )
                                 MobileRemoteCastButton(
                                     remoteControl = remoteControl,
                                     onClick = { dispatch(AppEvent.OpenRemoteDevicePicker) },
@@ -804,6 +978,7 @@ private fun MobileHomeFloatingTopBar(
     listState: LazyListState,
     hasHero: Boolean,
     remoteControl: StateFlow<RemoteControlState>,
+    onOpenDownloads: () -> Unit,
     onOpenRemotePicker: () -> Unit,
     onOpenSearch: () -> Unit,
 ) {
@@ -845,6 +1020,10 @@ private fun MobileHomeFloatingTopBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            MobileDownloadsTopBarButton(
+                onClick = onOpenDownloads,
+                tint = MaterialTheme.colorScheme.onBackground,
+            )
             MobileRemoteCastButton(
                 remoteControl = remoteControl,
                 onClick = onOpenRemotePicker,

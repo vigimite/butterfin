@@ -84,6 +84,7 @@ import dev.butterfin.app.ui.shared.LibraryPaginationEffect
 import dev.butterfin.app.ui.shared.buildActiveFilterPills
 import dev.butterfin.app.ui.shared.butterfinAmbientBackground
 import dev.butterfin.app.ui.shared.librarySortTriggerLabel
+import uniffi.butterfin_core.LibraryKind
 import uniffi.butterfin_core.LibrarySortBy
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.SortOrder
@@ -93,6 +94,7 @@ import kotlin.math.abs
 internal const val MOBILE_LIBRARY_FILTER_ROW_TEST_TAG = "mobile-library-filter-row"
 internal const val MOBILE_LIBRARY_PULL_REFRESH_TEST_TAG = "mobile-library-pull-refresh"
 internal const val MOBILE_LIBRARY_ALPHABET_BUBBLE_TEST_TAG = "mobile-library-alphabet-bubble"
+internal const val MOBILE_LIBRARY_DOWNLOADED_CHIP_TEST_TAG = "mobile-library-downloaded-chip"
 private val ALPHABET_RAIL_WIDTH = 28.dp
 private val ALPHABET_RAIL_VERTICAL_PADDING = 4.dp
 private val ALPHABET_MIN_SLOT_HEIGHT = 12.dp
@@ -145,7 +147,13 @@ internal fun MobileLibraryScreen(
     val scrubState = remember(library.libraryId) { AlphabetScrubState() }
     var activeSheet by remember(library.libraryId) { mutableStateOf<MobileLibrarySheet?>(null) }
 
-    LaunchedEffect(library.libraryId, library.sortBy, library.sortOrder, library.filters) {
+    LaunchedEffect(
+        library.libraryId,
+        library.sortBy,
+        library.sortOrder,
+        library.filters,
+        library.downloadedOnly,
+    ) {
         gridState.scrollToItem(0)
     }
 
@@ -159,146 +167,133 @@ internal fun MobileLibraryScreen(
     )
 
     val activePills =
-        buildActiveFilterPills(
-            filters = library.filters,
-            onUpdateFilters = { nextFilters ->
-                dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
-            },
-            includeUnwatched = false,
-            includeFavorites = false,
-        )
+        if (library.downloadedOnly) {
+            emptyList()
+        } else {
+            buildActiveFilterPills(
+                filters = library.filters,
+                onUpdateFilters = { nextFilters ->
+                    dispatch(AppEvent.LibraryUpdateQuery(library.sortBy, library.sortOrder, nextFilters))
+                },
+                includeUnwatched = false,
+                includeFavorites = false,
+            )
+        }
 
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         LazyRow(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .testTag(MOBILE_LIBRARY_FILTER_ROW_TEST_TAG),
+            modifier = Modifier.fillMaxWidth().testTag(MOBILE_LIBRARY_FILTER_ROW_TEST_TAG),
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item(key = "sort-trigger", contentType = "control-chip") {
-                val sortActive =
-                    library.sortBy != LibrarySortBy.TITLE ||
-                        library.sortOrder != SortOrder.ASCENDING
-                FilterChip(
-                    selected = sortActive,
-                    onClick = { activeSheet = MobileLibrarySheet.Sort },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = ButterfinIcons.Sort,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    label = { Text(librarySortTriggerLabel(library.sortBy, library.sortOrder)) },
-                )
-            }
-            item(key = "filter-trigger", contentType = "control-chip") {
-                val filterCount = library.activeFilterCount
-                val filterLabel =
-                    if (filterCount > 0) {
-                        stringResource(R.string.library_filter_button_count, filterCount)
-                    } else {
-                        stringResource(R.string.library_filter_button)
-                    }
-                FilterChip(
-                    selected = filterCount > 0,
-                    onClick = {
-                        if (library.filterOptions == null && !library.isLoadingFilterOptions) {
-                            dispatch(AppEvent.LibraryLoadFilterOptions)
+            if (!library.downloadedOnly) {
+                item(key = "sort-trigger", contentType = "control-chip") {
+                    val sortActive =
+                        library.sortBy != LibrarySortBy.TITLE || library.sortOrder != SortOrder.ASCENDING
+                    FilterChip(
+                        selected = sortActive,
+                        onClick = { activeSheet = MobileLibrarySheet.Sort },
+                        leadingIcon = { Icon(ButterfinIcons.Sort, null, Modifier.size(18.dp)) },
+                        label = { Text(librarySortTriggerLabel(library.sortBy, library.sortOrder)) },
+                    )
+                }
+                item(key = "filter-trigger", contentType = "control-chip") {
+                    val filterCount = library.activeFilterCount
+                    val filterLabel =
+                        if (filterCount > 0) {
+                            stringResource(R.string.library_filter_button_count, filterCount)
+                        } else {
+                            stringResource(R.string.library_filter_button)
                         }
-                        activeSheet = MobileLibrarySheet.Filter
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = ButterfinIcons.Filter,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    label = { Text(filterLabel) },
-                )
-            }
-            item(key = "quick-unwatched", contentType = "quick-chip") {
-                val isUnwatched = library.filters.watchStatus == WatchStatusFilter.UNWATCHED
-                FilterChip(
-                    selected = isUnwatched,
-                    onClick = {
-                        val nextStatus =
+                    FilterChip(
+                        selected = filterCount > 0,
+                        onClick = {
+                            if (library.filterOptions == null && !library.isLoadingFilterOptions) {
+                                dispatch(AppEvent.LibraryLoadFilterOptions)
+                            }
+                            activeSheet = MobileLibrarySheet.Filter
+                        },
+                        leadingIcon = { Icon(ButterfinIcons.Filter, null, Modifier.size(18.dp)) },
+                        label = { Text(filterLabel) },
+                    )
+                }
+                item(key = "quick-unwatched", contentType = "quick-chip") {
+                    val isUnwatched = library.filters.watchStatus == WatchStatusFilter.UNWATCHED
+                    FilterChip(
+                        selected = isUnwatched,
+                        onClick = {
+                            val nextStatus = if (isUnwatched) WatchStatusFilter.ALL else WatchStatusFilter.UNWATCHED
+                            dispatch(
+                                AppEvent.LibraryUpdateQuery(
+                                    sortBy = library.sortBy,
+                                    sortOrder = library.sortOrder,
+                                    filters = library.filters.copy(watchStatus = nextStatus),
+                                ),
+                            )
+                        },
+                        leadingIcon =
                             if (isUnwatched) {
-                                WatchStatusFilter.ALL
+                                { Icon(ButterfinIcons.Check, null, Modifier.size(18.dp)) }
                             } else {
-                                WatchStatusFilter.UNWATCHED
-                            }
-                        dispatch(
-                            AppEvent.LibraryUpdateQuery(
-                                sortBy = library.sortBy,
-                                sortOrder = library.sortOrder,
-                                filters = library.filters.copy(watchStatus = nextStatus),
-                            ),
-                        )
-                    },
-                    leadingIcon =
-                        if (isUnwatched) {
-                            {
-                                Icon(
-                                    imageVector = ButterfinIcons.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        } else {
-                            null
+                                null
+                            },
+                        label = { Text(stringResource(R.string.library_filter_status_unwatched)) },
+                    )
+                }
+                item(key = "quick-favorites", contentType = "quick-chip") {
+                    val isFavorites = library.filters.favoritesOnly
+                    FilterChip(
+                        selected = isFavorites,
+                        onClick = {
+                            dispatch(
+                                AppEvent.LibraryUpdateQuery(
+                                    sortBy = library.sortBy,
+                                    sortOrder = library.sortOrder,
+                                    filters = library.filters.copy(favoritesOnly = !isFavorites),
+                                ),
+                            )
                         },
-                    label = { Text(stringResource(R.string.library_filter_status_unwatched)) },
-                )
+                        leadingIcon =
+                            if (isFavorites) {
+                                { Icon(ButterfinIcons.Check, null, Modifier.size(18.dp)) }
+                            } else {
+                                null
+                            },
+                        label = { Text(stringResource(R.string.library_filter_section_favorites)) },
+                    )
+                }
             }
-            item(key = "quick-favorites", contentType = "quick-chip") {
-                val isFavorites = library.filters.favoritesOnly
-                FilterChip(
-                    selected = isFavorites,
-                    onClick = {
-                        dispatch(
-                            AppEvent.LibraryUpdateQuery(
-                                sortBy = library.sortBy,
-                                sortOrder = library.sortOrder,
-                                filters = library.filters.copy(favoritesOnly = !isFavorites),
-                            ),
-                        )
-                    },
-                    leadingIcon =
-                        if (isFavorites) {
-                            {
-                                Icon(
-                                    imageVector = ButterfinIcons.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        } else {
-                            null
+            if (library.kind != LibraryKind.COLLECTIONS) {
+                item(key = "quick-downloaded", contentType = "quick-chip") {
+                    val isDownloaded = library.downloadedOnly
+                    FilterChip(
+                        selected = isDownloaded,
+                        onClick = { dispatch(AppEvent.LibraryToggleDownloadedOnly) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isDownloaded) ButterfinIcons.Check else ButterfinIcons.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
                         },
-                    label = { Text(stringResource(R.string.library_filter_section_favorites)) },
-                )
+                        label = { Text(stringResource(R.string.downloads_section_downloaded)) },
+                        modifier = Modifier.testTag(MOBILE_LIBRARY_DOWNLOADED_CHIP_TEST_TAG),
+                    )
+                }
             }
-            items(
-                items = activePills,
-                key = { it.key },
-                contentType = { "active-pill" },
-            ) { pill ->
-                FilterChip(
-                    selected = true,
-                    onClick = pill.onRemove,
-                    label = {
-                        Text(stringResource(R.string.library_active_filter_pill, pill.label))
-                    },
-                )
+            if (!library.downloadedOnly) {
+                items(items = activePills, key = { it.key }, contentType = { "active-pill" }) { pill ->
+                    FilterChip(
+                        selected = true,
+                        onClick = pill.onRemove,
+                        label = { Text(stringResource(R.string.library_active_filter_pill, pill.label)) },
+                    )
+                }
             }
-            if (library.activeFilterCount > 0) {
+            if (library.activeFilterCount > 0 || library.downloadedOnly) {
                 item(key = "clear-all-filters", contentType = "clear-pill") {
                     FilterChip(
                         selected = false,
@@ -390,6 +385,10 @@ internal fun MobileLibraryScreen(
                                 val startsWith = library.filters.startsWith
                                 val emptyMessage =
                                     when {
+                                        library.downloadedOnly -> {
+                                            stringResource(R.string.library_empty_downloaded)
+                                        }
+
                                         library.activeFilterCount == 1 && startsWith != null -> {
                                             stringResource(R.string.library_empty_starts_with, startsWith)
                                         }
@@ -408,7 +407,7 @@ internal fun MobileLibraryScreen(
                                     color = colors.mutedText,
                                     textAlign = TextAlign.Center,
                                 )
-                                if (library.activeFilterCount > 0) {
+                                if (library.activeFilterCount > 0 || library.downloadedOnly) {
                                     OutlinedButton(onClick = { dispatch(AppEvent.LibraryResetFilters) }) {
                                         Text(stringResource(R.string.library_filter_reset))
                                     }
@@ -424,7 +423,7 @@ internal fun MobileLibraryScreen(
                                 contentPadding =
                                     PaddingValues(
                                         start = 16.dp,
-                                        end = 4.dp,
+                                        end = if (library.downloadedOnly) 16.dp else 4.dp,
                                         top = 8.dp,
                                         bottom = 24.dp,
                                     ),
@@ -469,25 +468,26 @@ internal fun MobileLibraryScreen(
                     }
                 }
 
-                MobileAlphabetJumpRail(
-                    activeLetter = library.filters.startsWith,
-                    scrubState = scrubState,
-                    onSelectLetter = { letter -> dispatch(AppEvent.LibraryJumpLetter(letter)) },
-                    modifier =
-                        Modifier
-                            .width(ALPHABET_RAIL_WIDTH)
-                            .fillMaxHeight(),
-                )
+                if (!library.downloadedOnly) {
+                    MobileAlphabetJumpRail(
+                        activeLetter = library.filters.startsWith,
+                        scrubState = scrubState,
+                        onSelectLetter = { letter -> dispatch(AppEvent.LibraryJumpLetter(letter)) },
+                        modifier = Modifier.width(ALPHABET_RAIL_WIDTH).fillMaxHeight(),
+                    )
+                }
             }
 
-            MobileAlphabetPreviewBubble(
-                scrubState = scrubState,
-                modifier = Modifier.align(Alignment.Center),
-            )
+            if (!library.downloadedOnly) {
+                MobileAlphabetPreviewBubble(
+                    scrubState = scrubState,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
         }
     }
 
-    when (activeSheet) {
+    when (if (library.downloadedOnly) null else activeSheet) {
         MobileLibrarySheet.Sort -> {
             MobileLibrarySortSheet(
                 sortBy = library.sortBy,

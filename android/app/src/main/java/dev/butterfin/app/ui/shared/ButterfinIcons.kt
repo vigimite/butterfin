@@ -1340,6 +1340,19 @@ object ButterfinIcons {
         }
     }
 
+    val Remove: ImageVector by lazy {
+        vector("Remove") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(19f, 13f)
+                horizontalLineTo(5f)
+                verticalLineToRelative(-2f)
+                horizontalLineToRelative(14f)
+                verticalLineToRelative(2f)
+                close()
+            }
+        }
+    }
+
     val Delete: ImageVector by lazy {
         vector("Delete") {
             path(fill = SolidColor(Color.White)) {

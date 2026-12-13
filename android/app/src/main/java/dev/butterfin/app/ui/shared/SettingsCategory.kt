@@ -42,12 +42,20 @@ private val ENDPOINT_BADGE_SHAPE = RoundedCornerShape(999.dp)
 internal enum class SettingsCategory {
     Playback,
     AudioAndSubtitles,
+    Downloads,
     Appearance,
     Account,
     Servers,
     QuickConnect,
     About,
 }
+
+internal fun settingsCategories(isTv: Boolean): List<SettingsCategory> =
+    if (isTv) {
+        SettingsCategory.entries.filterNot { it == SettingsCategory.Downloads }
+    } else {
+        SettingsCategory.entries
+    }
 
 internal fun extractQuickConnectDigits(input: String): String = input.filter { it in '0'..'9' }
 
@@ -159,6 +167,7 @@ internal fun settingsCategoryLabel(category: SettingsCategory): String =
         when (category) {
             SettingsCategory.Playback -> R.string.settings_category_playback
             SettingsCategory.AudioAndSubtitles -> R.string.settings_audio_subtitles_section
+            SettingsCategory.Downloads -> R.string.settings_category_downloads
             SettingsCategory.Appearance -> R.string.settings_category_appearance
             SettingsCategory.Account -> R.string.settings_category_account
             SettingsCategory.Servers -> R.string.settings_category_servers
@@ -171,6 +180,7 @@ internal fun settingsCategoryIcon(category: SettingsCategory): ImageVector =
     when (category) {
         SettingsCategory.Playback -> ButterfinIcons.Play
         SettingsCategory.AudioAndSubtitles -> ButterfinIcons.Subtitles
+        SettingsCategory.Downloads -> ButterfinIcons.Download
         SettingsCategory.Appearance -> ButterfinIcons.Palette
         SettingsCategory.Account -> ButterfinIcons.Person
         SettingsCategory.Servers -> ButterfinIcons.Server

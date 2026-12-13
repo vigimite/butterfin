@@ -52,7 +52,7 @@ import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.ButterfinException
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaStreamInfo
-import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.RemoteGeneralCommand
 import uniffi.butterfin_core.RemoteNowPlaying
@@ -656,8 +656,7 @@ class RemoteControlTest {
             subtitle = null,
             streamUrl = "http://127.0.0.1:1/$itemId.mkv",
             authHeader = "MediaBrowser Token=\"test\"",
-            playMethod = PlayMethod.DIRECT_PLAY,
-            isHls = false,
+            mode = PlaybackMode.OnlineDirectPlay,
             resumePositionMs = 0uL,
             durationMs = 600_000uL,
             audioTracks = emptyList(),

@@ -1,6 +1,6 @@
 mod migrations;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
@@ -15,12 +15,15 @@ use crate::domain::presentation::{
 };
 use crate::domain::{
     AccentPalette, ActiveSession, AppSettings, AudioNormalizationMode, ButterfinError,
-    DateFormatPreference, HomeFeed, HomeLayoutPreferences, LibraryViewPreferences, LocalStore,
-    MatchFrameRateMode, SavedAccount, SavedServer, SegmentSkipMode, SegmentSkipPreferences,
-    SeriesSubtitlePreference, SeriesTrackPreference, ServerEndpoints, ServerUrl, StartupBehavior,
-    StoredAccountPin, SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition,
-    SubtitleSize, SubtitleStyle, TimeFormatPreference, normalize_language_code,
-    resolve_endpoint_kind, rewrite_url_base,
+    DateFormatPreference, DownloadDeleteQuery, DownloadFailureReason, DownloadQuality,
+    DownloadStatus, DownloadSummaryRow, DownloadTransferProgress, HomeFeed, HomeLayoutPreferences,
+    ItemSubtitle, LibraryViewPreferences, LocalStore, MatchFrameRateMode, MediaKind,
+    OfflineItemSnapshot, PendingPlaybackReport, ReconcileDownloadRow, SavedAccount, SavedServer,
+    SegmentSkipMode, SegmentSkipPreferences, SeriesSubtitlePreference, SeriesTrackPreference,
+    ServerEndpoints, ServerUrl, StartupBehavior, StoredAccountPin, StoredDownload,
+    SubtitleBackground, SubtitleColor, SubtitleEdge, SubtitlePosition, SubtitleSize, SubtitleStyle,
+    TimeFormatPreference, normalize_language_code, resolve_endpoint_kind, rewrite_url_base,
+    unix_timestamp_millis,
 };
 
 const DEVICE_ID_KEY: &str = "device_id";
@@ -48,7 +51,24 @@ const AUDIO_OFFSET_MS_KEY: &str = "audio_offset_ms";
 const AUDIO_NORMALIZATION_MODE_KEY: &str = "audio_normalization_mode";
 const TIME_FORMAT_KEY: &str = "time_format";
 const DATE_FORMAT_KEY: &str = "date_format";
+const DOWNLOAD_QUALITY_KEY: &str = "download_quality";
+const DOWNLOAD_WIFI_ONLY_KEY: &str = "download_wifi_only";
+const DELETE_DOWNLOAD_AFTER_WATCHING_KEY: &str = "delete_download_after_watching";
 const MAX_HOME_CACHE_ENTRIES: i64 = 16;
+
+const DOWNLOAD_SELECT_COLUMNS: &str = "
+    download_id, account_id, item_id, media_source_id, media_kind, series_id, series_name,
+    season_id, season_number, episode_number, title, quality_preset, audio_stream_index,
+    burn_in_subtitle_index, status, failure_reason, bytes_downloaded, estimated_total_bytes,
+    etag, media_rel_path, has_poster, metadata_json, resume_position_ms, is_played,
+    created_at_ms, updated_at_ms
+";
+
+const DOWNLOAD_SUMMARY_COLUMNS: &str = "
+    download_id, item_id, media_kind, title, subtitle_json, series_id, series_name,
+    season_number, episode_number, quality_preset, status, failure_reason, bytes_downloaded,
+    estimated_total_bytes, has_poster, resume_position_ms
+";
 
 struct StoreState {
     conn: Connection,
@@ -854,6 +874,23 @@ impl LocalStore for SqliteStore {
                 ),
                 (TIME_FORMAT_KEY, settings.time_format.as_key()),
                 (DATE_FORMAT_KEY, settings.date_format.as_key()),
+                (DOWNLOAD_QUALITY_KEY, settings.download_quality.as_key()),
+                (
+                    DOWNLOAD_WIFI_ONLY_KEY,
+                    if settings.download_wifi_only {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                ),
+                (
+                    DELETE_DOWNLOAD_AFTER_WATCHING_KEY,
+                    if settings.delete_download_after_watching {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                ),
             ];
             for (key, value) in entries {
                 upsert_stmt
@@ -1181,6 +1218,903 @@ impl LocalStore for SqliteStore {
         }
         tx.commit().map_err(storage_err)
     }
+
+    fn download_summaries_for_account(
+        &self,
+        account_id: &str,
+    ) -> Result<Vec<DownloadSummaryRow>, ButterfinError> {
+        let raw_rows: Vec<(DownloadSummaryRow, Option<String>)> = {
+            let state = self.lock()?;
+            let sql = format!(
+                "SELECT {DOWNLOAD_SUMMARY_COLUMNS} FROM downloads
+                 WHERE account_id = ?1
+                 ORDER BY queue_position ASC, created_at_ms ASC, download_id ASC"
+            );
+            let mut stmt = state.conn.prepare_cached(&sql).map_err(storage_err)?;
+            stmt.query_map(params![account_id], read_download_summary_row)
+                .map_err(storage_err)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(storage_err)?
+        };
+        Ok(raw_rows
+            .into_iter()
+            .map(|(mut summary, subtitle_json)| {
+                summary.subtitle =
+                    subtitle_json.and_then(|raw| serde_json::from_str::<ItemSubtitle>(&raw).ok());
+                summary
+            })
+            .collect())
+    }
+
+    fn downloads_for_account(
+        &self,
+        account_id: &str,
+    ) -> Result<Vec<StoredDownload>, ButterfinError> {
+        self.query_downloads(
+            "WHERE account_id = ?1 ORDER BY queue_position ASC, created_at_ms ASC, download_id ASC",
+            params![account_id],
+        )
+    }
+
+    fn downloads_for_series(
+        &self,
+        account_id: &str,
+        series_id: &str,
+    ) -> Result<Vec<StoredDownload>, ButterfinError> {
+        self.query_downloads(
+            "WHERE account_id = ?1 AND series_id = ?2
+             ORDER BY season_number IS NULL, season_number ASC,
+                      episode_number IS NULL, episode_number ASC, item_id ASC",
+            params![account_id, series_id],
+        )
+    }
+
+    fn completed_reconcile_rows(&self) -> Result<Vec<ReconcileDownloadRow>, ButterfinError> {
+        let state = self.lock()?;
+        let mut stmt = state
+            .conn
+            .prepare_cached(
+                "SELECT download_id, media_rel_path, has_poster FROM downloads WHERE status = ?1",
+            )
+            .map_err(storage_err)?;
+        stmt.query_map(params![DownloadStatus::Completed.as_key()], |row| {
+            Ok(ReconcileDownloadRow {
+                download_id: row.get(0)?,
+                media_rel_path: row.get(1)?,
+                has_poster: row.get::<_, i64>(2)? != 0,
+            })
+        })
+        .map_err(storage_err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_err)
+    }
+
+    fn download_by_id(&self, download_id: &str) -> Result<Option<StoredDownload>, ButterfinError> {
+        self.query_download("WHERE download_id = ?1", params![download_id])
+    }
+
+    fn download_for_item(
+        &self,
+        account_id: &str,
+        item_id: &str,
+    ) -> Result<Option<StoredDownload>, ButterfinError> {
+        self.query_download(
+            "WHERE account_id = ?1 AND item_id = ?2",
+            params![account_id, item_id],
+        )
+    }
+
+    fn next_queued_download_id(&self, account_id: &str) -> Result<Option<String>, ButterfinError> {
+        let state = self.lock()?;
+        let mut stmt = state
+            .conn
+            .prepare_cached(
+                "SELECT download_id FROM downloads
+                 WHERE account_id = ?1 AND status = ?2
+                 ORDER BY queue_position ASC, created_at_ms ASC
+                 LIMIT 1",
+            )
+            .map_err(storage_err)?;
+        stmt.query_row(
+            params![account_id, DownloadStatus::Queued.as_key()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(storage_err)
+    }
+
+    fn all_download_ids(&self) -> Result<Vec<String>, ButterfinError> {
+        query_strings(&self.lock()?.conn, "SELECT download_id FROM downloads", [])
+    }
+
+    fn download_ids_for_account(&self, account_id: &str) -> Result<Vec<String>, ButterfinError> {
+        query_strings(
+            &self.lock()?.conn,
+            "SELECT download_id FROM downloads WHERE account_id = ?1",
+            params![account_id],
+        )
+    }
+
+    fn download_ids_for_server(&self, server_id: &str) -> Result<Vec<String>, ButterfinError> {
+        query_strings(
+            &self.lock()?.conn,
+            "SELECT d.download_id FROM downloads d
+             JOIN accounts a ON a.account_id = d.account_id
+             WHERE a.server_id = ?1",
+            params![server_id],
+        )
+    }
+
+    fn upsert_downloads(
+        &self,
+        downloads: &[StoredDownload],
+    ) -> Result<Vec<String>, ButterfinError> {
+        if downloads.is_empty() {
+            return Ok(Vec::new());
+        }
+        let encoded: Vec<(Option<String>, String)> = downloads
+            .iter()
+            .map(|download| {
+                let subtitle_json =
+                    serialize_optional_subtitle(download.snapshot.subtitle.as_ref())?;
+                let metadata_json = serde_json::to_string(&download.snapshot).map_err(|e| {
+                    ButterfinError::Storage {
+                        reason: format!("serialize download snapshot: {e}"),
+                    }
+                })?;
+                Ok((subtitle_json, metadata_json))
+            })
+            .collect::<Result<Vec<_>, ButterfinError>>()?;
+
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        let mut max_pos_by_account: HashMap<&str, i64> = HashMap::new();
+        let mut replaced_ids = Vec::new();
+        {
+            let mut existing_stmt = tx
+                .prepare_cached(
+                    "SELECT download_id FROM downloads WHERE account_id = ?1 AND item_id = ?2",
+                )
+                .map_err(storage_err)?;
+            let mut max_pos_stmt = tx
+                .prepare_cached(
+                    "SELECT COALESCE(MAX(queue_position), 0) FROM downloads WHERE account_id = ?1",
+                )
+                .map_err(storage_err)?;
+            let mut upsert_stmt = tx
+                .prepare_cached(
+                    "INSERT INTO downloads (
+                        download_id, account_id, item_id, media_source_id, media_kind,
+                        series_id, series_name, season_id, season_number, episode_number,
+                        title, subtitle_json, quality_preset, audio_stream_index,
+                        burn_in_subtitle_index, status, failure_reason, queue_position,
+                        bytes_downloaded, estimated_total_bytes, etag, media_rel_path,
+                        has_poster, metadata_json, resume_position_ms, is_played,
+                        created_at_ms, updated_at_ms
+                     ) VALUES (
+                        ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                        ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28
+                     )
+                     ON CONFLICT(account_id, item_id) DO UPDATE SET
+                        download_id = excluded.download_id,
+                        media_source_id = excluded.media_source_id,
+                        media_kind = excluded.media_kind,
+                        series_id = excluded.series_id,
+                        series_name = excluded.series_name,
+                        season_id = excluded.season_id,
+                        season_number = excluded.season_number,
+                        episode_number = excluded.episode_number,
+                        title = excluded.title,
+                        subtitle_json = excluded.subtitle_json,
+                        quality_preset = excluded.quality_preset,
+                        audio_stream_index = excluded.audio_stream_index,
+                        burn_in_subtitle_index = excluded.burn_in_subtitle_index,
+                        status = excluded.status,
+                        failure_reason = excluded.failure_reason,
+                        queue_position = excluded.queue_position,
+                        bytes_downloaded = excluded.bytes_downloaded,
+                        estimated_total_bytes = excluded.estimated_total_bytes,
+                        etag = excluded.etag,
+                        media_rel_path = excluded.media_rel_path,
+                        has_poster = excluded.has_poster,
+                        metadata_json = excluded.metadata_json,
+                        resume_position_ms = excluded.resume_position_ms,
+                        is_played = excluded.is_played,
+                        updated_at_ms = excluded.updated_at_ms",
+                )
+                .map_err(storage_err)?;
+
+            for (download, (subtitle_json, metadata_json)) in downloads.iter().zip(encoded.iter()) {
+                if let Some(existing_id) = existing_stmt
+                    .query_row(params![download.account_id, download.item_id], |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .optional()
+                    .map_err(storage_err)?
+                    && existing_id != download.download_id
+                {
+                    replaced_ids.push(existing_id);
+                }
+
+                let current_max = match max_pos_by_account.get(download.account_id.as_str()) {
+                    Some(&pos) => pos,
+                    None => max_pos_stmt
+                        .query_row(params![download.account_id], |row| row.get::<_, i64>(0))
+                        .map_err(storage_err)?,
+                };
+                let next_pos = current_max.saturating_add(1);
+                max_pos_by_account.insert(download.account_id.as_str(), next_pos);
+
+                let failure_reason = (download.status == DownloadStatus::Failed)
+                    .then_some(download.failure_reason)
+                    .flatten()
+                    .map(DownloadFailureReason::as_key);
+
+                upsert_stmt
+                    .execute(params![
+                        download.download_id,
+                        download.account_id,
+                        download.item_id,
+                        download.media_source_id,
+                        download.media_kind.as_key(),
+                        download.series_id,
+                        download.series_name,
+                        download.season_id,
+                        download.season_number.map(i64::from),
+                        download.episode_number.map(i64::from),
+                        download.title,
+                        subtitle_json,
+                        download.quality.as_key(),
+                        download.audio_stream_index.map(i64::from),
+                        download.burn_in_subtitle_index.map(i64::from),
+                        download.status.as_key(),
+                        failure_reason,
+                        next_pos,
+                        to_sqlite_i64(download.bytes_downloaded),
+                        download.estimated_total_bytes.map(to_sqlite_i64),
+                        download.etag,
+                        download.media_rel_path,
+                        i64::from(download.has_poster),
+                        metadata_json,
+                        to_sqlite_i64(download.resume_position_ms),
+                        i64::from(download.is_played),
+                        download.created_at_ms,
+                        download.updated_at_ms,
+                    ])
+                    .map_err(storage_err)?;
+            }
+        }
+        tx.commit().map_err(storage_err)?;
+        Ok(replaced_ids)
+    }
+
+    fn update_download_status(
+        &self,
+        download_id: &str,
+        expected_status: DownloadStatus,
+        status: DownloadStatus,
+        failure_reason: Option<DownloadFailureReason>,
+    ) -> Result<bool, ButterfinError> {
+        let reason = (status == DownloadStatus::Failed)
+            .then_some(failure_reason)
+            .flatten();
+        let sql = if reason == Some(DownloadFailureReason::MissingFiles) {
+            "UPDATE downloads
+             SET status = ?1, failure_reason = ?2, bytes_downloaded = 0,
+                 etag = NULL, media_rel_path = NULL, has_poster = 0, updated_at_ms = ?3
+             WHERE download_id = ?4 AND status = ?5"
+        } else {
+            "UPDATE downloads
+             SET status = ?1, failure_reason = ?2, updated_at_ms = ?3
+             WHERE download_id = ?4 AND status = ?5"
+        };
+        let state = self.lock()?;
+        let updated = state
+            .conn
+            .execute(
+                sql,
+                params![
+                    status.as_key(),
+                    reason.map(DownloadFailureReason::as_key),
+                    unix_timestamp_millis(),
+                    download_id,
+                    expected_status.as_key(),
+                ],
+            )
+            .map_err(storage_err)?;
+        Ok(updated > 0)
+    }
+
+    fn set_account_downloads_paused(
+        &self,
+        account_id: &str,
+        paused: bool,
+    ) -> Result<u32, ButterfinError> {
+        let (target, from_a, from_b) = if paused {
+            (
+                DownloadStatus::Paused.as_key(),
+                DownloadStatus::Queued.as_key(),
+                DownloadStatus::Downloading.as_key(),
+            )
+        } else {
+            (
+                DownloadStatus::Queued.as_key(),
+                DownloadStatus::Paused.as_key(),
+                DownloadStatus::Failed.as_key(),
+            )
+        };
+        let state = self.lock()?;
+        let updated = state
+            .conn
+            .execute(
+                "UPDATE downloads
+                 SET status = ?1, failure_reason = NULL, updated_at_ms = ?2
+                 WHERE account_id = ?3 AND status IN (?4, ?5)",
+                params![target, unix_timestamp_millis(), account_id, from_a, from_b],
+            )
+            .map_err(storage_err)?;
+        Ok(u32::try_from(updated).unwrap_or(u32::MAX))
+    }
+
+    fn update_download_transfer_progress(
+        &self,
+        download_id: &str,
+        progress: &DownloadTransferProgress,
+    ) -> Result<bool, ButterfinError> {
+        let state = self.lock()?;
+        let updated = state
+            .conn
+            .execute(
+                "UPDATE downloads
+                 SET bytes_downloaded = ?1, estimated_total_bytes = ?2,
+                     etag = ?3, updated_at_ms = ?4
+                 WHERE download_id = ?5 AND status IN (?6, ?7)",
+                params![
+                    to_sqlite_i64(progress.bytes_downloaded),
+                    progress.estimated_total_bytes.map(to_sqlite_i64),
+                    progress.etag,
+                    unix_timestamp_millis(),
+                    download_id,
+                    DownloadStatus::Downloading.as_key(),
+                    DownloadStatus::Paused.as_key(),
+                ],
+            )
+            .map_err(storage_err)?;
+        Ok(updated > 0)
+    }
+
+    fn mark_download_completed(
+        &self,
+        download_id: &str,
+        media_source_id: &str,
+        bytes_downloaded: u64,
+        media_rel_path: &str,
+        has_poster: bool,
+        snapshot: &OfflineItemSnapshot,
+    ) -> Result<bool, ButterfinError> {
+        let subtitle_json = serialize_optional_subtitle(snapshot.subtitle.as_ref())?;
+        let metadata_json =
+            serde_json::to_string(snapshot).map_err(|e| ButterfinError::Storage {
+                reason: format!("serialize download snapshot: {e}"),
+            })?;
+        let state = self.lock()?;
+        let updated = state
+            .conn
+            .execute(
+                "UPDATE downloads
+                 SET status = ?1, failure_reason = NULL, etag = NULL,
+                     media_source_id = ?2, bytes_downloaded = ?3, estimated_total_bytes = ?3,
+                     media_rel_path = ?4, has_poster = ?5, subtitle_json = ?6,
+                     metadata_json = ?7, updated_at_ms = ?8
+                 WHERE download_id = ?9 AND status = ?10",
+                params![
+                    DownloadStatus::Completed.as_key(),
+                    media_source_id,
+                    to_sqlite_i64(bytes_downloaded),
+                    media_rel_path,
+                    i64::from(has_poster),
+                    subtitle_json,
+                    metadata_json,
+                    unix_timestamp_millis(),
+                    download_id,
+                    DownloadStatus::Downloading.as_key(),
+                ],
+            )
+            .map_err(storage_err)?;
+        Ok(updated > 0)
+    }
+
+    fn clear_download_poster(&self, download_id: &str) -> Result<(), ButterfinError> {
+        let state = self.lock()?;
+        state
+            .conn
+            .execute(
+                "UPDATE downloads SET has_poster = 0, updated_at_ms = ?1
+                 WHERE download_id = ?2 AND status = ?3 AND has_poster != 0",
+                params![
+                    unix_timestamp_millis(),
+                    download_id,
+                    DownloadStatus::Completed.as_key(),
+                ],
+            )
+            .map_err(storage_err)?;
+        Ok(())
+    }
+
+    fn update_download_playback_state(
+        &self,
+        account_id: &str,
+        item_id: &str,
+        resume_position_ms: u64,
+        is_played: bool,
+        clear_pending_report: bool,
+    ) -> Result<(), ButterfinError> {
+        let now_ms = unix_timestamp_millis();
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        tx.execute(
+            "UPDATE downloads
+             SET resume_position_ms = ?3, is_played = ?4, updated_at_ms = ?5
+             WHERE account_id = ?1 AND item_id = ?2",
+            params![
+                account_id,
+                item_id,
+                to_sqlite_i64(resume_position_ms),
+                i64::from(is_played),
+                now_ms,
+            ],
+        )
+        .map_err(storage_err)?;
+        if clear_pending_report {
+            tx.execute(
+                "DELETE FROM pending_playback_reports WHERE account_id = ?1 AND item_id = ?2",
+                params![account_id, item_id],
+            )
+            .map_err(storage_err)?;
+        }
+        tx.commit().map_err(storage_err)
+    }
+
+    fn record_offline_playback(
+        &self,
+        report: &PendingPlaybackReport,
+    ) -> Result<(), ButterfinError> {
+        let now_ms = unix_timestamp_millis();
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        tx.execute(
+            "UPDATE downloads
+             SET resume_position_ms = ?3, is_played = MAX(is_played, ?4), updated_at_ms = ?5
+             WHERE account_id = ?1 AND item_id = ?2",
+            params![
+                report.account_id,
+                report.item_id,
+                to_sqlite_i64(report.position_ms),
+                i64::from(report.is_played),
+                now_ms,
+            ],
+        )
+        .map_err(storage_err)?;
+        tx.execute(
+            "INSERT INTO pending_playback_reports
+                (account_id, item_id, position_ms, is_played, recorded_at_ms, revision)
+             VALUES (?1, ?2, ?3, ?4, ?5, 1)
+             ON CONFLICT(account_id, item_id) DO UPDATE SET
+                position_ms = excluded.position_ms,
+                is_played = excluded.is_played,
+                recorded_at_ms = excluded.recorded_at_ms,
+                revision = pending_playback_reports.revision + 1",
+            params![
+                report.account_id,
+                report.item_id,
+                to_sqlite_i64(report.position_ms),
+                i64::from(report.is_played),
+                report.recorded_at_ms,
+            ],
+        )
+        .map_err(storage_err)?;
+        tx.commit().map_err(storage_err)
+    }
+
+    fn apply_server_playback_state_if_unchanged(
+        &self,
+        account_id: &str,
+        item_id: &str,
+        expected_revision: i64,
+        resume_position_ms: u64,
+        is_played: bool,
+    ) -> Result<bool, ButterfinError> {
+        let now_ms = unix_timestamp_millis();
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        let deleted = tx
+            .execute(
+                "DELETE FROM pending_playback_reports
+                 WHERE account_id = ?1 AND item_id = ?2 AND revision = ?3",
+                params![account_id, item_id, expected_revision],
+            )
+            .map_err(storage_err)?;
+        if deleted == 0 {
+            tx.commit().map_err(storage_err)?;
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE downloads
+             SET resume_position_ms = ?3, is_played = ?4, updated_at_ms = ?5
+             WHERE account_id = ?1 AND item_id = ?2",
+            params![
+                account_id,
+                item_id,
+                to_sqlite_i64(resume_position_ms),
+                i64::from(is_played),
+                now_ms,
+            ],
+        )
+        .map_err(storage_err)?;
+        tx.commit().map_err(storage_err)?;
+        Ok(true)
+    }
+
+    fn reset_stale_downloading_to_queued(
+        &self,
+        exclude_download_ids: &[String],
+    ) -> Result<u32, ButterfinError> {
+        let now_ms = unix_timestamp_millis();
+        let excluded: HashSet<&str> = exclude_download_ids.iter().map(String::as_str).collect();
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        let stale_ids = query_strings(
+            &tx,
+            "SELECT download_id FROM downloads WHERE status = ?1",
+            params![DownloadStatus::Downloading.as_key()],
+        )?;
+        let mut updated = 0_u32;
+        for id in stale_ids
+            .into_iter()
+            .filter(|id| !excluded.contains(id.as_str()))
+        {
+            let n = tx
+                .execute(
+                    "UPDATE downloads SET status = ?1, failure_reason = NULL, updated_at_ms = ?2
+                     WHERE download_id = ?3 AND status = ?4",
+                    params![
+                        DownloadStatus::Queued.as_key(),
+                        now_ms,
+                        id,
+                        DownloadStatus::Downloading.as_key(),
+                    ],
+                )
+                .map_err(storage_err)?;
+            updated = updated.saturating_add(u32::try_from(n).unwrap_or(u32::MAX));
+        }
+        tx.commit().map_err(storage_err)?;
+        Ok(updated)
+    }
+
+    fn reorder_downloads(
+        &self,
+        account_id: &str,
+        ordered_download_ids: &[String],
+    ) -> Result<(), ButterfinError> {
+        if ordered_download_ids.is_empty() {
+            return Ok(());
+        }
+        let now_ms = unix_timestamp_millis();
+        let mut state = self.lock()?;
+        let tx = state
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage_err)?;
+        let rows = query_strings(
+            &tx,
+            "SELECT download_id FROM downloads
+             WHERE account_id = ?1 AND status != ?2
+             ORDER BY queue_position ASC, created_at_ms ASC",
+            params![account_id, DownloadStatus::Completed.as_key()],
+        )?;
+        let valid_ids: HashSet<&str> = rows.iter().map(String::as_str).collect();
+        let mut assigned: HashSet<&str> = HashSet::with_capacity(rows.len());
+        let mut final_order: Vec<&str> = Vec::with_capacity(rows.len());
+        for id in ordered_download_ids.iter().map(String::as_str) {
+            if valid_ids.contains(id) && assigned.insert(id) {
+                final_order.push(id);
+            }
+        }
+        for id in rows.iter().map(String::as_str) {
+            if assigned.insert(id) {
+                final_order.push(id);
+            }
+        }
+        {
+            let mut update_stmt = tx
+                .prepare_cached(
+                    "UPDATE downloads SET queue_position = ?1, updated_at_ms = ?2
+                     WHERE account_id = ?3 AND download_id = ?4",
+                )
+                .map_err(storage_err)?;
+            for (idx, download_id) in final_order.into_iter().enumerate() {
+                let pos = i64::try_from(idx + 1).unwrap_or(i64::MAX);
+                update_stmt
+                    .execute(params![pos, now_ms, account_id, download_id])
+                    .map_err(storage_err)?;
+            }
+        }
+        tx.commit().map_err(storage_err)
+    }
+
+    fn delete_downloads(
+        &self,
+        query: DownloadDeleteQuery<'_>,
+    ) -> Result<Vec<String>, ButterfinError> {
+        let state = self.lock()?;
+        match query {
+            DownloadDeleteQuery::Item(download_id) => query_strings(
+                &state.conn,
+                "DELETE FROM downloads WHERE download_id = ?1 RETURNING download_id",
+                params![download_id],
+            ),
+            DownloadDeleteQuery::Series {
+                account_id,
+                series_id,
+                completed_only: true,
+            } => query_strings(
+                &state.conn,
+                "DELETE FROM downloads
+                 WHERE account_id = ?1 AND series_id = ?2 AND status = ?3
+                 RETURNING download_id",
+                params![account_id, series_id, DownloadStatus::Completed.as_key()],
+            ),
+            DownloadDeleteQuery::Series {
+                account_id,
+                series_id,
+                completed_only: false,
+            } => query_strings(
+                &state.conn,
+                "DELETE FROM downloads
+                 WHERE account_id = ?1 AND series_id = ?2
+                 RETURNING download_id",
+                params![account_id, series_id],
+            ),
+            DownloadDeleteQuery::Account(account_id) => query_strings(
+                &state.conn,
+                "DELETE FROM downloads WHERE account_id = ?1 RETURNING download_id",
+                params![account_id],
+            ),
+        }
+    }
+
+    fn pending_playback_reports(&self) -> Result<Vec<PendingPlaybackReport>, ButterfinError> {
+        let state = self.lock()?;
+        let mut stmt = state
+            .conn
+            .prepare_cached(
+                "SELECT account_id, item_id, position_ms, is_played, recorded_at_ms, revision
+                 FROM pending_playback_reports
+                 ORDER BY recorded_at_ms ASC, account_id ASC, item_id ASC",
+            )
+            .map_err(storage_err)?;
+        stmt.query_map([], |row| {
+            Ok(PendingPlaybackReport {
+                account_id: row.get(0)?,
+                item_id: row.get(1)?,
+                position_ms: from_sqlite_u64(row.get(2)?),
+                is_played: row.get::<_, i64>(3)? != 0,
+                recorded_at_ms: row.get(4)?,
+                revision: row.get(5)?,
+            })
+        })
+        .map_err(storage_err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_err)
+    }
+
+    fn delete_pending_playback_report(
+        &self,
+        account_id: &str,
+        item_id: &str,
+        expected_revision: Option<i64>,
+    ) -> Result<(), ButterfinError> {
+        let state = self.lock()?;
+        match expected_revision {
+            Some(revision) => state.conn.execute(
+                "DELETE FROM pending_playback_reports
+                 WHERE account_id = ?1 AND item_id = ?2 AND revision = ?3",
+                params![account_id, item_id, revision],
+            ),
+            None => state.conn.execute(
+                "DELETE FROM pending_playback_reports WHERE account_id = ?1 AND item_id = ?2",
+                params![account_id, item_id],
+            ),
+        }
+        .map_err(storage_err)?;
+        Ok(())
+    }
+}
+
+impl SqliteStore {
+    fn query_downloads<P: rusqlite::Params>(
+        &self,
+        tail_sql: &str,
+        params: P,
+    ) -> Result<Vec<StoredDownload>, ButterfinError> {
+        let raw_rows = {
+            let state = self.lock()?;
+            let sql = format!("SELECT {DOWNLOAD_SELECT_COLUMNS} FROM downloads {tail_sql}");
+            let mut stmt = state.conn.prepare_cached(&sql).map_err(storage_err)?;
+            stmt.query_map(params, read_download_row)
+                .map_err(storage_err)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(storage_err)?
+        };
+        raw_rows.into_iter().map(finish_stored_download).collect()
+    }
+
+    fn query_download<P: rusqlite::Params>(
+        &self,
+        tail_sql: &str,
+        params: P,
+    ) -> Result<Option<StoredDownload>, ButterfinError> {
+        let raw = {
+            let state = self.lock()?;
+            let sql = format!("SELECT {DOWNLOAD_SELECT_COLUMNS} FROM downloads {tail_sql}");
+            let mut stmt = state.conn.prepare_cached(&sql).map_err(storage_err)?;
+            stmt.query_row(params, read_download_row)
+                .optional()
+                .map_err(storage_err)?
+        };
+        raw.map(finish_stored_download).transpose()
+    }
+}
+
+fn query_strings<P: rusqlite::Params>(
+    conn: &Connection,
+    sql: &str,
+    params: P,
+) -> Result<Vec<String>, ButterfinError> {
+    let mut stmt = conn.prepare_cached(sql).map_err(storage_err)?;
+    stmt.query_map(params, |row| row.get(0))
+        .map_err(storage_err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_err)
+}
+
+fn serialize_optional_subtitle(
+    subtitle: Option<&ItemSubtitle>,
+) -> Result<Option<String>, ButterfinError> {
+    subtitle
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|e| ButterfinError::Storage {
+            reason: format!("serialize download subtitle: {e}"),
+        })
+}
+
+fn parse_sql_column<T>(
+    row: &rusqlite::Row<'_>,
+    col: usize,
+    parse: impl FnOnce(&str) -> Option<T>,
+    label: &str,
+) -> rusqlite::Result<T> {
+    let raw: String = row.get(col)?;
+    parse(&raw).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            col,
+            rusqlite::types::Type::Text,
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("invalid {label}: {raw}"),
+            )),
+        )
+    })
+}
+
+fn get_opt_u32(row: &rusqlite::Row<'_>, col: usize) -> rusqlite::Result<Option<u32>> {
+    Ok(row
+        .get::<_, Option<i64>>(col)?
+        .and_then(|v| u32::try_from(v).ok()))
+}
+
+fn read_download_summary_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(DownloadSummaryRow, Option<String>)> {
+    let media_kind = parse_sql_column(row, 2, MediaKind::from_key, "download media kind")?;
+    let subtitle_json: Option<String> = row.get(4)?;
+    let quality = parse_sql_column(row, 9, DownloadQuality::from_key, "download quality")?;
+    let status = parse_sql_column(row, 10, DownloadStatus::from_key, "download status")?;
+    let failure_reason: Option<String> = row.get(11)?;
+    let summary = DownloadSummaryRow {
+        download_id: row.get(0)?,
+        item_id: row.get(1)?,
+        media_kind,
+        title: row.get(3)?,
+        subtitle: None,
+        series_id: row.get(5)?,
+        series_name: row.get(6)?,
+        season_number: get_opt_u32(row, 7)?,
+        episode_number: get_opt_u32(row, 8)?,
+        quality,
+        status,
+        failure_reason: failure_reason
+            .as_deref()
+            .and_then(DownloadFailureReason::from_key),
+        bytes_downloaded: from_sqlite_u64(row.get(12)?),
+        estimated_total_bytes: row.get::<_, Option<i64>>(13)?.map(from_sqlite_u64),
+        has_poster: row.get::<_, i64>(14)? != 0,
+        resume_position_ms: from_sqlite_u64(row.get(15)?),
+    };
+    Ok((summary, subtitle_json))
+}
+
+fn read_download_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(StoredDownload, String)> {
+    let media_kind = parse_sql_column(row, 4, MediaKind::from_key, "download media kind")?;
+    let quality = parse_sql_column(row, 11, DownloadQuality::from_key, "download quality")?;
+    let status = parse_sql_column(row, 14, DownloadStatus::from_key, "download status")?;
+    let failure_reason: Option<String> = row.get(15)?;
+    let metadata_json: String = row.get(21)?;
+    let download = StoredDownload {
+        download_id: row.get(0)?,
+        account_id: row.get(1)?,
+        item_id: row.get(2)?,
+        media_source_id: row.get(3)?,
+        media_kind,
+        series_id: row.get(5)?,
+        series_name: row.get(6)?,
+        season_id: row.get(7)?,
+        season_number: get_opt_u32(row, 8)?,
+        episode_number: get_opt_u32(row, 9)?,
+        title: row.get(10)?,
+        quality,
+        audio_stream_index: get_opt_u32(row, 12)?,
+        burn_in_subtitle_index: get_opt_u32(row, 13)?,
+        status,
+        failure_reason: failure_reason
+            .as_deref()
+            .and_then(DownloadFailureReason::from_key),
+        bytes_downloaded: from_sqlite_u64(row.get(16)?),
+        estimated_total_bytes: row.get::<_, Option<i64>>(17)?.map(from_sqlite_u64),
+        etag: row.get(18)?,
+        media_rel_path: row.get(19)?,
+        has_poster: row.get::<_, i64>(20)? != 0,
+        snapshot: OfflineItemSnapshot::default(),
+        resume_position_ms: from_sqlite_u64(row.get(22)?),
+        is_played: row.get::<_, i64>(23)? != 0,
+        created_at_ms: row.get(24)?,
+        updated_at_ms: row.get(25)?,
+    };
+    Ok((download, metadata_json))
+}
+
+fn finish_stored_download(
+    (mut download, metadata_json): (StoredDownload, String),
+) -> Result<StoredDownload, ButterfinError> {
+    download.snapshot =
+        serde_json::from_str(&metadata_json).map_err(|e| ButterfinError::Storage {
+            reason: format!("corrupt download metadata JSON: {e}"),
+        })?;
+    Ok(download)
+}
+
+fn to_sqlite_i64(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+fn from_sqlite_u64(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or(0)
 }
 
 struct SavedServerRow {
@@ -1595,6 +2529,12 @@ fn load_settings(conn: &Connection) -> Result<AppSettings, ButterfinError> {
     let date_format = meta_str(DATE_FORMAT_KEY)
         .and_then(DateFormatPreference::from_key)
         .unwrap_or_default();
+    let download_quality = meta_str(DOWNLOAD_QUALITY_KEY)
+        .and_then(DownloadQuality::from_key)
+        .unwrap_or_default();
+    let download_wifi_only = parse_bool_meta(meta_str(DOWNLOAD_WIFI_ONLY_KEY), true);
+    let delete_download_after_watching =
+        parse_bool_meta(meta_str(DELETE_DOWNLOAD_AFTER_WATCHING_KEY), false);
 
     Ok(AppSettings {
         accent,
@@ -1611,6 +2551,9 @@ fn load_settings(conn: &Connection) -> Result<AppSettings, ButterfinError> {
         audio_normalization_mode,
         time_format,
         date_format,
+        download_quality,
+        download_wifi_only,
+        delete_download_after_watching,
     })
 }
 
@@ -1793,9 +2736,9 @@ fn storage_err(err: rusqlite::Error) -> ButterfinError {
 mod tests {
     use super::*;
     use crate::domain::{
-        CardAspect, CardBadge, CardClickAction, CriticRating, ItemMetadata, ItemSubtitle,
-        LibraryFilters, LibraryKind, LibrarySortBy, LibrarySummary, MediaCard, MediaKind,
-        MediaRail, RailKind, SortOrder, WatchStatusFilter,
+        CardAspect, CardBadge, CardClickAction, CriticRating, ItemMetadata, LibraryFilters,
+        LibraryKind, LibrarySortBy, LibrarySummary, MediaCard, MediaRail, RailKind, SortOrder,
+        WatchStatusFilter,
     };
 
     fn sample_home_feed() -> HomeFeed {
@@ -1864,6 +2807,7 @@ mod tests {
                     items: Vec::new(),
                 },
             ],
+            is_offline: false,
         }
     }
 
@@ -2066,6 +3010,9 @@ mod tests {
                 audio_normalization_mode: AudioNormalizationMode::Off,
                 time_format: TimeFormatPreference::System,
                 date_format: DateFormatPreference::System,
+                download_quality: DownloadQuality::Balanced720p,
+                download_wifi_only: true,
+                delete_download_after_watching: false,
             }
         );
         assert_eq!(store.home_cache("srv-1:usr-1:tv").unwrap(), None);
@@ -2456,6 +3403,9 @@ mod tests {
             audio_normalization_mode: AudioNormalizationMode::DialogueBoost,
             time_format: TimeFormatPreference::Hour24,
             date_format: DateFormatPreference::Iso8601,
+            download_quality: DownloadQuality::Balanced720p,
+            download_wifi_only: true,
+            delete_download_after_watching: false,
         };
         let feed = sample_home_feed();
         store.save_session(&session).unwrap();
@@ -2594,6 +3544,9 @@ mod tests {
             audio_normalization_mode: AudioNormalizationMode::NightMode,
             time_format: TimeFormatPreference::Hour24,
             date_format: DateFormatPreference::DayMonthYear,
+            download_quality: DownloadQuality::High1080p,
+            download_wifi_only: false,
+            delete_download_after_watching: true,
         };
         store1.save_settings(&custom).unwrap();
         store1.remove_account(&session.account_id).unwrap();
@@ -2685,6 +3638,9 @@ mod tests {
             audio_normalization_mode: AudioNormalizationMode::DialogueBoost,
             time_format: TimeFormatPreference::Hour12,
             date_format: DateFormatPreference::MonthDayYear,
+            download_quality: DownloadQuality::Compact720p,
+            download_wifi_only: true,
+            delete_download_after_watching: false,
         };
         store2.save_settings(&cleared_bitrate).unwrap();
         drop(store2);
@@ -4683,5 +5639,436 @@ mod tests {
             }
         );
         assert_eq!(loaded.rails[0].items[0].metadata.critic_rating, None);
+    }
+
+    fn sample_stored_download(
+        id: &str,
+        account_id: &str,
+        item_id: &str,
+        series_id: Option<&str>,
+    ) -> StoredDownload {
+        StoredDownload {
+            download_id: id.into(),
+            account_id: account_id.into(),
+            item_id: item_id.into(),
+            media_source_id: format!("src-{item_id}"),
+            media_kind: if series_id.is_some() {
+                MediaKind::Episode
+            } else {
+                MediaKind::Movie
+            },
+            series_id: series_id.map(str::to_owned),
+            series_name: series_id.map(|_| "Andor".into()),
+            season_id: series_id.map(|_| "season-1".into()),
+            season_number: series_id.map(|_| 1),
+            episode_number: series_id.map(|_| 2),
+            title: format!("Title {item_id}"),
+            quality: DownloadQuality::Balanced720p,
+            audio_stream_index: Some(1),
+            burn_in_subtitle_index: Some(4),
+            status: DownloadStatus::Queued,
+            failure_reason: None,
+            bytes_downloaded: 0,
+            estimated_total_bytes: Some(1_500_000_000),
+            etag: None,
+            media_rel_path: None,
+            has_poster: false,
+            snapshot: OfflineItemSnapshot {
+                subtitle: if series_id.is_some() {
+                    Some(ItemSubtitle::Episode {
+                        season_number: Some(1),
+                        episode_number: Some(2),
+                        episode_title: Some("That Would Be Me".into()),
+                    })
+                } else {
+                    Some(ItemSubtitle::Year { year: 2021 })
+                },
+                duration_ms: Some(2_700_000),
+                ..OfflineItemSnapshot::default()
+            },
+            resume_position_ms: 0,
+            is_played: false,
+            created_at_ms: 1_000,
+            updated_at_ms: 1_000,
+        }
+    }
+
+    fn sample_pending_report(
+        account_id: &str,
+        item_id: &str,
+        position_ms: u64,
+        is_played: bool,
+        recorded_at_ms: i64,
+    ) -> PendingPlaybackReport {
+        PendingPlaybackReport {
+            account_id: account_id.into(),
+            item_id: item_id.into(),
+            position_ms,
+            is_played,
+            recorded_at_ms,
+            revision: 0,
+        }
+    }
+
+    #[test]
+    fn downloads_lifecycle_revision_cas_reconcile_and_cascade() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(tmp.path().to_str().unwrap()).unwrap();
+
+        let s1_u1 = make_session(
+            "srv-1",
+            "Home",
+            "https://home.local",
+            "usr-1",
+            "Alice",
+            None,
+            "tok-1",
+        );
+        let s1_u2 = make_session(
+            "srv-1",
+            "Home",
+            "https://home.local",
+            "usr-2",
+            "Bob",
+            None,
+            "tok-2",
+        );
+        let s2_u3 = make_session(
+            "srv-2",
+            "Cabin",
+            "https://cabin.local",
+            "usr-3",
+            "Cara",
+            None,
+            "tok-3",
+        );
+        for s in [&s1_u1, &s1_u2, &s2_u3] {
+            store.save_session(s).unwrap();
+        }
+
+        let a1 = &s1_u1.account_id;
+        let a2 = &s1_u2.account_id;
+        let a3 = &s2_u3.account_id;
+        let d1 = sample_stored_download("dl-1", a1, "mov-1", None);
+        let d2 = sample_stored_download("dl-2", a2, "ep-1", Some("ser-1"));
+        let d3 = sample_stored_download("dl-3", a3, "mov-9", None);
+        assert!(
+            store
+                .upsert_downloads(&[d1.clone(), d2, d3])
+                .unwrap()
+                .is_empty()
+        );
+
+        let d1b = sample_stored_download("dl-1b", a1, "mov-1", None);
+        assert_eq!(
+            store.upsert_downloads(std::slice::from_ref(&d1b)).unwrap(),
+            vec!["dl-1"]
+        );
+        assert!(
+            store
+                .upsert_downloads(std::slice::from_ref(&d1b))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(store.download_by_id("dl-1b").unwrap(), Some(d1b));
+        assert_eq!(
+            store.next_queued_download_id(a1).unwrap(),
+            Some("dl-1b".into())
+        );
+        let summaries = store.download_summaries_for_account(a1).unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(
+            summaries[0].subtitle,
+            Some(ItemSubtitle::Year { year: 2021 })
+        );
+
+        let set_st = |from, to, r| store.update_download_status("dl-1b", from, to, r).unwrap();
+        let set_prog = |bytes| {
+            store
+                .update_download_transfer_progress(
+                    "dl-1b",
+                    &DownloadTransferProgress {
+                        bytes_downloaded: bytes,
+                        estimated_total_bytes: Some(1_500_000_000),
+                        etag: Some("\"v1\"".into()),
+                    },
+                )
+                .unwrap()
+        };
+        assert!(set_st(
+            DownloadStatus::Queued,
+            DownloadStatus::Downloading,
+            None
+        ));
+        assert!(!set_st(
+            DownloadStatus::Queued,
+            DownloadStatus::Downloading,
+            None
+        ));
+        assert!(set_prog(500_000));
+        assert_eq!(
+            store
+                .reset_stale_downloading_to_queued(&["dl-1b".into()])
+                .unwrap(),
+            0
+        );
+        assert_eq!(store.reset_stale_downloading_to_queued(&[]).unwrap(), 1);
+        assert_eq!(
+            store.download_by_id("dl-1b").unwrap().unwrap().status,
+            DownloadStatus::Queued
+        );
+
+        assert!(set_st(
+            DownloadStatus::Queued,
+            DownloadStatus::Paused,
+            Some(DownloadFailureReason::Network)
+        ));
+        assert_eq!(
+            store
+                .download_by_id("dl-1b")
+                .unwrap()
+                .unwrap()
+                .failure_reason,
+            None
+        );
+        assert!(set_prog(510_000));
+        assert!(
+            !store
+                .mark_download_completed(
+                    "dl-1b",
+                    "src-new",
+                    1_400_000_000,
+                    "hls/playlist.m3u8",
+                    true,
+                    &d1.snapshot
+                )
+                .unwrap()
+        );
+
+        assert_eq!(store.set_account_downloads_paused(a1, false).unwrap(), 1);
+        assert!(set_st(
+            DownloadStatus::Queued,
+            DownloadStatus::Downloading,
+            None
+        ));
+        assert!(
+            store
+                .mark_download_completed(
+                    "dl-1b",
+                    "src-new",
+                    1_400_000_000,
+                    "hls/playlist.m3u8",
+                    true,
+                    &d1.snapshot
+                )
+                .unwrap()
+        );
+        let done = store.download_for_item(a1, "mov-1").unwrap().unwrap();
+        assert_eq!(
+            (
+                done.status,
+                done.media_source_id.as_str(),
+                done.etag,
+                done.has_poster
+            ),
+            (DownloadStatus::Completed, "src-new", None, true)
+        );
+        assert_eq!(
+            store.completed_reconcile_rows().unwrap(),
+            vec![ReconcileDownloadRow {
+                download_id: "dl-1b".into(),
+                media_rel_path: Some("hls/playlist.m3u8".into()),
+                has_poster: true,
+            }]
+        );
+        store.clear_download_poster("dl-1b").unwrap();
+        assert!(!store.download_by_id("dl-1b").unwrap().unwrap().has_poster);
+
+        let rec = |acc, item, pos, played, ts| {
+            store.record_offline_playback(&sample_pending_report(acc, item, pos, played, ts))
+        };
+        rec(a1, "mov-1", 100_000, false, 10_000).unwrap();
+        rec(a1, "mov-1", 420_000, true, 20_000).unwrap();
+        rec(a3, "mov-9", 50_000, false, 15_000).unwrap();
+        let reports = store.pending_playback_reports().unwrap();
+        assert_eq!(
+            (reports.len(), reports[1].revision, reports[1].position_ms),
+            (2, 2, 420_000)
+        );
+
+        assert!(
+            !store
+                .apply_server_playback_state_if_unchanged(a1, "mov-1", 1, 900_000, false)
+                .unwrap()
+        );
+        assert_eq!(
+            store
+                .download_for_item(a1, "mov-1")
+                .unwrap()
+                .unwrap()
+                .resume_position_ms,
+            420_000
+        );
+        assert!(
+            store
+                .apply_server_playback_state_if_unchanged(a1, "mov-1", 2, 900_000, false)
+                .unwrap()
+        );
+        let synced = store.download_for_item(a1, "mov-1").unwrap().unwrap();
+        assert_eq!(
+            (synced.resume_position_ms, synced.is_played),
+            (900_000, false)
+        );
+        assert_eq!(store.pending_playback_reports().unwrap().len(), 1);
+
+        store
+            .delete_pending_playback_report(a3, "mov-9", Some(99))
+            .unwrap();
+        assert_eq!(store.pending_playback_reports().unwrap().len(), 1);
+        store
+            .update_download_playback_state(a3, "mov-9", 75_000, true, true)
+            .unwrap();
+        assert!(store.pending_playback_reports().unwrap().is_empty());
+        assert_eq!(
+            store
+                .download_by_id("dl-3")
+                .unwrap()
+                .unwrap()
+                .resume_position_ms,
+            75_000
+        );
+
+        assert!(set_st(
+            DownloadStatus::Completed,
+            DownloadStatus::Failed,
+            Some(DownloadFailureReason::MissingFiles)
+        ));
+        let missing = store.download_by_id("dl-1b").unwrap().unwrap();
+        assert_eq!(
+            (
+                missing.bytes_downloaded,
+                missing.media_rel_path,
+                missing.etag,
+                missing.has_poster
+            ),
+            (0, None, None, false)
+        );
+
+        assert_eq!(
+            store.download_ids_for_server("srv-2").unwrap(),
+            vec!["dl-3"]
+        );
+        store.remove_account(a2).unwrap();
+        assert_eq!(store.download_by_id("dl-2").unwrap(), None);
+        store.remove_server("srv-2").unwrap();
+        assert_eq!(store.download_by_id("dl-3").unwrap(), None);
+        assert!(rec("missing-account", "mov-1", 1, true, 1).is_err());
+    }
+
+    #[test]
+    fn downloads_ordering_reorder_corrupt_metadata_and_scoped_delete() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(tmp.path().to_str().unwrap()).unwrap();
+        let session = sample_session();
+        store.save_session(&session).unwrap();
+        let acc = &session.account_id;
+
+        let mut d1 = sample_stored_download("dl-1", acc, "ep-1", Some("ser-1"));
+        (d1.season_number, d1.episode_number) = (Some(2), Some(1));
+        let mut d2 = sample_stored_download("dl-2", acc, "ep-2", Some("ser-1"));
+        (d2.season_number, d2.episode_number) = (None, None);
+        let mut d3 = sample_stored_download("dl-3", acc, "ep-3", Some("ser-1"));
+        (d3.season_number, d3.episode_number) = (Some(1), Some(1));
+        let d4 = sample_stored_download("dl-4", acc, "mov-4", None);
+        store.upsert_downloads(&[d1, d2, d3, d4]).unwrap();
+
+        let series_ids: Vec<String> = store
+            .downloads_for_series(acc, "ser-1")
+            .unwrap()
+            .into_iter()
+            .map(|d| d.download_id)
+            .collect();
+        assert_eq!(series_ids, vec!["dl-3", "dl-1", "dl-2"]);
+
+        assert!(
+            store
+                .update_download_status(
+                    "dl-1",
+                    DownloadStatus::Queued,
+                    DownloadStatus::Downloading,
+                    None
+                )
+                .unwrap()
+        );
+        assert!(
+            store
+                .mark_download_completed(
+                    "dl-1",
+                    "src-ep-1",
+                    500,
+                    "media.mkv",
+                    false,
+                    &OfflineItemSnapshot::default()
+                )
+                .unwrap()
+        );
+        store
+            .reorder_downloads(
+                acc,
+                &[
+                    "dl-1".into(),
+                    "dl-3".into(),
+                    "missing".into(),
+                    "dl-3".into(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            store.next_queued_download_id(acc).unwrap(),
+            Some("dl-3".into())
+        );
+
+        store
+            .lock()
+            .unwrap()
+            .conn
+            .execute(
+                "UPDATE downloads SET metadata_json = '{corrupt' WHERE account_id = ?1",
+                params![acc],
+            )
+            .unwrap();
+        assert!(store.download_by_id("dl-4").is_err());
+        assert_eq!(store.download_summaries_for_account(acc).unwrap().len(), 4);
+        assert_eq!(store.completed_reconcile_rows().unwrap().len(), 1);
+        assert_eq!(
+            store
+                .delete_downloads(DownloadDeleteQuery::Series {
+                    account_id: acc,
+                    series_id: "ser-1",
+                    completed_only: true
+                })
+                .unwrap(),
+            vec!["dl-1"]
+        );
+        assert_eq!(
+            store
+                .delete_downloads(DownloadDeleteQuery::Item("dl-4"))
+                .unwrap(),
+            vec!["dl-4"]
+        );
+        assert!(
+            store
+                .delete_downloads(DownloadDeleteQuery::Item("dl-4"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            store
+                .delete_downloads(DownloadDeleteQuery::Account(acc))
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(store.all_download_ids().unwrap().is_empty());
     }
 }

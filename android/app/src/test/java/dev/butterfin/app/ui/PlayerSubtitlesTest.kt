@@ -3,6 +3,7 @@ package dev.butterfin.app.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.os.Looper
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -35,7 +36,9 @@ import dev.butterfin.app.ui.player.classifySubtitlePlaybackMode
 import dev.butterfin.app.ui.player.computeBitmapCueRect
 import dev.butterfin.app.ui.player.computeFittedFrameBounds
 import dev.butterfin.app.ui.player.cueTextToAnnotatedString
+import dev.butterfin.app.ui.player.isExternalSubtitleFormatId
 import dev.butterfin.app.ui.player.isTopAnchoredCue
+import dev.butterfin.app.ui.player.matchesExternalSubtitleFormatId
 import dev.butterfin.app.ui.player.normalizeFormatLanguage
 import dev.butterfin.app.ui.player.reconcileSubtitleSelection
 import dev.butterfin.app.ui.player.subtitleCodecMatches
@@ -48,16 +51,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.butterfin_core.AudioCodec
 import uniffi.butterfin_core.AudioTrack
+import uniffi.butterfin_core.DownloadQuality
 import uniffi.butterfin_core.MediaStreamInfo
-import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SubtitleCodec
 import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleTrack
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.time.Duration
 import android.graphics.Color as AndroidColor
 
 @OptIn(UnstableApi::class)
@@ -686,7 +695,7 @@ class PlayerSubtitlesTest {
     }
 
     @Test
-    fun classifySubtitlePlaybackModeCoversFullPlayMethodDeliveryAndCapabilityMatrix() {
+    fun classifySubtitlePlaybackModeCoversFullPlaybackModeDeliveryAndCapabilityMatrix() {
         val embeddedSupported =
             sampleSubtitleTrack(
                 index = 1u,
@@ -732,92 +741,47 @@ class PlayerSubtitlesTest {
                 delivery = SubtitleDelivery.BURNED_IN,
             )
         val burnedInUnsupportedDirect = burnedInSupportedDirect.copy(index = 11u, directPlaySupported = false)
+        val direct = PlaybackMode.OnlineDirectPlay
+        val transcode = PlaybackMode.OnlineTranscode(isHls = true)
+        val offlineOrig = PlaybackMode.OfflineOriginal(downloadId = "dl-orig")
+        val offlineHls = PlaybackMode.OfflineTranscoded(downloadId = "dl-hls", quality = DownloadQuality.HIGH1080P)
 
-        assertEquals(
-            SubtitlePlaybackMode.ClientSide,
-            classifySubtitlePlaybackMode(PlayMethod.DIRECT_PLAY, embeddedSupported),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.DIRECT_PLAY, embeddedUnsupported),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.ClientSide,
-            classifySubtitlePlaybackMode(PlayMethod.DIRECT_PLAY, externalSupported),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.DIRECT_PLAY, externalUnsupported),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.DIRECT_PLAY, externalMissingUrl),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.DIRECT_PLAY, externalBlankUrl),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.DIRECT_PLAY, externalMissingMime),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.ClientSide,
-            classifySubtitlePlaybackMode(PlayMethod.DIRECT_PLAY, hlsSupported),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.DIRECT_PLAY, hlsUnsupportedDirect),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.DIRECT_PLAY, burnedInSupportedDirect),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.DIRECT_PLAY, burnedInUnsupportedDirect),
-        )
-
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.TRANSCODE, embeddedSupported),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.TRANSCODE, embeddedUnsupported),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.ClientSide,
-            classifySubtitlePlaybackMode(PlayMethod.TRANSCODE, externalSupported),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.TRANSCODE, externalUnsupported),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.TRANSCODE, externalMissingUrl),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.Unsupported,
-            classifySubtitlePlaybackMode(PlayMethod.TRANSCODE, externalMissingMime),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.ClientSide,
-            classifySubtitlePlaybackMode(PlayMethod.TRANSCODE, hlsSupported),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.ClientSide,
-            classifySubtitlePlaybackMode(PlayMethod.TRANSCODE, hlsUnsupportedDirect),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.ServerBurnIn,
-            classifySubtitlePlaybackMode(PlayMethod.TRANSCODE, burnedInSupportedDirect),
-        )
-        assertEquals(
-            SubtitlePlaybackMode.ServerBurnIn,
-            classifySubtitlePlaybackMode(PlayMethod.TRANSCODE, burnedInUnsupportedDirect),
-        )
+        val cases =
+            listOf(
+                Triple(direct, embeddedSupported, SubtitlePlaybackMode.ClientSide),
+                Triple(direct, embeddedUnsupported, SubtitlePlaybackMode.Unsupported),
+                Triple(direct, externalSupported, SubtitlePlaybackMode.ClientSide),
+                Triple(direct, externalUnsupported, SubtitlePlaybackMode.Unsupported),
+                Triple(direct, externalMissingUrl, SubtitlePlaybackMode.Unsupported),
+                Triple(direct, externalBlankUrl, SubtitlePlaybackMode.Unsupported),
+                Triple(direct, externalMissingMime, SubtitlePlaybackMode.Unsupported),
+                Triple(direct, hlsSupported, SubtitlePlaybackMode.ClientSide),
+                Triple(direct, hlsUnsupportedDirect, SubtitlePlaybackMode.Unsupported),
+                Triple(direct, burnedInSupportedDirect, SubtitlePlaybackMode.Unsupported),
+                Triple(direct, burnedInUnsupportedDirect, SubtitlePlaybackMode.Unsupported),
+                Triple(transcode, embeddedSupported, SubtitlePlaybackMode.Unsupported),
+                Triple(transcode, embeddedUnsupported, SubtitlePlaybackMode.Unsupported),
+                Triple(transcode, externalSupported, SubtitlePlaybackMode.ClientSide),
+                Triple(transcode, externalUnsupported, SubtitlePlaybackMode.Unsupported),
+                Triple(transcode, externalMissingUrl, SubtitlePlaybackMode.Unsupported),
+                Triple(transcode, externalMissingMime, SubtitlePlaybackMode.Unsupported),
+                Triple(transcode, hlsSupported, SubtitlePlaybackMode.ClientSide),
+                Triple(transcode, hlsUnsupportedDirect, SubtitlePlaybackMode.ClientSide),
+                Triple(transcode, burnedInSupportedDirect, SubtitlePlaybackMode.ServerBurnIn),
+                Triple(transcode, burnedInUnsupportedDirect, SubtitlePlaybackMode.ServerBurnIn),
+                Triple(offlineOrig, embeddedSupported, SubtitlePlaybackMode.ClientSide),
+                Triple(offlineOrig, embeddedUnsupported, SubtitlePlaybackMode.Unsupported),
+                Triple(offlineOrig, externalSupported, SubtitlePlaybackMode.ClientSide),
+                Triple(offlineOrig, hlsSupported, SubtitlePlaybackMode.Unsupported),
+                Triple(offlineOrig, burnedInSupportedDirect, SubtitlePlaybackMode.Unsupported),
+                Triple(offlineHls, embeddedSupported, SubtitlePlaybackMode.Unsupported),
+                Triple(offlineHls, externalSupported, SubtitlePlaybackMode.ClientSide),
+                Triple(offlineHls, hlsSupported, SubtitlePlaybackMode.Unsupported),
+                Triple(offlineHls, burnedInSupportedDirect, SubtitlePlaybackMode.ServerBurnIn),
+            )
+        for ((mode, track, expected) in cases) {
+            assertEquals(expected, classifySubtitlePlaybackMode(mode, track))
+        }
     }
 
     @Test
@@ -914,209 +878,75 @@ class PlayerSubtitlesTest {
                 ),
             )
 
+        fun reconcile(
+            desired: SubtitleSelection,
+            mode: PlaybackMode = PlaybackMode.OnlineDirectPlay,
+            tracks: Tracks = videoOnlyTracks,
+            disabled: Boolean = false,
+            ready: Boolean = true,
+            burnInAttempted: Boolean = false,
+        ) = reconcileSubtitleSelection(desired, mode, planTracks, tracks, disabled, ready, burnInAttempted)
+
+        val transcode = PlaybackMode.OnlineTranscode(isHls = true)
+        val offlineOrig = PlaybackMode.OfflineOriginal(downloadId = "dl-orig")
+        val offlineHls = PlaybackMode.OfflineTranscoded(downloadId = "dl-hls", quality = DownloadQuality.HIGH1080P)
+
+        assertEquals(SubtitleReconcileAction.AlreadyBound, reconcile(SubtitleSelection.Off, disabled = true))
+        assertEquals(SubtitleReconcileAction.DisableTextTracks, reconcile(SubtitleSelection.Off, disabled = false))
+        assertEquals(SubtitleReconcileAction.ClearToOff, reconcile(SubtitleSelection.Track(99u)))
         assertEquals(
             SubtitleReconcileAction.AlreadyBound,
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Off,
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = videoOnlyTracks,
-                textTracksDisabled = true,
-                isMediaReady = true,
-                burnInAttemptedForTrack = false,
-            ),
+            reconcile(SubtitleSelection.Track(5u), mode = transcode, disabled = true, ready = false),
         )
         assertEquals(
             SubtitleReconcileAction.DisableTextTracks,
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Off,
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = videoOnlyTracks,
-                textTracksDisabled = false,
-                isMediaReady = true,
-                burnInAttemptedForTrack = false,
-            ),
-        )
-        assertEquals(
-            SubtitleReconcileAction.ClearToOff,
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(99u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = videoOnlyTracks,
-                textTracksDisabled = false,
-                isMediaReady = true,
-                burnInAttemptedForTrack = false,
-            ),
-        )
-        assertEquals(
-            SubtitleReconcileAction.AlreadyBound,
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(5u),
-                playMethod = PlayMethod.TRANSCODE,
-                planTracks = planTracks,
-                tracks = videoOnlyTracks,
-                textTracksDisabled = true,
-                isMediaReady = false,
-                burnInAttemptedForTrack = false,
-            ),
-        )
-        assertEquals(
-            SubtitleReconcileAction.DisableTextTracks,
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(5u),
-                playMethod = PlayMethod.TRANSCODE,
-                planTracks = planTracks,
-                tracks = videoOnlyTracks,
-                textTracksDisabled = false,
-                isMediaReady = false,
-                burnInAttemptedForTrack = false,
-            ),
+            reconcile(SubtitleSelection.Track(5u), mode = transcode, disabled = false, ready = false),
         )
         assertEquals(
             SubtitleReconcileAction.ReloadForBurnIn(SubtitleSelection.Track(6u)),
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(6u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = videoOnlyTracks,
-                textTracksDisabled = true,
-                isMediaReady = false,
-                burnInAttemptedForTrack = false,
-            ),
+            reconcile(SubtitleSelection.Track(6u), disabled = true, ready = false),
         )
         assertEquals(
             SubtitleReconcileAction.ClearToOff,
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(6u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = videoOnlyTracks,
-                textTracksDisabled = true,
-                isMediaReady = false,
-                burnInAttemptedForTrack = true,
-            ),
+            reconcile(SubtitleSelection.Track(6u), disabled = true, ready = false, burnInAttempted = true),
         )
-        assertEquals(
-            SubtitleReconcileAction.WaitForTracks,
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(3u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = Tracks.EMPTY,
-                textTracksDisabled = false,
-                isMediaReady = true,
-                burnInAttemptedForTrack = false,
-            ),
-        )
-        assertEquals(
-            SubtitleReconcileAction.WaitForTracks,
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(3u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = videoOnlyTracks,
-                textTracksDisabled = false,
-                isMediaReady = false,
-                burnInAttemptedForTrack = false,
-            ),
-        )
+        assertEquals(SubtitleReconcileAction.WaitForTracks, reconcile(SubtitleSelection.Track(3u), tracks = Tracks.EMPTY))
+        assertEquals(SubtitleReconcileAction.WaitForTracks, reconcile(SubtitleSelection.Track(3u), ready = false))
         assertEquals(
             SubtitleReconcileAction.ReloadForBurnIn(SubtitleSelection.Track(3u)),
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(3u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = videoOnlyTracks,
-                textTracksDisabled = false,
-                isMediaReady = true,
-                burnInAttemptedForTrack = false,
-            ),
+            reconcile(SubtitleSelection.Track(3u)),
         )
         assertEquals(
             SubtitleReconcileAction.ClearToOff,
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(3u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = videoOnlyTracks,
-                textTracksDisabled = false,
-                isMediaReady = true,
-                burnInAttemptedForTrack = true,
-            ),
+            reconcile(SubtitleSelection.Track(3u), burnInAttempted = true),
         )
         assertEquals(
             SubtitleReconcileAction.ReloadForBurnIn(SubtitleSelection.Track(3u)),
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(3u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = externalUnsupportedTracks,
-                textTracksDisabled = false,
-                isMediaReady = false,
-                burnInAttemptedForTrack = false,
-            ),
+            reconcile(SubtitleSelection.Track(3u), tracks = externalUnsupportedTracks, ready = false),
         )
-        val bindUnselected =
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(3u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = externalUnselectedTracks,
-                textTracksDisabled = false,
-                isMediaReady = false,
-                burnInAttemptedForTrack = false,
-            )
-        val boundUnselected = bindUnselected as SubtitleReconcileAction.BindTextTrack
+        val boundUnselected =
+            reconcile(SubtitleSelection.Track(3u), tracks = externalUnselectedTracks, ready = false)
+                as SubtitleReconcileAction.BindTextTrack
         assertEquals(externalSubGroup, boundUnselected.candidate.group.mediaTrackGroup)
         assertEquals(
             SubtitleReconcileAction.AlreadyBound,
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(3u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = externalSelectedTracks,
-                textTracksDisabled = false,
-                isMediaReady = true,
-                burnInAttemptedForTrack = false,
-            ),
+            reconcile(SubtitleSelection.Track(3u), tracks = externalSelectedTracks),
         )
         assertTrue(
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(3u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = externalSelectedTracks,
-                textTracksDisabled = true,
-                isMediaReady = true,
-                burnInAttemptedForTrack = false,
-            ) is SubtitleReconcileAction.BindTextTrack,
+            reconcile(SubtitleSelection.Track(3u), tracks = externalSelectedTracks, disabled = true)
+                is SubtitleReconcileAction.BindTextTrack,
         )
-        assertEquals(
-            SubtitleReconcileAction.WaitForTracks,
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(4u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = videoOnlyTracks,
-                textTracksDisabled = false,
-                isMediaReady = false,
-                burnInAttemptedForTrack = false,
-            ),
-        )
+        assertEquals(SubtitleReconcileAction.WaitForTracks, reconcile(SubtitleSelection.Track(4u), ready = false))
         assertEquals(
             SubtitleReconcileAction.ReloadForBurnIn(SubtitleSelection.Track(4u)),
-            reconcileSubtitleSelection(
-                desiredSelection = SubtitleSelection.Track(4u),
-                playMethod = PlayMethod.DIRECT_PLAY,
-                planTracks = planTracks,
-                tracks = videoOnlyTracks,
-                textTracksDisabled = false,
-                isMediaReady = true,
-                burnInAttemptedForTrack = false,
-            ),
+            reconcile(SubtitleSelection.Track(4u)),
         )
+        assertEquals(
+            SubtitleReconcileAction.ClearToOff,
+            reconcile(SubtitleSelection.Track(6u), mode = offlineOrig, disabled = true),
+        )
+        assertEquals(SubtitleReconcileAction.ClearToOff, reconcile(SubtitleSelection.Track(3u), mode = offlineHls))
+        assertEquals(SubtitleReconcileAction.DisableTextTracks, reconcile(SubtitleSelection.Track(5u), mode = offlineHls))
 
         val context = ApplicationProvider.getApplicationContext<Context>()
         val events = mutableListOf<AppEvent>()
@@ -1964,6 +1794,156 @@ class PlayerSubtitlesTest {
             detachMismatch()
         }
     }
+
+    @Test
+    fun realMedia3MergingMediaSourceSelectsExternalSubtitlesEndToEnd() {
+        assertTrue(matchesExternalSubtitleFormatId("jf-sub-2", "jf-sub-2"))
+        assertTrue(matchesExternalSubtitleFormatId("1:jf-sub-2", "jf-sub-2"))
+        assertFalse(matchesExternalSubtitleFormatId("1:jf-sub-20", "jf-sub-2"))
+        assertFalse(matchesExternalSubtitleFormatId("1:other-2", "jf-sub-2"))
+        assertTrue(isExternalSubtitleFormatId("1:jf-sub-2"))
+        assertTrue(isExternalSubtitleFormatId("jf-sub-2"))
+        assertFalse(isExternalSubtitleFormatId("1:embedded-2"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tempDir = File(context.cacheDir, "media3-subtitle-merge-test").apply { mkdirs() }
+        val wavFile = File(tempDir, "sample.wav")
+        val enSrtFile = File(tempDir, "sub-2.srt")
+        val esSrtFile = File(tempDir, "sub-3.srt")
+        try {
+            writeSilentWavFile(wavFile, durationMs = 2_000)
+            enSrtFile.writeText("1\n00:00:00,000 --> 00:00:01,500\nHello world\n\n")
+            esSrtFile.writeText("1\n00:00:00,000 --> 00:00:01,500\nHola mundo\n\n")
+
+            val enSub =
+                sampleSubtitleTrack(
+                    index = 2u,
+                    codec = "SRT",
+                    codecKind = SubtitleCodec.SRT,
+                    isText = true,
+                    directPlaySupported = true,
+                    delivery = SubtitleDelivery.EXTERNAL,
+                    mimeType = MimeTypes.APPLICATION_SUBRIP,
+                    url = enSrtFile.toURI().toString(),
+                    language = "ENG",
+                    normalizedLanguage = "en",
+                )
+            val esSub =
+                sampleSubtitleTrack(
+                    index = 3u,
+                    codec = "SRT",
+                    codecKind = SubtitleCodec.SRT,
+                    isText = true,
+                    directPlaySupported = true,
+                    delivery = SubtitleDelivery.EXTERNAL,
+                    mimeType = MimeTypes.APPLICATION_SUBRIP,
+                    url = esSrtFile.toURI().toString(),
+                    language = "SPA",
+                    normalizedLanguage = "es",
+                )
+            val plan =
+                subtitleTestPlan(
+                    sessionId = "offline-real-merge",
+                    selectedSubtitle = SubtitleSelection.Off,
+                ).copy(
+                    streamUrl = wavFile.toURI().toString(),
+                    authHeader = "",
+                    mode = PlaybackMode.OfflineOriginal(downloadId = "dl-real-merge"),
+                    durationMs = 2_000UL,
+                    subtitleTracks = listOf(enSub, esSub),
+                )
+
+            val events = mutableListOf<AppEvent>()
+            val controller =
+                PlayerController(
+                    context = context,
+                    initialPlan = plan,
+                    dispatch = { events.add(it) },
+                )
+            val detach = controller.attach()
+            try {
+                val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
+                while (
+                    (
+                        controller.player.playbackState != Player.STATE_READY ||
+                            controller.player.currentTracks.groups
+                                .none { it.type == C.TRACK_TYPE_TEXT }
+                    ) &&
+                    System.nanoTime() < deadline
+                ) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    Thread.sleep(10L)
+                }
+
+                assertEquals(Player.STATE_READY, controller.player.playbackState)
+                val textGroups =
+                    controller.player.currentTracks.groups
+                        .filter { it.type == C.TRACK_TYPE_TEXT }
+                assertEquals(2, textGroups.size)
+                val formatIds = textGroups.map { it.getTrackFormat(0).id }
+                assertEquals(setOf("1:jf-sub-2", "2:jf-sub-3"), formatIds.toSet())
+                assertTrue(formatIds.any { matchesExternalSubtitleFormatId(it, "jf-sub-2") })
+                assertTrue(formatIds.any { matchesExternalSubtitleFormatId(it, "jf-sub-3") })
+
+                controller.selectSubtitleTrack(SubtitleSelection.Track(2u))
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(SubtitleSelection.Track(2u), controller.hudState.selectedSubtitle)
+                assertFalse(C.TRACK_TYPE_TEXT in controller.player.trackSelectionParameters.disabledTrackTypes)
+                val enGroup =
+                    textGroups.first { matchesExternalSubtitleFormatId(it.getTrackFormat(0).id, "jf-sub-2") }
+                assertNotNull(controller.player.trackSelectionParameters.overrides[enGroup.mediaTrackGroup])
+                assertTrue(events.filterIsInstance<AppEvent.ReloadPlayback>().isEmpty())
+
+                controller.selectSubtitleTrack(SubtitleSelection.Track(3u))
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(SubtitleSelection.Track(3u), controller.hudState.selectedSubtitle)
+                val esGroup =
+                    textGroups.first { matchesExternalSubtitleFormatId(it.getTrackFormat(0).id, "jf-sub-3") }
+                assertNotNull(controller.player.trackSelectionParameters.overrides[esGroup.mediaTrackGroup])
+                assertNull(controller.player.trackSelectionParameters.overrides[enGroup.mediaTrackGroup])
+
+                controller.selectSubtitleTrack(SubtitleSelection.Off)
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(SubtitleSelection.Off, controller.hudState.selectedSubtitle)
+                assertTrue(C.TRACK_TYPE_TEXT in controller.player.trackSelectionParameters.disabledTrackTypes)
+            } finally {
+                detach()
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+}
+
+private fun writeSilentWavFile(
+    file: File,
+    durationMs: Int,
+    sampleRate: Int = 8_000,
+) {
+    val channels = 1
+    val bitsPerSample = 16
+    val numSamples = (sampleRate * durationMs) / 1_000
+    val dataSize = numSamples * channels * (bitsPerSample / 8)
+    val byteRate = sampleRate * channels * (bitsPerSample / 8)
+    val blockAlign = channels * (bitsPerSample / 8)
+    val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+    header.put("RIFF".toByteArray(Charsets.US_ASCII))
+    header.putInt(36 + dataSize)
+    header.put("WAVE".toByteArray(Charsets.US_ASCII))
+    header.put("fmt ".toByteArray(Charsets.US_ASCII))
+    header.putInt(16)
+    header.putShort(1)
+    header.putShort(channels.toShort())
+    header.putInt(sampleRate)
+    header.putInt(byteRate)
+    header.putShort(blockAlign.toShort())
+    header.putShort(bitsPerSample.toShort())
+    header.put("data".toByteArray(Charsets.US_ASCII))
+    header.putInt(dataSize)
+    file.outputStream().use { out ->
+        out.write(header.array())
+        out.write(ByteArray(dataSize))
+    }
 }
 
 private fun sampleSubtitleTrack(
@@ -2003,8 +1983,7 @@ private fun transcodeSubtitleTestPlan(
         selectedSubtitle = selectedSubtitle,
     ).copy(
         streamUrl = "http://127.0.0.1:1/master.m3u8",
-        playMethod = PlayMethod.TRANSCODE,
-        isHls = true,
+        mode = PlaybackMode.OnlineTranscode(isHls = true),
         selectedAudioIndex = 1u,
         subtitleTracks =
             listOf(
@@ -2064,8 +2043,7 @@ private fun subtitleTestPlan(
         subtitle = null,
         streamUrl = "http://127.0.0.1:1/video.mkv",
         authHeader = "MediaBrowser Token=\"test\"",
-        playMethod = PlayMethod.DIRECT_PLAY,
-        isHls = false,
+        mode = PlaybackMode.OnlineDirectPlay,
         resumePositionMs = 0UL,
         durationMs = 600_000UL,
         audioTracks = emptyList(),

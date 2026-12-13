@@ -126,6 +126,7 @@ internal fun MobileRemoteBarHost(
             is AppDestination.Collection,
             is AppDestination.Genre,
             AppDestination.Search,
+            AppDestination.Downloads,
             -> true
 
             is AppDestination.Player,

@@ -118,10 +118,11 @@ import uniffi.butterfin_core.MediaSegment
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.MediaVersionOption
-import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.PlaybackPreference
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SegmentSkipPreferences
 import uniffi.butterfin_core.SeriesSubtitlePreference
@@ -129,6 +130,7 @@ import uniffi.butterfin_core.SubtitleCodec
 import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
 import uniffi.butterfin_core.SubtitleTrack
+import java.io.FileNotFoundException
 import java.lang.ref.WeakReference
 import java.util.IdentityHashMap
 import java.util.Locale
@@ -294,6 +296,21 @@ internal enum class SyncAdjusterKind {
     Subtitle,
 }
 
+internal val PlaybackMode.isOffline: Boolean
+    get() =
+        when (this) {
+            PlaybackMode.OnlineDirectPlay, is PlaybackMode.OnlineTranscode -> false
+            is PlaybackMode.OfflineOriginal, is PlaybackMode.OfflineTranscoded -> true
+        }
+
+internal val PlaybackMode.isHls: Boolean
+    get() =
+        when (this) {
+            PlaybackMode.OnlineDirectPlay, is PlaybackMode.OfflineOriginal -> false
+            is PlaybackMode.OnlineTranscode -> isHls
+            is PlaybackMode.OfflineTranscoded -> true
+        }
+
 internal enum class SubtitlePlaybackMode {
     ClientSide,
     ServerBurnIn,
@@ -301,39 +318,46 @@ internal enum class SubtitlePlaybackMode {
 }
 
 internal fun classifySubtitlePlaybackMode(
-    playMethod: PlayMethod,
+    mode: PlaybackMode,
     track: SubtitleTrack,
 ): SubtitlePlaybackMode =
     when (track.delivery) {
         SubtitleDelivery.BURNED_IN -> {
-            when (playMethod) {
-                PlayMethod.TRANSCODE -> SubtitlePlaybackMode.ServerBurnIn
-                PlayMethod.DIRECT_PLAY -> SubtitlePlaybackMode.Unsupported
+            when (mode) {
+                is PlaybackMode.OnlineTranscode,
+                is PlaybackMode.OfflineTranscoded,
+                -> SubtitlePlaybackMode.ServerBurnIn
+
+                PlaybackMode.OnlineDirectPlay,
+                is PlaybackMode.OfflineOriginal,
+                -> SubtitlePlaybackMode.Unsupported
             }
         }
 
         SubtitleDelivery.HLS -> {
-            when (playMethod) {
-                PlayMethod.TRANSCODE -> {
+            when (mode) {
+                is PlaybackMode.OnlineTranscode -> {
                     SubtitlePlaybackMode.ClientSide
                 }
 
-                PlayMethod.DIRECT_PLAY -> {
+                PlaybackMode.OnlineDirectPlay -> {
                     if (track.directPlaySupported) {
                         SubtitlePlaybackMode.ClientSide
                     } else {
                         SubtitlePlaybackMode.Unsupported
                     }
                 }
+
+                is PlaybackMode.OfflineOriginal,
+                is PlaybackMode.OfflineTranscoded,
+                -> {
+                    SubtitlePlaybackMode.Unsupported
+                }
             }
         }
 
         SubtitleDelivery.EXTERNAL -> {
-            if (
-                track.directPlaySupported &&
-                !track.url.isNullOrBlank() &&
-                !track.mimeType.isNullOrBlank()
-            ) {
+            if (track.directPlaySupported && !track.url.isNullOrBlank() && !track.mimeType.isNullOrBlank()) {
                 SubtitlePlaybackMode.ClientSide
             } else {
                 SubtitlePlaybackMode.Unsupported
@@ -341,21 +365,40 @@ internal fun classifySubtitlePlaybackMode(
         }
 
         SubtitleDelivery.EMBEDDED -> {
-            when (playMethod) {
-                PlayMethod.DIRECT_PLAY -> {
-                    if (track.directPlaySupported) {
-                        SubtitlePlaybackMode.ClientSide
-                    } else {
-                        SubtitlePlaybackMode.Unsupported
-                    }
-                }
+            when (mode) {
+                PlaybackMode.OnlineDirectPlay,
+                is PlaybackMode.OfflineOriginal,
+                -> if (track.directPlaySupported) SubtitlePlaybackMode.ClientSide else SubtitlePlaybackMode.Unsupported
 
-                PlayMethod.TRANSCODE -> {
-                    SubtitlePlaybackMode.Unsupported
-                }
+                is PlaybackMode.OnlineTranscode,
+                is PlaybackMode.OfflineTranscoded,
+                -> SubtitlePlaybackMode.Unsupported
             }
         }
     }
+
+internal fun subtitlePlaybackModeFor(
+    plan: PlaybackPlan,
+    selection: SubtitleSelection,
+): SubtitlePlaybackMode? =
+    when (selection) {
+        SubtitleSelection.Off -> {
+            null
+        }
+
+        is SubtitleSelection.Track -> {
+            plan.subtitleTracks
+                .firstOrNull { it.index == selection.index }
+                ?.let { classifySubtitlePlaybackMode(plan.mode, it) }
+        }
+    }
+
+internal fun isOfflineBurnedInSubtitle(
+    plan: PlaybackPlan,
+    selection: SubtitleSelection,
+): Boolean =
+    plan.mode is PlaybackMode.OfflineTranscoded &&
+        subtitlePlaybackModeFor(plan, selection) == SubtitlePlaybackMode.ServerBurnIn
 
 internal fun isAdjustableSubtitleSelection(
     plan: PlaybackPlan,
@@ -369,7 +412,7 @@ internal fun isAdjustableSubtitleSelection(
         is SubtitleSelection.Track -> {
             val track = plan.subtitleTracks.firstOrNull { it.index == selection.index }
             track != null &&
-                classifySubtitlePlaybackMode(plan.playMethod, track) == SubtitlePlaybackMode.ClientSide
+                classifySubtitlePlaybackMode(plan.mode, track) == SubtitlePlaybackMode.ClientSide
         }
     }
 
@@ -398,7 +441,7 @@ internal sealed interface SubtitleReconcileAction {
 
 internal fun reconcileSubtitleSelection(
     desiredSelection: SubtitleSelection,
-    playMethod: PlayMethod,
+    mode: PlaybackMode,
     planTracks: List<SubtitleTrack>,
     tracks: Tracks,
     textTracksDisabled: Boolean,
@@ -419,7 +462,7 @@ internal fun reconcileSubtitleSelection(
             if (track == null) {
                 SubtitleReconcileAction.ClearToOff
             } else {
-                when (classifySubtitlePlaybackMode(playMethod, track)) {
+                when (classifySubtitlePlaybackMode(mode, track)) {
                     SubtitlePlaybackMode.ServerBurnIn -> {
                         if (textTracksDisabled) {
                             SubtitleReconcileAction.AlreadyBound
@@ -429,7 +472,7 @@ internal fun reconcileSubtitleSelection(
                     }
 
                     SubtitlePlaybackMode.Unsupported -> {
-                        if (burnInAttemptedForTrack) {
+                        if (mode.isOffline || burnInAttemptedForTrack) {
                             SubtitleReconcileAction.ClearToOff
                         } else {
                             SubtitleReconcileAction.ReloadForBurnIn(desiredSelection)
@@ -440,7 +483,7 @@ internal fun reconcileSubtitleSelection(
                         val candidate =
                             findMatchingSubtitleCandidate(
                                 tracks = tracks,
-                                playMethod = playMethod,
+                                mode = mode,
                                 planTracks = planTracks,
                                 target = track,
                             )
@@ -459,7 +502,7 @@ internal fun reconcileSubtitleSelection(
                                 )
                             when {
                                 shouldWait -> SubtitleReconcileAction.WaitForTracks
-                                burnInAttemptedForTrack -> SubtitleReconcileAction.ClearToOff
+                                mode.isOffline || burnInAttemptedForTrack -> SubtitleReconcileAction.ClearToOff
                                 else -> SubtitleReconcileAction.ReloadForBurnIn(desiredSelection)
                             }
                         }
@@ -1401,7 +1444,15 @@ internal class PlayerController(
     private val onPlaybackActiveChanged: (Boolean) -> Unit = {},
 ) {
     private val appContext: Context = context.applicationContext
-    private val audioPipeline: AudioNormalizationPipeline = AudioNormalizationPipeline(audioNormalizationMode)
+    private val audioPipeline: AudioNormalizationPipeline =
+        AudioNormalizationPipeline(
+            resolveEffectiveAudioNormalizationMode(
+                requested = audioNormalizationMode,
+                plan = initialPlan,
+                selectedAudioIndex = initialPlan.selectedAudioIndex,
+                tracks = null,
+            ),
+        )
     private val httpFactory: DefaultHttpDataSource.Factory =
         DefaultHttpDataSource
             .Factory()
@@ -1485,6 +1536,10 @@ internal class PlayerController(
     internal var pendingFallbackErrorMessage: String? by mutableStateOf(null)
         private set
 
+    internal val effectiveAudioNormalizationMode: AudioNormalizationMode
+        get() = audioPipeline.mode
+
+    private var lastPlaybackError: PlaybackException? = null
     private var isReloading: Boolean = false
     private var seekBackMs: Long = seekBackSeconds.coerceAtLeast(1) * MS_PER_SECOND
     private var seekForwardMs: Long = seekForwardSeconds.coerceAtLeast(1) * MS_PER_SECOND
@@ -1622,16 +1677,17 @@ internal class PlayerController(
             subtitleFallbackAttemptedForKey = null
             transcodeFallbackAttemptedForItem = null
             normalizationTriggeredSafeAudioForItem = null
-        } else if (plan.playMethod == PlayMethod.DIRECT_PLAY) {
+        } else if (plan.mode is PlaybackMode.OnlineDirectPlay) {
             normalizationTriggeredSafeAudioForItem = null
         }
         val preservedFallbackReason =
-            if (isSameMediaSource && plan.playMethod == PlayMethod.TRANSCODE) {
+            if (isSameMediaSource && plan.mode is PlaybackMode.OnlineTranscode) {
                 hudState.telemetry.directPlayFallbackReason
             } else {
                 null
             }
         pendingFallbackErrorMessage = null
+        lastPlaybackError = null
         lastVideoFrameRateHz = null
         if (!isSameItem && !isEpisodeSwitch) {
             displayRefreshRateController.restore()
@@ -1685,6 +1741,14 @@ internal class PlayerController(
             )
         hudGeneration += 1
         syncPlaybackLoopMode()
+        audioPipeline.setMode(
+            resolveEffectiveAudioNormalizationMode(
+                requested = hudState.audioNormalizationMode,
+                plan = plan,
+                selectedAudioIndex = plan.selectedAudioIndex,
+                tracks = null,
+            ),
+        )
         loadPlanIntoPlayer(
             plan = plan,
             startPositionMs = targetPositionMs,
@@ -1730,7 +1794,31 @@ internal class PlayerController(
 
     fun retryPlayback() {
         if (closed) return
-        val preferTranscode = activePlan.playMethod == PlayMethod.TRANSCODE
+        if (activePlan.mode.isOffline) {
+            val currentError = lastPlaybackError ?: player.playerError
+            if (isMissingLocalFilePlaybackError(currentError)) {
+                pendingFallbackErrorMessage =
+                    hudState.playbackError ?: currentError?.localizedMessage ?: currentError?.errorCodeName
+                hudState = hudState.copy(isBuffering = true, playbackError = null)
+                dispatch(
+                    AppEvent.PlayItem(
+                        itemId = activePlan.itemId,
+                        resume = retryPositionMs() > 0L || activePlan.resumePositionMs > 0uL,
+                        mediaSourceId = activePlan.mediaSourceId,
+                        preference = PlaybackPreference.FORCE_ONLINE,
+                    ),
+                )
+                return
+            }
+            hudState = hudState.copy(isBuffering = true, playbackError = null)
+            loadPlanIntoPlayer(
+                plan = activePlan,
+                startPositionMs = retryPositionMs(),
+                playWhenReady = true,
+            )
+            return
+        }
+        val preferTranscode = activePlan.mode is PlaybackMode.OnlineTranscode
         reloadCurrent(
             maxBitrateBps = activePlan.maxBitrateBps,
             audioStreamIndex = hudState.selectedAudioIndex,
@@ -1763,13 +1851,22 @@ internal class PlayerController(
     }
 
     private fun applyAudioNormalizationMode(mode: AudioNormalizationMode) {
-        val previous = hudState.audioNormalizationMode
-        if (previous == mode && audioPipeline.mode == mode) return
+        val previousRequested = hudState.audioNormalizationMode
+        val previousEffective = audioPipeline.mode
+        val effectiveMode =
+            resolveEffectiveAudioNormalizationMode(
+                requested = mode,
+                plan = activePlan,
+                selectedAudioIndex = hudState.selectedAudioIndex,
+                tracks = player.currentTracks,
+            )
+        if (previousRequested == mode && previousEffective == effectiveMode) return
         hudState = hudState.copy(audioNormalizationMode = mode)
-        audioPipeline.setMode(mode)
-        val crossesOffBoundary = (previous == AudioNormalizationMode.OFF) != (mode == AudioNormalizationMode.OFF)
+        audioPipeline.setMode(effectiveMode)
+        val crossesOffBoundary =
+            (previousEffective == AudioNormalizationMode.OFF) != (effectiveMode == AudioNormalizationMode.OFF)
         if (!crossesOffBoundary) return
-        if (mode != AudioNormalizationMode.OFF && needsSafeAudioReloadForNormalization()) {
+        if (effectiveMode != AudioNormalizationMode.OFF && needsSafeAudioReloadForNormalization()) {
             notifyAudioFormatSupportChangedOnPlaybackLooper()
             normalizationTriggeredSafeAudioForItem = activePlan.itemId
             safeAudioFallbackAttemptedForKey = "${activePlan.itemId}:${hudState.selectedAudioIndex ?: "any"}"
@@ -1783,7 +1880,7 @@ internal class PlayerController(
             )
             return
         }
-        if (mode == AudioNormalizationMode.OFF) {
+        if (effectiveMode == AudioNormalizationMode.OFF) {
             val shouldRecover = shouldReloadForPassthroughRecovery()
             if (normalizationTriggeredSafeAudioForItem == activePlan.itemId) {
                 normalizationTriggeredSafeAudioForItem = null
@@ -1847,28 +1944,70 @@ internal class PlayerController(
         return true
     }
 
-    private fun needsSafeAudioReloadForNormalization(): Boolean {
-        if (activePlan.playMethod != PlayMethod.DIRECT_PLAY) return false
+    private fun activeAudioLacksLocalDecoder(
+        plan: PlaybackPlan,
+        selectedAudioIndex: UInt?,
+        tracks: Tracks?,
+    ): Boolean {
         val decoderMimes = localAudioDecoderMimeTypes() ?: return false
         if (decoderMimes.isEmpty()) return false
         val selectedTrackMime =
-            collectTrackCandidates(player.currentTracks, C.TRACK_TYPE_AUDIO)
-                .firstOrNull { it.isSelected }
+            tracks
+                ?.let { collectTrackCandidates(it, C.TRACK_TYPE_AUDIO) }
+                ?.firstOrNull { it.isSelected }
                 ?.format
                 ?.sampleMimeType
         if (selectedTrackMime != null) {
             return !hasLocalAudioDecoder(selectedTrackMime, decoderMimes)
         }
         val selectedCodec =
-            hudState.selectedAudioIndex
-                ?.let { idx -> activePlan.audioTracks.firstOrNull { it.index == idx } }
+            selectedAudioIndex
+                ?.let { idx -> plan.audioTracks.firstOrNull { it.index == idx } }
                 ?.codecKind
+                ?: plan.audioTracks.firstOrNull { it.isDefault }?.codecKind
+                ?: plan.audioTracks.firstOrNull()?.codecKind
                 ?: return false
         return audioCodecMimeTypes(selectedCodec).none { hasLocalAudioDecoder(it, decoderMimes) }
     }
 
+    private fun resolveEffectiveAudioNormalizationMode(
+        requested: AudioNormalizationMode,
+        plan: PlaybackPlan,
+        selectedAudioIndex: UInt?,
+        tracks: Tracks?,
+    ): AudioNormalizationMode =
+        if (
+            requested != AudioNormalizationMode.OFF &&
+            plan.mode is PlaybackMode.OfflineOriginal &&
+            activeAudioLacksLocalDecoder(plan, selectedAudioIndex, tracks)
+        ) {
+            AudioNormalizationMode.OFF
+        } else {
+            requested
+        }
+
+    private fun syncOfflineOriginalAudioNormalization(
+        tracks: Tracks?,
+        selectedAudioIndex: UInt? = hudState.selectedAudioIndex,
+    ) {
+        if (activePlan.mode !is PlaybackMode.OfflineOriginal) return
+        val requested = hudState.audioNormalizationMode
+        if (requested == AudioNormalizationMode.OFF) return
+        val effective = resolveEffectiveAudioNormalizationMode(requested, activePlan, selectedAudioIndex, tracks)
+        if (audioPipeline.mode != effective) {
+            audioPipeline.setMode(effective)
+            if (!reconfigureAudioSinkAtCurrentPosition()) {
+                notifyAudioFormatSupportChangedOnPlaybackLooper()
+            }
+        }
+    }
+
+    private fun needsSafeAudioReloadForNormalization(): Boolean =
+        activePlan.mode == PlaybackMode.OnlineDirectPlay &&
+            activeAudioLacksLocalDecoder(activePlan, hudState.selectedAudioIndex, player.currentTracks)
+
     private fun shouldReloadForPassthroughRecovery(): Boolean {
-        if (activePlan.playMethod != PlayMethod.TRANSCODE) return false
+        if (activePlan.mode !is PlaybackMode.OnlineTranscode) return false
         if (activePlan.maxBitrateBps != null) return false
         if (transcodeFallbackAttemptedForItem == activePlan.itemId) return false
         val hasBurnInSubtitle =
@@ -2511,6 +2650,7 @@ internal class PlayerController(
     }
 
     fun openPicker(picker: PlayerPicker) {
+        if (picker == PlayerPicker.Quality && activePlan.mode.isOffline) return
         swallowKeyCodeUntilUp = null
         clearSpeedHoldBoost()
         commitPendingScrub()
@@ -2557,6 +2697,7 @@ internal class PlayerController(
     }
 
     fun openRemoteSubtitleSearch() {
+        if (activePlan.mode.isOffline) return
         swallowKeyCodeUntilUp = null
         clearSpeedHoldBoost()
         commitPendingScrub()
@@ -2571,15 +2712,17 @@ internal class PlayerController(
     }
 
     fun searchRemoteSubtitles(languageCode: String) {
+        if (activePlan.mode.isOffline) return
         hudGeneration += 1
         dispatch(AppEvent.SearchRemoteSubtitles(languageCode))
     }
 
     fun downloadRemoteSubtitle(subtitleId: String) {
+        if (activePlan.mode.isOffline) return
         hudGeneration += 1
         val preferTranscode =
             transcodeFallbackAttemptedForItem == activePlan.itemId ||
-                activePlan.playMethod == PlayMethod.TRANSCODE
+                activePlan.mode is PlaybackMode.OnlineTranscode
         val audioFallbackKey = "${activePlan.itemId}:${hudState.selectedAudioIndex ?: "any"}"
         val preferSafeAudio =
             safeAudioFallbackAttemptedForKey == audioFallbackKey ||
@@ -2605,6 +2748,7 @@ internal class PlayerController(
 
     fun selectBitrate(option: BitrateOption) {
         closePicker()
+        if (activePlan.mode.isOffline) return
         if (option.maxBitrateBps == activePlan.maxBitrateBps) return
         reloadCurrent(
             maxBitrateBps = option.maxBitrateBps,
@@ -2616,6 +2760,7 @@ internal class PlayerController(
 
     fun selectMediaVersion(version: MediaVersionOption) {
         closePicker()
+        if (activePlan.mode.isOffline) return
         if (closed || isReloading || version.id == activePlan.mediaSourceId) return
         reloadCurrent(
             maxBitrateBps = activePlan.maxBitrateBps,
@@ -2636,20 +2781,46 @@ internal class PlayerController(
         tracks: Tracks,
     ) {
         closePicker()
-        if (track.index == hudState.selectedAudioIndex) return
-        track.normalizedLanguage?.takeIf { it.isNotBlank() }?.let { language ->
-            persistManualSeriesTrackPreference(audioLanguage = language)
-        }
-        when (activePlan.playMethod) {
-            PlayMethod.DIRECT_PLAY -> {
+        if (closed || isReloading || track.index == hudState.selectedAudioIndex) return
+        val audioLanguage = track.normalizedLanguage?.takeIf { it.isNotBlank() }
+        when (activePlan.mode) {
+            is PlaybackMode.OfflineTranscoded -> Unit
+
+            PlaybackMode.OnlineDirectPlay,
+            is PlaybackMode.OfflineOriginal,
+            -> {
+                if (activePlan.mode is PlaybackMode.OfflineOriginal) {
+                    val nextEffective =
+                        resolveEffectiveAudioNormalizationMode(
+                            requested = hudState.audioNormalizationMode,
+                            plan = activePlan,
+                            selectedAudioIndex = track.index,
+                            tracks = null,
+                        )
+                    if (nextEffective != audioPipeline.mode) {
+                        audioPipeline.setMode(nextEffective)
+                        appliedInitialAudioForLoadTag = null
+                        pendingTrackReloadForLoadTag = null
+                        hudState = hudState.copy(selectedAudioIndex = track.index)
+                        audioLanguage?.let { persistManualSeriesTrackPreference(audioLanguage = it) }
+                        bumpHud()
+                        reportCurrentTrackSelection()
+                        if (!reconfigureAudioSinkAtCurrentPosition()) {
+                            notifyAudioFormatSupportChangedOnPlaybackLooper()
+                        }
+                        return
+                    }
+                }
                 val requireDistinct = hudState.selectedAudioIndex != null
                 if (applyAudioTrack(tracks, track, requireUnselected = requireDistinct)) {
                     appliedInitialAudioForLoadTag = activeLoadTag
                     pendingTrackReloadForLoadTag = null
                     hudState = hudState.copy(selectedAudioIndex = track.index)
+                    audioLanguage?.let { persistManualSeriesTrackPreference(audioLanguage = it) }
                     bumpHud()
                     reportCurrentTrackSelection()
-                } else {
+                } else if (!activePlan.mode.isOffline) {
+                    audioLanguage?.let { persistManualSeriesTrackPreference(audioLanguage = it) }
                     safeAudioFallbackAttemptedForKey = "${activePlan.itemId}:${track.index}"
                     pendingTrackReloadForLoadTag = activeLoadTag
                     reloadCurrent(
@@ -2663,7 +2834,8 @@ internal class PlayerController(
                 }
             }
 
-            PlayMethod.TRANSCODE -> {
+            is PlaybackMode.OnlineTranscode -> {
+                audioLanguage?.let { persistManualSeriesTrackPreference(audioLanguage = it) }
                 pendingTrackReloadForLoadTag = activeLoadTag
                 reloadCurrent(
                     maxBitrateBps = activePlan.maxBitrateBps,
@@ -2697,34 +2869,33 @@ internal class PlayerController(
                 SubtitleSelection.Off -> null
                 is SubtitleSelection.Track -> activePlan.subtitleTracks.firstOrNull { it.index == selection.index } ?: return
             }
-        val targetMode = targetTrack?.let { classifySubtitlePlaybackMode(activePlan.playMethod, it) }
+        val targetMode = targetTrack?.let { classifySubtitlePlaybackMode(activePlan.mode, it) }
+        val seriesSubtitlePreference =
+            when (selection) {
+                SubtitleSelection.Off -> {
+                    SeriesSubtitlePreference.Off
+                }
 
-        when (selection) {
-            SubtitleSelection.Off -> {
-                persistManualSeriesTrackPreference(subtitle = SeriesSubtitlePreference.Off)
-            }
-
-            is SubtitleSelection.Track -> {
-                targetTrack?.normalizedLanguage?.takeIf { it.isNotBlank() }?.let { language ->
-                    persistManualSeriesTrackPreference(
-                        subtitle =
-                            SeriesSubtitlePreference.Track(
-                                language = language,
-                                forced = targetTrack.isForced,
-                            ),
-                    )
+                is SubtitleSelection.Track -> {
+                    targetTrack?.normalizedLanguage?.takeIf { it.isNotBlank() }?.let { language ->
+                        SeriesSubtitlePreference.Track(
+                            language = language,
+                            forced = targetTrack.isForced,
+                        )
+                    }
                 }
             }
-        }
 
         if (
             currentMode == SubtitlePlaybackMode.ServerBurnIn ||
             targetMode == SubtitlePlaybackMode.ServerBurnIn ||
             targetMode == SubtitlePlaybackMode.Unsupported
         ) {
+            if (activePlan.mode.isOffline) return
+            seriesSubtitlePreference?.let { persistManualSeriesTrackPreference(subtitle = it) }
             val canRenegotiateEmbedded =
                 targetTrack != null &&
-                    activePlan.playMethod == PlayMethod.TRANSCODE &&
+                    activePlan.mode is PlaybackMode.OnlineTranscode &&
                     targetTrack.delivery == SubtitleDelivery.EMBEDDED &&
                     targetTrack.directPlaySupported
             val forceBurnIn = targetMode == SubtitlePlaybackMode.Unsupported && !canRenegotiateEmbedded
@@ -2745,6 +2916,7 @@ internal class PlayerController(
 
         when (selection) {
             SubtitleSelection.Off -> {
+                seriesSubtitlePreference?.let { persistManualSeriesTrackPreference(subtitle = it) }
                 pendingTrackReloadForLoadTag = null
                 pendingSubtitleReportAfterBind = false
                 if (isTextTrackTypeDisabled()) {
@@ -2760,12 +2932,13 @@ internal class PlayerController(
                 val candidate =
                     findMatchingSubtitleCandidate(
                         tracks = tracks,
-                        playMethod = activePlan.playMethod,
+                        mode = activePlan.mode,
                         planTracks = activePlan.subtitleTracks,
                         target = track,
                     )
                 when {
                     candidate != null -> {
+                        seriesSubtitlePreference?.let { persistManualSeriesTrackPreference(subtitle = it) }
                         pendingTrackReloadForLoadTag = null
                         pendingSubtitleReportAfterBind = false
                         if (isTextTrackTypeDisabled() || !candidate.isSelected) {
@@ -2776,6 +2949,7 @@ internal class PlayerController(
                     }
 
                     shouldWaitForClientSideSubtitle(track, tracks, isMediaReady) -> {
+                        seriesSubtitlePreference?.let { persistManualSeriesTrackPreference(subtitle = it) }
                         pendingTrackReloadForLoadTag = null
                         pendingSubtitleReportAfterBind = true
                         subtitleCues.cues = emptyList()
@@ -2783,8 +2957,10 @@ internal class PlayerController(
                     }
 
                     else -> {
+                        if (activePlan.mode.isOffline) return
+                        seriesSubtitlePreference?.let { persistManualSeriesTrackPreference(subtitle = it) }
                         val canRenegotiateHls =
-                            activePlan.playMethod == PlayMethod.TRANSCODE &&
+                            activePlan.mode is PlaybackMode.OnlineTranscode &&
                                 track.delivery == SubtitleDelivery.HLS &&
                                 activePlan.selectedSubtitle != selection
                         val forceBurnIn = !canRenegotiateHls
@@ -3081,6 +3257,9 @@ internal class PlayerController(
                         timeline.durationMs = player.duration
                     }
                     val nextError = if (playbackState == Player.STATE_READY) null else hudState.playbackError
+                    if (playbackState == Player.STATE_READY) {
+                        lastPlaybackError = null
+                    }
                     if (hudState.isBuffering != buffering || hudState.playbackError != nextError) {
                         hudState =
                             hudState.copy(
@@ -3344,7 +3523,7 @@ internal class PlayerController(
         clearScrubState()
         val errorMessage = error.localizedMessage ?: error.errorCodeName
         val fallbackToTranscode =
-            activePlan.playMethod == PlayMethod.DIRECT_PLAY &&
+            activePlan.mode == PlaybackMode.OnlineDirectPlay &&
                 transcodeFallbackAttemptedForItem != activePlan.itemId &&
                 shouldFallbackToTranscode(error)
         if (fallbackToTranscode) {
@@ -3378,10 +3557,11 @@ internal class PlayerController(
         } else {
             Log.e(
                 TAG,
-                "Playback failed (${error.errorCodeName}) for ${activePlan.itemId} via ${activePlan.playMethod}",
+                "Playback failed (${error.errorCodeName}) for ${activePlan.itemId} via ${activePlan.mode}",
                 error,
             )
             pendingFallbackErrorMessage = null
+            lastPlaybackError = error
             hudState =
                 hudState.copy(
                     isBuffering = false,
@@ -3403,6 +3583,7 @@ internal class PlayerController(
         playWhenReady: Boolean = true,
     ) {
         initialPlanLoaded = true
+        lastPlaybackError = null
         nextLoadSequence += 1L
         val loadTag = PlaybackLoadTag(playSessionId = plan.playSessionId, sequence = nextLoadSequence)
         activeLoadTag = loadTag
@@ -3410,7 +3591,9 @@ internal class PlayerController(
         mediaReadyForLoadTag = null
         pendingTrackReloadForLoadTag = null
         pendingSubtitleReportAfterBind = false
-        httpFactory.setDefaultRequestProperties(mapOf(AUTH_HEADER_NAME to plan.authHeader))
+        httpFactory.setDefaultRequestProperties(
+            if (plan.authHeader.isNotBlank()) mapOf(AUTH_HEADER_NAME to plan.authHeader) else emptyMap(),
+        )
 
         val localizedContext = AppLocaleManager.localizedContext(appContext)
         val subtitles =
@@ -3443,7 +3626,7 @@ internal class PlayerController(
                 .setTag(loadTag)
                 .setMediaMetadata(buildPlaybackMediaMetadata(appContext, plan))
                 .setSubtitleConfigurations(subtitles)
-        if (plan.isHls) {
+        if (plan.mode.isHls) {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
 
@@ -3613,11 +3796,15 @@ internal class PlayerController(
             mediaReadyForLoadTag = activeLoadTag
         }
         if (reconcileInitialAudio(tracks)) return
+        syncOfflineOriginalAudioNormalization(tracks = tracks)
         reconcileSubtitles(tracks = tracks, isMediaReady = isMediaReady)
     }
 
     private fun reconcileInitialAudio(tracks: Tracks): Boolean {
-        if (activePlan.playMethod != PlayMethod.DIRECT_PLAY) return false
+        when (activePlan.mode) {
+            is PlaybackMode.OnlineTranscode, is PlaybackMode.OfflineTranscoded -> return false
+            PlaybackMode.OnlineDirectPlay, is PlaybackMode.OfflineOriginal -> Unit
+        }
         val loadTag = activeLoadTag ?: return false
         if (appliedInitialAudioForLoadTag == loadTag) return false
 
@@ -3631,24 +3818,27 @@ internal class PlayerController(
                 activePlan.audioTracks.firstOrNull { it.index == idx }
             }
         if (audioCandidates.none { it.isSupported }) {
-            val fallbackKey = "${activePlan.itemId}:${initialAudio ?: "any"}"
-            if (safeAudioFallbackAttemptedForKey != fallbackKey) {
-                safeAudioFallbackAttemptedForKey = fallbackKey
-                pendingTrackReloadForLoadTag = loadTag
-                reloadCurrent(
-                    maxBitrateBps = activePlan.maxBitrateBps,
-                    audioStreamIndex = initialAudio,
-                    subtitleSelection = hudState.selectedSubtitle,
-                    persistBitrate = false,
-                    forceSafeAudio = true,
-                    forceTranscode = selectedAudioTrack?.codecKind.isSafeFallbackCodec(),
-                    positionOverrideMs = retryPositionMs(),
-                )
-                return true
+            if (!activePlan.mode.isOffline) {
+                val fallbackKey = "${activePlan.itemId}:${initialAudio ?: "any"}"
+                if (safeAudioFallbackAttemptedForKey != fallbackKey) {
+                    safeAudioFallbackAttemptedForKey = fallbackKey
+                    pendingTrackReloadForLoadTag = loadTag
+                    reloadCurrent(
+                        maxBitrateBps = activePlan.maxBitrateBps,
+                        audioStreamIndex = initialAudio,
+                        subtitleSelection = hudState.selectedSubtitle,
+                        persistBitrate = false,
+                        forceSafeAudio = true,
+                        forceTranscode = selectedAudioTrack?.codecKind.isSafeFallbackCodec(),
+                        positionOverrideMs = retryPositionMs(),
+                    )
+                    return true
+                }
             }
         } else if (
             selectedAudioTrack != null &&
-            !applyAudioTrack(tracks, selectedAudioTrack)
+            !applyAudioTrack(tracks, selectedAudioTrack) &&
+            !activePlan.mode.isOffline
         ) {
             val fallbackKey = "${activePlan.itemId}:${selectedAudioTrack.index}"
             if (safeAudioFallbackAttemptedForKey != fallbackKey) {
@@ -3682,7 +3872,7 @@ internal class PlayerController(
             val action =
                 reconcileSubtitleSelection(
                     desiredSelection = desired,
-                    playMethod = activePlan.playMethod,
+                    mode = activePlan.mode,
                     planTracks = activePlan.subtitleTracks,
                     tracks = tracks,
                     textTracksDisabled = isTextTrackTypeDisabled(),
@@ -3719,7 +3909,7 @@ internal class PlayerController(
             is SubtitleReconcileAction.ReloadForBurnIn -> {
                 val targetTrack = activePlan.subtitleTracks.firstOrNull { it.index == action.selection.index }
                 val canRenegotiateHls =
-                    activePlan.playMethod == PlayMethod.TRANSCODE &&
+                    activePlan.mode is PlaybackMode.OnlineTranscode &&
                         targetTrack?.delivery == SubtitleDelivery.HLS &&
                         activePlan.selectedSubtitle != action.selection
                 val forceBurnIn = !canRenegotiateHls
@@ -3776,22 +3966,6 @@ internal class PlayerController(
     }
 
     private fun isTextTrackTypeDisabled(): Boolean = C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes
-
-    private fun subtitlePlaybackModeFor(
-        plan: PlaybackPlan,
-        selection: SubtitleSelection,
-    ): SubtitlePlaybackMode? =
-        when (selection) {
-            SubtitleSelection.Off -> {
-                null
-            }
-
-            is SubtitleSelection.Track -> {
-                plan.subtitleTracks
-                    .firstOrNull { it.index == selection.index }
-                    ?.let { classifySubtitlePlaybackMode(plan.playMethod, it) }
-            }
-        }
 
     private fun subtitleFallbackKey(
         plan: PlaybackPlan,
@@ -4542,6 +4716,7 @@ internal fun buildPlaybackMediaMetadata(
         durationMs = plan.durationMs,
         artworkUrl = plan.artworkUrl,
         mediaType = resolveMediaMetadataType(plan),
+        allowLocalFileArtwork = plan.mode.isOffline,
     )
 
 internal fun buildMediaMetadata(
@@ -4552,6 +4727,7 @@ internal fun buildMediaMetadata(
     artworkUrl: String?,
     mediaType: Int,
     deviceName: String? = null,
+    allowLocalFileArtwork: Boolean = false,
 ): MediaMetadata {
     val localizedContext = AppLocaleManager.localizedContext(context)
     val baseTitle = title.trim().takeIf { it.isNotEmpty() }
@@ -4644,7 +4820,7 @@ internal fun buildMediaMetadata(
     if (safeDurationMs != null) {
         builder.setDurationMs(safeDurationMs)
     }
-    parseArtworkUri(artworkUrl)?.let(builder::setArtworkUri)
+    parseArtworkUri(artworkUrl, allowLocalFile = allowLocalFileArtwork)?.let(builder::setArtworkUri)
     return builder.build()
 }
 
@@ -4710,11 +4886,15 @@ private fun formatEpisodeCode(
         }
     }
 
-private fun parseArtworkUri(artworkUrl: String?): Uri? {
+internal fun parseArtworkUri(
+    artworkUrl: String?,
+    allowLocalFile: Boolean = false,
+): Uri? {
     val trimmed = artworkUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     val uri = trimmed.toUri()
     val scheme = uri.scheme?.lowercase(Locale.ROOT)
-    return if (scheme == "http" || scheme == "https") uri else null
+    val allowed = scheme == "http" || scheme == "https" || (allowLocalFile && scheme == "file")
+    return if (allowed) uri else null
 }
 
 @OptIn(UnstableApi::class)
@@ -4762,6 +4942,19 @@ internal fun resolvePlaybackLoopMode(
         isLifecycleStarted || isPlaying -> PlaybackLoopMode.Active
         else -> PlaybackLoopMode.Paused
     }
+
+internal fun isMissingLocalFilePlaybackError(error: PlaybackException?): Boolean {
+    if (error == null) return false
+    if (error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) return true
+    var cause: Throwable? = error.cause
+    var depth = 0
+    while (cause != null && depth < 8) {
+        if (cause is FileNotFoundException) return true
+        cause = cause.cause
+        depth += 1
+    }
+    return false
+}
 
 internal fun shouldFallbackToTranscode(error: PlaybackException): Boolean =
     when (error.errorCode) {
@@ -5224,9 +5417,10 @@ private fun buildExoPlayer(
     httpFactory: DefaultHttpDataSource.Factory,
     audioPipeline: AudioNormalizationPipeline,
 ): ExoPlayer {
+    val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
     val mediaSourceFactory =
         DefaultMediaSourceFactory(context)
-            .setDataSourceFactory(httpFactory)
+            .setDataSourceFactory(dataSourceFactory)
 
     val renderersFactory =
         ButterfinRenderersFactory(context, audioPipeline)
@@ -5356,7 +5550,7 @@ internal fun findMatchingAudioCandidate(
 
 private fun findMatchingSubtitleCandidate(
     tracks: Tracks,
-    playMethod: PlayMethod,
+    mode: PlaybackMode,
     planTracks: List<SubtitleTrack>,
     target: SubtitleTrack,
 ): TrackCandidate? {
@@ -5365,13 +5559,13 @@ private fun findMatchingSubtitleCandidate(
 
     if (target.delivery == SubtitleDelivery.EXTERNAL) {
         val expectedId = "$EXTERNAL_SUBTITLE_ID_PREFIX${target.index}"
-        return candidates.firstOrNull { it.format.id == expectedId }
+        return candidates.firstOrNull { matchesExternalSubtitleFormatId(it.format.id, expectedId) }
     }
 
     val embeddedCandidates =
         candidates
             .filter { candidate ->
-                if (candidate.format.id?.startsWith(EXTERNAL_SUBTITLE_ID_PREFIX) == true) {
+                if (isExternalSubtitleFormatId(candidate.format.id)) {
                     return@filter false
                 }
                 val mime = candidate.format.sampleMimeType?.lowercase(Locale.ROOT)
@@ -5385,7 +5579,7 @@ private fun findMatchingSubtitleCandidate(
     val embeddedPlanTracks =
         planTracks.filter {
             it.delivery != SubtitleDelivery.EXTERNAL &&
-                classifySubtitlePlaybackMode(playMethod, it) == SubtitlePlaybackMode.ClientSide
+                classifySubtitlePlaybackMode(mode, it) == SubtitlePlaybackMode.ClientSide
         }
     val targetOrdinal = embeddedPlanTracks.indexOfFirst { it.index == target.index }
     val targetLang = target.normalizedLanguage
@@ -5478,6 +5672,30 @@ private fun findMatchingSubtitleCandidate(
     }
 }
 
+private fun externalSubtitleIdStart(formatId: String): Int {
+    val colon = formatId.indexOf(':')
+    if (colon <= 0) return 0
+    for (i in 0 until colon) {
+        if (formatId[i] !in '0'..'9') return 0
+    }
+    return colon + 1
+}
+
+internal fun matchesExternalSubtitleFormatId(
+    formatId: String?,
+    expectedId: String,
+): Boolean {
+    if (formatId.isNullOrEmpty()) return false
+    val start = externalSubtitleIdStart(formatId)
+    return formatId.length - start == expectedId.length &&
+        formatId.regionMatches(start, expectedId, 0, expectedId.length)
+}
+
+internal fun isExternalSubtitleFormatId(formatId: String?): Boolean {
+    if (formatId.isNullOrEmpty()) return false
+    return formatId.startsWith(EXTERNAL_SUBTITLE_ID_PREFIX, startIndex = externalSubtitleIdStart(formatId))
+}
+
 private fun hasTrackWithId(
     tracks: Tracks,
     trackType: Int,
@@ -5486,7 +5704,7 @@ private fun hasTrackWithId(
     for (group in tracks.groups) {
         if (group.type != trackType) continue
         for (i in 0 until group.length) {
-            if (group.getTrackFormat(i).id == id) {
+            if (matchesExternalSubtitleFormatId(group.getTrackFormat(i).id, id)) {
                 return true
             }
         }

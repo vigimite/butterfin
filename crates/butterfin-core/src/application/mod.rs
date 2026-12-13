@@ -5,12 +5,14 @@ use crate::domain::{ActiveSession, ButterfinError, LocalStore, MediaServer, Serv
 
 mod auth;
 mod catalog;
+mod downloads;
 mod playback;
 mod remote;
 mod settings;
 
 pub(crate) use auth::AuthService;
 pub(crate) use catalog::CatalogService;
+pub(crate) use downloads::DownloadService;
 pub(crate) use playback::PlaybackService;
 pub(crate) use remote::RemoteControlService;
 pub(crate) use settings::SettingsService;
@@ -35,8 +37,7 @@ where
         Ok(value) => Ok((value, session)),
         Err(err) => match err {
             ButterfinError::Network { .. } => {
-                if let Some(latest) = store.session()?
-                    && latest.account_id == session.account_id
+                if let Some(latest) = store.account_session(&session.account_id)?
                     && latest.server_id == session.server_id
                     && latest.server_url != session.server_url
                 {
@@ -81,28 +82,34 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
+    use tokio::sync::watch;
+
     use super::*;
     use crate::domain::{
         AccentPalette, ActiveSession, AppSettings, AudioCodec, AudioCodecPreference,
         AudioNormalizationMode, AudioTrack, ButterfinError, CardAspect, CardClickAction,
-        DateFormatPreference, DeviceIdentity, DiscoveredServer, DisplayProfile, EpisodeItem,
-        FavoritesFeed, GenreQuery, HdrCapabilities, HomeFeed, HomeLayoutPreferences,
-        HomeSectionConfig, HomeSectionId, IdleBackdropItem, ImageWidths, ItemDetail, ItemId,
-        ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions,
-        LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery,
-        LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences, LocalStore,
-        MatchFrameRateMode, MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer,
-        MediaStreamInfo, PlayMethod, PlaybackEvent, PlaybackOptions, PlaybackPlan, PlaybackReport,
-        PlaybackRequest, PublicUser, QuickConnectAuthorizeOutcome, QuickConnectSession,
-        QuickConnectStatus, RailKind, RemoteGeneralCommand, RemotePlaystateCommand, RemoteSession,
-        RemoteSubtitleQuery, RemoteSubtitleResult, SavedAccount, SavedServer, SearchQuery,
-        SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesOverview,
-        SeriesSubtitlePreference, SeriesTrackPreference, ServerEndpointKind, ServerEndpoints,
-        ServerInfo, ServerUrl, SortOrder, StartupBehavior, StoredAccountPin, SubtitleBackground,
-        SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge, SubtitleMode,
-        SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle, SubtitleTrack,
-        TimeFormatPreference, VideoCodec, VideoCodecPreference, WatchStatusFilter,
-        resolve_endpoint_kind, rewrite_url_base,
+        DateFormatPreference, DeviceIdentity, DiscoveredServer, DisplayProfile,
+        DownloadDeleteQuery, DownloadFailureReason, DownloadPlanRequest, DownloadQuality,
+        DownloadStatus, DownloadSummaryRow, DownloadTransferProgress, EpisodeItem, FavoritesFeed,
+        GenreQuery, HdrCapabilities, HomeFeed, HomeLayoutPreferences, HomeSectionConfig,
+        HomeSectionId, IdleBackdropItem, ImageWidths, ItemDetail, ItemId, ItemMetadata,
+        ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryFilters,
+        LibraryKind, LibraryPage, LibraryPageRequest, LibraryQuery, LibraryScanStatus,
+        LibrarySortBy, LibrarySummary, LibraryViewPreferences, LocalStore, MatchFrameRateMode,
+        MediaBadges, MediaCard, MediaKind, MediaRail, MediaServer, MediaStreamInfo,
+        OfflineItemSnapshot, PendingPlaybackReport, PlayMethod, PlaybackEvent, PlaybackMode,
+        PlaybackOptions, PlaybackPlan, PlaybackPreference, PlaybackReport, PlaybackRequest,
+        PublicUser, QuickConnectAuthorizeOutcome, QuickConnectSession, QuickConnectStatus,
+        RailKind, ReconcileDownloadRow, RemoteGeneralCommand, RemotePlaystateCommand,
+        RemoteSession, RemoteSubtitleQuery, RemoteSubtitleResult, SavedAccount, SavedServer,
+        SearchQuery, SearchScope, SegmentSkipMode, SegmentSkipPreferences, SeriesDownloadCandidate,
+        SeriesOverview, SeriesSubtitlePreference, SeriesTrackPreference, ServerDownloadPlan,
+        ServerEndpointKind, ServerEndpoints, ServerInfo, ServerItemUserData, ServerUrl, SortOrder,
+        StartupBehavior, StoredAccountPin, StoredDownload, StreamFileOutcome, StreamFileRequest,
+        SubtitleBackground, SubtitleCodec, SubtitleColor, SubtitleDelivery, SubtitleEdge,
+        SubtitleMode, SubtitlePosition, SubtitleSelection, SubtitleSize, SubtitleStyle,
+        SubtitleTrack, TimeFormatPreference, TransferError, TransferProgressCallback, VideoCodec,
+        VideoCodecPreference, WatchStatusFilter, resolve_endpoint_kind, rewrite_url_base,
     };
 
     fn make_test_session(
@@ -152,6 +159,42 @@ mod tests {
             let mut ts = self.next_ts.lock().unwrap();
             *ts += 1;
             *ts
+        }
+
+        fn rewrite_server_avatars(&self, server_id: &str, old_url: &str, new_url: &str) {
+            if old_url == new_url {
+                return;
+            }
+            for (session, _) in self.accounts.lock().unwrap().values_mut() {
+                if session.server_id == server_id
+                    && let Some(ref avatar) = session.avatar_url
+                    && let Some(rewritten) = rewrite_url_base(avatar, &[old_url], new_url)
+                {
+                    session.avatar_url = Some(rewritten);
+                }
+            }
+        }
+
+        fn purge_account_state(&self, account_id: &str, server_id: &str, user_id: &str) {
+            self.pins.lock().unwrap().remove(account_id);
+            self.home_layouts.lock().unwrap().remove(account_id);
+            let prefix = format!("{server_id}:{user_id}:");
+            self.cache
+                .lock()
+                .unwrap()
+                .retain(|key, _| !key.starts_with(&prefix));
+            self.library_views
+                .lock()
+                .unwrap()
+                .retain(|(srv, usr, _), _| srv != server_id || usr != user_id);
+            self.series_track_prefs
+                .lock()
+                .unwrap()
+                .retain(|(acc, _), _| acc != account_id);
+            let mut active = self.active_account_id.lock().unwrap();
+            if active.as_deref() == Some(account_id) {
+                *active = None;
+            }
         }
     }
 
@@ -347,19 +390,7 @@ mod tests {
             server.active_endpoint_kind = resolve_endpoint_kind(active_url, local_url, remote_url);
             let saved = server.clone();
             drop(servers);
-
-            if old_url != active_url.as_str() {
-                let mut accounts = self.accounts.lock().unwrap();
-                for (session, _) in accounts.values_mut() {
-                    if session.server_id == server_id
-                        && let Some(ref avatar) = session.avatar_url
-                        && let Some(rewritten) =
-                            rewrite_url_base(avatar, &[old_url.as_str()], active_url.as_str())
-                    {
-                        session.avatar_url = Some(rewritten);
-                    }
-                }
-            }
+            self.rewrite_server_avatars(server_id, &old_url, active_url.as_str());
             Ok(saved)
         }
 
@@ -393,18 +424,7 @@ mod tests {
                 }
                 old
             };
-            if old_url != active_url.as_str() {
-                let mut accounts = self.accounts.lock().unwrap();
-                for (session, _) in accounts.values_mut() {
-                    if session.server_id == server_id
-                        && let Some(ref avatar) = session.avatar_url
-                        && let Some(rewritten) =
-                            rewrite_url_base(avatar, &[old_url.as_str()], active_url.as_str())
-                    {
-                        session.avatar_url = Some(rewritten);
-                    }
-                }
-            }
+            self.rewrite_server_avatars(server_id, &old_url, active_url.as_str());
             self.session()
         }
 
@@ -436,28 +456,11 @@ mod tests {
         }
 
         fn remove_account(&self, account_id: &str) -> Result<(), ButterfinError> {
-            let removed = self.accounts.lock().unwrap().remove(account_id);
-            self.pins.lock().unwrap().remove(account_id);
-            self.home_layouts.lock().unwrap().remove(account_id);
-            let Some((session, _)) = removed else {
-                return Ok(());
-            };
-            let prefix = format!("{}:{}:", session.server_id, session.user_id);
-            self.cache
-                .lock()
-                .unwrap()
-                .retain(|key, _| !key.starts_with(&prefix));
-            self.library_views
-                .lock()
-                .unwrap()
-                .retain(|(srv, usr, _), _| srv != &session.server_id || usr != &session.user_id);
-            self.series_track_prefs
-                .lock()
-                .unwrap()
-                .retain(|(acc, _), _| acc != account_id);
-            let mut active = self.active_account_id.lock().unwrap();
-            if active.as_deref() == Some(account_id) {
-                *active = None;
+            if let Some((session, _)) = self.accounts.lock().unwrap().remove(account_id) {
+                self.purge_account_state(account_id, &session.server_id, &session.user_id);
+            } else {
+                self.pins.lock().unwrap().remove(account_id);
+                self.home_layouts.lock().unwrap().remove(account_id);
             }
             Ok(())
         }
@@ -496,51 +499,15 @@ mod tests {
                     .then_with(|| a.username.cmp(&b.username))
                     .then_with(|| a.account_id.cmp(&b.account_id))
             });
-            let removed_accounts: Vec<ActiveSession> = removed_entries
-                .into_iter()
-                .map(|(_, session)| session)
-                .collect();
-            {
-                let mut pins = self.pins.lock().unwrap();
-                for session in &removed_accounts {
-                    pins.remove(&session.account_id);
-                }
-            }
-            {
-                let mut layouts = self.home_layouts.lock().unwrap();
-                for session in &removed_accounts {
-                    layouts.remove(&session.account_id);
-                }
-            }
-            {
-                let mut cache = self.cache.lock().unwrap();
-                for session in &removed_accounts {
-                    let prefix = format!("{}:{}:", session.server_id, session.user_id);
-                    cache.retain(|key, _| !key.starts_with(&prefix));
-                }
+            let removed_accounts: Vec<ActiveSession> =
+                removed_entries.into_iter().map(|(_, s)| s).collect();
+            for session in &removed_accounts {
+                self.purge_account_state(&session.account_id, &session.server_id, &session.user_id);
             }
             self.library_views
                 .lock()
                 .unwrap()
                 .retain(|(srv, _, _), _| srv != server_id);
-            self.series_track_prefs
-                .lock()
-                .unwrap()
-                .retain(|(acc, _), _| {
-                    !removed_accounts
-                        .iter()
-                        .any(|session| session.account_id == *acc)
-                });
-            {
-                let mut active = self.active_account_id.lock().unwrap();
-                if active.as_deref().is_some_and(|id| {
-                    removed_accounts
-                        .iter()
-                        .any(|session| session.account_id == id)
-                }) {
-                    *active = None;
-                }
-            }
             self.servers.lock().unwrap().remove(server_id);
             Ok(removed_accounts)
         }
@@ -729,6 +696,130 @@ mod tests {
                     .unwrap()
                     .retain(|key, _| !key.starts_with(&prefix));
             }
+            Ok(())
+        }
+
+        fn download_summaries_for_account(
+            &self,
+            _: &str,
+        ) -> Result<Vec<DownloadSummaryRow>, ButterfinError> {
+            Ok(Vec::new())
+        }
+        fn downloads_for_account(&self, _: &str) -> Result<Vec<StoredDownload>, ButterfinError> {
+            Ok(Vec::new())
+        }
+        fn downloads_for_series(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<Vec<StoredDownload>, ButterfinError> {
+            Ok(Vec::new())
+        }
+        fn completed_reconcile_rows(&self) -> Result<Vec<ReconcileDownloadRow>, ButterfinError> {
+            Ok(Vec::new())
+        }
+        fn download_by_id(&self, _: &str) -> Result<Option<StoredDownload>, ButterfinError> {
+            Ok(None)
+        }
+        fn download_for_item(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<StoredDownload>, ButterfinError> {
+            Ok(None)
+        }
+        fn next_queued_download_id(&self, _: &str) -> Result<Option<String>, ButterfinError> {
+            Ok(None)
+        }
+        fn all_download_ids(&self) -> Result<Vec<String>, ButterfinError> {
+            Ok(Vec::new())
+        }
+        fn download_ids_for_account(&self, _: &str) -> Result<Vec<String>, ButterfinError> {
+            Ok(Vec::new())
+        }
+        fn download_ids_for_server(&self, _: &str) -> Result<Vec<String>, ButterfinError> {
+            Ok(Vec::new())
+        }
+        fn upsert_downloads(&self, _: &[StoredDownload]) -> Result<Vec<String>, ButterfinError> {
+            Ok(Vec::new())
+        }
+        fn update_download_status(
+            &self,
+            _: &str,
+            _: DownloadStatus,
+            _: DownloadStatus,
+            _: Option<DownloadFailureReason>,
+        ) -> Result<bool, ButterfinError> {
+            Ok(false)
+        }
+        fn set_account_downloads_paused(&self, _: &str, _: bool) -> Result<u32, ButterfinError> {
+            Ok(0)
+        }
+        fn update_download_transfer_progress(
+            &self,
+            _: &str,
+            _: &DownloadTransferProgress,
+        ) -> Result<bool, ButterfinError> {
+            Ok(false)
+        }
+        fn mark_download_completed(
+            &self,
+            _: &str,
+            _: &str,
+            _: u64,
+            _: &str,
+            _: bool,
+            _: &OfflineItemSnapshot,
+        ) -> Result<bool, ButterfinError> {
+            Ok(false)
+        }
+        fn clear_download_poster(&self, _: &str) -> Result<(), ButterfinError> {
+            Ok(())
+        }
+        fn update_download_playback_state(
+            &self,
+            _: &str,
+            _: &str,
+            _: u64,
+            _: bool,
+            _: bool,
+        ) -> Result<(), ButterfinError> {
+            Ok(())
+        }
+        fn record_offline_playback(&self, _: &PendingPlaybackReport) -> Result<(), ButterfinError> {
+            Ok(())
+        }
+        fn apply_server_playback_state_if_unchanged(
+            &self,
+            _: &str,
+            _: &str,
+            _: i64,
+            _: u64,
+            _: bool,
+        ) -> Result<bool, ButterfinError> {
+            Ok(false)
+        }
+        fn reset_stale_downloading_to_queued(&self, _: &[String]) -> Result<u32, ButterfinError> {
+            Ok(0)
+        }
+        fn reorder_downloads(&self, _: &str, _: &[String]) -> Result<(), ButterfinError> {
+            Ok(())
+        }
+        fn delete_downloads(
+            &self,
+            _: DownloadDeleteQuery<'_>,
+        ) -> Result<Vec<String>, ButterfinError> {
+            Ok(Vec::new())
+        }
+        fn pending_playback_reports(&self) -> Result<Vec<PendingPlaybackReport>, ButterfinError> {
+            Ok(Vec::new())
+        }
+        fn delete_pending_playback_report(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<i64>,
+        ) -> Result<(), ButterfinError> {
             Ok(())
         }
     }
@@ -1050,6 +1141,7 @@ mod tests {
                     kind: RailKind::ContinueWatching,
                     items: vec![sample_card("mov-1")],
                 }],
+                is_offline: false,
             }))
         }
 
@@ -1333,8 +1425,7 @@ mod tests {
                     subtitle: Some(ItemSubtitle::Year { year: 2021 }),
                     stream_url: "https://jf.local/Videos/mov-1/stream".into(),
                     auth_header: "MediaBrowser ...".into(),
-                    play_method: PlayMethod::DirectPlay,
-                    is_hls: false,
+                    mode: PlaybackMode::OnlineDirectPlay,
                     resume_position_ms: 95_000,
                     duration_ms: Some(9_300_000),
                     audio_tracks: Vec::new(),
@@ -1616,6 +1707,75 @@ mod tests {
                 });
             }
             Ok(())
+        }
+
+        async fn download_plan(
+            &self,
+            _: &ActiveSession,
+            _: &DeviceIdentity,
+            _: &DownloadPlanRequest,
+            _: ImageWidths,
+        ) -> Result<ServerDownloadPlan, ButterfinError> {
+            Err(ButterfinError::Storage {
+                reason: "unused".into(),
+            })
+        }
+        async fn series_download_candidates(
+            &self,
+            _: &ActiveSession,
+            _: &DeviceIdentity,
+            _: &ItemId,
+            _: Option<&ItemId>,
+            _: HdrCapabilities,
+            _: &AudioCodecPreference,
+            _: &VideoCodecPreference,
+        ) -> Result<Vec<SeriesDownloadCandidate>, ButterfinError> {
+            Ok(Vec::new())
+        }
+        async fn stop_active_encoding(
+            &self,
+            _: &ActiveSession,
+            _: &DeviceIdentity,
+            _: &str,
+        ) -> Result<(), ButterfinError> {
+            Ok(())
+        }
+        async fn items_user_data(
+            &self,
+            _: &ActiveSession,
+            _: &DeviceIdentity,
+            _: &[String],
+        ) -> Result<HashMap<String, ServerItemUserData>, ButterfinError> {
+            Ok(HashMap::new())
+        }
+        async fn update_item_resume_position(
+            &self,
+            _: &ActiveSession,
+            _: &DeviceIdentity,
+            _: &ItemId,
+            _: u64,
+        ) -> Result<(), ButterfinError> {
+            Ok(())
+        }
+        async fn fetch_download_bytes(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: &mut watch::Receiver<bool>,
+        ) -> Result<Vec<u8>, TransferError> {
+            Err(TransferError::NotFound {
+                reason: "unused".into(),
+            })
+        }
+        async fn stream_download_file<'a>(
+            &'a self,
+            _: StreamFileRequest<'a>,
+            _: &'a mut watch::Receiver<bool>,
+            _: TransferProgressCallback<'a>,
+        ) -> Result<StreamFileOutcome, TransferError> {
+            Err(TransferError::NotFound {
+                reason: "unused".into(),
+            })
         }
     }
 
@@ -2778,6 +2938,7 @@ mod tests {
                     },
                     force_burn_in_subtitles: false,
                     force_transcode: false,
+                    preference: PlaybackPreference::PreferOffline,
                 },
             )
             .await
@@ -2804,6 +2965,7 @@ mod tests {
                     },
                     force_burn_in_subtitles: true,
                     force_transcode: true,
+                    preference: PlaybackPreference::PreferOffline,
                 },
             )
             .await
@@ -2877,7 +3039,7 @@ mod tests {
                 "mov-1".into(),
                 "src-1".into(),
                 "ps-1".into(),
-                PlayMethod::DirectPlay,
+                PlaybackMode::OnlineDirectPlay,
                 12_000,
                 Some(2),
                 SubtitleSelection::Track { index: 5 },
@@ -2919,6 +3081,9 @@ mod tests {
                 audio_normalization_mode: AudioNormalizationMode::Off,
                 time_format: TimeFormatPreference::System,
                 date_format: DateFormatPreference::System,
+                download_quality: DownloadQuality::Balanced720p,
+                download_wifi_only: true,
+                delete_download_after_watching: false,
             }
         );
 
@@ -2940,6 +3105,9 @@ mod tests {
                 audio_normalization_mode: AudioNormalizationMode::Off,
                 time_format: TimeFormatPreference::System,
                 date_format: DateFormatPreference::System,
+                download_quality: DownloadQuality::Balanced720p,
+                download_wifi_only: true,
+                delete_download_after_watching: false,
             }
         );
 
@@ -2961,6 +3129,9 @@ mod tests {
                 audio_normalization_mode: AudioNormalizationMode::Off,
                 time_format: TimeFormatPreference::System,
                 date_format: DateFormatPreference::System,
+                download_quality: DownloadQuality::Balanced720p,
+                download_wifi_only: true,
+                delete_download_after_watching: false,
             }
         );
 
@@ -2988,6 +3159,9 @@ mod tests {
                 audio_normalization_mode: AudioNormalizationMode::Off,
                 time_format: TimeFormatPreference::System,
                 date_format: DateFormatPreference::System,
+                download_quality: DownloadQuality::Balanced720p,
+                download_wifi_only: true,
+                delete_download_after_watching: false,
             }
         );
 
@@ -4253,6 +4427,10 @@ mod tests {
         let active_audio = selected_audio_index
             .and_then(|idx| audio_tracks.iter().find(|t| t.index == idx))
             .or_else(|| audio_tracks.first());
+        let mode = match play_method {
+            PlayMethod::DirectPlay => PlaybackMode::OnlineDirectPlay,
+            PlayMethod::Transcode => PlaybackMode::OnlineTranscode { is_hls: true },
+        };
         PlaybackPlan {
             item_id: item_id.into(),
             media_source_id: format!("src-{item_id}"),
@@ -4261,8 +4439,7 @@ mod tests {
             subtitle: None,
             stream_url: format!("https://jf.local/Videos/{item_id}/stream"),
             auth_header: "MediaBrowser ...".into(),
-            play_method,
-            is_hls: play_method == PlayMethod::Transcode,
+            mode,
             resume_position_ms: 0,
             duration_ms: Some(1_440_000),
             audio_tracks: audio_tracks.clone(),
@@ -5026,6 +5203,7 @@ mod tests {
                 kind: RailKind::ContinueWatching,
                 items: vec![sample_card("mov-1")],
             }],
+            is_offline: false,
         });
 
         auth.sign_in("http://192.168.1.50:8096", "alice", "pw")

@@ -1,11 +1,14 @@
 package dev.butterfin.app.ui.mobile
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -13,6 +16,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -87,22 +91,34 @@ internal fun MobileMediaCard(
                         .width(cardWidth)
                         .height(artworkHeight)
                 }
-            MediaThumbnailBox(
-                imageUrl = card.imageUrl,
-                contentDescription = "",
-                mediaKind = card.kind,
-                placeholderTitle = null,
-                isPlayed = card.isPlayed,
-                isFavorite = card.isFavorite,
-                remainingBadge = remainingBadgeText(card.badge),
-                progressFraction = card.progressFraction,
-                overlayCaptionTitle = card.title,
-                overlayCaptionSubtitle = itemSubtitleText(card.subtitle, includeYear = false),
+            Box(
                 modifier =
                     boxModifier
                         .clip(CARD_SHAPE)
                         .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-            )
+            ) {
+                MediaThumbnailBox(
+                    imageUrl = card.imageUrl,
+                    contentDescription = "",
+                    mediaKind = card.kind,
+                    placeholderTitle = null,
+                    isPlayed = card.isPlayed,
+                    isFavorite = card.isFavorite,
+                    remainingBadge = remainingBadgeText(card.badge),
+                    progressFraction = card.progressFraction,
+                    overlayCaptionTitle = card.title,
+                    overlayCaptionSubtitle = itemSubtitleText(card.subtitle, includeYear = false),
+                    modifier = Modifier.fillMaxSize(),
+                )
+                MobileDownloadStatusBadge(
+                    itemId = card.id,
+                    mediaKind = card.kind,
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = if (card.isFavorite) 34.dp else 6.dp, top = 6.dp),
+                )
+            }
         }
 
         MobileCardCaptionMode.Standard -> {
@@ -128,17 +144,27 @@ internal fun MobileMediaCard(
                     cardModifier
                         .combinedClickable(onClick = onClick, onLongClick = onLongClick),
             ) {
-                MediaThumbnailBox(
-                    imageUrl = card.imageUrl,
-                    contentDescription = card.title,
-                    mediaKind = card.kind,
-                    placeholderTitle = card.title,
-                    isPlayed = card.isPlayed,
-                    isFavorite = card.isFavorite,
-                    remainingBadge = remainingBadgeText(card.badge),
-                    progressFraction = card.progressFraction,
-                    modifier = artworkModifier.clip(CARD_SHAPE),
-                )
+                Box(modifier = artworkModifier.clip(CARD_SHAPE)) {
+                    MediaThumbnailBox(
+                        imageUrl = card.imageUrl,
+                        contentDescription = card.title,
+                        mediaKind = card.kind,
+                        placeholderTitle = card.title,
+                        isPlayed = card.isPlayed,
+                        isFavorite = card.isFavorite,
+                        remainingBadge = remainingBadgeText(card.badge),
+                        progressFraction = card.progressFraction,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    MobileDownloadStatusBadge(
+                        itemId = card.id,
+                        mediaKind = card.kind,
+                        modifier =
+                            Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 6.dp, bottom = 12.dp),
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = card.title,

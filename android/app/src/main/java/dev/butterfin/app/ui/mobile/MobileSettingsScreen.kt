@@ -170,6 +170,7 @@ import dev.butterfin.app.ui.shared.savedServerEndpointsSummary
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
 import dev.butterfin.app.ui.shared.serverEndpointsConfigSummary
+import dev.butterfin.app.ui.shared.settingsCategories
 import dev.butterfin.app.ui.shared.settingsCategoryIcon
 import dev.butterfin.app.ui.shared.settingsCategoryLabel
 import dev.butterfin.app.ui.shared.startupBehaviorDescription
@@ -556,7 +557,8 @@ private fun MobileSettingsCategoryHub(
         } else {
             dateFormatShortLabel(settings.dateFormat)
         }
-    val homeLayoutCustomSummary = homeLayoutCustomSummary(homeLayout, libraries)
+    val homeLayoutCustomSummary =
+        homeLayoutCustomSummary(homeLayout, libraries, includeDownloads = true)
     val appearanceSummary =
         listOfNotNull(accentSummary, languageSummary, timeSummary, dateSummary, homeLayoutCustomSummary)
             .joinToString(metadataSeparator)
@@ -586,7 +588,7 @@ private fun MobileSettingsCategoryHub(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(
-            items = SettingsCategory.entries,
+            items = settingsCategories(isTv = false),
             key = { it.name },
             contentType = { "settings-category" },
         ) { category ->
@@ -594,6 +596,7 @@ private fun MobileSettingsCategoryHub(
                 when (category) {
                     SettingsCategory.Playback -> playbackSummary
                     SettingsCategory.AudioAndSubtitles -> audioSubtitlesSummary
+                    SettingsCategory.Downloads -> mobileDownloadsSettingsSummary(settings)
                     SettingsCategory.Appearance -> appearanceSummary
                     SettingsCategory.Account -> accountSummary
                     SettingsCategory.Servers -> serversSummary
@@ -734,6 +737,15 @@ private fun MobileSettingsCategorySubScreen(
                         onOpenSheet = onOpenSheet,
                         dispatch = dispatch,
                     )
+                }
+
+                SettingsCategory.Downloads -> {
+                    item(key = "downloads-content", contentType = "downloads-settings") {
+                        MobileDownloadsSettingsContent(
+                            settings = settings,
+                            dispatch = dispatch,
+                        )
+                    }
                 }
 
                 SettingsCategory.Appearance -> {
@@ -1157,7 +1169,7 @@ private fun LazyListScope.mobileAppearanceCategoryItems(
             MobileSettingsSelectRow(
                 title = stringResource(R.string.settings_home_layout_label),
                 subtitle = stringResource(R.string.settings_home_layout_subtitle),
-                value = homeLayoutSummary(homeLayout, libraries),
+                value = homeLayoutSummary(homeLayout, libraries, includeDownloads = true),
                 onClick = { onOpenSheet(MobileSettingsSheet.HomeLayout) },
             )
         }
@@ -2592,11 +2604,11 @@ internal fun MobileHomeLayoutSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val sections =
         remember(homeLayout, libraries) {
-            reconcileHomeLayoutSections(homeLayout, libraries)
+            reconcileHomeLayoutSections(homeLayout, libraries, includeDownloads = true)
         }
     val isDefault =
         remember(homeLayout, libraries) {
-            isDefaultHomeLayout(homeLayout, libraries)
+            isDefaultHomeLayout(homeLayout, libraries, includeDownloads = true)
         }
     val libraryNamesById =
         remember(libraries) {

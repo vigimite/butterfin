@@ -76,7 +76,7 @@ import uniffi.butterfin_core.DateFormatPreference
 import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.MediaStreamInfo
-import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.ServerEndpointKind
 import uniffi.butterfin_core.SessionSummary
@@ -945,8 +945,7 @@ class DateTimeFormattingTest {
             subtitle = ItemSubtitle.Year(year = 2021u),
             streamUrl = "http://127.0.0.1:1/dune.mkv",
             authHeader = "MediaBrowser Token=\"test\"",
-            playMethod = PlayMethod.DIRECT_PLAY,
-            isHls = false,
+            mode = PlaybackMode.OnlineDirectPlay,
             resumePositionMs = 0UL,
             durationMs = durationMs,
             audioTracks = emptyList(),

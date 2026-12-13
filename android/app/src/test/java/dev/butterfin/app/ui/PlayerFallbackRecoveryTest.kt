@@ -56,8 +56,8 @@ import org.robolectric.shadows.MediaCodecInfoBuilder
 import uniffi.butterfin_core.HdrCapabilities
 import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.MediaVersionOption
-import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackEvent
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SubtitleCodec
 import uniffi.butterfin_core.SubtitleDelivery
@@ -152,8 +152,7 @@ class PlayerFallbackRecoveryTest {
         val transcodePlan =
             directPlayPlan.copy(
                 playSessionId = "session-transcode",
-                playMethod = PlayMethod.TRANSCODE,
-                isHls = true,
+                mode = PlaybackMode.OnlineTranscode(isHls = true),
                 streamUrl = "http://127.0.0.1:1/master.m3u8",
             )
         composeRule.runOnIdle {
@@ -216,7 +215,7 @@ class PlayerFallbackRecoveryTest {
                 directPlayPlan.copy(
                     playSessionId = "session-direct-3",
                     mediaSourceId = "src-direct-2",
-                    playMethod = PlayMethod.DIRECT_PLAY,
+                    mode = PlaybackMode.OnlineDirectPlay,
                 )
         }
         composeRule.waitForIdle()
@@ -228,7 +227,7 @@ class PlayerFallbackRecoveryTest {
                 directPlayPlan.copy(
                     playSessionId = "session-direct-4",
                     mediaSourceId = "src-direct-3",
-                    playMethod = PlayMethod.DIRECT_PLAY,
+                    mode = PlaybackMode.OnlineDirectPlay,
                 )
         }
         composeRule.waitForIdle()
@@ -245,8 +244,7 @@ class PlayerFallbackRecoveryTest {
                     itemId = "mov-next",
                     mediaSourceId = "src-next",
                     playSessionId = "session-next",
-                    playMethod = PlayMethod.TRANSCODE,
-                    isHls = true,
+                    mode = PlaybackMode.OnlineTranscode(isHls = true),
                 )
         }
         composeRule.waitForIdle()
@@ -431,8 +429,7 @@ class PlayerFallbackRecoveryTest {
             currentPlan =
                 initialPlan.copy(
                     playSessionId = "session-transcode-terminal",
-                    playMethod = PlayMethod.TRANSCODE,
-                    isHls = true,
+                    mode = PlaybackMode.OnlineTranscode(isHls = true),
                 )
         }
         composeRule.waitForIdle()
@@ -685,8 +682,7 @@ class PlayerFallbackRecoveryTest {
             directPlan.copy(
                 playSessionId = "session-transcode",
                 streamUrl = "http://127.0.0.1:1/master.m3u8",
-                playMethod = PlayMethod.TRANSCODE,
-                isHls = true,
+                mode = PlaybackMode.OnlineTranscode(isHls = true),
             )
 
         var activePlan by mutableStateOf(directPlan)
@@ -891,8 +887,7 @@ private fun fallbackTestPlan(): PlaybackPlan =
         subtitle = null,
         streamUrl = "http://127.0.0.1:1/video.mkv",
         authHeader = "MediaBrowser Token=\"test\"",
-        playMethod = PlayMethod.DIRECT_PLAY,
-        isHls = false,
+        mode = PlaybackMode.OnlineDirectPlay,
         resumePositionMs = 120_000uL,
         durationMs = 3_600_000uL,
         audioTracks = emptyList(),

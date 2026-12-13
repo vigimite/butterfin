@@ -1,7 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use crate::domain::ButterfinError;
 use crate::domain::presentation::{
@@ -591,7 +595,7 @@ pub struct SubtitleStyle {
     pub position: SubtitlePosition,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum MediaSegmentKind {
     Intro,
     Outro,
@@ -1138,6 +1142,191 @@ impl DateFormatPreference {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum DownloadQuality {
+    Original,
+    High1080p,
+    #[default]
+    Balanced720p,
+    Compact720p,
+    DataSaver480p,
+}
+
+impl DownloadQuality {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Original,
+        Self::High1080p,
+        Self::Balanced720p,
+        Self::Compact720p,
+        Self::DataSaver480p,
+    ];
+
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::High1080p => "high_1080p",
+            Self::Balanced720p => "balanced_720p",
+            Self::Compact720p => "compact_720p",
+            Self::DataSaver480p => "data_saver_480p",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "original" => Some(Self::Original),
+            "high_1080p" => Some(Self::High1080p),
+            "balanced_720p" => Some(Self::Balanced720p),
+            "compact_720p" => Some(Self::Compact720p),
+            "data_saver_480p" => Some(Self::DataSaver480p),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn target_video_bitrate_bps(self) -> Option<u32> {
+        match self {
+            Self::Original => None,
+            Self::High1080p => Some(8_000_000),
+            Self::Balanced720p => Some(4_000_000),
+            Self::Compact720p => Some(2_000_000),
+            Self::DataSaver480p => Some(1_000_000),
+        }
+    }
+
+    pub(crate) const fn target_audio_bitrate_bps(self) -> Option<u32> {
+        match self {
+            Self::Original => None,
+            Self::High1080p => Some(384_000),
+            Self::Balanced720p => Some(192_000),
+            Self::Compact720p => Some(192_000),
+            Self::DataSaver480p => Some(128_000),
+        }
+    }
+
+    pub(crate) const fn target_total_bitrate_bps(self) -> Option<u32> {
+        match (
+            self.target_video_bitrate_bps(),
+            self.target_audio_bitrate_bps(),
+        ) {
+            (Some(video), Some(audio)) => Some(video + audio),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn max_height(self) -> Option<u32> {
+        match self {
+            Self::Original => None,
+            Self::High1080p => Some(1080),
+            Self::Balanced720p => Some(720),
+            Self::Compact720p => Some(720),
+            Self::DataSaver480p => Some(480),
+        }
+    }
+
+    pub(crate) const fn max_audio_channels(self) -> Option<u32> {
+        match self {
+            Self::Original | Self::High1080p | Self::Balanced720p => None,
+            Self::Compact720p | Self::DataSaver480p => Some(2),
+        }
+    }
+
+    pub(crate) const fn is_transcoded(self) -> bool {
+        !matches!(self, Self::Original)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DownloadStatus {
+    Queued,
+    Downloading,
+    Paused,
+    Completed,
+    Failed,
+}
+
+impl DownloadStatus {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Downloading => "downloading",
+            Self::Paused => "paused",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "queued" => Some(Self::Queued),
+            "downloading" => Some(Self::Downloading),
+            "paused" => Some(Self::Paused),
+            "completed" => Some(Self::Completed),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DownloadFailureReason {
+    Network,
+    InsufficientStorage,
+    Auth,
+    MissingFiles,
+    ServerError,
+}
+
+impl DownloadFailureReason {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::Network => "network",
+            Self::InsufficientStorage => "insufficient_storage",
+            Self::Auth => "auth",
+            Self::MissingFiles => "missing_files",
+            Self::ServerError => "server_error",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "network" => Some(Self::Network),
+            "insufficient_storage" => Some(Self::InsufficientStorage),
+            "auth" => Some(Self::Auth),
+            "missing_files" => Some(Self::MissingFiles),
+            "server_error" => Some(Self::ServerError),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DownloadCompatibilityWarning {
+    UnsupportedAudio,
+    UnsupportedVideo,
+    UnsupportedHdr,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum PlaybackMode {
+    OnlineDirectPlay,
+    OnlineTranscode {
+        is_hls: bool,
+    },
+    OfflineOriginal {
+        download_id: String,
+    },
+    OfflineTranscoded {
+        download_id: String,
+        quality: DownloadQuality,
+    },
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PlaybackPreference {
+    #[default]
+    PreferOffline,
+    ForceOnline,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct AppSettings {
     pub accent: AccentPalette,
@@ -1154,6 +1343,9 @@ pub struct AppSettings {
     pub audio_normalization_mode: AudioNormalizationMode,
     pub time_format: TimeFormatPreference,
     pub date_format: DateFormatPreference,
+    pub download_quality: DownloadQuality,
+    pub download_wifi_only: bool,
+    pub delete_download_after_watching: bool,
 }
 
 impl Default for AppSettings {
@@ -1173,6 +1365,9 @@ impl Default for AppSettings {
             audio_normalization_mode: AudioNormalizationMode::default(),
             time_format: TimeFormatPreference::default(),
             date_format: DateFormatPreference::default(),
+            download_quality: DownloadQuality::default(),
+            download_wifi_only: true,
+            delete_download_after_watching: false,
         }
     }
 }
@@ -1246,6 +1441,13 @@ impl DisplayProfile {
         match self {
             Self::Tv => "tv",
             Self::Mobile => "mobile",
+        }
+    }
+
+    pub(crate) const fn supports_downloads(self) -> bool {
+        match self {
+            Self::Tv => false,
+            Self::Mobile => true,
         }
     }
 }
@@ -1457,6 +1659,7 @@ pub struct LibraryScanStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum RailKind {
     ContinueWatching,
+    Downloads,
     Favorites,
     Collections,
     Latest {
@@ -1469,6 +1672,7 @@ pub enum RailKind {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
 pub enum HomeSectionId {
     ContinueWatching,
+    Downloads,
     Favorites,
     Collections,
     LatestLibrary { library_id: String },
@@ -1495,18 +1699,30 @@ fn supports_latest_home_rail(kind: LibraryKind) -> bool {
 
 fn default_home_section_visibility(id: &HomeSectionId) -> bool {
     match id {
-        HomeSectionId::ContinueWatching | HomeSectionId::LatestLibrary { .. } => true,
+        HomeSectionId::ContinueWatching
+        | HomeSectionId::Downloads
+        | HomeSectionId::LatestLibrary { .. } => true,
         HomeSectionId::Favorites | HomeSectionId::Collections => false,
     }
 }
 
 impl HomeLayoutPreferences {
-    pub(crate) fn default_for_libraries(libraries: &[LibrarySummary]) -> Self {
-        let mut sections = Vec::with_capacity(libraries.len() + 3);
+    pub(crate) fn default_for_libraries(
+        libraries: &[LibrarySummary],
+        profile: DisplayProfile,
+    ) -> Self {
+        let include_downloads = profile.supports_downloads();
+        let mut sections = Vec::with_capacity(libraries.len() + 4);
         sections.push(HomeSectionConfig {
             id: HomeSectionId::ContinueWatching,
             visible: true,
         });
+        if include_downloads {
+            sections.push(HomeSectionConfig {
+                id: HomeSectionId::Downloads,
+                visible: true,
+            });
+        }
         let mut seen_libraries = HashSet::new();
         for library in libraries {
             if !supports_latest_home_rail(library.kind) {
@@ -1534,11 +1750,12 @@ impl HomeLayoutPreferences {
         Self { sections }
     }
 
-    pub(crate) fn reconcile(&self, libraries: &[LibrarySummary]) -> Self {
+    pub(crate) fn reconcile(&self, libraries: &[LibrarySummary], profile: DisplayProfile) -> Self {
         if self.sections.is_empty() {
-            return Self::default_for_libraries(libraries);
+            return Self::default_for_libraries(libraries, profile);
         }
 
+        let include_downloads = profile.supports_downloads();
         let eligible_libraries: Vec<&str> = libraries
             .iter()
             .filter(|library| supports_latest_home_rail(library.kind))
@@ -1547,12 +1764,18 @@ impl HomeLayoutPreferences {
             .collect();
         let valid_library_ids: HashSet<&str> = eligible_libraries.iter().copied().collect();
 
-        let mut seen = HashSet::with_capacity(self.sections.len() + eligible_libraries.len() + 3);
-        let mut sections = Vec::with_capacity(self.sections.len() + eligible_libraries.len() + 3);
+        let mut seen = HashSet::with_capacity(self.sections.len() + eligible_libraries.len() + 4);
+        let mut sections = Vec::with_capacity(self.sections.len() + eligible_libraries.len() + 4);
 
         for section in &self.sections {
             let normalized_id = match &section.id {
                 HomeSectionId::ContinueWatching => HomeSectionId::ContinueWatching,
+                HomeSectionId::Downloads => {
+                    if !include_downloads {
+                        continue;
+                    }
+                    HomeSectionId::Downloads
+                }
                 HomeSectionId::Favorites => HomeSectionId::Favorites,
                 HomeSectionId::Collections => HomeSectionId::Collections,
                 HomeSectionId::LatestLibrary { library_id } => {
@@ -1582,21 +1805,28 @@ impl HomeLayoutPreferences {
             }
         }
 
-        append_missing_builtin_sections(&mut sections, &mut seen);
+        append_missing_builtin_sections(&mut sections, &mut seen, include_downloads);
         Self { sections }
     }
 
-    pub(crate) fn normalized_without_pruning(&self) -> Self {
+    pub(crate) fn normalized_without_pruning(&self, profile: DisplayProfile) -> Self {
         if self.sections.is_empty() {
-            return Self::default_for_libraries(&[]);
+            return Self::default_for_libraries(&[], profile);
         }
 
-        let mut seen = HashSet::with_capacity(self.sections.len() + 3);
-        let mut sections = Vec::with_capacity(self.sections.len() + 3);
+        let include_downloads = profile.supports_downloads();
+        let mut seen = HashSet::with_capacity(self.sections.len() + 4);
+        let mut sections = Vec::with_capacity(self.sections.len() + 4);
 
         for section in &self.sections {
             let normalized_id = match &section.id {
                 HomeSectionId::ContinueWatching => HomeSectionId::ContinueWatching,
+                HomeSectionId::Downloads => {
+                    if !include_downloads {
+                        continue;
+                    }
+                    HomeSectionId::Downloads
+                }
                 HomeSectionId::Favorites => HomeSectionId::Favorites,
                 HomeSectionId::Collections => HomeSectionId::Collections,
                 HomeSectionId::LatestLibrary { library_id } => {
@@ -1617,7 +1847,7 @@ impl HomeLayoutPreferences {
             }
         }
 
-        append_missing_builtin_sections(&mut sections, &mut seen);
+        append_missing_builtin_sections(&mut sections, &mut seen, include_downloads);
         Self { sections }
     }
 
@@ -1638,21 +1868,26 @@ impl HomeLayoutPreferences {
 fn append_missing_builtin_sections(
     sections: &mut Vec<HomeSectionConfig>,
     seen: &mut HashSet<HomeSectionId>,
+    include_downloads: bool,
 ) {
-    let builtins = [
-        HomeSectionConfig {
-            id: HomeSectionId::ContinueWatching,
+    let mut builtins = vec![HomeSectionConfig {
+        id: HomeSectionId::ContinueWatching,
+        visible: true,
+    }];
+    if include_downloads {
+        builtins.push(HomeSectionConfig {
+            id: HomeSectionId::Downloads,
             visible: true,
-        },
-        HomeSectionConfig {
-            id: HomeSectionId::Favorites,
-            visible: false,
-        },
-        HomeSectionConfig {
-            id: HomeSectionId::Collections,
-            visible: false,
-        },
-    ];
+        });
+    }
+    builtins.push(HomeSectionConfig {
+        id: HomeSectionId::Favorites,
+        visible: false,
+    });
+    builtins.push(HomeSectionConfig {
+        id: HomeSectionId::Collections,
+        visible: false,
+    });
     for builtin in builtins {
         if seen.insert(builtin.id.clone()) {
             sections.push(builtin);
@@ -1668,6 +1903,31 @@ pub enum MediaKind {
     Episode,
     Collection,
     Other,
+}
+
+impl MediaKind {
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::Movie => "movie",
+            Self::Series => "series",
+            Self::Season => "season",
+            Self::Episode => "episode",
+            Self::Collection => "collection",
+            Self::Other => "other",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "movie" => Some(Self::Movie),
+            "series" => Some(Self::Series),
+            "season" => Some(Self::Season),
+            "episode" => Some(Self::Episode),
+            "collection" => Some(Self::Collection),
+            "other" => Some(Self::Other),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -1755,6 +2015,9 @@ pub struct MediaRail {
 pub struct HomeFeed {
     pub libraries: Vec<LibrarySummary>,
     pub rails: Vec<MediaRail>,
+    #[serde(skip)]
+    #[uniffi(default = false)]
+    pub is_offline: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, uniffi::Record)]
@@ -2062,7 +2325,7 @@ pub struct PersonCredit {
     pub initials: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum VideoResolutionTier {
     Uhd4k,
     Hd1080p,
@@ -2070,7 +2333,7 @@ pub enum VideoResolutionTier {
     Other { height: u32 },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum AudioChannelLayout {
     Surround71,
     Surround51,
@@ -2078,7 +2341,7 @@ pub enum AudioChannelLayout {
     Other { channels: u32 },
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct MediaBadges {
     pub resolution: Option<VideoResolutionTier>,
     pub video_range: Option<String>,
@@ -2127,8 +2390,8 @@ pub struct ItemDetail {
     pub local_trailer_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum PlayMethod {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayMethod {
     DirectPlay,
     Transcode,
 }
@@ -2142,7 +2405,7 @@ pub enum PlaybackEvent {
     Stopped,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
 pub enum AudioCodec {
     Aac,
     Mp3,
@@ -2164,7 +2427,7 @@ impl AudioCodec {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
 pub enum SubtitleCodec {
     Srt,
     Vtt,
@@ -2175,7 +2438,7 @@ pub enum SubtitleCodec {
     VobSub,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum SubtitleSelection {
     #[default]
     Off,
@@ -2203,10 +2466,12 @@ impl AudioCodecPreference {
             return false;
         };
         let include_mkv_only = !container.is_some_and(|raw| {
-            matches!(
-                raw.trim().to_ascii_lowercase().as_str(),
-                "mp4" | "m4v" | "mov"
-            )
+            raw.split(',').any(|token| {
+                matches!(
+                    token.trim().to_ascii_lowercase().as_str(),
+                    "mp4" | "m4v" | "mov"
+                )
+            })
         });
         match self {
             Self::SafeFallback => matches!(codec, AudioCodec::Aac | AudioCodec::Mp3),
@@ -2253,6 +2518,7 @@ pub struct PlaybackOptions {
     pub video_codecs: VideoCodecPreference,
     pub force_burn_in_subtitles: bool,
     pub force_transcode: bool,
+    pub preference: PlaybackPreference,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2278,7 +2544,7 @@ pub struct AdjacentEpisode {
     pub image_url: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct AudioTrack {
     pub index: u32,
     pub title: Option<String>,
@@ -2291,7 +2557,7 @@ pub struct AudioTrack {
     pub is_default: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum SubtitleDelivery {
     Embedded,
     External,
@@ -2299,7 +2565,7 @@ pub enum SubtitleDelivery {
     BurnedIn,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct SubtitleTrack {
     pub index: u32,
     pub title: Option<String>,
@@ -2316,7 +2582,7 @@ pub struct SubtitleTrack {
     pub delivery: SubtitleDelivery,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
 pub struct MediaStreamInfo {
     pub container: Option<String>,
     pub source_bitrate_bps: Option<u32>,
@@ -2343,7 +2609,7 @@ pub struct TrickplayTrack {
     pub tile_url_suffix: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct PlaybackChapter {
     pub index: u32,
     pub name: Option<String>,
@@ -2351,7 +2617,7 @@ pub struct PlaybackChapter {
     pub image_url: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct MediaSegment {
     pub id: String,
     pub kind: MediaSegmentKind,
@@ -2367,8 +2633,7 @@ pub struct PlaybackPlan {
     pub subtitle: Option<ItemSubtitle>,
     pub stream_url: String,
     pub auth_header: String,
-    pub play_method: PlayMethod,
-    pub is_hls: bool,
+    pub mode: PlaybackMode,
     pub resume_position_ms: u64,
     pub duration_ms: Option<u64>,
     pub audio_tracks: Vec<AudioTrack>,
@@ -2390,6 +2655,637 @@ pub struct PlaybackPlan {
     pub media_kind: Option<MediaKind>,
     #[uniffi(default = None)]
     pub series_id: Option<String>,
+}
+
+pub(crate) const POSTER_FILENAME: &str = "poster.webp";
+pub(crate) const BACKDROP_FILENAME: &str = "backdrop.webp";
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DownloadQualityOption {
+    pub quality: DownloadQuality,
+    pub estimated_bytes: Option<u64>,
+    pub is_exact_size: bool,
+    pub compatibility_warning: Option<DownloadCompatibilityWarning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum DownloadTarget {
+    SingleItem {
+        item_id: String,
+        media_source_id: Option<String>,
+    },
+    SeriesBatch {
+        series_id: String,
+        season_id: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DownloadBatchEpisode {
+    pub item_id: String,
+    pub is_played: bool,
+    pub quality_options: Vec<DownloadQualityOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum DownloadPrepareResult {
+    Single {
+        item_id: String,
+        title: String,
+        selected_media_source_id: String,
+        audio_tracks: Vec<AudioTrack>,
+        default_audio_stream_index: Option<u32>,
+        text_subtitle_count: u32,
+        image_subtitle_tracks: Vec<SubtitleTrack>,
+        quality_options: Vec<DownloadQualityOption>,
+        recommended_quality: DownloadQuality,
+    },
+    SeriesBatch {
+        series_id: String,
+        season_id: Option<String>,
+        title: String,
+        episodes: Vec<DownloadBatchEpisode>,
+        max_batch_episodes: u32,
+        recommended_quality: DownloadQuality,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum EnqueueDownloadRequest {
+    Single {
+        item_id: String,
+        media_source_id: Option<String>,
+        quality: DownloadQuality,
+        audio_stream_index: Option<u32>,
+        burn_in_subtitle_index: Option<u32>,
+    },
+    SeriesBatch {
+        series_id: String,
+        season_id: Option<String>,
+        item_ids: Vec<String>,
+        quality: DownloadQuality,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum DownloadDeleteScope {
+    Item {
+        download_id: String,
+    },
+    Series {
+        series_id: String,
+        completed_only: bool,
+    },
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct PlaybackReportOutcome {
+    pub auto_deleted_download: bool,
+    pub needs_offline_sync: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct OfflineSyncOutcome {
+    pub synced_count: u32,
+    pub has_retryable_failures: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DownloadItem {
+    pub download_id: String,
+    pub item_id: String,
+    pub media_kind: MediaKind,
+    pub title: String,
+    pub subtitle: Option<ItemSubtitle>,
+    pub series_id: Option<String>,
+    pub series_name: Option<String>,
+    pub season_number: Option<u32>,
+    pub episode_number: Option<u32>,
+    pub quality: DownloadQuality,
+    pub status: DownloadStatus,
+    pub failure_reason: Option<DownloadFailureReason>,
+    pub progress_fraction: f32,
+    pub bytes_downloaded: u64,
+    pub estimated_total_bytes: Option<u64>,
+    pub poster_path: Option<String>,
+    pub resume_position_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DownloadStepOutcome {
+    Completed,
+    Paused,
+    Cancelled,
+    RetryableFailure,
+    FatalFailure { reason: DownloadFailureReason },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DownloadSummaryRow {
+    pub(crate) download_id: String,
+    pub(crate) item_id: String,
+    pub(crate) media_kind: MediaKind,
+    pub(crate) title: String,
+    pub(crate) subtitle: Option<ItemSubtitle>,
+    pub(crate) series_id: Option<String>,
+    pub(crate) series_name: Option<String>,
+    pub(crate) season_number: Option<u32>,
+    pub(crate) episode_number: Option<u32>,
+    pub(crate) quality: DownloadQuality,
+    pub(crate) status: DownloadStatus,
+    pub(crate) failure_reason: Option<DownloadFailureReason>,
+    pub(crate) bytes_downloaded: u64,
+    pub(crate) estimated_total_bytes: Option<u64>,
+    pub(crate) has_poster: bool,
+    pub(crate) resume_position_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReconcileDownloadRow {
+    pub(crate) download_id: String,
+    pub(crate) media_rel_path: Option<String>,
+    pub(crate) has_poster: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DownloadDeleteQuery<'a> {
+    Item(&'a str),
+    Series {
+        account_id: &'a str,
+        series_id: &'a str,
+        completed_only: bool,
+    },
+    Account(&'a str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ActiveDownloadProgress {
+    pub(crate) bytes_downloaded: u64,
+    pub(crate) estimated_total_bytes: Option<u64>,
+    pub(crate) completed_segments: u32,
+    pub(crate) total_segments: Option<u32>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct OfflineItemSnapshot {
+    pub(crate) subtitle: Option<ItemSubtitle>,
+    pub(crate) metadata: ItemMetadata,
+    pub(crate) overview: Option<String>,
+    pub(crate) tagline: Option<String>,
+    pub(crate) genres: Vec<String>,
+    pub(crate) media_badges: MediaBadges,
+    pub(crate) duration_ms: Option<u64>,
+    pub(crate) media_info: MediaStreamInfo,
+    pub(crate) audio_tracks: Vec<AudioTrack>,
+    pub(crate) subtitle_tracks: Vec<SubtitleTrack>,
+    pub(crate) subtitle_rel_paths: HashMap<u32, String>,
+    pub(crate) chapters: Vec<PlaybackChapter>,
+    pub(crate) segments: Vec<MediaSegment>,
+    pub(crate) selected_audio_index: Option<u32>,
+    pub(crate) selected_subtitle: SubtitleSelection,
+    pub(crate) season_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct StoredDownload {
+    pub(crate) download_id: String,
+    pub(crate) account_id: String,
+    pub(crate) item_id: String,
+    pub(crate) media_source_id: String,
+    pub(crate) media_kind: MediaKind,
+    pub(crate) series_id: Option<String>,
+    pub(crate) series_name: Option<String>,
+    pub(crate) season_id: Option<String>,
+    pub(crate) season_number: Option<u32>,
+    pub(crate) episode_number: Option<u32>,
+    pub(crate) title: String,
+    pub(crate) quality: DownloadQuality,
+    pub(crate) audio_stream_index: Option<u32>,
+    pub(crate) burn_in_subtitle_index: Option<u32>,
+    pub(crate) status: DownloadStatus,
+    pub(crate) failure_reason: Option<DownloadFailureReason>,
+    pub(crate) bytes_downloaded: u64,
+    pub(crate) estimated_total_bytes: Option<u64>,
+    pub(crate) etag: Option<String>,
+    pub(crate) media_rel_path: Option<String>,
+    pub(crate) has_poster: bool,
+    pub(crate) snapshot: OfflineItemSnapshot,
+    pub(crate) resume_position_ms: u64,
+    pub(crate) is_played: bool,
+    pub(crate) created_at_ms: i64,
+    pub(crate) updated_at_ms: i64,
+}
+
+impl StoredDownload {
+    pub(crate) fn episode_sort_key(&self) -> (u32, u32, &str) {
+        (
+            self.season_number.unwrap_or(u32::MAX),
+            self.episode_number.unwrap_or(u32::MAX),
+            self.item_id.as_str(),
+        )
+    }
+
+    pub(crate) fn episode_title(&self) -> &str {
+        match self.snapshot.subtitle.as_ref() {
+            Some(ItemSubtitle::Episode {
+                episode_title: Some(title),
+                ..
+            }) if !title.trim().is_empty() => title.as_str(),
+            Some(
+                ItemSubtitle::Episode { .. }
+                | ItemSubtitle::Season { .. }
+                | ItemSubtitle::Year { .. },
+            )
+            | None => self.title.as_str(),
+        }
+    }
+
+    pub(crate) fn to_summary(&self) -> DownloadSummaryRow {
+        DownloadSummaryRow {
+            download_id: self.download_id.clone(),
+            item_id: self.item_id.clone(),
+            media_kind: self.media_kind,
+            title: self.title.clone(),
+            subtitle: self.snapshot.subtitle.clone(),
+            series_id: self.series_id.clone(),
+            series_name: self.series_name.clone(),
+            season_number: self.season_number,
+            episode_number: self.episode_number,
+            quality: self.quality,
+            status: self.status,
+            failure_reason: self.failure_reason,
+            bytes_downloaded: self.bytes_downloaded,
+            estimated_total_bytes: self.estimated_total_bytes,
+            has_poster: self.has_poster,
+            resume_position_ms: self.resume_position_ms,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DownloadTransferProgress {
+    pub(crate) bytes_downloaded: u64,
+    pub(crate) estimated_total_bytes: Option<u64>,
+    pub(crate) etag: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingPlaybackReport {
+    pub(crate) account_id: String,
+    pub(crate) item_id: String,
+    pub(crate) position_ms: u64,
+    pub(crate) is_played: bool,
+    pub(crate) recorded_at_ms: i64,
+    pub(crate) revision: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DownloadPlanRequest {
+    pub(crate) item_id: ItemId,
+    pub(crate) media_source_id: Option<String>,
+    pub(crate) quality: DownloadQuality,
+    pub(crate) hdr: HdrCapabilities,
+    pub(crate) audio_codecs: AudioCodecPreference,
+    pub(crate) video_codecs: VideoCodecPreference,
+    pub(crate) audio_stream_index: Option<u32>,
+    pub(crate) burn_in_subtitle_index: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ServerDownloadPlan {
+    pub(crate) item_id: String,
+    pub(crate) media_source_id: String,
+    pub(crate) media_kind: MediaKind,
+    pub(crate) series_id: Option<String>,
+    pub(crate) series_name: Option<String>,
+    pub(crate) season_id: Option<String>,
+    pub(crate) season_number: Option<u32>,
+    pub(crate) episode_number: Option<u32>,
+    pub(crate) title: String,
+    pub(crate) source_size_bytes: Option<u64>,
+    pub(crate) source_bitrate_bps: Option<u32>,
+    pub(crate) duration_ms: Option<u64>,
+    pub(crate) container: Option<String>,
+    pub(crate) media_url: String,
+    pub(crate) auth_header: String,
+    pub(crate) play_session_id: Option<String>,
+    pub(crate) poster_url: Option<String>,
+    pub(crate) backdrop_url: Option<String>,
+    pub(crate) original_compatibility_warning: Option<DownloadCompatibilityWarning>,
+    pub(crate) snapshot: OfflineItemSnapshot,
+    pub(crate) resume_position_ms: u64,
+    pub(crate) is_played: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SeriesDownloadCandidate {
+    pub(crate) item_id: String,
+    pub(crate) media_source_id: String,
+    pub(crate) series_id: String,
+    pub(crate) series_name: Option<String>,
+    pub(crate) season_id: Option<String>,
+    pub(crate) season_number: Option<u32>,
+    pub(crate) episode_number: Option<u32>,
+    pub(crate) title: String,
+    pub(crate) subtitle: Option<ItemSubtitle>,
+    pub(crate) is_played: bool,
+    pub(crate) resume_position_ms: u64,
+    pub(crate) source_size_bytes: Option<u64>,
+    pub(crate) source_bitrate_bps: Option<u32>,
+    pub(crate) duration_ms: Option<u64>,
+    pub(crate) original_compatibility_warning: Option<DownloadCompatibilityWarning>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ServerItemUserData {
+    pub(crate) played: bool,
+    pub(crate) playback_position_ms: u64,
+    pub(crate) last_played_epoch_ms: Option<i64>,
+}
+
+const POSIX_ENOSPC: i32 = 28;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TransferError {
+    Cancelled,
+    InsufficientStorage,
+    Auth { reason: String },
+    NotFound { reason: String },
+    Retryable { reason: String },
+    ServerError { reason: String },
+    Storage { reason: String },
+}
+
+impl TransferError {
+    pub(crate) fn from_io(err: std::io::Error) -> Self {
+        if err.kind() == ErrorKind::StorageFull || err.raw_os_error() == Some(POSIX_ENOSPC) {
+            Self::InsufficientStorage
+        } else {
+            Self::Storage {
+                reason: err.to_string(),
+            }
+        }
+    }
+}
+
+pub(crate) async fn wait_cancelled(cancel: &mut watch::Receiver<bool>) {
+    loop {
+        if *cancel.borrow() {
+            return;
+        }
+        if cancel.changed().await.is_err() {
+            if *cancel.borrow() {
+                return;
+            }
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+pub(crate) fn subtitle_file_extension(
+    codec_kind: Option<SubtitleCodec>,
+    raw_codec: Option<&str>,
+    mime_type: Option<&str>,
+) -> &'static str {
+    if let Some(mime) = mime_type.map(|m| m.trim().to_ascii_lowercase()) {
+        match mime.as_str() {
+            "text/vtt" => return "vtt",
+            "text/x-ssa" => return "ass",
+            "application/ttml+xml" => return "ttml",
+            "application/x-subrip" => return "srt",
+            _ => {}
+        }
+    }
+    match codec_kind {
+        Some(SubtitleCodec::Srt) => "srt",
+        Some(SubtitleCodec::Vtt) => "vtt",
+        Some(SubtitleCodec::Ass) => "ass",
+        Some(SubtitleCodec::Ttml) => "ttml",
+        Some(SubtitleCodec::Tx3g)
+        | Some(SubtitleCodec::Pgs)
+        | Some(SubtitleCodec::VobSub)
+        | None => match raw_codec.map(|c| c.trim().to_ascii_lowercase()).as_deref() {
+            Some("vtt" | "webvtt") => "vtt",
+            Some("ass" | "ssa") => "ass",
+            Some("ttml") => "ttml",
+            _ => "srt",
+        },
+    }
+}
+
+pub(crate) fn unix_timestamp_millis() -> i64 {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    i64::try_from(millis).unwrap_or(i64::MAX)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StorageBudget {
+    pub(crate) max_write_bytes: Option<u64>,
+}
+
+impl StorageBudget {
+    pub(crate) fn from_available(available_bytes: Option<u64>, min_free_bytes: u64) -> Self {
+        Self {
+            max_write_bytes: available_bytes.map(|avail| avail.saturating_sub(min_free_bytes)),
+        }
+    }
+
+    pub(crate) fn can_write(self, bytes: u64) -> bool {
+        self.max_write_bytes.is_none_or(|limit| bytes <= limit)
+    }
+
+    pub(crate) fn consume(&mut self, bytes: u64) -> Result<(), TransferError> {
+        if !self.can_write(bytes) {
+            return Err(TransferError::InsufficientStorage);
+        }
+        if let Some(limit) = &mut self.max_write_bytes {
+            *limit = limit.saturating_sub(bytes);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn credit(&mut self, bytes: u64) {
+        if let Some(limit) = &mut self.max_write_bytes {
+            *limit = limit.saturating_add(bytes);
+        }
+    }
+}
+
+pub(crate) struct StreamFileRequest<'a> {
+    pub(crate) url: &'a str,
+    pub(crate) auth_header: &'a str,
+    pub(crate) part_path: &'a Path,
+    pub(crate) resumable: bool,
+    pub(crate) sync_file: bool,
+    pub(crate) expected_etag: Option<&'a str>,
+    pub(crate) max_write_bytes: Option<u64>,
+}
+
+pub(crate) type TransferProgressCallback<'a> =
+    &'a mut (dyn FnMut(u64, Option<u64>, Option<&str>) + Send);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StreamFileOutcome {
+    pub(crate) bytes_written: u64,
+    pub(crate) total_bytes: Option<u64>,
+    pub(crate) etag: Option<String>,
+}
+
+pub(crate) fn path_to_file_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut uri = String::with_capacity(raw.len() + 16);
+    uri.push_str("file://");
+    for byte in raw.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                uri.push(byte as char);
+            }
+            other => {
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                uri.push('%');
+                uri.push(HEX[(other >> 4) as usize] as char);
+                uri.push(HEX[(other & 0x0F) as usize] as char);
+            }
+        }
+    }
+    uri
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct UtcTimestamp {
+    unix_secs: i64,
+    nanos: u32,
+}
+
+impl UtcTimestamp {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        let bytes = trimmed.as_bytes();
+        if bytes.len() < 20 || !trimmed.is_ascii() {
+            return None;
+        }
+        if bytes[4] != b'-'
+            || bytes[7] != b'-'
+            || !matches!(bytes[10], b'T' | b't' | b' ')
+            || bytes[13] != b':'
+            || bytes[16] != b':'
+        {
+            return None;
+        }
+
+        let year = parse_ascii_u32(&bytes[0..4])?;
+        let month = parse_ascii_u32(&bytes[5..7])?;
+        let day = parse_ascii_u32(&bytes[8..10])?;
+        let hour = parse_ascii_u32(&bytes[11..13])?;
+        let minute = parse_ascii_u32(&bytes[14..16])?;
+        let second = parse_ascii_u32(&bytes[17..19])?;
+
+        if !(1..=12).contains(&month)
+            || day == 0
+            || day > days_in_month(i64::from(year), month)
+            || hour > 23
+            || minute > 59
+            || second > 60
+        {
+            return None;
+        }
+
+        let mut rest = &bytes[19..];
+        let mut nanos = 0_u32;
+        if let Some(after_dot) = rest.strip_prefix(b".") {
+            let frac_len = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
+            if frac_len == 0 {
+                return None;
+            }
+            let used = frac_len.min(9);
+            for &b in &after_dot[..used] {
+                nanos = nanos * 10 + u32::from(b - b'0');
+            }
+            for _ in used..9 {
+                nanos *= 10;
+            }
+            rest = &after_dot[frac_len..];
+        }
+
+        let offset_secs = parse_utc_offset_secs(rest)?;
+        let days = days_from_civil(i64::from(year), month, day);
+        let time_of_day =
+            i64::from(hour) * 3_600 + i64::from(minute) * 60 + i64::from(second.min(59));
+        let local_secs = days.checked_mul(86_400)?.checked_add(time_of_day)?;
+        let unix_secs = local_secs.checked_sub(offset_secs)?;
+        Some(Self { unix_secs, nanos })
+    }
+
+    pub(crate) fn to_epoch_ms(self) -> Option<i64> {
+        self.unix_secs
+            .checked_mul(1_000)?
+            .checked_add(i64::from(self.nanos / 1_000_000))
+    }
+}
+
+pub(crate) fn parse_rfc3339_utc_ms(raw: &str) -> Option<i64> {
+    UtcTimestamp::parse(raw)?.to_epoch_ms()
+}
+
+fn parse_ascii_u32(bytes: &[u8]) -> Option<u32> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut value = 0_u32;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
+    }
+    Some(value)
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400) as u64;
+    let m = u64::from(month);
+    let d = u64::from(day);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+fn parse_utc_offset_secs(bytes: &[u8]) -> Option<i64> {
+    match bytes {
+        [b'Z'] | [b'z'] => Some(0),
+        [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2] | [sign @ (b'+' | b'-'), h1, h2, m1, m2] => {
+            let hours = parse_ascii_u32(&[*h1, *h2])?;
+            let minutes = parse_ascii_u32(&[*m1, *m2])?;
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            let magnitude = i64::from(hours) * 3_600 + i64::from(minutes) * 60;
+            Some(if *sign == b'+' { magnitude } else { -magnitude })
+        }
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -2949,6 +3845,9 @@ mod tests {
                 audio_normalization_mode: AudioNormalizationMode::Off,
                 time_format: TimeFormatPreference::System,
                 date_format: DateFormatPreference::System,
+                download_quality: DownloadQuality::Balanced720p,
+                download_wifi_only: true,
+                delete_download_after_watching: false,
             }
         );
     }
@@ -3504,7 +4403,8 @@ mod tests {
             },
         ];
 
-        let default_layout = HomeLayoutPreferences::default().reconcile(&libraries);
+        let default_layout =
+            HomeLayoutPreferences::default().reconcile(&libraries, DisplayProfile::Tv);
         assert_eq!(
             default_layout.sections,
             vec![
@@ -3587,7 +4487,7 @@ mod tests {
             ],
         };
 
-        let reconciled = custom.reconcile(&libraries);
+        let reconciled = custom.reconcile(&libraries, DisplayProfile::Tv);
         assert_eq!(
             reconciled.sections,
             vec![
@@ -3626,6 +4526,22 @@ mod tests {
         assert!(custom.is_section_visible(&HomeSectionId::ContinueWatching));
         assert!(custom.is_section_visible(&HomeSectionId::Favorites));
         assert!(!custom.is_section_visible(&HomeSectionId::Collections));
+
+        let mobile_default =
+            HomeLayoutPreferences::default().reconcile(&libraries, DisplayProfile::Mobile);
+        assert!(
+            mobile_default
+                .sections
+                .iter()
+                .any(|s| s.id == HomeSectionId::Downloads && s.visible)
+        );
+        let tv_pruned = mobile_default.reconcile(&libraries, DisplayProfile::Tv);
+        assert!(
+            !tv_pruned
+                .sections
+                .iter()
+                .any(|s| s.id == HomeSectionId::Downloads)
+        );
     }
 
     #[test]
@@ -3673,5 +4589,22 @@ mod tests {
         assert_eq!(normalize_quick_connect_code("1234567"), None);
         assert_eq!(normalize_quick_connect_code("123abc"), None);
         assert_eq!(normalize_quick_connect_code("123!56"), None);
+    }
+
+    #[test]
+    fn parses_rfc3339_utc_timestamps_with_offsets_fractional_ticks_and_leap_days() {
+        assert_eq!(parse_rfc3339_utc_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_rfc3339_utc_ms("1970-01-01T00:00:00.5Z"), Some(500));
+        assert_eq!(
+            parse_rfc3339_utc_ms("1970-01-01T00:00:01.2345678Z"),
+            Some(1_234)
+        );
+        assert_eq!(parse_rfc3339_utc_ms("1970-01-01T02:00:00+02:00"), Some(0));
+        assert_eq!(parse_rfc3339_utc_ms("1969-12-31T19:00:00-05:00"), Some(0));
+        assert!(parse_rfc3339_utc_ms("2024-02-29T12:00:00Z").is_some());
+        assert_eq!(parse_rfc3339_utc_ms("2025-02-29T12:00:00Z"), None);
+        assert_eq!(parse_rfc3339_utc_ms("2026-13-01T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_utc_ms("2026-01-01T00:00:00"), None);
+        assert_eq!(parse_rfc3339_utc_ms("not-a-timestamp"), None);
     }
 }

@@ -648,4 +648,108 @@
     <string name="remote_control_notification_channel_name">Remote playback</string>
     <string name="remote_control_device_playing" translatable="false">%1$s · %2$s</string>
     <string name="remote_control_time_progress" translatable="false">%1$s / %2$s</string>
+    <string name="home_rail_downloads">Downloads</string>
+    <string name="download_notification_channel_name">Downloads</string>
+    <string name="download_notification_preparing">Preparing download…</string>
+    <string name="download_notification_progress" translatable="false">%1$d%% · %2$s</string>
+    <string name="download_notification_progress_with_total" translatable="false">%1$d%% · %2$s / %3$s</string>
+    <string name="player_method_downloaded_transcoded">Downloaded (Transcoded)</string>
+    <string name="settings_category_downloads">Downloads</string>
+    <string name="action_download">Download</string>
+    <string name="action_play_downloaded">Play Downloaded</string>
+    <string name="action_resume_downloaded">Resume Downloaded</string>
+    <string name="action_stream_from_server">Stream from server</string>
+    <string name="action_remove_download_size">Remove download (%1$s)</string>
+    <string name="home_offline_mode_pill">Offline mode</string>
+    <string name="home_rail_downloads_manage">Manage</string>
+    <string name="library_empty_downloaded">No downloaded items in this library.</string>
+    <string name="download_quality_original">Original</string>
+    <string name="download_quality_original_desc">Unmodified source file</string>
+    <string name="download_quality_high">High (1080p)</string>
+    <string name="download_quality_high_desc">Up to 8 Mbps</string>
+    <string name="download_quality_balanced">Balanced (720p)</string>
+    <string name="download_quality_balanced_desc">Up to 4 Mbps</string>
+    <string name="download_quality_compact">Compact (720p)</string>
+    <string name="download_quality_compact_desc">Up to 2 Mbps · Stereo</string>
+    <string name="download_quality_data_saver">Data Saver (480p)</string>
+    <string name="download_quality_data_saver_desc">Up to 1 Mbps · Stereo</string>
+    <string name="download_size_approx" translatable="false">~%1$s</string>
+    <string name="download_warning_unsupported_audio">Audio codec may not play directly on this device.</string>
+    <string name="download_warning_unsupported_video">Video codec may not play directly on this device.</string>
+    <string name="download_warning_unsupported_hdr">HDR format may not display accurately on this device.</string>
+    <string name="download_error_network">Network error. Will retry when online.</string>
+    <string name="download_error_storage">Not enough free storage on device.</string>
+    <string name="download_error_auth">Sign-in expired. Please reconnect.</string>
+    <string name="download_error_missing_files">Downloaded files were removed from storage.</string>
+    <string name="download_error_server">Server error during download.</string>
+    <string name="download_status_queued">Queued</string>
+    <string name="download_status_downloading_percent">Downloading %1$d%%</string>
+    <string name="download_status_paused">Paused</string>
+    <string name="download_status_paused_progress">Paused · %1$d%%</string>
+    <string name="download_status_downloaded">Downloaded</string>
+    <string name="download_status_failed">Download failed</string>
+    <string name="download_batch_entire_season">Entire season</string>
+    <string name="download_batch_none_available">No episodes left to download.</string>
+    <string name="download_sheet_audio_section">Audio track</string>
+    <string name="download_sheet_burn_in_section">Burn in image subtitle (optional)</string>
+    <string name="download_sheet_burn_in_note">Burned into the video and always visible.</string>
+    <string name="download_sheet_burn_in_none">None</string>
+    <string name="download_sheet_free_space">%1$s free on device</string>
+    <string name="download_sheet_insufficient_space">Not enough free space (%1$s available)</string>
+    <string name="downloads_section_preferences">Download preferences</string>
+    <string name="downloads_storage_free">%1$s free</string>
+    <string name="downloads_empty">No downloads yet.</string>
+    <string name="downloads_action_pause_all">Pause all</string>
+    <string name="downloads_action_resume_all">Resume all</string>
+    <string name="downloads_action_delete_item">Remove %1$s</string>
+    <string name="downloads_action_delete_all">Delete all downloads</string>
+    <string name="downloads_delete_all_confirm_title">Delete all downloads?</string>
+    <string name="downloads_delete_all_confirm_message">This removes all downloaded movies, episodes, and pending transfers from this device.</string>
+    <string name="downloads_pref_default_quality">Default quality</string>
+    <string name="downloads_pref_wifi_only">Wi-Fi only</string>
+    <string name="downloads_pref_wifi_only_desc">Only download over unmetered Wi-Fi connections</string>
+    <string name="downloads_pref_delete_after_watching">Delete after watching</string>
+    <string name="downloads_pref_delete_after_watching_desc">Remove downloaded items automatically once finished</string>
+    <plurals name="download_batch_episode_count">
+        <item quantity="one">%1$d episode</item>
+        <item quantity="other">%1$d episodes</item>
+    </plurals>
+    <plurals name="download_confirm_episodes">
+        <item quantity="one">Download %1$d episode</item>
+        <item quantity="other">Download %1$d episodes</item>
+    </plurals>
+    <plurals name="download_sheet_text_subtitles_included">
+        <item quantity="one">Includes %1$d text subtitle</item>
+        <item quantity="other">Includes all %1$d text subtitles</item>
+    </plurals>
+    <plurals name="settings_summary_downloads_active">
+        <item quantity="one">%1$d download active</item>
+        <item quantity="other">%1$d downloads active</item>
+    </plurals>
+    <plurals name="settings_summary_downloads_stored">
+        <item quantity="one">%1$d item · %2$s</item>
+        <item quantity="other">%1$d items · %2$s</item>
+    </plurals>
+    <string name="download_eta_hours_minutes">~%1$dh %2$dm left</string>
+    <string name="download_eta_minutes_seconds">~%1$dm %2$ds left</string>
+    <string name="download_eta_seconds">~%1$ds left</string>
+    <string name="detail_action_watched">Watched</string>
+    <string name="detail_action_favorite">Favorite</string>
+    <string name="detail_action_more">More</string>
+    <string name="download_batch_stepper_label">Episodes to download</string>
+    <string name="download_batch_decrease_count">Decrease episode count</string>
+    <string name="download_batch_increase_count">Increase episode count</string>
+    <string name="downloads_section_downloading_now">Downloading now</string>
+    <string name="downloads_section_up_next">Up next</string>
+    <string name="downloads_section_downloaded">Downloaded</string>
+    <string name="downloads_downloaded_summary">%1$s downloaded</string>
+    <string name="downloads_action_move_up">Move up</string>
+    <string name="downloads_action_move_down">Move down</string>
+    <string name="downloads_action_expand">Expand episodes</string>
+    <string name="downloads_action_collapse">Collapse episodes</string>
+    <string name="downloads_action_manage">Manage downloads</string>
+    <plurals name="download_batch_season_available">
+        <item quantity="one">Up to %1$d remaining in this season</item>
+        <item quantity="other">Up to %1$d remaining in this season</item>
+    </plurals>
 </resources>

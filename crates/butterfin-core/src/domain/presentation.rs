@@ -1,7 +1,11 @@
-use crate::domain::{BitrateOption, CardClickAction, IdleTimeoutOption, MediaKind};
+use crate::domain::{
+    BitrateOption, CardClickAction, DownloadCompatibilityWarning, DownloadQuality,
+    DownloadQualityOption, IdleTimeoutOption, MediaKind,
+};
 
 const TICKS_PER_MS: u64 = 10_000;
 const TICKS_PER_MINUTE: u64 = 600_000_000;
+pub(crate) const DEFAULT_DOWNLOAD_MIN_FREE_BYTES: u64 = 500 * 1024 * 1024;
 pub(crate) const DEFAULT_SEEK_BACK_SECONDS: u32 = 10;
 pub(crate) const DEFAULT_SEEK_FORWARD_SECONDS: u32 = 30;
 pub(crate) const MIN_SEEK_INTERVAL_SECONDS: u32 = 5;
@@ -131,6 +135,151 @@ pub(crate) fn click_action_for(kind: MediaKind) -> CardClickAction {
         MediaKind::Collection => CardClickAction::OpenCollection,
         MediaKind::Movie | MediaKind::Episode | MediaKind::Other => CardClickAction::Play,
     }
+}
+
+pub(crate) fn estimate_download_bytes(
+    quality: DownloadQuality,
+    source_size_bytes: Option<u64>,
+    source_bitrate_bps: Option<u32>,
+    duration_ms: Option<u64>,
+) -> (Option<u64>, bool) {
+    let exact_source_size = source_size_bytes.filter(|&size| size > 0);
+    let duration_ms = duration_ms.filter(|&ms| ms > 0);
+    let source_bitrate_bps = source_bitrate_bps.filter(|&bps| bps > 0);
+
+    match quality {
+        DownloadQuality::Original => {
+            if let Some(size) = exact_source_size {
+                return (Some(size), true);
+            }
+            let estimated = source_bitrate_bps.zip(duration_ms).map(|(bps, ms)| {
+                let bytes = u128::from(bps).saturating_mul(u128::from(ms)) / 8_000;
+                u64::try_from(bytes).unwrap_or(u64::MAX).max(1)
+            });
+            (estimated, false)
+        }
+        DownloadQuality::High1080p
+        | DownloadQuality::Balanced720p
+        | DownloadQuality::Compact720p
+        | DownloadQuality::DataSaver480p => {
+            let estimated = quality
+                .target_total_bitrate_bps()
+                .zip(duration_ms)
+                .map(|(bps, ms)| {
+                    let raw_bytes = u128::from(bps).saturating_mul(u128::from(ms)) / 8_000;
+                    let clamped = u64::try_from(raw_bytes).unwrap_or(u64::MAX).max(1);
+                    exact_source_size.map_or(clamped, |src| clamped.min(src))
+                });
+            (estimated, false)
+        }
+    }
+}
+
+const TRANSCODE_MIN_SAVINGS_PERCENT: u64 = 85;
+
+pub(crate) fn transcoded_preset_useful(
+    quality: DownloadQuality,
+    source_size_bytes: Option<u64>,
+    source_bitrate_bps: Option<u32>,
+    duration_ms: Option<u64>,
+    has_original_warning: bool,
+) -> bool {
+    let Some(target) = quality.target_total_bitrate_bps() else {
+        return true;
+    };
+    if has_original_warning {
+        return true;
+    }
+    if let (Some(src_size), Some(ms)) = (
+        source_size_bytes.filter(|&size| size > 0),
+        duration_ms.filter(|&dur| dur > 0),
+    ) {
+        let raw_bytes = u128::from(target).saturating_mul(u128::from(ms)) / 8_000;
+        let src_u128 = u128::from(src_size);
+        return raw_bytes.saturating_mul(100)
+            < src_u128.saturating_mul(u128::from(TRANSCODE_MIN_SAVINGS_PERCENT));
+    }
+    let Some(src) = source_bitrate_bps.filter(|&bps| bps > 0) else {
+        return true;
+    };
+    u64::from(target).saturating_mul(100)
+        < u64::from(src).saturating_mul(TRANSCODE_MIN_SAVINGS_PERCENT)
+}
+
+pub(crate) fn download_quality_options(
+    source_size_bytes: Option<u64>,
+    source_bitrate_bps: Option<u32>,
+    duration_ms: Option<u64>,
+    original_warning: Option<DownloadCompatibilityWarning>,
+) -> Vec<DownloadQualityOption> {
+    let has_warning = original_warning.is_some();
+    let mut options = Vec::with_capacity(DownloadQuality::ALL.len());
+
+    for quality in DownloadQuality::ALL {
+        if quality != DownloadQuality::Original
+            && !transcoded_preset_useful(
+                quality,
+                source_size_bytes,
+                source_bitrate_bps,
+                duration_ms,
+                has_warning,
+            )
+        {
+            continue;
+        }
+        let (estimated_bytes, is_exact_size) =
+            estimate_download_bytes(quality, source_size_bytes, source_bitrate_bps, duration_ms);
+        options.push(DownloadQualityOption {
+            quality,
+            estimated_bytes,
+            is_exact_size,
+            compatibility_warning: if quality == DownloadQuality::Original {
+                original_warning
+            } else {
+                None
+            },
+        });
+    }
+
+    options
+}
+
+pub(crate) fn recommended_download_quality(
+    preferred: DownloadQuality,
+    options: &[DownloadQualityOption],
+) -> DownloadQuality {
+    if options
+        .iter()
+        .any(|opt| opt.quality == preferred && opt.compatibility_warning.is_none())
+    {
+        return preferred;
+    }
+    if options
+        .iter()
+        .any(|opt| opt.quality == DownloadQuality::Original && opt.compatibility_warning.is_none())
+    {
+        return DownloadQuality::Original;
+    }
+    if let Some(target_bps) = preferred.target_video_bitrate_bps()
+        && let Some(fallback) = options
+            .iter()
+            .filter(|opt| opt.compatibility_warning.is_none())
+            .filter_map(|opt| {
+                opt.quality
+                    .target_video_bitrate_bps()
+                    .map(|bps| (bps, opt.quality))
+            })
+            .filter(|(bps, _)| *bps <= target_bps)
+            .max_by_key(|(bps, _)| *bps)
+            .map(|(_, quality)| quality)
+    {
+        return fallback;
+    }
+    options
+        .iter()
+        .find(|opt| opt.compatibility_warning.is_none())
+        .or_else(|| options.first())
+        .map_or(DownloadQuality::Original, |opt| opt.quality)
 }
 
 #[cfg(test)]
@@ -359,5 +508,83 @@ mod tests {
         assert!(is_valid_audio_offset_ms(AUDIO_OFFSET_STEP_MS));
         assert!(is_valid_audio_offset_ms(AUDIO_OFFSET_MAX_MS));
         assert!(!is_valid_audio_offset_ms(AUDIO_OFFSET_MAX_MS + 1));
+    }
+
+    #[test]
+    fn estimates_download_sizes_filters_by_source_bitrate_and_picks_recommended_quality() {
+        let one_hour_ms = 3_600_000;
+        let remux_size = 20_000_000_000;
+        let options = download_quality_options(
+            Some(remux_size),
+            Some(45_000_000),
+            Some(one_hour_ms),
+            Some(DownloadCompatibilityWarning::UnsupportedAudio),
+        );
+        assert_eq!(options.len(), 5);
+        assert_eq!(options[0].quality, DownloadQuality::Original);
+        assert_eq!(options[0].estimated_bytes, Some(remux_size));
+        assert!(options[0].is_exact_size);
+        assert_eq!(
+            options[0].compatibility_warning,
+            Some(DownloadCompatibilityWarning::UnsupportedAudio)
+        );
+        assert_eq!(options[2].quality, DownloadQuality::Balanced720p);
+        assert_eq!(options[2].estimated_bytes, Some(1_886_400_000));
+        assert!(!options[2].is_exact_size);
+        assert_eq!(options[2].compatibility_warning, None);
+        assert_eq!(
+            recommended_download_quality(DownloadQuality::Balanced720p, &options),
+            DownloadQuality::Balanced720p
+        );
+
+        let small_source = download_quality_options(
+            Some(1_350_000_000),
+            Some(3_000_000),
+            Some(one_hour_ms),
+            None,
+        );
+        let tiers: Vec<DownloadQuality> = small_source.iter().map(|opt| opt.quality).collect();
+        assert_eq!(
+            tiers,
+            vec![
+                DownloadQuality::Original,
+                DownloadQuality::Compact720p,
+                DownloadQuality::DataSaver480p,
+            ]
+        );
+        assert_eq!(
+            recommended_download_quality(DownloadQuality::Balanced720p, &small_source),
+            DownloadQuality::Original
+        );
+        let warned_small_source = download_quality_options(
+            Some(1_350_000_000),
+            Some(3_000_000),
+            Some(one_hour_ms),
+            Some(DownloadCompatibilityWarning::UnsupportedAudio),
+        );
+        assert_eq!(warned_small_source.len(), 5);
+        assert_eq!(
+            recommended_download_quality(DownloadQuality::Balanced720p, &warned_small_source),
+            DownloadQuality::Balanced720p
+        );
+        let inflated_header_source =
+            download_quality_options(Some(300_000_000), Some(3_000_000), Some(1_156_000), None);
+        let inflated_tiers: Vec<DownloadQuality> = inflated_header_source
+            .iter()
+            .map(|opt| opt.quality)
+            .collect();
+        assert_eq!(
+            inflated_tiers,
+            vec![DownloadQuality::Original, DownloadQuality::DataSaver480p]
+        );
+
+        let (fallback_bytes, is_exact) = estimate_download_bytes(
+            DownloadQuality::Original,
+            None,
+            Some(8_000_000),
+            Some(1_000_000),
+        );
+        assert_eq!(fallback_bytes, Some(1_000_000_000));
+        assert!(!is_exact);
     }
 }

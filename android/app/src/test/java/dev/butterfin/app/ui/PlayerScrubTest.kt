@@ -91,9 +91,9 @@ import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.MediaSegment
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
-import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SegmentSkipMode
 import uniffi.butterfin_core.SegmentSkipPreferences
@@ -2034,8 +2034,7 @@ class PlayerScrubTest {
                     durationMs = 3_600_000L,
                 ).copy(
                     playSessionId = "session-transcode",
-                    playMethod = PlayMethod.TRANSCODE,
-                    isHls = true,
+                    mode = PlaybackMode.OnlineTranscode(isHls = true),
                     streamUrl = "http://127.0.0.1:1/master.m3u8",
                 )
             controller.applyPlan(transcodePlan)
@@ -2832,8 +2831,7 @@ private fun scrubTestPlan(
         subtitle = null,
         streamUrl = "http://127.0.0.1:1/video.mkv",
         authHeader = "MediaBrowser Token=\"test\"",
-        playMethod = PlayMethod.DIRECT_PLAY,
-        isHls = false,
+        mode = PlaybackMode.OnlineDirectPlay,
         resumePositionMs = resumePositionMs.toULong(),
         durationMs = durationMs.toULong(),
         audioTracks = emptyList(),

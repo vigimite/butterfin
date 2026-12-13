@@ -167,6 +167,8 @@ pub(super) struct RawBaseItem {
     #[serde(default)]
     pub(super) season_id: Option<String>,
     #[serde(default)]
+    pub(super) season_name: Option<String>,
+    #[serde(default)]
     pub(super) series_primary_image_tag: Option<String>,
     #[serde(default)]
     pub(super) parent_index_number: Option<u32>,
@@ -698,6 +700,8 @@ pub(super) struct RawMediaSource {
     pub(super) container: Option<String>,
     #[serde(default)]
     pub(super) bitrate: Option<u32>,
+    #[serde(default)]
+    pub(super) size: Option<u64>,
     #[serde(default)]
     pub(super) run_time_ticks: Option<u64>,
     #[serde(default)]

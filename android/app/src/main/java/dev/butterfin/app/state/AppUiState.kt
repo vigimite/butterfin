@@ -8,6 +8,11 @@ import uniffi.butterfin_core.AudioNormalizationMode
 import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.DateFormatPreference
 import uniffi.butterfin_core.DiscoveredServer
+import uniffi.butterfin_core.DownloadDeleteScope
+import uniffi.butterfin_core.DownloadPrepareResult
+import uniffi.butterfin_core.DownloadQuality
+import uniffi.butterfin_core.DownloadTarget
+import uniffi.butterfin_core.EnqueueDownloadRequest
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.FavoritesFeed
 import uniffi.butterfin_core.HomeLayoutPreferences
@@ -28,9 +33,10 @@ import uniffi.butterfin_core.MatchFrameRateMode
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaRail
-import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackEvent
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.PlaybackPreference
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.QuickConnectSession
 import uniffi.butterfin_core.RemotePlaystateCommand
@@ -97,6 +103,9 @@ internal val DEFAULT_APP_SETTINGS =
         audioNormalizationMode = AudioNormalizationMode.OFF,
         timeFormat = TimeFormatPreference.SYSTEM,
         dateFormat = DateFormatPreference.SYSTEM,
+        downloadQuality = DownloadQuality.BALANCED720P,
+        downloadWifiOnly = true,
+        deleteDownloadAfterWatching = false,
     )
 internal val DEFAULT_LIBRARY_FILTERS =
     LibraryFilters(
@@ -135,14 +144,21 @@ internal fun supportsLatestHomeRail(kind: LibraryKind): Boolean =
 internal fun homeSectionKey(id: HomeSectionId): String =
     when (id) {
         HomeSectionId.ContinueWatching -> "continue-watching"
+        HomeSectionId.Downloads -> "downloads"
         HomeSectionId.Favorites -> "favorites"
         HomeSectionId.Collections -> "collections"
         is HomeSectionId.LatestLibrary -> "latest-${id.libraryId}"
     }
 
-internal fun defaultHomeLayoutSections(libraries: List<LibrarySummary>): List<HomeSectionConfig> =
+internal fun defaultHomeLayoutSections(
+    libraries: List<LibrarySummary>,
+    includeDownloads: Boolean = false,
+): List<HomeSectionConfig> =
     buildList {
         add(HomeSectionConfig(id = HomeSectionId.ContinueWatching, visible = true))
+        if (includeDownloads) {
+            add(HomeSectionConfig(id = HomeSectionId.Downloads, visible = true))
+        }
         val seenIds = HashSet<String>()
         for (library in libraries) {
             if (!supportsLatestHomeRail(library.kind)) continue
@@ -162,20 +178,26 @@ internal fun defaultHomeLayoutSections(libraries: List<LibrarySummary>): List<Ho
 internal fun reconcileHomeLayoutSections(
     preferences: HomeLayoutPreferences,
     libraries: List<LibrarySummary>,
+    includeDownloads: Boolean = false,
 ): List<HomeSectionConfig> {
     if (preferences.sections.isEmpty()) {
-        return defaultHomeLayoutSections(libraries)
+        return defaultHomeLayoutSections(libraries, includeDownloads = includeDownloads)
     }
     val preserveUnknownLibraries = libraries.isEmpty()
     val eligibleLibraries =
         libraries.filter { supportsLatestHomeRail(it.kind) && it.id.trim().isNotEmpty() }
     val validLibraryIds = eligibleLibraries.mapTo(HashSet()) { it.id.trim() }
     val seen = HashSet<HomeSectionId>()
-    val result = ArrayList<HomeSectionConfig>(preferences.sections.size + eligibleLibraries.size + 3)
+    val result = ArrayList<HomeSectionConfig>(preferences.sections.size + eligibleLibraries.size + 4)
     for (section in preferences.sections) {
         val normalizedId =
             when (val id = section.id) {
                 HomeSectionId.ContinueWatching -> HomeSectionId.ContinueWatching
+
+                HomeSectionId.Downloads -> {
+                    if (!includeDownloads) continue
+                    HomeSectionId.Downloads
+                }
 
                 HomeSectionId.Favorites -> HomeSectionId.Favorites
 
@@ -199,11 +221,14 @@ internal fun reconcileHomeLayoutSections(
         }
     }
     val builtins =
-        listOf(
-            HomeSectionConfig(id = HomeSectionId.ContinueWatching, visible = true),
-            HomeSectionConfig(id = HomeSectionId.Favorites, visible = false),
-            HomeSectionConfig(id = HomeSectionId.Collections, visible = false),
-        )
+        buildList {
+            add(HomeSectionConfig(id = HomeSectionId.ContinueWatching, visible = true))
+            if (includeDownloads) {
+                add(HomeSectionConfig(id = HomeSectionId.Downloads, visible = true))
+            }
+            add(HomeSectionConfig(id = HomeSectionId.Favorites, visible = false))
+            add(HomeSectionConfig(id = HomeSectionId.Collections, visible = false))
+        }
     for (builtin in builtins) {
         if (seen.add(builtin.id)) {
             result.add(builtin)
@@ -215,13 +240,14 @@ internal fun reconcileHomeLayoutSections(
 internal fun isDefaultHomeLayout(
     preferences: HomeLayoutPreferences,
     libraries: List<LibrarySummary>,
+    includeDownloads: Boolean = false,
 ): Boolean {
     if (preferences.sections.isEmpty()) return true
-    val resolved = reconcileHomeLayoutSections(preferences, libraries)
+    val resolved = reconcileHomeLayoutSections(preferences, libraries, includeDownloads = includeDownloads)
     if (libraries.isEmpty() && resolved.any { it.id is HomeSectionId.LatestLibrary }) {
         return false
     }
-    return resolved == defaultHomeLayoutSections(libraries)
+    return resolved == defaultHomeLayoutSections(libraries, includeDownloads = includeDownloads)
 }
 
 internal fun moveHomeSection(
@@ -380,6 +406,7 @@ data class HomeState(
     val libraries: List<LibrarySummary> = emptyList(),
     val rails: List<MediaRail> = emptyList(),
     val isRefreshing: Boolean = false,
+    val isOffline: Boolean = false,
     val error: String? = null,
 )
 
@@ -391,6 +418,7 @@ data class LibraryState(
     val sortBy: LibrarySortBy = LibrarySortBy.TITLE,
     val sortOrder: SortOrder = SortOrder.ASCENDING,
     val filters: LibraryFilters = DEFAULT_LIBRARY_FILTERS,
+    val downloadedOnly: Boolean = false,
     val filterOptions: LibraryFilterOptions? = null,
     val isLoadingFilterOptions: Boolean = false,
     val items: List<MediaCard> = emptyList(),
@@ -424,11 +452,13 @@ data class LibraryState(
         sortBy: LibrarySortBy,
         sortOrder: SortOrder,
         filters: LibraryFilters,
+        downloadedOnly: Boolean = false,
     ): Boolean =
         this.libraryId == libraryId &&
             this.sortBy == sortBy &&
             this.sortOrder == sortOrder &&
-            this.filters == filters
+            this.filters == filters &&
+            this.downloadedOnly == downloadedOnly
 
     fun nextLetterJump(letter: String?): LibraryViewPreferences {
         val nextLetter = if (filters.startsWith == letter) null else letter
@@ -795,10 +825,12 @@ internal fun canApplyDownloadedSubtitleLocally(
     downloadedTrack: SubtitleTrack,
 ): Boolean {
     if (!downloadedTrack.directPlaySupported) return false
-    return when (resolvedPlan.playMethod) {
-        PlayMethod.DIRECT_PLAY -> true
+    return when (resolvedPlan.mode) {
+        PlaybackMode.OnlineDirectPlay -> {
+            true
+        }
 
-        PlayMethod.TRANSCODE -> {
+        is PlaybackMode.OnlineTranscode -> {
             if (downloadedTrack.delivery != SubtitleDelivery.EXTERNAL) return false
             when (val existingSelection = resolvedPlan.selectedSubtitle) {
                 SubtitleSelection.Off -> true
@@ -809,6 +841,12 @@ internal fun canApplyDownloadedSubtitleLocally(
                     existingTrack?.delivery == SubtitleDelivery.EXTERNAL
                 }
             }
+        }
+
+        is PlaybackMode.OfflineOriginal,
+        is PlaybackMode.OfflineTranscoded,
+        -> {
+            false
         }
     }
 }
@@ -1007,6 +1045,18 @@ internal fun canCancelSignInToProfiles(state: AppUiState.SignIn): Boolean =
     state.canCancelToProfiles && !state.isSubmitting && state.removingServerId == null
 
 @Immutable
+data class DownloadSheetState(
+    val target: DownloadTarget,
+    val preparedTarget: DownloadTarget? = null,
+    val isLoading: Boolean = true,
+    val isEnqueuing: Boolean = false,
+    val prepare: DownloadPrepareResult? = null,
+    val availableFreeBytes: Long? = null,
+    val minFreeBytes: Long = 0L,
+    val error: String? = null,
+)
+
+@Immutable
 data class ReadyState(
     val session: SessionSummary,
     val settings: AppSettings = DEFAULT_APP_SETTINGS,
@@ -1035,6 +1085,7 @@ data class ReadyState(
     val search: SearchState = SearchState(),
     val contextMenu: ItemContextMenu? = null,
     val remoteSubtitleSearch: RemoteSubtitleSearchState? = null,
+    val downloadSheet: DownloadSheetState? = null,
     val isOpeningPlayback: Boolean = false,
     val transientError: String? = null,
     val lastCrashLog: String? = null,
@@ -1056,6 +1107,7 @@ data class ReadyState(
                     AppDestination.Settings -> NavDestination.Settings
 
                     AppDestination.Search,
+                    AppDestination.Downloads,
                     is AppDestination.Series,
                     is AppDestination.Detail,
                     is AppDestination.Collection,
@@ -1111,7 +1163,7 @@ data class ReadyState(
         library?.takeIf { it.libraryId == libraryId }?.let { return it.copy(name = name, kind = kind) }
         val saved = libraryPrefsById[libraryId] ?: DEFAULT_LIBRARY_VIEW_PREFERENCES
         cachedLibrariesById[libraryId]
-            ?.takeIf { it.viewPreferences == saved && it.items.isNotEmpty() }
+            ?.takeIf { !it.downloadedOnly && it.viewPreferences == saved && it.items.isNotEmpty() }
             ?.let { return it.copy(name = name, kind = kind) }
         return LibraryState(
             libraryId = libraryId,
@@ -1126,13 +1178,15 @@ data class ReadyState(
 
     fun withLibraryState(next: LibraryState): ReadyState {
         val updatedCache = LinkedHashMap(cachedLibrariesById)
-        library?.takeIf { it.libraryId != next.libraryId && it.items.isNotEmpty() }?.let { prev ->
+        library?.takeIf { it.libraryId != next.libraryId && !it.downloadedOnly && it.items.isNotEmpty() }?.let { prev ->
             updatedCache.remove(prev.libraryId)
             updatedCache[prev.libraryId] = prev.normalizedForCache()
         }
-        updatedCache.remove(next.libraryId)
-        if (next.items.isNotEmpty()) {
-            updatedCache[next.libraryId] = next.normalizedForCache()
+        if (!next.downloadedOnly) {
+            updatedCache.remove(next.libraryId)
+            if (next.items.isNotEmpty()) {
+                updatedCache[next.libraryId] = next.normalizedForCache()
+            }
         }
         while (updatedCache.size > MAX_CACHED_LIBRARIES) {
             val oldest = updatedCache.keys.firstOrNull() ?: break
@@ -1171,6 +1225,7 @@ data class ReadyState(
             backStack = listOf(AppDestination.Library(libraryId, name)),
             contextMenu = null,
             remoteSubtitleSearch = null,
+            downloadSheet = null,
             transientError = null,
         )
     }
@@ -1187,6 +1242,7 @@ data class ReadyState(
             search = SearchState(scope = scope),
             contextMenu = null,
             remoteSubtitleSearch = null,
+            downloadSheet = null,
             transientError = null,
         )
     }
@@ -1212,6 +1268,7 @@ data class ReadyState(
                 ),
             contextMenu = null,
             remoteSubtitleSearch = null,
+            downloadSheet = null,
             transientError = null,
         )
     }
@@ -1639,6 +1696,7 @@ sealed interface AppEvent {
         val itemId: String,
         val resume: Boolean,
         val mediaSourceId: String? = null,
+        val preference: PlaybackPreference = PlaybackPreference.PREFER_OFFLINE,
     ) : AppEvent
 
     data class OpenSeries(
@@ -1791,6 +1849,45 @@ sealed interface AppEvent {
     ) : AppEvent
 
     data object DismissRemoteControlError : AppEvent
+
+    data object OpenDownloads : AppEvent
+
+    data class ReorderDownloadQueue(
+        val orderedDownloadIds: List<String>,
+    ) : AppEvent
+
+    data object LibraryToggleDownloadedOnly : AppEvent
+
+    data class OpenDownloadSheet(
+        val target: DownloadTarget,
+    ) : AppEvent
+
+    data object DismissDownloadSheet : AppEvent
+
+    data class ConfirmDownload(
+        val request: EnqueueDownloadRequest,
+    ) : AppEvent
+
+    data class SetDownloadPaused(
+        val downloadId: String? = null,
+        val paused: Boolean,
+    ) : AppEvent
+
+    data class DeleteDownloads(
+        val scope: DownloadDeleteScope,
+    ) : AppEvent
+
+    data class SetDownloadQuality(
+        val quality: DownloadQuality,
+    ) : AppEvent
+
+    data class SetDownloadWifiOnly(
+        val enabled: Boolean,
+    ) : AppEvent
+
+    data class SetDeleteDownloadAfterWatching(
+        val enabled: Boolean,
+    ) : AppEvent
 }
 
 @Immutable

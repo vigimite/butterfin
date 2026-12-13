@@ -300,6 +300,7 @@ internal fun TvHomeScreen(
                         contentType = { _, rail ->
                             when (rail.kind) {
                                 RailKind.ContinueWatching -> "continue-watching-rail"
+                                RailKind.Downloads -> "downloads-rail"
                                 RailKind.Favorites -> "favorites-rail"
                                 RailKind.Collections -> "collections-rail"
                                 is RailKind.Latest -> "latest-rail"
@@ -480,6 +481,7 @@ private fun TvHomeRail(
         when (rail.kind) {
             RailKind.ContinueWatching -> TvCardCaptionMode.Overlay
 
+            RailKind.Downloads,
             RailKind.Favorites,
             RailKind.Collections,
             is RailKind.Latest,
@@ -537,7 +539,9 @@ private fun TvHomeRail(
                                 }
                             }
 
-                            is RailKind.Latest -> {
+                            RailKind.Downloads,
+                            is RailKind.Latest,
+                            -> {
                                 when (card.aspect) {
                                     CardAspect.POSTER -> TvHomeCardContentType.LatestPoster
                                     CardAspect.BACKDROP -> TvHomeCardContentType.LatestBackdrop

@@ -9,8 +9,9 @@ use crate::domain::presentation::{
 };
 use crate::domain::{
     AccentPalette, AppSettings, AudioNormalizationMode, ButterfinError, DateFormatPreference,
-    DeviceIdentity, LanguageOption, LanguagePreferences, LocalStore, MatchFrameRateMode,
-    MediaServer, SegmentSkipPreferences, StartupBehavior, SubtitleStyle, TimeFormatPreference,
+    DeviceIdentity, DownloadQuality, LanguageOption, LanguagePreferences, LocalStore,
+    MatchFrameRateMode, MediaServer, SegmentSkipPreferences, StartupBehavior, SubtitleStyle,
+    TimeFormatPreference,
 };
 
 type LanguagesCacheKey = (String, String);
@@ -257,6 +258,27 @@ where
         format: DateFormatPreference,
     ) -> Result<AppSettings, ButterfinError> {
         self.update(|settings| settings.date_format = format)
+    }
+
+    pub(crate) fn set_download_quality(
+        &self,
+        quality: DownloadQuality,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.update(|settings| settings.download_quality = quality)
+    }
+
+    pub(crate) fn set_download_wifi_only(
+        &self,
+        enabled: bool,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.update(|settings| settings.download_wifi_only = enabled)
+    }
+
+    pub(crate) fn set_delete_download_after_watching(
+        &self,
+        enabled: bool,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.update(|settings| settings.delete_download_after_watching = enabled)
     }
 
     fn update(&self, mutate: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, ButterfinError> {

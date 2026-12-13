@@ -47,7 +47,7 @@ import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaStreamInfo
-import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SeasonSummary
 import uniffi.butterfin_core.SeriesOverview
@@ -915,8 +915,7 @@ private fun samplePlan(
         subtitle = null,
         streamUrl = "http://127.0.0.1:1/video.mkv",
         authHeader = "MediaBrowser Token=\"test\"",
-        playMethod = PlayMethod.DIRECT_PLAY,
-        isHls = false,
+        mode = PlaybackMode.OnlineDirectPlay,
         resumePositionMs = 0UL,
         durationMs = 1_440_000UL,
         audioTracks = audioTracks,

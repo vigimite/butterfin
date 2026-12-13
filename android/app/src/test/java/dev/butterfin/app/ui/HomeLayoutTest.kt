@@ -730,9 +730,9 @@ class HomeLayoutTest {
         val customVisibleSummary =
             composeRule.activity.resources.getQuantityString(
                 R.plurals.settings_home_layout_summary_visible,
-                4,
-                4,
                 5,
+                5,
+                6,
             )
 
         composeRule.setContent {
@@ -784,13 +784,14 @@ class HomeLayoutTest {
 
         composeRule.onNodeWithContentDescription(moveShowsUpDesc).performClick()
         composeRule.waitForIdle()
-        assertEquals(HomeSectionId.LatestLibrary("lib-shows"), homeLayout.sections[1].id)
-        assertEquals(HomeSectionId.LatestLibrary("lib-movies"), homeLayout.sections[2].id)
+        assertEquals(HomeSectionId.Downloads, homeLayout.sections[1].id)
+        assertEquals(HomeSectionId.LatestLibrary("lib-shows"), homeLayout.sections[2].id)
+        assertEquals(HomeSectionId.LatestLibrary("lib-movies"), homeLayout.sections[3].id)
 
         composeRule.onNodeWithContentDescription(moveMoviesDownDesc).performClick()
         composeRule.waitForIdle()
-        assertEquals(HomeSectionId.Favorites, homeLayout.sections[2].id)
-        assertEquals(HomeSectionId.LatestLibrary("lib-movies"), homeLayout.sections[3].id)
+        assertEquals(HomeSectionId.Favorites, homeLayout.sections[3].id)
+        assertEquals(HomeSectionId.LatestLibrary("lib-movies"), homeLayout.sections[4].id)
 
         val sheetDialog = ShadowDialog.getLatestDialog() as? ComponentDialog
         assertNotNull(sheetDialog)

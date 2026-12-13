@@ -167,6 +167,7 @@ import dev.butterfin.app.ui.shared.savedServerEndpointsSummary
 import dev.butterfin.app.ui.shared.segmentKindSettingsLabel
 import dev.butterfin.app.ui.shared.segmentSkipModeLabel
 import dev.butterfin.app.ui.shared.serverEndpointsConfigSummary
+import dev.butterfin.app.ui.shared.settingsCategories
 import dev.butterfin.app.ui.shared.settingsCategoryIcon
 import dev.butterfin.app.ui.shared.settingsCategoryLabel
 import dev.butterfin.app.ui.shared.startupBehaviorDescription
@@ -363,7 +364,7 @@ internal fun TvSettingsScreen(
     val initialCategory = remember { selectedCategory }
     val categoryRequesters =
         remember(initialFocus, initialCategory) {
-            SettingsCategory.entries.associateWith { category ->
+            settingsCategories(isTv = true).associateWith { category ->
                 if (category == initialCategory) {
                     initialFocus
                 } else {
@@ -801,7 +802,7 @@ private fun TvSettingsCategoryRail(
                     .focusGroup(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val categories = SettingsCategory.entries
+            val categories = settingsCategories(isTv = true)
             categories.forEachIndexed { index, category ->
                 key(category) {
                     val isSelected = category == selectedCategory
@@ -963,6 +964,8 @@ private fun TvSettingsDetailPane(
                                 dispatch = dispatch,
                             )
                         }
+
+                        SettingsCategory.Downloads -> Unit
 
                         SettingsCategory.Appearance -> {
                             tvAppearanceCategoryItems(

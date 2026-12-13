@@ -133,6 +133,7 @@ import dev.butterfin.app.state.resolveAccountPinStep
 import dev.butterfin.app.state.resolveColdStartUiState
 import dev.butterfin.app.state.withItemFavorite
 import dev.butterfin.app.state.withItemPlayed
+import dev.butterfin.app.ui.mobile.MOBILE_DETAIL_MORE_BUTTON_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_FAVORITES_PULL_REFRESH_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_HOME_PULL_REFRESH_TEST_TAG
 import dev.butterfin.app.ui.mobile.MOBILE_LIBRARY_FILTER_ROW_TEST_TAG
@@ -268,9 +269,9 @@ import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.MediaVersionOption
 import uniffi.butterfin_core.PersonCredit
-import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
 import uniffi.butterfin_core.PlaybackEvent
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.QuickConnectSession
@@ -8688,6 +8689,8 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("About")
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("v0.1.0").assertIsDisplayed()
         composeRule.onNodeWithText(aboutCategory).performClick()
         composeRule.waitForIdle()
@@ -8738,6 +8741,8 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText("Media3 / ExoPlayer").assertDoesNotExist()
 
         composeRule.onNodeWithContentDescription(backLabel).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("About")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("v0.1.0").assertIsDisplayed()
     }
@@ -9055,7 +9060,11 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithText("Lavender").assertIsDisplayed()
         composeRule.onNodeWithText("alice").assertIsDisplayed()
         composeRule.onNodeWithText("Jellyfin").assertIsDisplayed()
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("About")
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("v0.1.0").assertIsDisplayed()
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey("Playback")
+        composeRule.waitForIdle()
 
         composeRule.runOnIdle {
             languageSettings =
@@ -9439,7 +9448,7 @@ class TvFocusInvariantsTest {
             )
         val dtsDirectPlan =
             samplePlaybackPlan().copy(
-                playMethod = PlayMethod.DIRECT_PLAY,
+                mode = PlaybackMode.OnlineDirectPlay,
                 audioTracks = listOf(dtsTrack, eac3Track),
                 selectedAudioIndex = 1u,
             )
@@ -9471,8 +9480,7 @@ class TvFocusInvariantsTest {
                 dtsDirectPlan.copy(
                     playSessionId = "session-2",
                     streamUrl = "http://127.0.0.1:1/master.m3u8",
-                    playMethod = PlayMethod.TRANSCODE,
-                    isHls = true,
+                    mode = PlaybackMode.OnlineTranscode(isHls = true),
                     maxBitrateBps = null,
                 )
             composeRule.runOnUiThread {
@@ -10423,6 +10431,8 @@ class TvFocusInvariantsTest {
 
         composeRule.onNodeWithText(resumeLabel).performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(MOBILE_DETAIL_MORE_BUTTON_TEST_TAG).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText(startOverLabel).performClick()
         composeRule.waitForIdle()
 
@@ -10845,7 +10855,7 @@ class TvFocusInvariantsTest {
             plan =
                 plan.copy(
                     playSessionId = "session-sub-burned-in",
-                    playMethod = PlayMethod.TRANSCODE,
+                    mode = PlaybackMode.OnlineTranscode(isHls = true),
                     subtitleTracks =
                         listOf(
                             subtitleTrack.copy(
@@ -10870,7 +10880,7 @@ class TvFocusInvariantsTest {
             plan =
                 plan.copy(
                     playSessionId = "session-sub-active",
-                    playMethod = PlayMethod.DIRECT_PLAY,
+                    mode = PlaybackMode.OnlineDirectPlay,
                     subtitleTracks = listOf(subtitleTrack),
                     selectedSubtitle = SubtitleSelection.Track(3u),
                 )
@@ -13739,8 +13749,7 @@ private fun samplePlaybackPlan(): PlaybackPlan =
         subtitle = null,
         streamUrl = "http://127.0.0.1:1/video.mkv",
         authHeader = "MediaBrowser Token=\"test\"",
-        playMethod = PlayMethod.DIRECT_PLAY,
-        isHls = false,
+        mode = PlaybackMode.OnlineDirectPlay,
         resumePositionMs = 0UL,
         durationMs = 7_200_000UL,
         audioTracks =

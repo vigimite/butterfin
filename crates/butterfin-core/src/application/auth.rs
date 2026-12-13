@@ -130,6 +130,7 @@ where
         self.verify_stored_pin(account_id, pin, &stored)
     }
 
+    #[cfg(test)]
     pub(crate) fn switch_account(
         &self,
         account_id: &str,

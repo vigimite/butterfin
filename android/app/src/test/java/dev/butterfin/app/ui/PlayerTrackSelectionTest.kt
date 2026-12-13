@@ -28,7 +28,7 @@ import uniffi.butterfin_core.AudioCodec
 import uniffi.butterfin_core.AudioTrack
 import uniffi.butterfin_core.MediaStreamInfo
 import uniffi.butterfin_core.MediaVersionOption
-import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SubtitleCodec
 import uniffi.butterfin_core.SubtitleDelivery
@@ -797,7 +797,7 @@ class PlayerTrackSelectionTest {
                 initialPlan =
                     audioTestPlan(
                         sessionId = "session-transcode-switch",
-                        playMethod = PlayMethod.TRANSCODE,
+                        mode = PlaybackMode.OnlineTranscode(isHls = true),
                         audioTracks = listOf(englishAc3, germanDts),
                         selectedAudioIndex = 1u,
                     ),
@@ -1094,7 +1094,7 @@ class PlayerTrackSelectionTest {
                     sessionId = "session-transcode-track-2",
                     audioTracks = allAudioTracks,
                     selectedAudioIndex = 2u,
-                    playMethod = PlayMethod.TRANSCODE,
+                    mode = PlaybackMode.OnlineTranscode(isHls = true),
                     resumePositionMs = 185_000UL,
                 ),
             )
@@ -1103,7 +1103,7 @@ class PlayerTrackSelectionTest {
                     sessionId = "session-direct-track-3",
                     audioTracks = allAudioTracks,
                     selectedAudioIndex = 3u,
-                    playMethod = PlayMethod.DIRECT_PLAY,
+                    mode = PlaybackMode.OnlineDirectPlay,
                     resumePositionMs = 185_000UL,
                     subtitleTracks = listOf(subTrack),
                     selectedSubtitle = SubtitleSelection.Track(4u),
@@ -1473,7 +1473,7 @@ private fun audioTestPlan(
     sessionId: String,
     audioTracks: List<AudioTrack>,
     selectedAudioIndex: UInt?,
-    playMethod: PlayMethod = PlayMethod.DIRECT_PLAY,
+    mode: PlaybackMode = PlaybackMode.OnlineDirectPlay,
     resumePositionMs: ULong = 0UL,
     subtitleTracks: List<SubtitleTrack> = emptyList(),
     selectedSubtitle: SubtitleSelection = SubtitleSelection.Off,
@@ -1485,14 +1485,13 @@ private fun audioTestPlan(
         title = "Audio Test",
         subtitle = null,
         streamUrl =
-            if (playMethod == PlayMethod.TRANSCODE) {
+            if (mode is PlaybackMode.OnlineTranscode) {
                 "http://127.0.0.1:1/master.m3u8"
             } else {
                 "http://127.0.0.1:1/video.mkv"
             },
         authHeader = "MediaBrowser Token=\"test\"",
-        playMethod = playMethod,
-        isHls = playMethod == PlayMethod.TRANSCODE,
+        mode = mode,
         resumePositionMs = resumePositionMs,
         durationMs = 600_000UL,
         audioTracks = audioTracks,

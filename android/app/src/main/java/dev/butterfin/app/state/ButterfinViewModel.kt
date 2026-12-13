@@ -21,13 +21,16 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
+import dev.butterfin.app.ButterfinRuntime
 import dev.butterfin.app.CrashLog
 import dev.butterfin.app.R
+import dev.butterfin.app.downloads.DownloadsState
 import dev.butterfin.app.remote.RemotePlaybackBridge
 import dev.butterfin.app.remote.RemotePlaybackCommands
 import dev.butterfin.app.remote.RemotePlaybackServiceController
 import dev.butterfin.app.remote.resolveRemotePlaybackSnapshot
 import dev.butterfin.app.ui.player.hasLocalAudioDecoder
+import dev.butterfin.app.ui.player.isOffline
 import dev.butterfin.app.ui.player.queryLocalDecoderMimeTypes
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MAX_MS
 import dev.butterfin.app.ui.shared.AUDIO_OFFSET_MIN_MS
@@ -52,6 +55,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -70,10 +74,15 @@ import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.CardClickAction
 import uniffi.butterfin_core.DateFormatPreference
 import uniffi.butterfin_core.DisplayProfile
+import uniffi.butterfin_core.DownloadQuality
+import uniffi.butterfin_core.DownloadStatus
+import uniffi.butterfin_core.DownloadTarget
+import uniffi.butterfin_core.EnqueueDownloadRequest
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.HdrCapabilities
 import uniffi.butterfin_core.HomeFeed
 import uniffi.butterfin_core.HomeLayoutPreferences
+import uniffi.butterfin_core.HomeSectionId
 import uniffi.butterfin_core.IdleBackdropItem
 import uniffi.butterfin_core.IdleTimeoutOption
 import uniffi.butterfin_core.InternalException
@@ -93,6 +102,7 @@ import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.PlaybackEvent
 import uniffi.butterfin_core.PlaybackOptions
 import uniffi.butterfin_core.PlaybackPlan
+import uniffi.butterfin_core.PlaybackPreference
 import uniffi.butterfin_core.PublicUser
 import uniffi.butterfin_core.QuickConnectAuthorizeOutcome
 import uniffi.butterfin_core.QuickConnectSession
@@ -227,6 +237,8 @@ private enum class LoadSlot {
     SERVER_ENDPOINTS,
     RECHECK_ENDPOINT,
     QUICK_CONNECT_AUTHORIZE,
+    DOWNLOAD_PREPARE,
+    DOWNLOAD_ACTION,
     ;
 
     fun isReadyFetchSlot(): Boolean =
@@ -252,6 +264,8 @@ private enum class LoadSlot {
             SERVER_ENDPOINTS,
             RECHECK_ENDPOINT,
             QUICK_CONNECT_AUTHORIZE,
+            DOWNLOAD_PREPARE,
+            DOWNLOAD_ACTION,
             -> true
 
             PROFILE_ACTION,
@@ -273,6 +287,7 @@ private enum class SignInOrigin {
 class ButterfinViewModel(
     application: Application,
 ) : AndroidViewModel(application) {
+    private val runtime = ButterfinRuntime.from(application)
     private var client: ButterfinClient? = null
     private var remoteGateway: RemoteControlGateway? = null
     private var presetOptions: PresetOptions? = null
@@ -316,6 +331,11 @@ class ButterfinViewModel(
     private var localNetworkPermissionStatus = LocalNetworkPermissionStatus.Granted
     private var autoPromptedLocalNetwork = false
     private var pendingLocalConnectUrl: String? = null
+    private var pendingOpenDownloads = false
+    private var notificationPermissionPromptedChecked = false
+    private var lastAppliedCompletedKey: List<Pair<String, ULong>>? = null
+    private var pendingCompletedHomeRefresh = false
+    private var suppressCompletedRefreshCount = 0
 
     private val _localNetworkPermissionRequests = Channel<Boolean>(Channel.CONFLATED)
     val localNetworkPermissionRequests: Flow<Boolean> = _localNetworkPermissionRequests.receiveAsFlow()
@@ -355,6 +375,7 @@ class ButterfinViewModel(
         }
     val remoteControl: StateFlow<RemoteControlState> = remoteCoordinator.remoteControl
     val remotePlaystateEvents: SharedFlow<RemotePlaystateAction> = remoteCoordinator.remotePlaystateEvents
+    val downloads: StateFlow<DownloadsState> = runtime.downloadCoordinator.state
 
     fun dispatch(event: AppEvent) {
         when (event) {
@@ -655,7 +676,7 @@ class ButterfinViewModel(
             }
 
             is AppEvent.PlayItem -> {
-                playItem(event.itemId, event.resume, event.mediaSourceId)
+                playItem(event.itemId, event.resume, event.mediaSourceId, event.preference)
             }
 
             is AppEvent.OpenSeries -> {
@@ -789,6 +810,38 @@ class ButterfinViewModel(
             is AppEvent.RemoteSelectSubtitleTrack -> remoteCoordinator.sendSelectSubtitleTrack(event.selection)
 
             AppEvent.DismissRemoteControlError -> remoteCoordinator.clearError()
+
+            AppEvent.OpenDownloads -> openDownloads()
+
+            is AppEvent.ReorderDownloadQueue -> {
+                runDownloadMutation { runtime.downloadCoordinator.reorderQueue(event.orderedDownloadIds) }
+            }
+
+            AppEvent.LibraryToggleDownloadedOnly -> toggleLibraryDownloadedOnly()
+
+            is AppEvent.OpenDownloadSheet -> openDownloadSheet(event.target)
+
+            AppEvent.DismissDownloadSheet -> dismissDownloadSheet()
+
+            is AppEvent.ConfirmDownload -> confirmDownload(event.request)
+
+            is AppEvent.SetDownloadPaused -> {
+                runDownloadMutation {
+                    runtime.downloadCoordinator.setPaused(event.downloadId, event.paused)
+                }
+            }
+
+            is AppEvent.DeleteDownloads -> {
+                runDownloadMutation {
+                    runtime.downloadCoordinator.delete(event.scope)
+                }
+            }
+
+            is AppEvent.SetDownloadQuality -> setDownloadQuality(event.quality)
+
+            is AppEvent.SetDownloadWifiOnly -> setDownloadWifiOnly(event.enabled)
+
+            is AppEvent.SetDeleteDownloadAfterWatching -> setDeleteDownloadAfterWatching(event.enabled)
         }
     }
 
@@ -906,19 +959,69 @@ class ButterfinViewModel(
     }
 
     private fun maybeRequestNotificationPermissionOnce() {
-        if (isTvProfile || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (
+            isTvProfile ||
+            notificationPermissionPromptedChecked ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+        ) {
+            return
+        }
         val app = getApplication<Application>()
         val alreadyGranted =
             ContextCompat.checkSelfPermission(
                 app,
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
-        if (alreadyGranted) return
-        val prefs = app.getSharedPreferences(REMOTE_PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_NOTIFICATION_PERMISSION_PROMPTED, false)) return
-        prefs.edit { putBoolean(KEY_NOTIFICATION_PERMISSION_PROMPTED, true) }
-        _notificationPermissionRequests.trySend(Unit)
+        if (alreadyGranted) {
+            notificationPermissionPromptedChecked = true
+            return
+        }
+        notificationPermissionPromptedChecked = true
+        viewModelScope.launch {
+            val shouldPrompt =
+                withContext(Dispatchers.IO) {
+                    val prefs = app.getSharedPreferences(REMOTE_PREFS_NAME, Context.MODE_PRIVATE)
+                    if (prefs.getBoolean(KEY_NOTIFICATION_PERMISSION_PROMPTED, false)) {
+                        false
+                    } else {
+                        prefs.edit { putBoolean(KEY_NOTIFICATION_PERMISSION_PROMPTED, true) }
+                        true
+                    }
+                }
+            if (shouldPrompt) {
+                _notificationPermissionRequests.trySend(Unit)
+            }
+        }
     }
+
+    private fun startCompletedDownloadsObserver() {
+        viewModelScope.launch {
+            combine(
+                runtime.downloadCoordinator.isHydrated,
+                runtime.downloadCoordinator.state
+                    .map(::completedDownloadsKey)
+                    .distinctUntilChanged(),
+            ) { hydrated, completedKey ->
+                if (hydrated) completedKey else null
+            }.distinctUntilChanged().collect { completedKey ->
+                if (completedKey == null) {
+                    lastAppliedCompletedKey = null
+                    return@collect
+                }
+                val previous = lastAppliedCompletedKey
+                lastAppliedCompletedKey = completedKey
+                if (previous == null || previous == completedKey || suppressCompletedRefreshCount > 0) return@collect
+                onCompletedDownloadsChanged()
+            }
+        }
+    }
+
+    private fun completedDownloadsKey(state: DownloadsState): List<Pair<String, ULong>> =
+        state.items
+            .asSequence()
+            .filter { it.status == DownloadStatus.COMPLETED }
+            .map { it.downloadId to it.resumePositionMs }
+            .toList()
 
     private fun startRemotePlaybackBridge() {
         if (isTvProfile || remotePlaybackBridgeJob != null) return
@@ -953,6 +1056,7 @@ class ButterfinViewModel(
         isAppForegrounded = true
         if (!isTvProfile) {
             remotePlaybackServiceController.onForegrounded()
+            runtime.downloadCoordinator.onAppForegrounded()
         }
         val current = _state.value
         if (current is AppUiState.Ready) {
@@ -982,10 +1086,10 @@ class ButterfinViewModel(
         isTvProfile = isTv
         if (!isTvProfile) {
             startRemotePlaybackBridge()
+            startCompletedDownloadsObserver()
         }
 
         viewModelScope.launch {
-            val app = getApplication<Application>()
             val profile = if (isTvProfile) DisplayProfile.TV else DisplayProfile.MOBILE
             val existingClient = client
             val existingHdr = cachedHdrCapabilities
@@ -996,7 +1100,7 @@ class ButterfinViewModel(
                             existingHdr to existingClient
                         } else {
                             try {
-                                createClientOnIo(app, profile, existingHdr)
+                                runtime.ensureClient(profile)
                             } catch (t: Throwable) {
                                 return@withContext BootstrapSnapshot(
                                     clientError = t.asCoreErrorOrRethrow(),
@@ -1059,6 +1163,7 @@ class ButterfinViewModel(
 
             val clientError = snapshot.clientError
             if (clientError != null) {
+                pendingOpenDownloads = false
                 _state.value =
                     AppUiState.SignIn(
                         localNetworkPermission = localNetworkPermissionStatus,
@@ -1073,6 +1178,7 @@ class ButterfinViewModel(
 
             val accountsError = snapshot.accountsError
             if (accountsError != null) {
+                pendingOpenDownloads = false
                 signInOrigin = SignInOrigin.ColdStart
                 _state.value =
                     AppUiState.SignIn(
@@ -1089,6 +1195,7 @@ class ButterfinViewModel(
                 suspendedReadyState = null
                 refreshHomeOnResume = false
                 if (coldStartState is AppUiState.SignIn) {
+                    pendingOpenDownloads = false
                     signInOrigin = SignInOrigin.ColdStart
                     _state.value =
                         coldStartState.copy(
@@ -1121,6 +1228,10 @@ class ButterfinViewModel(
                 recheckEndpointFirst = activeSession.hasDualEndpoints(),
             )
             syncRemoteReceiver()
+            if (!isTvProfile) {
+                runtime.downloadCoordinator.onAppStarted()
+                consumePendingOpenDownloads()
+            }
         }
     }
 
@@ -1133,23 +1244,6 @@ class ButterfinViewModel(
             Log.w(TAG, "Failed to load idle backdrops: ${e.displayMessage()}")
             emptyList()
         }
-    }
-
-    private fun createClientOnIo(
-        app: Application,
-        profile: DisplayProfile,
-        existingHdr: HdrCapabilities?,
-    ): Pair<HdrCapabilities, ButterfinClient> {
-        val hdr = existingHdr ?: detectHdrCapabilities(app)
-        val created =
-            ButterfinClient(
-                dataDir = app.filesDir.absolutePath,
-                deviceName = Build.MODEL ?: "Android",
-                profile = profile,
-                hdr = hdr,
-                extraRootCertsDer = loadPlatformTrustedRootCertsDer(),
-            )
-        return hdr to created
     }
 
     private fun readReadySessionCachesOnIo(core: ButterfinClient): ReadySessionCacheSnapshot {
@@ -1230,13 +1324,8 @@ class ButterfinViewModel(
 
     private suspend fun ensureClient(): ButterfinClient {
         client?.let { return it }
-        val app = getApplication<Application>()
         val profile = if (isTvProfile) DisplayProfile.TV else DisplayProfile.MOBILE
-        val existingHdr = cachedHdrCapabilities
-        val (hdr, created) =
-            withContext(Dispatchers.IO) {
-                createClientOnIo(app, profile, existingHdr)
-            }
+        val (hdr, created) = runtime.ensureClient(profile)
         cachedHdrCapabilities = hdr
         client = created
         return created
@@ -1277,7 +1366,10 @@ class ButterfinViewModel(
         }
     }
 
-    private fun invalidateSessionState(exceptSlot: LoadSlot? = null): Long {
+    private fun invalidateSessionState(
+        exceptSlot: LoadSlot? = null,
+        clearDownloads: Boolean = false,
+    ): Long {
         sessionGeneration += 1
         confirmedLanguagePrefs = null
         confirmedHomeLayout = null
@@ -1291,18 +1383,75 @@ class ButterfinViewModel(
         pendingResumeClears.clear()
         closedPlaySessions.clear()
         lastReportedPlayback = null
+        lastAppliedCompletedKey =
+            if (!clearDownloads && !isTvProfile && runtime.downloadCoordinator.isHydrated.value) {
+                completedDownloadsKey(downloads.value)
+            } else {
+                null
+            }
+        pendingCompletedHomeRefresh = false
         cancelAllSlots(except = exceptSlot)
+        cancelAllPrefWrites()
+        clearRemotePlaybackService()
+        remoteCoordinator.resetForSessionChange()
+        if (!isTvProfile && clearDownloads) {
+            runtime.downloadCoordinator.clearForSignedOut()
+        }
+        return sessionGeneration
+    }
+
+    private suspend inline fun <T> withAllPrefLocks(block: () -> T): T =
+        libraryPrefsMutex.withLock {
+            languagePrefsMutex.withLock {
+                seriesTrackPrefsMutex.withLock {
+                    homeLayoutMutex.withLock {
+                        block()
+                    }
+                }
+            }
+        }
+
+    private fun cancelAllPrefWrites() {
         cancelLanguagePrefsWrites()
         cancelLibraryPrefsWrites()
         cancelSeriesTrackPrefsWrites()
         cancelHomeLayoutWrites()
-        clearRemotePlaybackService()
-        remoteCoordinator.resetForSessionChange()
-        return sessionGeneration
     }
 
     private fun currentRemoteGateway(): RemoteControlGateway? =
-        remoteGateway ?: client?.let { ButterfinRemoteControlGateway(it).also { gw -> remoteGateway = gw } }
+        remoteGateway ?: client?.let { core ->
+            val delegate = ButterfinRemoteControlGateway(core)
+            object : RemoteControlGateway by delegate {
+                override suspend fun sendRemotePlay(
+                    targetDeviceId: String,
+                    itemId: String,
+                    startPositionMs: ULong?,
+                    mediaSourceId: String?,
+                ) {
+                    try {
+                        delegate.sendRemotePlay(targetDeviceId, itemId, startPositionMs, mediaSourceId)
+                    } catch (e: ButterfinException.Network) {
+                        val fallback =
+                            withContext(Dispatchers.Main.immediate) {
+                                val hasCompleted =
+                                    !isTvProfile &&
+                                        currentReady() != null &&
+                                        downloads.value.byItemId[itemId]?.status == DownloadStatus.COMPLETED
+                                if (!hasCompleted) return@withContext false
+                                playItemLocal(
+                                    itemId = itemId,
+                                    resume = startPositionMs == null,
+                                    mediaSourceId = mediaSourceId,
+                                    preference = PlaybackPreference.PREFER_OFFLINE,
+                                )
+                                remoteCoordinator.selectDevice(null)
+                                true
+                            }
+                        if (!fallback) throw e
+                    }
+                }
+            }.also { remoteGateway = it }
+        }
 
     private fun syncRemoteReceiver() {
         remoteCoordinator.syncReceiver(
@@ -2120,14 +2269,7 @@ class ButterfinViewModel(
 
         refreshHome()
         if (reloadLibrary != null) {
-            loadLibraryFirstPage(
-                libraryId = reloadLibrary.libraryId,
-                name = reloadLibrary.name,
-                sortBy = reloadLibrary.sortBy,
-                sortOrder = reloadLibrary.sortOrder,
-                filters = reloadLibrary.filters,
-                silent = silentLibraryReload,
-            )
+            loadLibrary(reloadLibrary, silent = silentLibraryReload)
         }
         if (reloadFavorites) {
             loadFavorites(
@@ -2153,6 +2295,28 @@ class ButterfinViewModel(
             isUnchanged = { it.autoPlayNextEpisode == enabled },
             optimistic = { it.copy(autoPlayNextEpisode = enabled) },
             persist = { it.setAutoPlayNextEpisode(enabled) },
+        )
+
+    private fun setDownloadQuality(quality: DownloadQuality) =
+        updateSetting(
+            isUnchanged = { it.downloadQuality == quality },
+            optimistic = { it.copy(downloadQuality = quality) },
+            persist = { it.setDownloadQuality(quality) },
+        )
+
+    private fun setDownloadWifiOnly(enabled: Boolean) =
+        updateSetting(
+            isUnchanged = { it.downloadWifiOnly == enabled },
+            optimistic = { it.copy(downloadWifiOnly = enabled) },
+            persist = { it.setDownloadWifiOnly(enabled) },
+            onPersisted = { runtime.downloadCoordinator.onWifiOnlySettingChanged() },
+        )
+
+    private fun setDeleteDownloadAfterWatching(enabled: Boolean) =
+        updateSetting(
+            isUnchanged = { it.deleteDownloadAfterWatching == enabled },
+            optimistic = { it.copy(deleteDownloadAfterWatching = enabled) },
+            persist = { it.setDeleteDownloadAfterWatching(enabled) },
         )
 
     private fun setIdleTimeoutMinutes(minutes: UInt?) =
@@ -2238,6 +2402,7 @@ class ButterfinViewModel(
         isUnchanged: (AppSettings) -> Boolean,
         optimistic: (AppSettings) -> AppSettings,
         persist: (ButterfinClient) -> AppSettings,
+        onPersisted: ((AppSettings) -> Unit)? = null,
     ) {
         val core = client ?: return
         if (isUnchanged(_state.value.settings)) return
@@ -2253,6 +2418,7 @@ class ButterfinViewModel(
                     if (pendingSettingUpdates == 1) {
                         updateSettings { persisted }
                     }
+                    onPersisted?.invoke(persisted)
                 } catch (t: Throwable) {
                     val e = t.asCoreErrorOrRethrow()
                     reloadSettingsAfterError(core, e)
@@ -2721,23 +2887,19 @@ class ButterfinViewModel(
                         }
                     }
                     val completed =
-                        libraryPrefsMutex.withLock {
-                            languagePrefsMutex.withLock {
-                                seriesTrackPrefsMutex.withLock {
-                                    homeLayoutMutex.withLock {
-                                        if (!currentCoroutineContext().isActive ||
-                                            sessionGeneration != expectedGeneration
-                                        ) {
-                                            return@withLock null
-                                        }
-                                        val session =
-                                            withContext(Dispatchers.IO) {
-                                                core.completeQuickConnect(serverUrl, qcSession.secret)
-                                            }
-                                        session to invalidateSessionState(exceptSlot = LoadSlot.QUICK_CONNECT)
-                                    }
-                                }
+                        withAllPrefLocks {
+                            if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                                return@withAllPrefLocks null
                             }
+                            val session =
+                                withContext(Dispatchers.IO) {
+                                    core.completeQuickConnect(serverUrl, qcSession.secret)
+                                }
+                            session to
+                                invalidateSessionState(
+                                    exceptSlot = LoadSlot.QUICK_CONNECT,
+                                    clearDownloads = true,
+                                )
                         } ?: return
                     val (session, nextGeneration) = completed
                     finishSignIn(
@@ -2822,23 +2984,19 @@ class ButterfinViewModel(
                 val hadClient = client != null
                 val core = ensureClient()
                 val signedIn =
-                    libraryPrefsMutex.withLock {
-                        languagePrefsMutex.withLock {
-                            seriesTrackPrefsMutex.withLock {
-                                homeLayoutMutex.withLock {
-                                    if (!currentCoroutineContext().isActive ||
-                                        sessionGeneration != expectedGeneration
-                                    ) {
-                                        return@withLock null
-                                    }
-                                    val session =
-                                        withContext(Dispatchers.IO) {
-                                            core.signIn(serverUrl, username, password)
-                                        }
-                                    session to invalidateSessionState(exceptSlot = LoadSlot.SIGN_IN)
-                                }
-                            }
+                    withAllPrefLocks {
+                        if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                            return@withAllPrefLocks null
                         }
+                        val session =
+                            withContext(Dispatchers.IO) {
+                                core.signIn(serverUrl, username, password)
+                            }
+                        session to
+                            invalidateSessionState(
+                                exceptSlot = LoadSlot.SIGN_IN,
+                                clearDownloads = true,
+                            )
                     } ?: return@launchSlot
                 val (session, nextGeneration) = signedIn
                 finishSignIn(
@@ -2905,6 +3063,10 @@ class ButterfinViewModel(
             recheckEndpointFirst = recheckEndpointFirst && session.hasDualEndpoints(),
         )
         syncRemoteReceiver()
+        if (!isTvProfile) {
+            runtime.downloadCoordinator.onAppStarted()
+            consumePendingOpenDownloads()
+        }
     }
 
     private fun openProfilePicker() {
@@ -2923,7 +3085,8 @@ class ButterfinViewModel(
                     }
                 if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                 if (accounts.isEmpty()) {
-                    invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
+                    pendingOpenDownloads = false
+                    invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION, clearDownloads = true)
                     _state.value =
                         AppUiState.SignIn(
                             serverUrl = previousReady?.session?.serverUrl ?: DEFAULT_SERVER_URL,
@@ -3037,23 +3200,19 @@ class ButterfinViewModel(
                     }
                 }
                 val switched =
-                    libraryPrefsMutex.withLock {
-                        languagePrefsMutex.withLock {
-                            seriesTrackPrefsMutex.withLock {
-                                homeLayoutMutex.withLock {
-                                    if (!currentCoroutineContext().isActive ||
-                                        sessionGeneration != expectedGeneration
-                                    ) {
-                                        return@withLock null
-                                    }
-                                    val session =
-                                        withContext(Dispatchers.IO) {
-                                            core.switchAccountWithPin(accountId, pin)
-                                        }
-                                    session to invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
-                                }
-                            }
+                    withAllPrefLocks {
+                        if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                            return@withAllPrefLocks null
                         }
+                        val session =
+                            withContext(Dispatchers.IO) {
+                                core.switchAccountWithPin(accountId, pin)
+                            }
+                        session to
+                            invalidateSessionState(
+                                exceptSlot = LoadSlot.PROFILE_ACTION,
+                                clearDownloads = true,
+                            )
                     } ?: return@launchSlot
                 val (session, nextGeneration) = switched
                 enterReadySession(
@@ -3430,34 +3589,30 @@ class ButterfinViewModel(
         launchSlot(LoadSlot.PROFILE_ACTION) {
             try {
                 val removed =
-                    libraryPrefsMutex.withLock {
-                        languagePrefsMutex.withLock {
-                            seriesTrackPrefsMutex.withLock {
-                                homeLayoutMutex.withLock {
-                                    if (!currentCoroutineContext().isActive ||
-                                        sessionGeneration != expectedGeneration
-                                    ) {
-                                        return@withLock null
-                                    }
-                                    val (accounts, servers) =
-                                        withContext(Dispatchers.IO) {
-                                            core.removeAccount(accountId)
-                                            core.savedAccounts() to core.savedServers()
-                                        }
-                                    val activeSuspendedId = suspendedReadyState?.session?.accountId
-                                    val activeStillPresent =
-                                        activeSuspendedId != null &&
-                                            accounts.any { it.accountId == activeSuspendedId }
-                                    val nextGeneration =
-                                        if (activeSuspendedId != null && !activeStillPresent) {
-                                            invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
-                                        } else {
-                                            expectedGeneration
-                                        }
-                                    Triple(accounts, servers, nextGeneration)
-                                }
-                            }
+                    withAllPrefLocks {
+                        if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                            return@withAllPrefLocks null
                         }
+                        val (accounts, servers) =
+                            withContext(Dispatchers.IO) {
+                                core.removeAccount(accountId)
+                                core.savedAccounts() to core.savedServers()
+                            }
+                        val activeSuspendedId = suspendedReadyState?.session?.accountId
+                        val activeStillPresent =
+                            activeSuspendedId != null &&
+                                accounts.any { it.accountId == activeSuspendedId }
+                        val nextGeneration =
+                            if (activeSuspendedId != null && !activeStillPresent) {
+                                pendingOpenDownloads = false
+                                invalidateSessionState(
+                                    exceptSlot = LoadSlot.PROFILE_ACTION,
+                                    clearDownloads = true,
+                                )
+                            } else {
+                                expectedGeneration
+                            }
+                        Triple(accounts, servers, nextGeneration)
                     } ?: return@launchSlot
                 val (accounts, servers, nextGeneration) = removed
                 if (!currentCoroutineContext().isActive || sessionGeneration != nextGeneration) return@launchSlot
@@ -3645,13 +3800,7 @@ class ButterfinViewModel(
             is AppDestination.Library -> {
                 val activeLib = nextReady.library?.takeIf { it.libraryId == dest.libraryId }
                 if (activeLib != null && activeLib.items.isEmpty() && activeLib.error == null) {
-                    loadLibraryFirstPage(
-                        libraryId = activeLib.libraryId,
-                        name = activeLib.name,
-                        sortBy = activeLib.sortBy,
-                        sortOrder = activeLib.sortOrder,
-                        filters = activeLib.filters,
-                    )
+                    loadLibrary(activeLib)
                 }
                 if (activeLib?.filterOptions == null) {
                     ensureLibraryFilterOptions(dest.libraryId)
@@ -3684,12 +3833,14 @@ class ButterfinViewModel(
 
             AppDestination.Home,
             AppDestination.Search,
+            AppDestination.Downloads,
             is AppDestination.Player,
             -> Unit
         }
         if (shouldRefreshHome) {
             refreshActiveBackStack(refreshResumableLibrary = true)
         }
+        consumePendingOpenDownloads()
     }
 
     private fun reloadProfilePickerOrSignIn(preservedSettings: AppSettings) {
@@ -3752,7 +3903,9 @@ class ButterfinViewModel(
                 R.string.sign_in_session_expired,
                 expiredSession.username,
             )
-        val nextGeneration = invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
+        pendingOpenDownloads = false
+        val nextGeneration =
+            invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION, clearDownloads = true)
         _state.value =
             AppUiState.SignIn(
                 serverUrl = expiredSession.serverUrl,
@@ -3866,32 +4019,25 @@ class ButterfinViewModel(
         val previous = currentReady()?.session ?: return
         val preservedSettings = _state.value.settings
         isSigningOut = true
+        pendingOpenDownloads = false
         val expectedGeneration = invalidateSessionState(exceptSlot = LoadSlot.PROFILE_ACTION)
         launchSlot(LoadSlot.PROFILE_ACTION) {
             try {
                 val remaining =
-                    libraryPrefsMutex.withLock {
-                        languagePrefsMutex.withLock {
-                            seriesTrackPrefsMutex.withLock {
-                                homeLayoutMutex.withLock {
-                                    if (!currentCoroutineContext().isActive ||
-                                        sessionGeneration != expectedGeneration
-                                    ) {
-                                        return@withLock null
-                                    }
-                                    val loaded =
-                                        withContext(Dispatchers.IO) {
-                                            core.signOut()
-                                            core.savedAccounts() to core.savedServers()
-                                        }
-                                    cancelLanguagePrefsWrites()
-                                    cancelLibraryPrefsWrites()
-                                    cancelSeriesTrackPrefsWrites()
-                                    cancelHomeLayoutWrites()
-                                    loaded
-                                }
-                            }
+                    withAllPrefLocks {
+                        if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                            return@withAllPrefLocks null
                         }
+                        val loaded =
+                            withContext(Dispatchers.IO) {
+                                core.signOut()
+                                core.savedAccounts() to core.savedServers()
+                            }
+                        if (!isTvProfile) {
+                            runtime.downloadCoordinator.clearForSignedOut()
+                        }
+                        cancelAllPrefWrites()
+                        loaded
                     } ?: return@launchSlot
                 if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
                     return@launchSlot
@@ -3942,6 +4088,7 @@ class ButterfinViewModel(
         cancelSlot(LoadSlot.ACCOUNT_PIN)
         cancelSlot(LoadSlot.SERVER_ENDPOINTS)
         cancelSlot(LoadSlot.QUICK_CONNECT_AUTHORIZE)
+        cancelSlot(LoadSlot.DOWNLOAD_PREPARE)
         if (nav != NavDestination.Settings) {
             pauseLibraryScanPolling()
         }
@@ -3956,6 +4103,7 @@ class ButterfinViewModel(
                             quickConnectAuthorize = QuickConnectAuthorizeState(),
                             contextMenu = null,
                             remoteSubtitleSearch = null,
+                            downloadSheet = null,
                             transientError = null,
                         ).pruneOffStackStates()
                 }
@@ -3975,6 +4123,7 @@ class ButterfinViewModel(
                             quickConnectAuthorize = QuickConnectAuthorizeState(),
                             contextMenu = null,
                             remoteSubtitleSearch = null,
+                            downloadSheet = null,
                             transientError = null,
                         ).pruneOffStackStates()
                 }
@@ -3997,6 +4146,7 @@ class ButterfinViewModel(
                                 quickConnectAuthorize = QuickConnectAuthorizeState(),
                                 contextMenu = null,
                                 remoteSubtitleSearch = null,
+                                downloadSheet = null,
                                 transientError = null,
                             ).pruneOffStackStates(),
                     )
@@ -4027,13 +4177,7 @@ class ButterfinViewModel(
                         ).pruneOffStackStates()
                 }
                 if (target.items.isEmpty()) {
-                    loadLibraryFirstPage(
-                        libraryId = nav.libraryId,
-                        name = nav.name,
-                        sortBy = target.sortBy,
-                        sortOrder = target.sortOrder,
-                        filters = target.filters,
-                    )
+                    loadLibrary(target)
                 }
                 ensureLibraryFilterOptions(nav.libraryId)
             }
@@ -4043,6 +4187,7 @@ class ButterfinViewModel(
     private fun navigateBack() {
         val ready = currentReady() ?: return
         if (ready.backStack.size <= 1) return
+        cancelSlot(LoadSlot.DOWNLOAD_PREPARE)
         when (ready.backStack.last()) {
             is AppDestination.Series -> {
                 cancelSlot(LoadSlot.SERIES)
@@ -4074,6 +4219,7 @@ class ButterfinViewModel(
             AppDestination.Home,
             AppDestination.Favorites,
             is AppDestination.Library,
+            AppDestination.Downloads,
             AppDestination.Settings,
             -> Unit
         }
@@ -4084,6 +4230,7 @@ class ButterfinViewModel(
                     backStack = current.backStack.dropLast(1),
                     contextMenu = null,
                     remoteSubtitleSearch = null,
+                    downloadSheet = null,
                     transientError = null,
                 ).pruneOffStackStates()
         }
@@ -4314,23 +4461,21 @@ class ButterfinViewModel(
                     try {
                         val core = ensureClient()
                         val (accounts, servers) =
-                            libraryPrefsMutex.withLock {
-                                languagePrefsMutex.withLock {
-                                    seriesTrackPrefsMutex.withLock {
-                                        homeLayoutMutex.withLock {
-                                            withContext(Dispatchers.IO) {
-                                                core.removeServer(serverId)
-                                                core.savedAccounts() to core.savedServers()
-                                            }
-                                        }
-                                    }
+                            withAllPrefLocks {
+                                withContext(Dispatchers.IO) {
+                                    core.removeServer(serverId)
+                                    core.savedAccounts() to core.savedServers()
                                 }
                             }
                         if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
                             return@launchSlot
                         }
-                        if (suspendedReadyState?.session?.serverId == serverId) {
+                        if (suspendedReadyState == null || suspendedReadyState?.session?.serverId == serverId) {
                             suspendedReadyState = null
+                            pendingOpenDownloads = false
+                            if (!isTvProfile) {
+                                runtime.downloadCoordinator.clearForSignedOut()
+                            }
                         } else {
                             suspendedReadyState = suspendedReadyState?.copy(savedServers = servers)
                         }
@@ -4385,6 +4530,7 @@ class ButterfinViewModel(
                 val preservedSettings = ready.settings
                 if (removingActiveServer) {
                     isSigningOut = true
+                    pendingOpenDownloads = false
                 }
                 val expectedGeneration =
                     if (removingActiveServer) {
@@ -4403,30 +4549,22 @@ class ButterfinViewModel(
                 launchSlot(LoadSlot.PROFILE_ACTION) {
                     try {
                         val remaining =
-                            libraryPrefsMutex.withLock {
-                                languagePrefsMutex.withLock {
-                                    seriesTrackPrefsMutex.withLock {
-                                        homeLayoutMutex.withLock {
-                                            if (!currentCoroutineContext().isActive ||
-                                                sessionGeneration != expectedGeneration
-                                            ) {
-                                                return@withLock null
-                                            }
-                                            val loaded =
-                                                withContext(Dispatchers.IO) {
-                                                    core.removeServer(serverId)
-                                                    core.savedAccounts() to core.savedServers()
-                                                }
-                                            if (removingActiveServer) {
-                                                cancelLanguagePrefsWrites()
-                                                cancelLibraryPrefsWrites()
-                                                cancelSeriesTrackPrefsWrites()
-                                                cancelHomeLayoutWrites()
-                                            }
-                                            loaded
-                                        }
-                                    }
+                            withAllPrefLocks {
+                                if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
+                                    return@withAllPrefLocks null
                                 }
+                                val loaded =
+                                    withContext(Dispatchers.IO) {
+                                        core.removeServer(serverId)
+                                        core.savedAccounts() to core.savedServers()
+                                    }
+                                if (removingActiveServer) {
+                                    if (!isTvProfile) {
+                                        runtime.downloadCoordinator.clearForSignedOut()
+                                    }
+                                    cancelAllPrefWrites()
+                                }
+                                loaded
                             } ?: return@launchSlot
                         if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) {
                             return@launchSlot
@@ -4569,7 +4707,12 @@ class ButterfinViewModel(
         cancelSlot(LoadSlot.HOME)
         val reconciled =
             HomeLayoutPreferences(
-                sections = reconcileHomeLayoutSections(preferences, ready.home.libraries),
+                sections =
+                    reconcileHomeLayoutSections(
+                        preferences = preferences,
+                        libraries = ready.home.libraries,
+                        includeDownloads = !isTvProfile,
+                    ),
             )
         if (confirmedHomeLayout == null) {
             confirmedHomeLayout = ready.homeLayout
@@ -4589,7 +4732,11 @@ class ButterfinViewModel(
         cancelSlot(LoadSlot.HOME)
         val defaults =
             HomeLayoutPreferences(
-                sections = defaultHomeLayoutSections(ready.home.libraries),
+                sections =
+                    defaultHomeLayoutSections(
+                        libraries = ready.home.libraries,
+                        includeDownloads = !isTvProfile,
+                    ),
             )
         if (confirmedHomeLayout == null) {
             confirmedHomeLayout = ready.homeLayout
@@ -4677,6 +4824,7 @@ class ButterfinViewModel(
         val core = client ?: return
         if (currentReady() == null) return
         val expectedGeneration = sessionGeneration
+        pendingCompletedHomeRefresh = false
         launchSlot(LoadSlot.HOME) {
             if (!silent) {
                 updateReady {
@@ -4739,9 +4887,16 @@ class ButterfinViewModel(
                         }
                     val nextHome =
                         HomeState(
-                            libraries = feed.libraries,
+                            libraries =
+                                if (feed.isOffline) {
+                                    feed.libraries.ifEmpty { synced.home.libraries }
+                                } else {
+                                    feed.libraries
+                                },
                             rails = feed.rails,
                             isRefreshing = false,
+                            isOffline = feed.isOffline,
+                            error = null,
                         )
                     val adjustedHome =
                         if (pendingResumeClears.isEmpty()) {
@@ -4755,6 +4910,10 @@ class ButterfinViewModel(
                         home = adjustedHome,
                         homeLayout = nextHomeLayout ?: synced.homeLayout,
                     )
+                }
+                if (sessionGeneration == expectedGeneration && pendingCompletedHomeRefresh) {
+                    pendingCompletedHomeRefresh = false
+                    refreshHome(clearError = false, silent = true)
                 }
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
@@ -4779,6 +4938,7 @@ class ButterfinViewModel(
                             home =
                                 synced.home.copy(
                                     isRefreshing = false,
+                                    isOffline = false,
                                     error = e.displayMessage(),
                                 ),
                         )
@@ -5014,7 +5174,7 @@ class ButterfinViewModel(
     ) {
         val lib = currentReady()?.library ?: return
         if (
-            lib.matchesQuery(lib.libraryId, sortBy, sortOrder, filters) &&
+            lib.matchesQuery(lib.libraryId, sortBy, sortOrder, filters, downloadedOnly = lib.downloadedOnly) &&
             !lib.isLoading &&
             lib.error == null &&
             sortBy != LibrarySortBy.RANDOM
@@ -5030,21 +5190,28 @@ class ButterfinViewModel(
                     filters = filters,
                 ),
         )
-        loadLibraryFirstPage(lib.libraryId, lib.name, sortBy, sortOrder, filters)
+        loadLibrary(lib, sortBy = sortBy, sortOrder = sortOrder, filters = filters)
     }
 
     private fun resetLibraryFilters() {
         val lib = currentReady()?.library ?: return
-        if (lib.filters == DEFAULT_LIBRARY_FILTERS && !lib.isLoading && lib.error == null) return
+        if (lib.filters == DEFAULT_LIBRARY_FILTERS && !lib.downloadedOnly && !lib.isLoading && lib.error == null) return
         val nextPrefs = lib.viewPreferences.copy(filters = DEFAULT_LIBRARY_FILTERS)
         persistLibraryViewPreferences(lib.libraryId, nextPrefs)
-        loadLibraryFirstPage(
-            libraryId = lib.libraryId,
-            name = lib.name,
+        loadLibrary(
+            lib = lib,
             sortBy = nextPrefs.sortBy,
             sortOrder = nextPrefs.sortOrder,
             filters = nextPrefs.filters,
+            downloadedOnly = false,
         )
+    }
+
+    private fun toggleLibraryDownloadedOnly() {
+        if (isTvProfile) return
+        val lib = currentReady()?.library ?: return
+        if (lib.kind == LibraryKind.COLLECTIONS) return
+        loadLibrary(lib, downloadedOnly = !lib.downloadedOnly)
     }
 
     private fun loadLibraryFilterOptions() {
@@ -5058,20 +5225,13 @@ class ButterfinViewModel(
         val lib = currentReady()?.library ?: return
         val next = lib.nextLetterJump(letter)
         persistLibraryViewPreferences(lib.libraryId, next)
-        loadLibraryFirstPage(lib.libraryId, lib.name, next.sortBy, next.sortOrder, next.filters)
+        loadLibrary(lib, sortBy = next.sortBy, sortOrder = next.sortOrder, filters = next.filters)
     }
 
     private fun refreshLibrary() {
         val lib = currentReady()?.library ?: return
         if (lib.isLoading || lib.isRefreshing) return
-        loadLibraryFirstPage(
-            libraryId = lib.libraryId,
-            name = lib.name,
-            sortBy = lib.sortBy,
-            sortOrder = lib.sortOrder,
-            filters = lib.filters,
-            refreshing = lib.items.isNotEmpty(),
-        )
+        loadLibrary(lib, refreshing = lib.items.isNotEmpty())
     }
 
     private fun ensureLibraryFilterOptions(libraryId: String) {
@@ -5128,34 +5288,30 @@ class ButterfinViewModel(
         }
     }
 
-    private fun loadLibraryFirstPage(
-        libraryId: String,
-        name: String,
-        sortBy: LibrarySortBy,
-        sortOrder: SortOrder,
-        filters: LibraryFilters,
+    private fun loadLibrary(
+        lib: LibraryState,
+        sortBy: LibrarySortBy = lib.sortBy,
+        sortOrder: SortOrder = lib.sortOrder,
+        filters: LibraryFilters = lib.filters,
+        downloadedOnly: Boolean = lib.downloadedOnly,
         silent: Boolean = false,
         refreshing: Boolean = false,
     ) {
         val core = client ?: return
         val expectedGeneration = sessionGeneration
-        val libraryKind = currentReady()?.libraryKind(libraryId) ?: LibraryKind.OTHER
+        val libraryId = lib.libraryId
+        val kind = lib.kind
         cancelSlot(LoadSlot.LIBRARY_MORE)
         if (refreshing) {
             updateReady { ready ->
                 val active = ready.library
-                if (active == null || !active.matchesQuery(libraryId, sortBy, sortOrder, filters)) {
+                if (active == null || !active.matchesQuery(libraryId, sortBy, sortOrder, filters, downloadedOnly)) {
                     return@updateReady ready
                 }
                 ready.copy(
-                    library =
-                        active.copy(
-                            isLoading = false,
-                            isRefreshing = true,
-                            isLoadingMore = false,
-                            error = null,
-                        ),
-                    cachedLibrariesById = ready.cachedLibrariesById - libraryId,
+                    library = active.copy(isLoading = false, isRefreshing = true, isLoadingMore = false, error = null),
+                    cachedLibrariesById =
+                        if (downloadedOnly) ready.cachedLibrariesById else ready.cachedLibrariesById - libraryId,
                 )
             }
         } else if (!silent) {
@@ -5166,46 +5322,55 @@ class ButterfinViewModel(
                     library =
                         LibraryState(
                             libraryId = libraryId,
-                            name = name,
-                            kind = libraryKind,
+                            name = lib.name,
+                            kind = kind,
                             sortBy = sortBy,
                             sortOrder = sortOrder,
                             filters = filters,
+                            downloadedOnly = downloadedOnly,
                             filterOptions = existingOptions,
                             isLoadingFilterOptions = sameLibrary?.isLoadingFilterOptions == true && existingOptions == null,
                             isLoading = true,
                         ),
-                    cachedLibrariesById = ready.cachedLibrariesById - libraryId,
+                    cachedLibrariesById =
+                        if (downloadedOnly) ready.cachedLibrariesById else ready.cachedLibrariesById - libraryId,
                 )
             }
         }
         launchSlot(LoadSlot.LIBRARY) {
             try {
-                val page =
+                val (items, totalCount, nextStartIndex) =
                     withContext(Dispatchers.IO) {
-                        core.libraryPage(
-                            LibraryPageRequest(
-                                libraryId = libraryId,
-                                libraryKind = libraryKind,
-                                sortBy = sortBy,
-                                sortOrder = sortOrder,
-                                filters = filters,
-                                startIndex = 0u,
-                                limit = LIBRARY_PAGE_SIZE,
-                            ),
-                        )
+                        if (downloadedOnly) {
+                            val cards = core.downloadedLibraryCards(kind)
+                            Triple<List<MediaCard>, UInt, UInt?>(cards, cards.size.toUInt(), null)
+                        } else {
+                            val page =
+                                core.libraryPage(
+                                    LibraryPageRequest(
+                                        libraryId = libraryId,
+                                        libraryKind = kind,
+                                        sortBy = sortBy,
+                                        sortOrder = sortOrder,
+                                        filters = filters,
+                                        startIndex = 0u,
+                                        limit = LIBRARY_PAGE_SIZE,
+                                    ),
+                                )
+                            Triple(page.items, page.totalCount, page.nextStartIndex)
+                        }
                     }
                 if (sessionGeneration != expectedGeneration) return@launchSlot
                 updateReady { ready ->
                     val active = ready.library
-                    if (active == null || !active.matchesQuery(libraryId, sortBy, sortOrder, filters)) {
+                    if (active == null || !active.matchesQuery(libraryId, sortBy, sortOrder, filters, downloadedOnly)) {
                         return@updateReady ready
                     }
                     ready.withLibraryState(
                         active.copy(
-                            items = page.items,
-                            totalCount = page.totalCount,
-                            nextStartIndex = page.nextStartIndex,
+                            items = items,
+                            totalCount = totalCount,
+                            nextStartIndex = nextStartIndex,
                             isLoading = false,
                             isRefreshing = false,
                             isLoadingMore = false,
@@ -5213,10 +5378,10 @@ class ButterfinViewModel(
                         ),
                     )
                 }
-                syncActiveSessionSummaryIfDual()
+                if (!downloadedOnly) syncActiveSessionSummaryIfDual()
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
-                if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
+                if (!downloadedOnly && handleSessionAuthError(e, expectedGeneration)) return@launchSlot
                 if (sessionGeneration != expectedGeneration) return@launchSlot
                 if (silent) {
                     Log.w(TAG, "Silent library refresh failed for $libraryId: ${e.displayMessage()}")
@@ -5225,7 +5390,7 @@ class ButterfinViewModel(
                         if (
                             active == null ||
                             !active.isRefreshing ||
-                            !active.matchesQuery(libraryId, sortBy, sortOrder, filters)
+                            !active.matchesQuery(libraryId, sortBy, sortOrder, filters, downloadedOnly)
                         ) {
                             return@updateReady ready
                         }
@@ -5234,7 +5399,10 @@ class ButterfinViewModel(
                 } else {
                     updateReady { ready ->
                         val active = ready.library
-                        if (active == null || !active.matchesQuery(libraryId, sortBy, sortOrder, filters)) {
+                        if (
+                            active == null ||
+                            !active.matchesQuery(libraryId, sortBy, sortOrder, filters, downloadedOnly)
+                        ) {
                             return@updateReady ready
                         }
                         ready.copy(
@@ -6233,12 +6401,22 @@ class ButterfinViewModel(
         itemId: String,
         resume: Boolean,
         mediaSourceId: String? = null,
+        preference: PlaybackPreference = PlaybackPreference.PREFER_OFFLINE,
     ) {
-        if (remoteCoordinator.tryRoutePlayItem(itemId, resume, mediaSourceId)) {
+        val ready = currentReady()
+        val bypassRemote =
+            ready?.currentDestination == AppDestination.Downloads ||
+                ready?.home?.isOffline == true
+        if (!bypassRemote && remoteCoordinator.tryRoutePlayItem(itemId, resume, mediaSourceId)) {
             updateReady { it.copy(contextMenu = null, transientError = null) }
             return
         }
-        playItemLocal(itemId = itemId, resume = resume, mediaSourceId = mediaSourceId)
+        playItemLocal(
+            itemId = itemId,
+            resume = resume,
+            mediaSourceId = mediaSourceId,
+            preference = preference,
+        )
     }
 
     private fun playItemLocal(
@@ -6249,15 +6427,16 @@ class ButterfinViewModel(
         audioStreamIndexOverride: UInt? = null,
         subtitleSelectionOverride: SubtitleSelection? = null,
         allowReplaceActive: Boolean = false,
+        preference: PlaybackPreference = PlaybackPreference.PREFER_OFFLINE,
     ) {
         val core = client ?: return
         if (!allowReplaceActive && currentReady()?.isOpeningPlayback == true) return
         val previousPlayer = currentReady()?.backStack?.lastOrNull() as? AppDestination.Player
         val expectedGeneration = sessionGeneration
-        val app = getApplication<Application>()
         clearRemotePlaybackService()
         pauseLibraryScanPolling()
         cancelSlot(LoadSlot.REMOTE_SUBTITLES)
+        cancelSlot(LoadSlot.DOWNLOAD_PREPARE)
         launchSlot(LoadSlot.PLAYBACK) {
             updateReady { ready ->
                 val base =
@@ -6266,7 +6445,12 @@ class ButterfinViewModel(
                     } else {
                         ready.copy(isOpeningPlayback = true)
                     }
-                base.copy(contextMenu = null, remoteSubtitleSearch = null, transientError = null)
+                base.copy(
+                    contextMenu = null,
+                    remoteSubtitleSearch = null,
+                    downloadSheet = null,
+                    transientError = null,
+                )
             }
             try {
                 seriesTrackPrefsMutex.withLock {}
@@ -6274,12 +6458,8 @@ class ButterfinViewModel(
                 val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
                 val plan =
                     withContext(Dispatchers.IO) {
-                        val audioCodecs =
-                            detectSupportedAudioCodecs(
-                                app = app,
-                                allowPassthrough = allowPassthrough,
-                            )
-                        val videoCodecs = detectSupportedVideoCodecs()
+                        val (audioCodecs, videoCodecs) =
+                            runtime.detectDeviceCodecs(allowPassthrough = allowPassthrough)
                         core.resolvePlayback(
                             itemId,
                             PlaybackOptions(
@@ -6293,6 +6473,7 @@ class ButterfinViewModel(
                                 videoCodecs = videoCodecs,
                                 forceBurnInSubtitles = false,
                                 forceTranscode = false,
+                                preference = preference,
                             ),
                         )
                     }
@@ -6379,18 +6560,14 @@ class ButterfinViewModel(
                         return@withLock
                     }
                     try {
-                        withContext(Dispatchers.IO) {
-                            core.reportPlayback(
-                                itemId = plan.itemId,
-                                mediaSourceId = plan.mediaSourceId,
-                                playSessionId = plan.playSessionId,
-                                playMethod = plan.playMethod,
-                                positionMs = positionMs.coerceAtLeast(0L).toULong(),
-                                audioStreamIndex = audioStreamIndex,
-                                subtitleSelection = subtitleSelection,
-                                event = event,
-                            )
-                        }
+                        reportPlaybackToCore(
+                            core = core,
+                            plan = plan,
+                            positionMs = positionMs,
+                            audioStreamIndex = audioStreamIndex,
+                            subtitleSelection = subtitleSelection,
+                            event = event,
+                        )
                     } catch (t: Throwable) {
                         val e = t.asCoreErrorOrRethrow()
                         Log.w(TAG, "Playback report ($event) failed for ${plan.itemId}: ${e.displayMessage()}")
@@ -6435,7 +6612,6 @@ class ButterfinViewModel(
             }
             try {
                 val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
-                val app = getApplication<Application>()
                 val targetMediaSourceId = event.mediaSourceId ?: event.currentPlan.mediaSourceId
                 val isSwitchingMediaSource = targetMediaSourceId != event.currentPlan.mediaSourceId
                 if (isSwitchingMediaSource) {
@@ -6446,16 +6622,12 @@ class ButterfinViewModel(
                 }
                 val nextPlan =
                     withContext(Dispatchers.IO) {
-                        val audioCodecs =
+                        val (audioCodecs, videoCodecs) =
                             if (event.forceSafeAudio) {
-                                AudioCodecPreference.SafeFallback
+                                AudioCodecPreference.SafeFallback to detectSupportedVideoCodecs()
                             } else {
-                                detectSupportedAudioCodecs(
-                                    app = app,
-                                    allowPassthrough = allowPassthrough,
-                                )
+                                runtime.detectDeviceCodecs(allowPassthrough = allowPassthrough)
                             }
-                        val videoCodecs = detectSupportedVideoCodecs()
                         core.resolvePlayback(
                             event.currentPlan.itemId,
                             PlaybackOptions(
@@ -6469,6 +6641,7 @@ class ButterfinViewModel(
                                 videoCodecs = videoCodecs,
                                 forceBurnInSubtitles = event.forceBurnInSubtitles,
                                 forceTranscode = event.forceTranscode,
+                                preference = PlaybackPreference.FORCE_ONLINE,
                             ),
                         )
                     }
@@ -6537,15 +6710,10 @@ class ButterfinViewModel(
                 seriesTrackPrefsMutex.withLock {}
                 if (!currentCoroutineContext().isActive || sessionGeneration != expectedGeneration) return@launchSlot
                 val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
-                val app = getApplication<Application>()
                 val nextPlan =
                     withContext(Dispatchers.IO) {
-                        val audioCodecs =
-                            detectSupportedAudioCodecs(
-                                app = app,
-                                allowPassthrough = allowPassthrough,
-                            )
-                        val videoCodecs = detectSupportedVideoCodecs()
+                        val (audioCodecs, videoCodecs) =
+                            runtime.detectDeviceCodecs(allowPassthrough = allowPassthrough)
                         core.resolvePlayback(
                             event.targetEpisodeId,
                             PlaybackOptions(
@@ -6559,6 +6727,7 @@ class ButterfinViewModel(
                                 videoCodecs = videoCodecs,
                                 forceBurnInSubtitles = false,
                                 forceTranscode = false,
+                                preference = PlaybackPreference.PREFER_OFFLINE,
                             ),
                         )
                     }
@@ -6614,18 +6783,14 @@ class ButterfinViewModel(
         playbackReportMutex.withLock {
             if (sessionGeneration != expectedGeneration) return@withLock
             try {
-                withContext(Dispatchers.IO) {
-                    core.reportPlayback(
-                        itemId = plan.itemId,
-                        mediaSourceId = plan.mediaSourceId,
-                        playSessionId = plan.playSessionId,
-                        playMethod = plan.playMethod,
-                        positionMs = positionMs.coerceAtLeast(0L).toULong(),
-                        audioStreamIndex = audioStreamIndex,
-                        subtitleSelection = subtitleSelection,
-                        event = PlaybackEvent.STOPPED,
-                    )
-                }
+                reportPlaybackToCore(
+                    core = core,
+                    plan = plan,
+                    positionMs = positionMs,
+                    audioStreamIndex = audioStreamIndex,
+                    subtitleSelection = subtitleSelection,
+                    event = PlaybackEvent.STOPPED,
+                )
             } catch (t: Throwable) {
                 val e = t.asCoreErrorOrRethrow()
                 Log.w(TAG, "Playback stop report failed during transition for ${plan.itemId}: ${e.displayMessage()}")
@@ -6645,58 +6810,322 @@ class ButterfinViewModel(
         if (lastReportedPlayback?.playSessionId == plan.playSessionId) {
             lastReportedPlayback = null
         }
-        cancelSlot(LoadSlot.PLAYBACK)
-        cancelSlot(LoadSlot.PLAYBACK_REPORT)
-        cancelSlot(LoadSlot.REMOTE_SUBTITLES)
+        val matchesActivePlayer =
+            currentReady()?.backStack?.any {
+                it is AppDestination.Player && it.plan.playSessionId == plan.playSessionId
+            } == true
+        if (matchesActivePlayer) {
+            cancelSlot(LoadSlot.PLAYBACK)
+            cancelSlot(LoadSlot.PLAYBACK_REPORT)
+            cancelSlot(LoadSlot.REMOTE_SUBTITLES)
+        }
         updateReady { ready ->
+            val hadMatchingPlayer =
+                ready.backStack.any {
+                    it is AppDestination.Player && it.plan.playSessionId == plan.playSessionId
+                }
             val popped =
-                if (ready.currentDestination is AppDestination.Player) {
-                    ready.backStack.dropLast(1).ifEmpty { listOf(AppDestination.Home) }
+                if (hadMatchingPlayer) {
+                    ready.backStack
+                        .filterNot { it is AppDestination.Player && it.plan.playSessionId == plan.playSessionId }
+                        .ifEmpty { listOf(AppDestination.Home) }
                 } else {
                     ready.backStack
                 }
             ready.copy(
                 backStack = popped,
-                remoteSubtitleSearch = null,
+                remoteSubtitleSearch = if (hadMatchingPlayer) null else ready.remoteSubtitleSearch,
                 favorites =
                     if (ready.favorites.hasLoaded) {
                         ready.favorites.copy(isStale = true)
                     } else {
                         ready.favorites
                     },
-                transientError = null,
+                transientError = if (hadMatchingPlayer) null else ready.transientError,
             )
         }
         if (currentReady()?.currentDestination == AppDestination.Settings) {
             loadLibraryScanAvailability()
         }
         viewModelScope.launch {
-            playbackReportMutex.withLock {
-                if (sessionGeneration != expectedGeneration) return@withLock
-                try {
-                    withContext(Dispatchers.IO) {
-                        core.reportPlayback(
-                            itemId = plan.itemId,
-                            mediaSourceId = plan.mediaSourceId,
-                            playSessionId = plan.playSessionId,
-                            playMethod = plan.playMethod,
-                            positionMs = finalPositionMs.coerceAtLeast(0L).toULong(),
+            suppressCompletedRefreshCount += 1
+            try {
+                playbackReportMutex.withLock {
+                    if (sessionGeneration != expectedGeneration) return@withLock
+                    try {
+                        reportPlaybackToCore(
+                            core = core,
+                            plan = plan,
+                            positionMs = finalPositionMs,
                             audioStreamIndex = audioStreamIndex,
                             subtitleSelection = subtitleSelection,
                             event = PlaybackEvent.STOPPED,
                         )
-                    }
-                } catch (t: Throwable) {
-                    val e = t.asCoreErrorOrRethrow()
-                    Log.w(TAG, "Playback stop report failed for ${plan.itemId}: ${e.displayMessage()}")
-                    if (sessionGeneration == expectedGeneration) {
-                        updateReady { it.copy(transientError = e.displayMessage()) }
+                    } catch (t: Throwable) {
+                        val e = t.asCoreErrorOrRethrow()
+                        Log.w(TAG, "Playback stop report failed for ${plan.itemId}: ${e.displayMessage()}")
+                        if (sessionGeneration == expectedGeneration && !plan.mode.isOffline) {
+                            updateReady { it.copy(transientError = e.displayMessage()) }
+                        }
                     }
                 }
+            } finally {
+                if (!isTvProfile && runtime.downloadCoordinator.isHydrated.value) {
+                    lastAppliedCompletedKey = completedDownloadsKey(downloads.value)
+                }
+                suppressCompletedRefreshCount -= 1
             }
             if (sessionGeneration != expectedGeneration) return@launch
             refreshHome()
             refreshActiveBackStack()
+        }
+    }
+
+    private suspend fun reportPlaybackToCore(
+        core: ButterfinClient,
+        plan: PlaybackPlan,
+        positionMs: Long,
+        audioStreamIndex: UInt?,
+        subtitleSelection: SubtitleSelection,
+        event: PlaybackEvent,
+    ) {
+        val outcome =
+            withContext(Dispatchers.IO) {
+                core.reportPlayback(
+                    itemId = plan.itemId,
+                    mediaSourceId = plan.mediaSourceId,
+                    playSessionId = plan.playSessionId,
+                    mode = plan.mode,
+                    positionMs = positionMs.coerceAtLeast(0L).toULong(),
+                    audioStreamIndex = audioStreamIndex,
+                    subtitleSelection = subtitleSelection,
+                    event = event,
+                )
+            }
+        if (outcome.needsOfflineSync) {
+            runtime.downloadCoordinator.scheduleOfflineSync()
+        }
+        if (outcome.autoDeletedDownload || (plan.mode.isOffline && event == PlaybackEvent.STOPPED)) {
+            runtime.downloadCoordinator.refreshStateSuspending()
+        }
+    }
+
+    private fun consumePendingOpenDownloads() {
+        if (!isTvProfile && pendingOpenDownloads) {
+            pendingOpenDownloads = false
+            openDownloads()
+        }
+    }
+
+    private fun onCompletedDownloadsChanged() {
+        val ready = currentReady() ?: return
+        val shouldRefreshHome =
+            ready.home.isOffline ||
+                ready.home.rails.any {
+                    it.kind == RailKind.Downloads || it.kind == RailKind.ContinueWatching
+                } ||
+                ready.homeLayout.sections.any {
+                    it.visible &&
+                        (it.id == HomeSectionId.Downloads || it.id == HomeSectionId.ContinueWatching)
+                } ||
+                ready.homeLayout.sections.isEmpty()
+        if (shouldRefreshHome) {
+            if (jobs[LoadSlot.HOME]?.isActive == true) {
+                pendingCompletedHomeRefresh = true
+            } else {
+                refreshHome(clearError = false, silent = true)
+            }
+        }
+        val lib = ready.library
+        if (lib != null && lib.downloadedOnly) {
+            loadLibrary(lib, silent = true)
+        }
+    }
+
+    private fun openDownloads() {
+        if (isTvProfile) return
+        val ready = currentReady()
+        if (ready == null) {
+            pendingOpenDownloads = true
+            return
+        }
+        if (ready.backStack.any { it is AppDestination.Player }) {
+            cancelSlot(LoadSlot.PLAYBACK)
+            cancelSlot(LoadSlot.REMOTE_SUBTITLES)
+        }
+        cancelSlot(LoadSlot.DOWNLOAD_PREPARE)
+        updateReady { current ->
+            val nextStack =
+                if (
+                    current.backStack.lastOrNull() == AppDestination.Downloads &&
+                    current.backStack.none { it is AppDestination.Player }
+                ) {
+                    current.backStack
+                } else {
+                    val filtered =
+                        current.backStack.filterNot {
+                            it == AppDestination.Downloads || it is AppDestination.Player
+                        }
+                    if (filtered.isEmpty()) {
+                        listOf(AppDestination.Home, AppDestination.Downloads)
+                    } else {
+                        filtered + AppDestination.Downloads
+                    }
+                }
+            current
+                .copy(
+                    backStack = nextStack,
+                    isOpeningPlayback = false,
+                    contextMenu = null,
+                    remoteSubtitleSearch = null,
+                    downloadSheet = null,
+                    transientError = null,
+                ).pruneOffStackStates()
+        }
+        runtime.downloadCoordinator.refreshState()
+    }
+
+    private fun openDownloadSheet(target: DownloadTarget) {
+        if (isTvProfile) return
+        val core = client ?: return
+        val expectedGeneration = sessionGeneration
+        updateReady { ready ->
+            ready.copy(
+                contextMenu = null,
+                downloadSheet =
+                    DownloadSheetState(
+                        target = target,
+                        isLoading = true,
+                    ),
+            )
+        }
+        launchSlot(LoadSlot.DOWNLOAD_PREPARE) {
+            try {
+                val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
+                val preparedData =
+                    withContext(Dispatchers.IO) {
+                        val (audioCodecs, videoCodecs) =
+                            runtime.detectDeviceCodecs(allowPassthrough = allowPassthrough)
+                        val result =
+                            core.prepareDownload(
+                                target = target,
+                                audioCodecs = audioCodecs,
+                                videoCodecs = videoCodecs,
+                            )
+                        val availableFreeBytes = runtime.availableDownloadStorageBytes()
+                        val minFreeBytes = core.downloadMinFreeBytes().toSafeLong()
+                        Triple(result, availableFreeBytes, minFreeBytes)
+                    }
+                if (sessionGeneration != expectedGeneration) return@launchSlot
+                val (prepared, availableFreeBytes, minFreeBytes) = preparedData
+                updateReady { ready ->
+                    val sheet = ready.downloadSheet
+                    if (sheet == null || sheet.target != target) return@updateReady ready
+                    ready.copy(
+                        downloadSheet =
+                            DownloadSheetState(
+                                target = target,
+                                preparedTarget = target,
+                                isLoading = false,
+                                isEnqueuing = false,
+                                prepare = prepared,
+                                availableFreeBytes = availableFreeBytes,
+                                minFreeBytes = minFreeBytes,
+                                error = null,
+                            ),
+                    )
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
+                if (sessionGeneration != expectedGeneration) return@launchSlot
+                updateReady { ready ->
+                    val sheet = ready.downloadSheet
+                    if (sheet == null || sheet.target != target) return@updateReady ready
+                    ready.copy(
+                        downloadSheet =
+                            sheet.copy(
+                                preparedTarget = null,
+                                isLoading = false,
+                                prepare = null,
+                                error = e.displayMessage(),
+                            ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun dismissDownloadSheet() {
+        cancelSlot(LoadSlot.DOWNLOAD_PREPARE)
+        updateReady { if (it.downloadSheet == null) it else it.copy(downloadSheet = null) }
+    }
+
+    private fun confirmDownload(request: EnqueueDownloadRequest) {
+        if (isTvProfile) return
+        val core = client ?: return
+        val sheet = currentReady()?.downloadSheet
+        if (
+            sheet == null ||
+            sheet.isEnqueuing ||
+            sheet.isLoading ||
+            sheet.preparedTarget != sheet.target
+        ) {
+            return
+        }
+        val target = sheet.target
+        val expectedGeneration = sessionGeneration
+        updateReady { ready ->
+            val active = ready.downloadSheet
+            if (active?.target != target) return@updateReady ready
+            ready.copy(downloadSheet = active.copy(isEnqueuing = true, error = null))
+        }
+        launchSlot(LoadSlot.DOWNLOAD_ACTION) {
+            try {
+                val allowPassthrough = _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
+                val enqueued =
+                    withContext(Dispatchers.IO) {
+                        val (audioCodecs, videoCodecs) =
+                            runtime.detectDeviceCodecs(allowPassthrough = allowPassthrough)
+                        core.enqueueDownload(
+                            request = request,
+                            audioCodecs = audioCodecs,
+                            videoCodecs = videoCodecs,
+                        )
+                    }
+                if (sessionGeneration != expectedGeneration) return@launchSlot
+                runtime.downloadCoordinator.refreshAndSyncWork()
+                if (enqueued.isNotEmpty()) {
+                    maybeRequestNotificationPermissionOnce()
+                }
+                updateReady { ready ->
+                    if (ready.downloadSheet?.target == target) ready.copy(downloadSheet = null) else ready
+                }
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                if (handleSessionAuthError(e, expectedGeneration)) return@launchSlot
+                if (sessionGeneration != expectedGeneration) return@launchSlot
+                updateReady { ready ->
+                    val active = ready.downloadSheet
+                    if (active?.target != target) return@updateReady ready
+                    ready.copy(downloadSheet = active.copy(isEnqueuing = false, error = e.displayMessage()))
+                }
+            }
+        }
+    }
+
+    private fun runDownloadMutation(mutation: suspend () -> Unit) {
+        if (isTvProfile) return
+        val expectedGeneration = sessionGeneration
+        viewModelScope.launch {
+            try {
+                mutation()
+            } catch (t: Throwable) {
+                val e = t.asCoreErrorOrRethrow()
+                if (sessionGeneration != expectedGeneration) return@launch
+                Log.w(TAG, "Download action failed: ${e.displayMessage()}", e)
+                updateReady { it.copy(transientError = e.displayMessage()) }
+            }
         }
     }
 
@@ -6957,7 +7386,6 @@ class ButterfinViewModel(
                             event.playerSubtitleSelection ?: currentPlan.selectedSubtitle
                         val allowPassthrough =
                             _state.value.settings.audioNormalizationMode == AudioNormalizationMode.OFF
-                        val app = getApplication<Application>()
 
                         cancelSlot(LoadSlot.PLAYBACK)
                         markedPlayerReloading = true
@@ -6972,16 +7400,11 @@ class ButterfinViewModel(
 
                         val (audioCodecs, videoCodecs) =
                             withContext(Dispatchers.IO) {
-                                val resolvedAudioCodecs =
-                                    if (event.forceSafeAudio) {
-                                        AudioCodecPreference.SafeFallback
-                                    } else {
-                                        detectSupportedAudioCodecs(
-                                            app = app,
-                                            allowPassthrough = allowPassthrough,
-                                        )
-                                    }
-                                resolvedAudioCodecs to detectSupportedVideoCodecs()
+                                if (event.forceSafeAudio) {
+                                    AudioCodecPreference.SafeFallback to detectSupportedVideoCodecs()
+                                } else {
+                                    runtime.detectDeviceCodecs(allowPassthrough = allowPassthrough)
+                                }
                             }
                         val resolvedPlan =
                             withContext(Dispatchers.IO) {
@@ -6998,6 +7421,7 @@ class ButterfinViewModel(
                                         videoCodecs = videoCodecs,
                                         forceBurnInSubtitles = false,
                                         forceTranscode = event.forceTranscode,
+                                        preference = PlaybackPreference.FORCE_ONLINE,
                                     ),
                                 )
                             }
@@ -7034,6 +7458,7 @@ class ButterfinViewModel(
                                                         videoCodecs = videoCodecs,
                                                         forceBurnInSubtitles = !downloadedTrack.directPlaySupported,
                                                         forceTranscode = event.forceTranscode,
+                                                        preference = PlaybackPreference.FORCE_ONLINE,
                                                     ),
                                                 )
                                             }
@@ -7267,23 +7692,17 @@ class ButterfinViewModel(
             refreshGenreSilently(topGenre.genre)
         }
 
-        if (refreshResumableLibrary) {
-            val activeLib = ready.library
-            if (
-                activeLib != null &&
-                activeLib.filters.watchStatus == WatchStatusFilter.RESUMABLE &&
+        val activeLib = ready.library
+        val shouldRefreshLibrary =
+            activeLib != null &&
                 !activeLib.isLoading &&
-                jobs[LoadSlot.LIBRARY]?.isActive != true
-            ) {
-                loadLibraryFirstPage(
-                    libraryId = activeLib.libraryId,
-                    name = activeLib.name,
-                    sortBy = activeLib.sortBy,
-                    sortOrder = activeLib.sortOrder,
-                    filters = activeLib.filters,
-                    silent = activeLib.items.isNotEmpty(),
+                jobs[LoadSlot.LIBRARY]?.isActive != true &&
+                (
+                    activeLib.downloadedOnly ||
+                        (refreshResumableLibrary && activeLib.filters.watchStatus == WatchStatusFilter.RESUMABLE)
                 )
-            }
+        if (shouldRefreshLibrary) {
+            loadLibrary(activeLib, silent = activeLib.items.isNotEmpty())
         }
 
         if (ready.backStack.any { it == AppDestination.Favorites } &&
@@ -7508,21 +7927,6 @@ class ButterfinViewModel(
                             throw cancelled
                         } catch (e: Throwable) {
                             Log.w(TAG, "Failed to flush pending audio offset on close", e)
-                        }
-                    }
-                    libraryPrefsMutex.withLock {
-                        languagePrefsMutex.withLock {
-                            seriesTrackPrefsMutex.withLock {
-                                homeLayoutMutex.withLock {
-                                    try {
-                                        closing.close()
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (e: Throwable) {
-                                        Log.w(TAG, "Failed to close Rust client", e)
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -7930,6 +8334,7 @@ internal fun ReadyState.normalizedForSuspend(): ReadyState {
         quickConnectAuthorize == QuickConnectAuthorizeState() &&
         contextMenu == null &&
         remoteSubtitleSearch == null &&
+        downloadSheet == null &&
         nextHome === home &&
         nextFavorites === favorites &&
         nextLibrary === library &&
@@ -7952,6 +8357,7 @@ internal fun ReadyState.normalizedForSuspend(): ReadyState {
         quickConnectAuthorize = QuickConnectAuthorizeState(),
         contextMenu = null,
         remoteSubtitleSearch = null,
+        downloadSheet = null,
         home = nextHome,
         favorites = nextFavorites,
         library = nextLibrary,
@@ -8226,6 +8632,7 @@ private fun HomeState.withItemResumeCleared(itemId: String): HomeState {
                     }
                 }
 
+                RailKind.Downloads,
                 RailKind.Favorites,
                 RailKind.Collections,
                 is RailKind.Latest,

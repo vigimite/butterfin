@@ -16,6 +16,7 @@ import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.ui.player.MEDIA_SESSION_ID
 import dev.butterfin.app.ui.player.PlayerController
 import dev.butterfin.app.ui.player.buildPlaybackMediaMetadata
+import dev.butterfin.app.ui.player.parseArtworkUri
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -28,11 +29,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.butterfin_core.AdjacentEpisode
+import uniffi.butterfin_core.DownloadQuality
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaStreamInfo
-import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackEvent
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SubtitleSelection
 import java.time.Duration
@@ -130,6 +132,50 @@ class PlayerMediaSessionTest {
             )
         assertNull(blankArtworkFallbackMetadata.artworkUri)
         assertEquals(MediaMetadata.MEDIA_TYPE_TV_SHOW, blankArtworkFallbackMetadata.mediaType)
+    }
+
+    @Test
+    fun parseArtworkUriAllowsLocalFilesOnlyForOfflinePlayback() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val localPoster = "file:///data/user/0/dev.butterfin.app/files/downloads/dl-1/poster.webp"
+        val httpPoster = "https://jf.local/Items/mov-1/Images/Primary"
+
+        assertEquals(httpPoster.toUri(), parseArtworkUri(httpPoster, allowLocalFile = false))
+        assertEquals(httpPoster.toUri(), parseArtworkUri(httpPoster, allowLocalFile = true))
+        assertNull(parseArtworkUri(localPoster, allowLocalFile = false))
+        assertEquals(localPoster.toUri(), parseArtworkUri(localPoster, allowLocalFile = true))
+        assertNull(parseArtworkUri("content://media/external/images/1", allowLocalFile = true))
+        assertNull(parseArtworkUri("   ", allowLocalFile = true))
+
+        val basePlan =
+            mediaSessionTestPlan(
+                itemId = "mov-offline",
+                playSessionId = "sess-offline",
+                title = "Dune",
+                artworkUrl = localPoster,
+                mediaKind = MediaKind.MOVIE,
+            )
+        assertNull(buildPlaybackMediaMetadata(context, basePlan).artworkUri)
+        assertEquals(
+            localPoster.toUri(),
+            buildPlaybackMediaMetadata(
+                context,
+                basePlan.copy(mode = PlaybackMode.OfflineOriginal(downloadId = "dl-1")),
+            ).artworkUri,
+        )
+        assertEquals(
+            localPoster.toUri(),
+            buildPlaybackMediaMetadata(
+                context,
+                basePlan.copy(
+                    mode =
+                        PlaybackMode.OfflineTranscoded(
+                            downloadId = "dl-1",
+                            quality = DownloadQuality.HIGH1080P,
+                        ),
+                ),
+            ).artworkUri,
+        )
     }
 
     @Test
@@ -736,8 +782,7 @@ private fun mediaSessionTestPlan(
         subtitle = subtitle,
         streamUrl = "http://127.0.0.1:1/$itemId.mkv",
         authHeader = "MediaBrowser Token=\"test\"",
-        playMethod = PlayMethod.DIRECT_PLAY,
-        isHls = false,
+        mode = PlaybackMode.OnlineDirectPlay,
         resumePositionMs = resumePositionMs.toULong(),
         durationMs = durationMs?.toULong(),
         audioTracks = emptyList(),

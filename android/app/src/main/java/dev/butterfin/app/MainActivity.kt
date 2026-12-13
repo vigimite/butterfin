@@ -38,6 +38,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import dev.butterfin.app.downloads.EXTRA_OPEN_DOWNLOADS
+import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.ButterfinViewModel
 import dev.butterfin.app.ui.mobile.MobileRoot
 import dev.butterfin.app.ui.player.DEFAULT_SEEK_BACK_SECONDS
@@ -193,6 +195,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         vm.bootstrap(isTv)
+        handleDownloadIntent(intent, vm)
         supportsPip = !isTv && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
         isInPipMode = !isTv && isInPictureInPictureMode
         if (isInPipMode) {
@@ -227,6 +230,7 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             dispatch = vm::dispatch,
                             remoteControl = vm.remoteControl,
+                            downloads = vm.downloads,
                             isInPictureInPictureMode = isInPipMode,
                             shouldSuppressAutoPauseOnStop = ::shouldSuppressAutoPauseOnStop,
                             onPipStateChanged = ::updatePipState,
@@ -242,6 +246,23 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         viewModel?.syncLocalNetworkPermission(hasLocalNetworkPermission())
         viewModel?.onAppForegrounded()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel?.let { vm -> handleDownloadIntent(intent, vm) }
+    }
+
+    private fun handleDownloadIntent(
+        intent: Intent?,
+        vm: ButterfinViewModel,
+    ) {
+        if (isTv || intent == null) return
+        if (intent.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false)) {
+            intent.removeExtra(EXTRA_OPEN_DOWNLOADS)
+            vm.dispatch(AppEvent.OpenDownloads)
+        }
     }
 
     private fun hasLocalNetworkPermission(): Boolean {

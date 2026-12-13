@@ -1,9 +1,12 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::application::{
-    AuthService, CatalogService, PlaybackService, RemoteControlService, SettingsService,
+    AuthService, CatalogService, DownloadService, PlaybackService, RemoteControlService,
+    SettingsService,
 };
+use crate::domain::presentation::DEFAULT_DOWNLOAD_MIN_FREE_BYTES;
 use crate::domain::{DeviceIdentity, LocalStore};
 use crate::jellyfin::JellyfinServer;
 use crate::sqlite::SqliteStore;
@@ -12,14 +15,18 @@ pub use crate::domain::{
     AccentPalette, AdjacentEpisode, AppSettings, AudioChannelLayout, AudioCodec,
     AudioCodecPreference, AudioNormalizationMode, AudioTrack, BitrateOption, ButterfinError,
     CardAspect, CardBadge, CardClickAction, CriticRating, DateFormatPreference, DiscoveredServer,
-    DisplayProfile, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed, HomeLayoutPreferences,
-    HomeSectionConfig, HomeSectionId, IdleBackdropItem, IdleTimeoutOption, ItemDetail,
-    ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions,
-    LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest, LibraryScanStatus, LibrarySortBy,
-    LibrarySummary, LibraryViewPreferences, MatchFrameRateMode, MediaBadges, MediaCard, MediaKind,
-    MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit,
-    PlayMethod, PlaybackChapter, PlaybackEvent, PlaybackOptions, PlaybackPlan, PublicUser,
-    QuickConnectAuthorizeOutcome, QuickConnectSession, QuickConnectStatus, RailKind,
+    DisplayProfile, DownloadBatchEpisode, DownloadCompatibilityWarning, DownloadDeleteScope,
+    DownloadFailureReason, DownloadItem, DownloadPrepareResult, DownloadQuality,
+    DownloadQualityOption, DownloadStatus, DownloadStepOutcome, DownloadTarget,
+    EnqueueDownloadRequest, EpisodeItem, FavoritesFeed, HdrCapabilities, HomeFeed,
+    HomeLayoutPreferences, HomeSectionConfig, HomeSectionId, IdleBackdropItem, IdleTimeoutOption,
+    ItemDetail, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
+    LibraryFilterOptions, LibraryFilters, LibraryKind, LibraryPage, LibraryPageRequest,
+    LibraryScanStatus, LibrarySortBy, LibrarySummary, LibraryViewPreferences, MatchFrameRateMode,
+    MediaBadges, MediaCard, MediaKind, MediaRail, MediaSegment, MediaSegmentKind, MediaStreamInfo,
+    MediaVersionOption, OfflineSyncOutcome, PersonCredit, PlaybackChapter, PlaybackEvent,
+    PlaybackMode, PlaybackOptions, PlaybackPlan, PlaybackPreference, PlaybackReportOutcome,
+    PublicUser, QuickConnectAuthorizeOutcome, QuickConnectSession, QuickConnectStatus, RailKind,
     RemoteGeneralCommand, RemoteNowPlaying, RemotePlaystateCommand, RemoteSession,
     RemoteSubtitleResult, SavedAccount, SavedServer, SearchScope, SeasonSummary, SegmentSkipMode,
     SegmentSkipPreferences, SeriesOverview, SeriesSubtitlePreference, SeriesTrackPreference,
@@ -35,6 +42,7 @@ pub struct ButterfinClient {
     media_server: Arc<JellyfinServer>,
     auth: AuthService<JellyfinServer, SqliteStore>,
     catalog: CatalogService<JellyfinServer, SqliteStore>,
+    downloads: Arc<DownloadService<JellyfinServer, SqliteStore>>,
     playback: PlaybackService<JellyfinServer, SqliteStore>,
     remote: RemoteControlService<JellyfinServer, SqliteStore>,
     settings: SettingsService<JellyfinServer, SqliteStore>,
@@ -45,6 +53,7 @@ impl ButterfinClient {
     #[uniffi::constructor]
     pub fn new(
         data_dir: String,
+        downloads_dir: Option<String>,
         device_name: String,
         profile: DisplayProfile,
         hdr: HdrCapabilities,
@@ -54,6 +63,14 @@ impl ButterfinClient {
         let device_id = store.device_id()?;
         let identity = DeviceIdentity::new(device_id, device_name);
         let media_server = Arc::new(JellyfinServer::new(&extra_root_certs_der)?);
+        let effective_downloads_root = profile
+            .supports_downloads()
+            .then_some(downloads_dir)
+            .flatten()
+            .and_then(|dir| {
+                let trimmed = dir.trim();
+                (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+            });
 
         let auth = AuthService::new(
             Arc::clone(&media_server),
@@ -65,7 +82,16 @@ impl ButterfinClient {
             Arc::clone(&store),
             identity.clone(),
             profile,
-        );
+        )
+        .with_downloads_root(effective_downloads_root.clone());
+        let downloads = Arc::new(DownloadService::new(
+            Arc::clone(&media_server),
+            Arc::clone(&store),
+            identity.clone(),
+            profile,
+            hdr,
+            effective_downloads_root,
+        ));
         let settings = SettingsService::new(
             Arc::clone(&media_server),
             Arc::clone(&store),
@@ -77,13 +103,15 @@ impl ButterfinClient {
             identity.clone(),
             profile,
             hdr,
-        );
+        )
+        .with_downloads(Arc::clone(&downloads));
         let remote = RemoteControlService::new(Arc::clone(&media_server), store, identity, profile);
 
         Ok(Self {
             media_server,
             auth,
             catalog,
+            downloads,
             playback,
             remote,
             settings,
@@ -123,10 +151,7 @@ impl ButterfinClient {
     }
 
     pub fn switch_account(&self, account_id: String) -> Result<SessionSummary, ButterfinError> {
-        let summary = self.auth.switch_account(&account_id)?;
-        self.remote.disconnect();
-        self.clear_caches()?;
-        Ok(summary)
+        self.switch_account_with_pin(account_id, None)
     }
 
     pub fn switch_account_with_pin(
@@ -134,9 +159,15 @@ impl ButterfinClient {
         account_id: String,
         pin: Option<String>,
     ) -> Result<SessionSummary, ButterfinError> {
+        let previous = self.active_account_id();
         let summary = self
             .auth
             .switch_account_with_pin(&account_id, pin.as_deref())?;
+        if let Some(ref prev_account_id) = previous
+            && prev_account_id != &summary.account_id
+        {
+            self.downloads.interrupt_account_active(prev_account_id)?;
+        }
         self.remote.disconnect();
         self.clear_caches()?;
         Ok(summary)
@@ -144,12 +175,19 @@ impl ButterfinClient {
 
     pub async fn remove_account(&self, account_id: String) -> Result<(), ButterfinError> {
         let before = self.active_account_id();
-        let removing_active = before.as_deref() == Some(account_id.trim());
+        let trimmed = account_id.trim();
+        let removing_active = before.as_deref() == Some(trimmed);
+        let download_dirs = if !trimmed.is_empty() {
+            self.downloads.interrupt_and_collect_account_dirs(trimmed)?
+        } else {
+            Vec::new()
+        };
         if removing_active {
             self.remote.disconnect();
         }
         self.clear_caches()?;
         self.auth.remove_account(&account_id).await?;
+        self.downloads.remove_dirs(&download_dirs);
         if removing_active || self.active_account_id() != before {
             self.remote.disconnect();
         }
@@ -159,14 +197,19 @@ impl ButterfinClient {
     pub async fn remove_server(&self, server_id: String) -> Result<(), ButterfinError> {
         let before = self.auth.session().ok().flatten();
         let before_account_id = before.as_ref().map(|s| s.account_id.clone());
-        let removing_active = before
-            .as_ref()
-            .is_some_and(|s| s.server_id == server_id.trim());
+        let trimmed = server_id.trim();
+        let removing_active = before.as_ref().is_some_and(|s| s.server_id == trimmed);
+        let download_dirs = if !trimmed.is_empty() {
+            self.downloads.interrupt_and_collect_server_dirs(trimmed)?
+        } else {
+            Vec::new()
+        };
         if removing_active {
             self.remote.disconnect();
         }
         self.clear_caches()?;
         self.auth.remove_server(&server_id).await?;
+        self.downloads.remove_dirs(&download_dirs);
         if removing_active || self.active_account_id() != before_account_id {
             self.remote.disconnect();
         }
@@ -245,10 +288,16 @@ impl ButterfinClient {
         server_url: String,
         secret: String,
     ) -> Result<SessionSummary, ButterfinError> {
+        let previous = self.active_account_id();
         let summary = self
             .auth
             .complete_quick_connect(&server_url, &secret)
             .await?;
+        if let Some(ref prev_account_id) = previous
+            && prev_account_id != &summary.account_id
+        {
+            self.downloads.interrupt_account_active(prev_account_id)?;
+        }
         self.remote.disconnect();
         self.clear_caches()?;
         Ok(summary)
@@ -267,16 +316,29 @@ impl ButterfinClient {
         username: String,
         password: String,
     ) -> Result<SessionSummary, ButterfinError> {
+        let previous = self.active_account_id();
         let summary = self.auth.sign_in(&server_url, &username, &password).await?;
+        if let Some(ref prev_account_id) = previous
+            && prev_account_id != &summary.account_id
+        {
+            self.downloads.interrupt_account_active(prev_account_id)?;
+        }
         self.remote.disconnect();
         self.clear_caches()?;
         Ok(summary)
     }
 
     pub async fn sign_out(&self) -> Result<(), ButterfinError> {
+        let download_dirs = match self.active_account_id() {
+            Some(ref account_id) => self
+                .downloads
+                .interrupt_and_collect_account_dirs(account_id)?,
+            None => Vec::new(),
+        };
         self.remote.disconnect();
         self.clear_caches()?;
         self.auth.sign_out().await?;
+        self.downloads.remove_dirs(&download_dirs);
         self.clear_caches()
     }
 
@@ -383,12 +445,37 @@ impl ButterfinClient {
         self.settings.set_date_format(format)
     }
 
+    pub fn set_download_quality(
+        &self,
+        quality: DownloadQuality,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_download_quality(quality)
+    }
+
+    pub fn set_download_wifi_only(&self, enabled: bool) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_download_wifi_only(enabled)
+    }
+
+    pub fn set_delete_download_after_watching(
+        &self,
+        enabled: bool,
+    ) -> Result<AppSettings, ButterfinError> {
+        self.settings.set_delete_download_after_watching(enabled)
+    }
+
     pub fn cached_home(&self) -> Result<Option<HomeFeed>, ButterfinError> {
         self.catalog.cached_home()
     }
 
     pub async fn refresh_home(&self) -> Result<HomeFeed, ButterfinError> {
         self.catalog.refresh_home().await
+    }
+
+    pub fn downloaded_library_cards(
+        &self,
+        library_kind: LibraryKind,
+    ) -> Result<Vec<MediaCard>, ButterfinError> {
+        self.catalog.downloaded_library_cards(library_kind)
     }
 
     pub fn home_layout_preferences(&self) -> Result<HomeLayoutPreferences, ButterfinError> {
@@ -559,18 +646,18 @@ impl ButterfinClient {
         item_id: String,
         media_source_id: String,
         play_session_id: String,
-        play_method: PlayMethod,
+        mode: PlaybackMode,
         position_ms: u64,
         audio_stream_index: Option<u32>,
         subtitle_selection: SubtitleSelection,
         event: PlaybackEvent,
-    ) -> Result<(), ButterfinError> {
+    ) -> Result<PlaybackReportOutcome, ButterfinError> {
         self.playback
             .report(
                 item_id,
                 media_source_id,
                 play_session_id,
-                play_method,
+                mode,
                 position_ms,
                 audio_stream_index,
                 subtitle_selection,
@@ -654,6 +741,92 @@ impl ButterfinClient {
     ) -> Result<(), ButterfinError> {
         self.remote.send_command(&target_device_id, command).await
     }
+
+    pub fn download_min_free_bytes(&self) -> u64 {
+        DEFAULT_DOWNLOAD_MIN_FREE_BYTES
+    }
+
+    pub async fn prepare_download(
+        &self,
+        target: DownloadTarget,
+        audio_codecs: AudioCodecPreference,
+        video_codecs: VideoCodecPreference,
+    ) -> Result<DownloadPrepareResult, ButterfinError> {
+        self.downloads
+            .prepare_download(target, audio_codecs, video_codecs)
+            .await
+    }
+
+    pub async fn enqueue_download(
+        &self,
+        request: EnqueueDownloadRequest,
+        audio_codecs: AudioCodecPreference,
+        video_codecs: VideoCodecPreference,
+    ) -> Result<Vec<DownloadItem>, ButterfinError> {
+        self.downloads
+            .enqueue_download(request, audio_codecs, video_codecs)
+            .await
+    }
+
+    pub fn list_downloads(&self) -> Result<Vec<DownloadItem>, ButterfinError> {
+        self.downloads.list()
+    }
+
+    pub fn next_queued_download_id(&self) -> Result<Option<String>, ButterfinError> {
+        self.downloads.next_queued_download_id()
+    }
+
+    pub async fn run_download(
+        &self,
+        download_id: String,
+        audio_codecs: AudioCodecPreference,
+        video_codecs: VideoCodecPreference,
+        available_bytes_at_start: Option<u64>,
+        min_free_bytes: Option<u64>,
+    ) -> Result<DownloadStepOutcome, ButterfinError> {
+        self.downloads
+            .run_download(
+                &download_id,
+                audio_codecs,
+                video_codecs,
+                available_bytes_at_start,
+                min_free_bytes.unwrap_or(DEFAULT_DOWNLOAD_MIN_FREE_BYTES),
+            )
+            .await
+    }
+
+    pub fn interrupt_active_download(&self, download_id: String) -> Result<(), ButterfinError> {
+        self.downloads.interrupt_active(&download_id).map(|_| ())
+    }
+
+    pub fn set_download_paused(
+        &self,
+        download_id: Option<String>,
+        paused: bool,
+    ) -> Result<(), ButterfinError> {
+        self.downloads.set_paused(download_id.as_deref(), paused)
+    }
+
+    pub fn reorder_download_queue(
+        &self,
+        ordered_download_ids: Vec<String>,
+    ) -> Result<(), ButterfinError> {
+        self.downloads.reorder_queue(&ordered_download_ids)
+    }
+
+    pub fn delete_downloads(&self, scope: DownloadDeleteScope) -> Result<(), ButterfinError> {
+        self.downloads.delete(scope)
+    }
+
+    pub fn reconcile_downloads(&self) -> Result<(), ButterfinError> {
+        self.downloads.reconcile()
+    }
+
+    pub async fn flush_pending_playback_reports(
+        &self,
+    ) -> Result<OfflineSyncOutcome, ButterfinError> {
+        self.downloads.flush_pending_playback_reports().await
+    }
 }
 
 impl ButterfinClient {
@@ -710,6 +883,7 @@ mod tests {
 
         let client = ButterfinClient::new(
             data_dir,
+            None,
             "Pixel 8".into(),
             DisplayProfile::Mobile,
             HdrCapabilities {
@@ -722,6 +896,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(client.active_session().unwrap(), None);
+        assert_eq!(
+            client.download_min_free_bytes(),
+            DEFAULT_DOWNLOAD_MIN_FREE_BYTES
+        );
         assert!(client.saved_accounts().unwrap().is_empty());
         assert!(client.saved_servers().unwrap().is_empty());
         assert!(matches!(
@@ -985,6 +1163,9 @@ mod tests {
                 audio_normalization_mode: AudioNormalizationMode::NightMode,
                 time_format: TimeFormatPreference::Hour24,
                 date_format: DateFormatPreference::Iso8601,
+                download_quality: DownloadQuality::Balanced720p,
+                download_wifi_only: true,
+                delete_download_after_watching: false,
             }
         );
     }

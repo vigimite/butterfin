@@ -172,6 +172,7 @@ internal const val PLAYER_BOTTOM_HUD_TEST_TAG = "player-bottom-hud"
 internal const val PLAYER_BUFFERING_INDICATOR_TEST_TAG = "player-buffering-indicator"
 internal const val PLAYER_OPTIONS_BADGE_TEST_TAG = "player-options-badge"
 internal const val PLAYER_ENDS_AT_TEST_TAG = "player-ends-at"
+internal const val PLAYER_DOWNLOADED_BADGE_TEST_TAG = "player-downloaded-badge"
 private val OPTIONS_BADGE_SHAPE = RoundedCornerShape(999.dp)
 private val EMPTY_REMOTE_PLAYSTATE_EVENTS: SharedFlow<RemotePlaystateAction> = MutableSharedFlow()
 
@@ -1301,13 +1302,38 @@ private fun PlayerTopBar(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                text = plan.title,
-                style = if (isTv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = plan.title,
+                    style = if (isTv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (plan.mode.isOffline) {
+                    val colors = ButterfinTheme.colors
+                    Box(
+                        modifier =
+                            Modifier
+                                .testTag(PLAYER_DOWNLOADED_BADGE_TEST_TAG)
+                                .clip(OPTIONS_BADGE_SHAPE)
+                                .background(colors.accent.copy(alpha = 0.24f))
+                                .border(1.dp, colors.accent.copy(alpha = 0.55f), OPTIONS_BADGE_SHAPE)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.download_status_downloaded),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
             val subtitle = itemSubtitleText(plan.subtitle)
             if (isTv) {
                 if (!subtitle.isNullOrBlank()) {
@@ -1796,7 +1822,13 @@ private fun PlayerBottomHud(
     val subtitlesAnchor = remember { AnchorBoundsRef() }
     val optionsAnchor = remember { AnchorBoundsRef() }
     val hasChapters = plan.chapters.isNotEmpty()
-    val firstSwitcherFocus = if (hasChapters) chaptersFocus else qualityFocus
+    val showQualityButton = !plan.mode.isOffline
+    val firstSwitcherFocus =
+        when {
+            hasChapters -> chaptersFocus
+            showQualityButton -> qualityFocus
+            else -> audioFocus
+        }
     val horizontalPad = if (isTv) 48.dp else 16.dp
     val bottomPad = if (isTv) 32.dp else 14.dp
     val hasActiveSubtitles =
@@ -1894,28 +1926,30 @@ private fun PlayerBottomHud(
                                 .focusProperties {
                                     up = timelineFocus
                                     left = lastTransportFocus
-                                    right = qualityFocus
+                                    right = if (showQualityButton) qualityFocus else audioFocus
                                 },
                     )
                 }
-                PlayerIconButton(
-                    icon = ButterfinIcons.Quality,
-                    contentDescription = stringResource(R.string.player_quality),
-                    isTv = isTv,
-                    mobileTone = MobileButtonTone.Subtle,
-                    active = plan.maxBitrateBps != null,
-                    highlighted = hudState.activePicker == PlayerPicker.Quality,
-                    onClick = { onOpenPicker(PlayerPicker.Quality, qualityAnchor.snapshot()) },
-                    modifier =
-                        Modifier
-                            .captureAnchorBounds(qualityAnchor)
-                            .focusRequester(qualityFocus)
-                            .focusProperties {
-                                up = timelineFocus
-                                left = if (hasChapters) chaptersFocus else lastTransportFocus
-                                right = audioFocus
-                            },
-                )
+                if (showQualityButton) {
+                    PlayerIconButton(
+                        icon = ButterfinIcons.Quality,
+                        contentDescription = stringResource(R.string.player_quality),
+                        isTv = isTv,
+                        mobileTone = MobileButtonTone.Subtle,
+                        active = plan.maxBitrateBps != null,
+                        highlighted = hudState.activePicker == PlayerPicker.Quality,
+                        onClick = { onOpenPicker(PlayerPicker.Quality, qualityAnchor.snapshot()) },
+                        modifier =
+                            Modifier
+                                .captureAnchorBounds(qualityAnchor)
+                                .focusRequester(qualityFocus)
+                                .focusProperties {
+                                    up = timelineFocus
+                                    left = if (hasChapters) chaptersFocus else lastTransportFocus
+                                    right = audioFocus
+                                },
+                    )
+                }
                 PlayerIconButton(
                     icon = ButterfinIcons.AudioTrack,
                     contentDescription = stringResource(R.string.player_audio),
@@ -1932,7 +1966,12 @@ private fun PlayerBottomHud(
                             .focusRequester(audioFocus)
                             .focusProperties {
                                 up = timelineFocus
-                                left = qualityFocus
+                                left =
+                                    when {
+                                        showQualityButton -> qualityFocus
+                                        hasChapters -> chaptersFocus
+                                        else -> lastTransportFocus
+                                    }
                                 right = subtitlesFocus
                             },
                 )

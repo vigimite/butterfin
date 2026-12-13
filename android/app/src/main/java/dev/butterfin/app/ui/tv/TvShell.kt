@@ -466,6 +466,7 @@ private fun TvReadyContent(
                     AppDestination.Home,
                     AppDestination.Favorites,
                     is AppDestination.Library,
+                    AppDestination.Downloads,
                     AppDestination.Settings,
                     -> {
                         TvBrowseShell(

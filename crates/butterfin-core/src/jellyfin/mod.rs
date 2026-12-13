@@ -11,19 +11,22 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use tokio::sync::watch;
 
 use crate::domain::presentation;
 use crate::domain::{
     ActiveSession, AdjacentEpisode, AudioCodec, AudioCodecPreference, ButterfinError, CardAspect,
-    CardBadge, DeviceIdentity, DiscoveredServer, EpisodeItem, FavoritesFeed, GenreQuery,
-    HdrCapabilities, HomeFeed, HomeLayoutPreferences, HomeSectionId, IdleBackdropItem, ImageWidths,
-    ItemDetail, ItemId, LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind,
-    LibraryPage, LibraryQuery, LibraryScanStatus, LibrarySortBy, LibrarySummary, MediaCard,
-    MediaRail, MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
-    PlaybackRequest, PublicUser, QuickConnectAuthorizeOutcome, QuickConnectSession,
-    QuickConnectStatus, RailKind, RemoteGeneralCommand, RemotePlaystateCommand, RemoteSession,
-    RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery, SearchScope, SearchTarget,
-    SeriesOverview, ServerEndpoints, ServerInfo, ServerUrl, SortOrder, SubtitleSelection,
+    CardBadge, DeviceIdentity, DiscoveredServer, DisplayProfile, DownloadPlanRequest, EpisodeItem,
+    FavoritesFeed, GenreQuery, HdrCapabilities, HomeFeed, HomeLayoutPreferences, HomeSectionId,
+    IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption, LanguagePreferences,
+    LibraryFilterOptions, LibraryKind, LibraryPage, LibraryQuery, LibraryScanStatus, LibrarySortBy,
+    LibrarySummary, MediaCard, MediaRail, MediaSegment, MediaServer, PlayMethod, PlaybackEvent,
+    PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser, QuickConnectAuthorizeOutcome,
+    QuickConnectSession, QuickConnectStatus, RailKind, RemoteGeneralCommand,
+    RemotePlaystateCommand, RemoteSession, RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery,
+    SearchScope, SearchTarget, SeriesDownloadCandidate, SeriesOverview, ServerDownloadPlan,
+    ServerEndpoints, ServerInfo, ServerItemUserData, ServerUrl, SortOrder, StreamFileOutcome,
+    StreamFileRequest, SubtitleSelection, TransferError, TransferProgressCallback, UtcTimestamp,
     VideoCodec, VideoCodecPreference, WatchStatusFilter, normalize_quick_connect_code,
 };
 
@@ -37,6 +40,8 @@ use dto::{
 
 const OVERVIEW_FIELD: &str = "Overview";
 const PLAYBACK_FIELDS: &str = "Chapters,Trickplay,MediaSources";
+const DOWNLOAD_ITEM_FIELDS: &str = "Chapters,MediaSources,Overview,Genres,Taglines";
+const SERIES_DOWNLOAD_EPISODE_FIELDS: &str = "MediaSources";
 const USER_PROFILE_CACHE_TTL: Duration = Duration::from_secs(2);
 
 const RAIL_CONTINUE_WATCHING: &str = "continue-watching";
@@ -76,6 +81,14 @@ impl JellyfinServer {
     pub(crate) fn new(extra_root_certs_der: &[Vec<u8>]) -> Result<Self, ButterfinError> {
         Ok(Self {
             client: HttpClient::new(extra_root_certs_der)?,
+            user_profile_cache: std::sync::Mutex::new(UserProfileCacheState::default()),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_direct() -> Result<Self, ButterfinError> {
+        Ok(Self {
+            client: HttpClient::new_direct()?,
             user_profile_cache: std::sync::Mutex::new(UserProfileCacheState::default()),
         })
     }
@@ -752,10 +765,11 @@ impl MediaServer for JellyfinServer {
         item_id: &ItemId,
     ) -> Result<(), ButterfinError> {
         let auth = build_auth_header(identity, Some(&session.access_token));
-        execute_clear_resume_progress(
+        execute_update_resume_position(
             session.server_url.as_str(),
             &session.user_id,
             item_id.as_str(),
+            0,
             |url, payload| {
                 let auth = auth.as_str();
                 async move { self.client.post_json_empty(&url, auth, &payload).await }
@@ -1069,6 +1083,174 @@ impl MediaServer for JellyfinServer {
             build_remote_command_request(session.server_url.as_str(), target_session_id, command);
         self.client.post_json_empty(&url, &auth, &payload).await
     }
+
+    async fn download_plan(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        request: &DownloadPlanRequest,
+        widths: ImageWidths,
+    ) -> Result<ServerDownloadPlan, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let base = session.server_url.as_str();
+        let uid = session.user_id.as_str();
+        let item_id = request.item_id.as_str();
+
+        let playback_url = append_query(
+            &format!("{base}/Items/{item_id}/PlaybackInfo"),
+            &[("UserId", uid)],
+        );
+        let request_body = build_download_playback_request(uid, request);
+
+        let (item_res, playback_res, segments) = tokio::join!(
+            self.get_item(base, uid, item_id, Some(DOWNLOAD_ITEM_FIELDS), &auth),
+            self.client
+                .post_json_text(&playback_url, &auth, &request_body),
+            self.media_segments(base, item_id, &auth),
+        );
+        let item = item_res?;
+        let playback_json = playback_res?;
+        let playback_info = decode(&playback_json)?;
+
+        mapper::map_server_download_plan(
+            mapper::DownloadPlanContext {
+                base_url: base,
+                device_id: &identity.device_id,
+                auth_header: &auth,
+                image_widths: widths,
+                quality: request.quality,
+                hdr: request.hdr,
+                audio_codecs: &request.audio_codecs,
+                video_codecs: &request.video_codecs,
+                media_source_id: request.media_source_id.as_deref(),
+                audio_stream_index: request.audio_stream_index,
+                burn_in_subtitle_index: request.burn_in_subtitle_index,
+                segments,
+            },
+            &item,
+            playback_info,
+        )
+    }
+
+    async fn series_download_candidates(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        series_id: &ItemId,
+        season_id: Option<&ItemId>,
+        hdr: HdrCapabilities,
+        audio_codecs: &AudioCodecPreference,
+        video_codecs: &VideoCodecPreference,
+    ) -> Result<Vec<SeriesDownloadCandidate>, ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let base = session.server_url.as_str();
+        let url = format!("{base}/Shows/{}/Episodes", series_id.as_str());
+        let mut params = vec![
+            ("UserId", session.user_id.clone()),
+            ("Fields", SERIES_DOWNLOAD_EPISODE_FIELDS.into()),
+            ("EnableUserData", "true".into()),
+            ("IsMissing", "false".into()),
+            ("IsVirtualUnaired", "false".into()),
+        ];
+        if let Some(season_id) = season_id {
+            params.push(("SeasonId", season_id.as_str().to_string()));
+        }
+        let body = self
+            .client
+            .get_text_with_query(&url, &params, Some(&auth))
+            .await?;
+        let envelope: RawItemsResponse = decode(&body)?;
+        Ok(mapper::map_series_download_candidates(
+            series_id.as_str(),
+            envelope.items,
+            hdr,
+            audio_codecs,
+            video_codecs,
+        ))
+    }
+
+    async fn stop_active_encoding(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        play_session_id: &str,
+    ) -> Result<(), ButterfinError> {
+        let trimmed = play_session_id.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let url = build_stop_active_encoding_url(
+            session.server_url.as_str(),
+            &identity.device_id,
+            trimmed,
+        );
+        self.client.delete_empty(&url, &auth).await
+    }
+
+    async fn items_user_data(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_ids: &[String],
+    ) -> Result<HashMap<String, ServerItemUserData>, ButterfinError> {
+        if item_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let (url, params) =
+            build_items_user_data_request(session.server_url.as_str(), &session.user_id, item_ids);
+        let body = self
+            .client
+            .get_text_with_query(&url, &params, Some(&auth))
+            .await?;
+        let envelope: RawItemsResponse = decode(&body)?;
+        Ok(mapper::map_items_user_data(envelope.items))
+    }
+
+    async fn update_item_resume_position(
+        &self,
+        session: &ActiveSession,
+        identity: &DeviceIdentity,
+        item_id: &ItemId,
+        position_ms: u64,
+    ) -> Result<(), ButterfinError> {
+        let auth = build_auth_header(identity, Some(&session.access_token));
+        let ticks = presentation::ms_to_ticks(position_ms);
+        execute_update_resume_position(
+            session.server_url.as_str(),
+            &session.user_id,
+            item_id.as_str(),
+            ticks,
+            |url, payload| {
+                let auth = auth.as_str();
+                async move { self.client.post_json_empty(&url, auth, &payload).await }
+            },
+        )
+        .await
+    }
+
+    async fn fetch_download_bytes(
+        &self,
+        url: &str,
+        auth_header: Option<&str>,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Result<Vec<u8>, TransferError> {
+        self.client
+            .fetch_download_bytes(url, auth_header, cancel)
+            .await
+    }
+
+    async fn stream_download_file<'a>(
+        &'a self,
+        request: StreamFileRequest<'a>,
+        cancel: &'a mut watch::Receiver<bool>,
+        on_progress: TransferProgressCallback<'a>,
+    ) -> Result<StreamFileOutcome, TransferError> {
+        self.client
+            .stream_download_file(request, cancel, on_progress)
+            .await
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1314,10 +1496,11 @@ struct ClearResumeProgressPayload {
     playback_position_ticks: u64,
 }
 
-async fn execute_clear_resume_progress<F, Fut>(
+async fn execute_update_resume_position<F, Fut>(
     base: &str,
     uid: &str,
     item_id: &str,
+    playback_position_ticks: u64,
     mut post_json: F,
 ) -> Result<(), ButterfinError>
 where
@@ -1325,7 +1508,7 @@ where
     Fut: Future<Output = Result<(), ButterfinError>>,
 {
     let payload = ClearResumeProgressPayload {
-        playback_position_ticks: 0,
+        playback_position_ticks,
     };
     let primary_url = format!("{base}/UserItems/{item_id}/UserData");
     match post_json(primary_url, payload).await {
@@ -1338,6 +1521,28 @@ where
         }
         Err(err) => Err(err),
     }
+}
+
+fn build_stop_active_encoding_url(base: &str, device_id: &str, play_session_id: &str) -> String {
+    append_query(
+        &format!("{base}/Videos/ActiveEncodings"),
+        &[("DeviceId", device_id), ("PlaySessionId", play_session_id)],
+    )
+}
+
+fn build_items_user_data_request(
+    base: &str,
+    uid: &str,
+    item_ids: &[String],
+) -> (String, Vec<(&'static str, String)>) {
+    let url = format!("{base}/Users/{uid}/Items");
+    let params = vec![
+        ("Ids", item_ids.join(",")),
+        ("EnableUserData", "true".into()),
+        ("EnableImages", "false".into()),
+        ("EnableTotalRecordCount", "false".into()),
+    ];
+    (url, params)
 }
 
 fn build_quick_connect_poll_url(base: &str, secret: &str) -> String {
@@ -1571,11 +1776,13 @@ struct DirectPlayProfile {
 #[derive(Clone, Copy, Serialize)]
 enum ProfileConditionType {
     EqualsAny,
+    LessThanEqual,
 }
 
 #[derive(Clone, Copy, Serialize)]
 enum ProfileConditionProperty {
     VideoRangeType,
+    Height,
 }
 
 #[derive(Clone, Serialize)]
@@ -1593,7 +1800,7 @@ struct CodecProfile {
     #[serde(rename = "Type")]
     profile_type: ProfileType,
     codec: &'static str,
-    conditions: [ProfileCondition; 1],
+    conditions: Vec<ProfileCondition>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -1614,6 +1821,10 @@ struct TranscodingProfile {
     min_segments: u32,
     segment_length: u32,
     break_on_non_key_frames: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_audio_channels: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    conditions: Vec<ProfileCondition>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -1719,6 +1930,57 @@ const SUBTITLE_PROFILES: &[SubtitleProfile] = &[
         format: "dvdsub",
         method: SubtitleDeliveryMethod::Encode,
     },
+    SubtitleProfile {
+        format: "dvbsub",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "xsub",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+];
+
+const DOWNLOAD_TRANSCODE_SUBTITLE_PROFILES: &[SubtitleProfile] = &[
+    SubtitleProfile {
+        format: "subrip",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "srt",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "vtt",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "ass",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "ssa",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "ttml",
+        method: SubtitleDeliveryMethod::External,
+    },
+    SubtitleProfile {
+        format: "pgssub",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "dvdsub",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "dvbsub",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "xsub",
+        method: SubtitleDeliveryMethod::Encode,
+    },
 ];
 
 const BURN_IN_SUBTITLE_PROFILES: &[SubtitleProfile] = &[
@@ -1752,6 +2014,14 @@ const BURN_IN_SUBTITLE_PROFILES: &[SubtitleProfile] = &[
     },
     SubtitleProfile {
         format: "dvdsub",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "dvbsub",
+        method: SubtitleDeliveryMethod::Encode,
+    },
+    SubtitleProfile {
+        format: "xsub",
         method: SubtitleDeliveryMethod::Encode,
     },
 ];
@@ -1858,6 +2128,8 @@ fn format_transcode_video_codecs(
 fn build_transcoding_profile(
     video_codecs: &VideoCodecPreference,
     force_transcode: bool,
+    max_audio_channels: Option<u32>,
+    conditions: Vec<ProfileCondition>,
 ) -> TranscodingProfile {
     TranscodingProfile {
         profile_type: ProfileType::Video,
@@ -1869,6 +2141,8 @@ fn build_transcoding_profile(
         min_segments: 1,
         segment_length: 6,
         break_on_non_key_frames: true,
+        max_audio_channels: max_audio_channels.map(|ch| ch.to_string()),
+        conditions,
     }
 }
 
@@ -1893,71 +2167,159 @@ fn build_direct_play_profiles(
     ]
 }
 
+struct PlaybackProfileParams<'a> {
+    user_id: &'a str,
+    profile_name: &'static str,
+    max_streaming_bitrate: u32,
+    media_source_id: Option<&'a str>,
+    audio_stream_index: Option<u32>,
+    subtitle_stream_index: Option<i32>,
+    hdr: HdrCapabilities,
+    audio_codecs: &'a AudioCodecPreference,
+    video_codecs: &'a VideoCodecPreference,
+    allow_direct_play: bool,
+    force_h264_transcode: bool,
+    auto_open_live_stream: bool,
+    max_height: Option<u32>,
+    max_audio_channels: Option<u32>,
+    subtitle_profiles: &'static [SubtitleProfile],
+}
+
+fn build_playback_info_request<'a>(params: PlaybackProfileParams<'a>) -> PlaybackInfoRequest<'a> {
+    let range_condition = ProfileCondition {
+        condition: ProfileConditionType::EqualsAny,
+        property: ProfileConditionProperty::VideoRangeType,
+        value: video_range_types(params.hdr),
+        is_required: false,
+    };
+    let mut base_conditions = vec![range_condition];
+    let mut transcode_conditions = Vec::new();
+    if let Some(max_height) = params.max_height {
+        let height_condition = ProfileCondition {
+            condition: ProfileConditionType::LessThanEqual,
+            property: ProfileConditionProperty::Height,
+            value: max_height.to_string(),
+            is_required: false,
+        };
+        base_conditions.push(height_condition.clone());
+        transcode_conditions.push(height_condition);
+    }
+    let codec_profiles = CANONICAL_VIDEO_CODECS.map(|codec| CodecProfile {
+        profile_type: ProfileType::Video,
+        codec: jellyfin_video_codec_name(codec),
+        conditions: base_conditions.clone(),
+    });
+    let direct_play_profiles = if params.allow_direct_play {
+        build_direct_play_profiles(params.audio_codecs, params.video_codecs)
+    } else {
+        Vec::new()
+    };
+    let media_source_id = params
+        .media_source_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+
+    PlaybackInfoRequest {
+        user_id: params.user_id,
+        max_streaming_bitrate: params.max_streaming_bitrate,
+        media_source_id,
+        audio_stream_index: params.audio_stream_index,
+        subtitle_stream_index: params.subtitle_stream_index,
+        enable_direct_play: params.allow_direct_play,
+        enable_direct_stream: params.allow_direct_play,
+        auto_open_live_stream: params.auto_open_live_stream,
+        device_profile: DeviceProfilePayload {
+            name: params.profile_name,
+            max_streaming_bitrate: params.max_streaming_bitrate,
+            direct_play_profiles,
+            codec_profiles,
+            transcoding_profiles: [build_transcoding_profile(
+                params.video_codecs,
+                params.force_h264_transcode,
+                params.max_audio_channels,
+                transcode_conditions,
+            )],
+            subtitle_profiles: params.subtitle_profiles,
+        },
+    }
+}
+
 fn build_android_playback_request<'a>(
     user_id: &'a str,
     request: &'a PlaybackRequest,
 ) -> PlaybackInfoRequest<'a> {
-    let max_streaming_bitrate = request
-        .max_bitrate_bps
-        .unwrap_or(DEFAULT_MAX_STREAMING_BITRATE);
-    let effective_hdr = if request.force_transcode {
-        HdrCapabilities::SDR_ONLY
-    } else {
-        request.hdr
-    };
-    let range_condition = ProfileCondition {
-        condition: ProfileConditionType::EqualsAny,
-        property: ProfileConditionProperty::VideoRangeType,
-        value: video_range_types(effective_hdr),
-        is_required: false,
-    };
-
-    let codec_profiles = CANONICAL_VIDEO_CODECS.map(|codec| CodecProfile {
-        profile_type: ProfileType::Video,
-        codec: jellyfin_video_codec_name(codec),
-        conditions: [range_condition.clone()],
-    });
-
-    let subtitle_profiles = if request.force_burn_in_subtitles {
-        BURN_IN_SUBTITLE_PROFILES
-    } else {
-        SUBTITLE_PROFILES
-    };
-
-    let direct_play_profiles = if request.force_transcode {
-        Vec::new()
-    } else {
-        build_direct_play_profiles(&request.audio_codecs, &request.video_codecs)
-    };
-
-    let media_source_id = request
-        .media_source_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty());
-    let subtitle_stream_index = request.subtitle_selection.and_then(subtitle_stream_index);
-
-    PlaybackInfoRequest {
+    build_playback_info_request(PlaybackProfileParams {
         user_id,
-        max_streaming_bitrate,
-        media_source_id,
+        profile_name: "Butterfin Android Media3",
+        max_streaming_bitrate: request
+            .max_bitrate_bps
+            .unwrap_or(DEFAULT_MAX_STREAMING_BITRATE),
+        media_source_id: request.media_source_id.as_deref(),
         audio_stream_index: request.audio_stream_index,
-        subtitle_stream_index,
-        enable_direct_play: !request.force_transcode,
-        enable_direct_stream: !request.force_transcode,
-        auto_open_live_stream: true,
-        device_profile: DeviceProfilePayload {
-            name: "Butterfin Android Media3",
-            max_streaming_bitrate,
-            direct_play_profiles,
-            codec_profiles,
-            transcoding_profiles: [build_transcoding_profile(
-                &request.video_codecs,
-                request.force_transcode,
-            )],
-            subtitle_profiles,
+        subtitle_stream_index: request.subtitle_selection.and_then(subtitle_stream_index),
+        hdr: if request.force_transcode {
+            HdrCapabilities::SDR_ONLY
+        } else {
+            request.hdr
         },
-    }
+        audio_codecs: &request.audio_codecs,
+        video_codecs: &request.video_codecs,
+        allow_direct_play: !request.force_transcode,
+        force_h264_transcode: request.force_transcode,
+        auto_open_live_stream: true,
+        max_height: None,
+        max_audio_channels: None,
+        subtitle_profiles: if request.force_burn_in_subtitles {
+            BURN_IN_SUBTITLE_PROFILES
+        } else {
+            SUBTITLE_PROFILES
+        },
+    })
+}
+
+fn build_download_playback_request<'a>(
+    user_id: &'a str,
+    request: &'a DownloadPlanRequest,
+) -> PlaybackInfoRequest<'a> {
+    let is_original = !request.quality.is_transcoded();
+    let subtitle_stream_index = if is_original {
+        None
+    } else {
+        Some(
+            request
+                .burn_in_subtitle_index
+                .and_then(|idx| i32::try_from(idx).ok())
+                .unwrap_or(JELLYFIN_SUBTITLE_OFF_INDEX),
+        )
+    };
+    build_playback_info_request(PlaybackProfileParams {
+        user_id,
+        profile_name: "Butterfin Android Download",
+        max_streaming_bitrate: request
+            .quality
+            .target_total_bitrate_bps()
+            .unwrap_or(DEFAULT_MAX_STREAMING_BITRATE),
+        media_source_id: request.media_source_id.as_deref(),
+        audio_stream_index: if is_original {
+            None
+        } else {
+            request.audio_stream_index
+        },
+        subtitle_stream_index,
+        hdr: request.hdr,
+        audio_codecs: &request.audio_codecs,
+        video_codecs: &request.video_codecs,
+        allow_direct_play: is_original,
+        force_h264_transcode: false,
+        auto_open_live_stream: false,
+        max_height: request.quality.max_height(),
+        max_audio_channels: request.quality.max_audio_channels(),
+        subtitle_profiles: if is_original {
+            SUBTITLE_PROFILES
+        } else {
+            DOWNLOAD_TRANSCODE_SUBTITLE_PROFILES
+        },
+    })
 }
 
 fn library_sort_by_param(sort_by: LibrarySortBy) -> &'static str {
@@ -2303,7 +2665,7 @@ where
 
     let views = decode::<RawItemsResponse>(&views_body)?.items;
     let (libraries, latest_libraries) = partition_home_libraries(views);
-    let reconciled = layout.reconcile(&libraries);
+    let reconciled = layout.reconcile(&libraries, DisplayProfile::Tv);
 
     let latest_name_by_id: HashMap<&str, &str> = latest_libraries
         .iter()
@@ -2319,6 +2681,7 @@ where
                 .get(library_id.as_str())
                 .map(|name| (library_id.clone(), (*name).to_string())),
             HomeSectionId::ContinueWatching
+            | HomeSectionId::Downloads
             | HomeSectionId::Favorites
             | HomeSectionId::Collections => None,
         })
@@ -2394,6 +2757,7 @@ where
                     });
                 }
             }
+            HomeSectionId::Downloads => {}
             HomeSectionId::Favorites => {
                 if let Some(items) = favorite_cards.take().filter(|items| !items.is_empty()) {
                     rails.push(MediaRail {
@@ -2429,128 +2793,11 @@ where
         }
     }
 
-    Ok(HomeFeed { libraries, rails })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct UtcTimestamp {
-    unix_secs: i64,
-    nanos: u32,
-}
-
-impl UtcTimestamp {
-    fn parse(raw: &str) -> Option<Self> {
-        let trimmed = raw.trim();
-        let bytes = trimmed.as_bytes();
-        if bytes.len() < 20 || !trimmed.is_ascii() {
-            return None;
-        }
-        if bytes[4] != b'-'
-            || bytes[7] != b'-'
-            || !matches!(bytes[10], b'T' | b't' | b' ')
-            || bytes[13] != b':'
-            || bytes[16] != b':'
-        {
-            return None;
-        }
-
-        let year = parse_ascii_u32(&bytes[0..4])?;
-        let month = parse_ascii_u32(&bytes[5..7])?;
-        let day = parse_ascii_u32(&bytes[8..10])?;
-        let hour = parse_ascii_u32(&bytes[11..13])?;
-        let minute = parse_ascii_u32(&bytes[14..16])?;
-        let second = parse_ascii_u32(&bytes[17..19])?;
-
-        if !(1..=12).contains(&month)
-            || day == 0
-            || day > days_in_month(i64::from(year), month)
-            || hour > 23
-            || minute > 59
-            || second > 59
-        {
-            return None;
-        }
-
-        let mut rest = &bytes[19..];
-        let mut nanos = 0_u32;
-        if let Some(after_dot) = rest.strip_prefix(b".") {
-            let frac_len = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
-            if frac_len == 0 {
-                return None;
-            }
-            let used = frac_len.min(9);
-            for &b in &after_dot[..used] {
-                nanos = nanos * 10 + u32::from(b - b'0');
-            }
-            for _ in used..9 {
-                nanos *= 10;
-            }
-            rest = &after_dot[frac_len..];
-        }
-
-        let offset_secs = parse_utc_offset_secs(rest)?;
-        let days = days_from_civil(i64::from(year), month, day);
-        let time_of_day = i64::from(hour) * 3_600 + i64::from(minute) * 60 + i64::from(second);
-        let local_secs = days.checked_mul(86_400)?.checked_add(time_of_day)?;
-        let unix_secs = local_secs.checked_sub(offset_secs)?;
-        Some(Self { unix_secs, nanos })
-    }
-}
-
-fn parse_ascii_u32(bytes: &[u8]) -> Option<u32> {
-    if bytes.is_empty() {
-        return None;
-    }
-    let mut value = 0_u32;
-    for &b in bytes {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        value = value.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
-    }
-    Some(value)
-}
-
-fn days_in_month(year: i64, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 0,
-    }
-}
-
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let y = year - i64::from(month <= 2);
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400) as u64;
-    let m = u64::from(month);
-    let d = u64::from(day);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe as i64 - 719_468
-}
-
-fn parse_utc_offset_secs(bytes: &[u8]) -> Option<i64> {
-    match bytes {
-        [b'Z'] | [b'z'] => Some(0),
-        [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2] | [sign @ (b'+' | b'-'), h1, h2, m1, m2] => {
-            let hours = parse_ascii_u32(&[*h1, *h2])?;
-            let minutes = parse_ascii_u32(&[*m1, *m2])?;
-            if hours > 23 || minutes > 59 {
-                return None;
-            }
-            let magnitude = i64::from(hours) * 3_600 + i64::from(minutes) * 60;
-            Some(if *sign == b'+' { magnitude } else { -magnitude })
-        }
-        _ => None,
-    }
+    Ok(HomeFeed {
+        libraries,
+        rails,
+        is_offline: false,
+    })
 }
 
 fn trimmed_non_empty(value: Option<&str>) -> Option<&str> {
@@ -3543,6 +3790,8 @@ fn parse_media_segments_response(response: Result<String, ButterfinError>) -> Ve
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    use crate::domain::DownloadQuality;
 
     use super::*;
 
@@ -6571,9 +6820,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_clear_resume_progress_sends_only_zero_position_and_falls_back_on_404_or_405() {
+    async fn execute_update_resume_position_sends_only_ticks_and_falls_back_on_404_or_405() {
         let primary_calls = std::sync::Mutex::new(Vec::<(String, serde_json::Value)>::new());
-        execute_clear_resume_progress("https://jf.local", "usr-1", "mov-1", |url, payload| {
+        execute_update_resume_position("https://jf.local", "usr-1", "mov-1", 0, |url, payload| {
             let value = serde_json::to_value(payload).unwrap();
             primary_calls.lock().unwrap().push((url, value));
             async { Ok(()) }
@@ -6584,32 +6833,34 @@ mod tests {
         let recorded = primary_calls.into_inner().unwrap();
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].0, "https://jf.local/UserItems/mov-1/UserData");
-        let obj = recorded[0].1.as_object().unwrap();
-        assert_eq!(obj.len(), 1);
-        assert_eq!(obj.get("PlaybackPositionTicks"), Some(&json!(0)));
-        assert!(!obj.contains_key("Played"));
-        assert!(!obj.contains_key("IsFavorite"));
+        assert_eq!(recorded[0].1, json!({ "PlaybackPositionTicks": 0 }));
 
         for fallback_status in [404_u16, 405_u16] {
             let fallback_calls = std::sync::Mutex::new(Vec::<(String, serde_json::Value)>::new());
-            execute_clear_resume_progress("https://jf.local", "usr-9", "ep-42", |url, payload| {
-                let value = serde_json::to_value(payload).unwrap();
-                let call_index = {
-                    let mut calls = fallback_calls.lock().unwrap();
-                    calls.push((url, value));
-                    calls.len()
-                };
-                async move {
-                    if call_index == 1 {
-                        Err(ButterfinError::Http {
-                            status: fallback_status,
-                            reason: "fallback".into(),
-                        })
-                    } else {
-                        Ok(())
+            execute_update_resume_position(
+                "https://jf.local",
+                "usr-9",
+                "ep-42",
+                0,
+                |url, payload| {
+                    let value = serde_json::to_value(payload).unwrap();
+                    let call_index = {
+                        let mut calls = fallback_calls.lock().unwrap();
+                        calls.push((url, value));
+                        calls.len()
+                    };
+                    async move {
+                        if call_index == 1 {
+                            Err(ButterfinError::Http {
+                                status: fallback_status,
+                                reason: "fallback".into(),
+                            })
+                        } else {
+                            Ok(())
+                        }
                     }
-                }
-            })
+                },
+            )
             .await
             .unwrap();
 
@@ -6631,7 +6882,7 @@ mod tests {
 
         let non_404_calls = std::sync::Mutex::new(Vec::<String>::new());
         let server_err =
-            execute_clear_resume_progress("https://jf.local", "usr-9", "ep-42", |url, _| {
+            execute_update_resume_position("https://jf.local", "usr-9", "ep-42", 0, |url, _| {
                 non_404_calls.lock().unwrap().push(url);
                 async {
                     Err(ButterfinError::Http {
@@ -6653,10 +6904,11 @@ mod tests {
             vec!["https://jf.local/UserItems/ep-42/UserData".to_string()]
         );
 
-        let fallback_err = execute_clear_resume_progress(
+        let fallback_err = execute_update_resume_position(
             "https://jf.local",
             "usr-9",
             "ep-42",
+            0,
             |url, _| async move {
                 if url.contains("/Users/") {
                     Err(ButterfinError::Network {
@@ -7244,6 +7496,82 @@ mod tests {
                 .as_deref()
                 .unwrap()
                 .contains("/Items/ser-1/Images/Primary")
+        );
+    }
+
+    #[test]
+    fn download_playback_request_preserves_hdr_caps_height_and_guards_pgs_burn_in() {
+        let req = |quality, burn_in| DownloadPlanRequest {
+            item_id: ItemId::parse("mov-1").unwrap(),
+            media_source_id: Some("ms-1".into()),
+            quality,
+            hdr: HdrCapabilities {
+                hdr10: true,
+                hdr10_plus: false,
+                hlg: true,
+                dolby_vision: false,
+            },
+            audio_codecs: AudioCodecPreference::DeviceSupported {
+                codecs: vec![AudioCodec::Aac, AudioCodec::Ac3, AudioCodec::Eac3],
+            },
+            video_codecs: VideoCodecPreference::DeviceSupported {
+                codecs: vec![VideoCodec::H264, VideoCodec::Hevc],
+            },
+            audio_stream_index: Some(2),
+            burn_in_subtitle_index: burn_in,
+        };
+
+        let p720 = serde_json::to_value(build_download_playback_request(
+            "usr-1",
+            &req(DownloadQuality::Balanced720p, None),
+        ))
+        .unwrap();
+        assert_eq!(
+            (
+                &p720["EnableDirectPlay"],
+                &p720["AudioStreamIndex"],
+                &p720["SubtitleStreamIndex"]
+            ),
+            (
+                &serde_json::json!(false),
+                &serde_json::json!(2),
+                &serde_json::json!(-1)
+            )
+        );
+        assert!(
+            p720["DeviceProfile"]["TranscodingProfiles"][0]
+                .get("MaxAudioChannels")
+                .is_none()
+        );
+        let subs = p720["DeviceProfile"]["SubtitleProfiles"]
+            .as_array()
+            .unwrap();
+        for fmt in ["pgssub", "dvdsub", "dvbsub", "xsub"] {
+            assert!(
+                subs.iter()
+                    .any(|p| p["Format"] == fmt && p["Method"] == "Encode")
+            );
+        }
+
+        let p480 = serde_json::to_value(build_download_playback_request(
+            "usr-1",
+            &req(DownloadQuality::DataSaver480p, Some(4)),
+        ))
+        .unwrap();
+        assert_eq!(p480["SubtitleStreamIndex"], 4);
+        assert_eq!(
+            p480["DeviceProfile"]["TranscodingProfiles"][0]["MaxAudioChannels"],
+            "2"
+        );
+
+        let orig = serde_json::to_value(build_download_playback_request(
+            "usr-1",
+            &req(DownloadQuality::Original, Some(4)),
+        ))
+        .unwrap();
+        assert_eq!(orig["EnableDirectPlay"], true);
+        assert!(
+            orig.get("AudioStreamIndex").is_none() && orig.get("SubtitleStreamIndex").is_none()
         );
     }
 }

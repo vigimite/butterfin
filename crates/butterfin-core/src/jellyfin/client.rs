@@ -1,35 +1,64 @@
 use std::collections::HashSet;
 use std::error::Error;
-use std::time::Duration;
+use std::fs::{self, OpenOptions};
+use std::io::{BufWriter, Write};
+use std::time::{Duration, Instant};
 
-use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_RANGE, ETAG, HeaderValue, RANGE};
 use serde::Serialize;
+use tokio::sync::watch;
 
-use crate::domain::{ButterfinError, DeviceIdentity};
+use crate::domain::{
+    ButterfinError, DeviceIdentity, StorageBudget, StreamFileOutcome, StreamFileRequest,
+    TransferError, TransferProgressCallback, wait_cancelled,
+};
 
 const CLIENT_NAME: &str = "Butterfin";
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const WEBSOCKET_UPGRADE_TIMEOUT: Duration = Duration::from_secs(10);
+const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_DOWNLOAD_BYTES_BODY: usize = 16 * 1024 * 1024;
+const PROGRESS_REPORT_MIN_BYTES: u64 = 512 * 1024;
+const PROGRESS_REPORT_MIN_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Clone)]
 pub(super) struct HttpClient {
     http: reqwest::Client,
     ws_http: reqwest::Client,
+    download_http: reqwest::Client,
 }
 
 impl HttpClient {
     pub(super) fn new(extra_root_certs_der: &[Vec<u8>]) -> Result<Self, ButterfinError> {
+        Self::new_with_proxy_mode(extra_root_certs_der, false)
+    }
+
+    #[cfg(test)]
+    pub(super) fn new_direct() -> Result<Self, ButterfinError> {
+        Self::new_with_proxy_mode(&[], true)
+    }
+
+    fn new_with_proxy_mode(
+        extra_root_certs_der: &[Vec<u8>],
+        no_proxy: bool,
+    ) -> Result<Self, ButterfinError> {
         let extra_ders = collect_unique_extra_root_certs_der(extra_root_certs_der);
-        let (http, ws_http) = match build_reqwest_clients_with_extra_ders(&extra_ders) {
-            Ok(clients) => clients,
-            Err(err) if extra_ders.is_empty() => return Err(err),
-            Err(_) => {
-                let mut valid_extra = Vec::with_capacity(extra_ders.len());
-                filter_usable_root_certs(&extra_ders, &mut valid_extra);
-                build_reqwest_clients_with_extra_ders(&valid_extra)?
-            }
-        };
-        Ok(Self { http, ws_http })
+        let (http, ws_http, download_http) =
+            match build_reqwest_clients_with_extra_ders(&extra_ders, no_proxy) {
+                Ok(clients) => clients,
+                Err(err) if extra_ders.is_empty() => return Err(err),
+                Err(_) => {
+                    let mut valid_extra = Vec::with_capacity(extra_ders.len());
+                    filter_usable_root_certs(&extra_ders, &mut valid_extra);
+                    build_reqwest_clients_with_extra_ders(&valid_extra, no_proxy)?
+                }
+            };
+        Ok(Self {
+            http,
+            ws_http,
+            download_http,
+        })
     }
 
     pub(super) async fn get_text(
@@ -171,6 +200,419 @@ impl HttpClient {
                 reason: "websocket upgrade timed out".into(),
             })?
     }
+
+    pub(super) async fn fetch_download_bytes(
+        &self,
+        url: &str,
+        auth_header: Option<&str>,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Result<Vec<u8>, TransferError> {
+        if *cancel.borrow() {
+            return Err(TransferError::Cancelled);
+        }
+        let mut req = self.download_http.get(url);
+        if let Some(auth) = auth_header {
+            let parsed = parse_auth_header(auth).map_err(|e| TransferError::Auth {
+                reason: e.to_string(),
+            })?;
+            req = req.header(AUTHORIZATION, parsed);
+        }
+        let mut response = tokio::select! {
+            biased;
+            () = wait_cancelled(cancel) => return Err(TransferError::Cancelled),
+            res = req.send() => res.map_err(classify_transfer_reqwest_error)?,
+        };
+        if !response.status().is_success() {
+            return Err(transfer_status_error(response.status()));
+        }
+        if response
+            .content_length()
+            .is_some_and(|len| len > MAX_DOWNLOAD_BYTES_BODY as u64)
+        {
+            return Err(TransferError::ServerError {
+                reason: format!("download payload exceeded {MAX_DOWNLOAD_BYTES_BODY} byte limit"),
+            });
+        }
+
+        let mut bytes = Vec::new();
+        loop {
+            let chunk = tokio::select! {
+                biased;
+                () = wait_cancelled(cancel) => return Err(TransferError::Cancelled),
+                res = response.chunk() => res.map_err(classify_transfer_reqwest_error)?,
+            };
+            match chunk {
+                Some(data) => {
+                    if bytes.len().saturating_add(data.len()) > MAX_DOWNLOAD_BYTES_BODY {
+                        return Err(TransferError::ServerError {
+                            reason: format!(
+                                "download payload exceeded {MAX_DOWNLOAD_BYTES_BODY} byte limit"
+                            ),
+                        });
+                    }
+                    bytes.extend_from_slice(&data);
+                }
+                None => return Ok(bytes),
+            }
+        }
+    }
+
+    pub(super) async fn stream_download_file(
+        &self,
+        request: StreamFileRequest<'_>,
+        cancel: &mut watch::Receiver<bool>,
+        on_progress: TransferProgressCallback<'_>,
+    ) -> Result<StreamFileOutcome, TransferError> {
+        if *cancel.borrow() {
+            return Err(TransferError::Cancelled);
+        }
+
+        let mut budget = StorageBudget {
+            max_write_bytes: request.max_write_bytes,
+        };
+        let mut allow_resume = request.resumable;
+        for attempt in 0..2 {
+            let existing_offset = if allow_resume {
+                fs::metadata(request.part_path)
+                    .map(|meta| meta.len())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+
+            let mut http_req = self.download_http.get(request.url);
+            if !request.auth_header.trim().is_empty() {
+                let parsed =
+                    parse_auth_header(request.auth_header).map_err(|e| TransferError::Auth {
+                        reason: e.to_string(),
+                    })?;
+                http_req = http_req.header(AUTHORIZATION, parsed);
+            }
+            if existing_offset > 0 {
+                http_req = http_req.header(RANGE, format!("bytes={existing_offset}-"));
+            }
+
+            let mut response = tokio::select! {
+                biased;
+                () = wait_cancelled(cancel) => return Err(TransferError::Cancelled),
+                res = http_req.send() => res.map_err(classify_transfer_reqwest_error)?,
+            };
+
+            let status = response.status();
+            let response_etag = response
+                .headers()
+                .get(ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let content_range = response
+                .headers()
+                .get(CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_content_range);
+
+            if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                let etag_changed = request
+                    .expected_etag
+                    .zip(response_etag.as_deref())
+                    .is_some_and(|(expected, actual)| expected != actual);
+                if existing_offset > 0
+                    && !etag_changed
+                    && matches!(
+                        content_range,
+                        Some(ContentRange::Unsatisfied {
+                            total: Some(total),
+                        }) if total == existing_offset
+                    )
+                {
+                    if request.sync_file {
+                        let path = request.part_path.to_path_buf();
+                        run_blocking_io(move || {
+                            OpenOptions::new().write(true).open(path)?.sync_all()
+                        })
+                        .await?;
+                    }
+                    on_progress(
+                        existing_offset,
+                        Some(existing_offset),
+                        response_etag.as_deref(),
+                    );
+                    return Ok(StreamFileOutcome {
+                        bytes_written: existing_offset,
+                        total_bytes: Some(existing_offset),
+                        etag: response_etag.or_else(|| request.expected_etag.map(str::to_owned)),
+                    });
+                }
+                if attempt == 0 {
+                    remove_part_best_effort(request.part_path);
+                    budget.credit(existing_offset);
+                    allow_resume = false;
+                    continue;
+                }
+                return Err(TransferError::ServerError {
+                    reason: "range request rejected (HTTP 416)".into(),
+                });
+            }
+
+            let (append, initial_written, total_bytes) =
+                if status == reqwest::StatusCode::PARTIAL_CONTENT && existing_offset > 0 {
+                    let etag_changed = request
+                        .expected_etag
+                        .zip(response_etag.as_deref())
+                        .is_some_and(|(expected, actual)| expected != actual);
+                    let range_total = match content_range {
+                        Some(ContentRange::Range { start, total, .. })
+                            if start == existing_offset =>
+                        {
+                            Some(total)
+                        }
+                        Some(ContentRange::Range { .. } | ContentRange::Unsatisfied { .. })
+                        | None => None,
+                    };
+                    if etag_changed || range_total.is_none() {
+                        if attempt == 0 {
+                            remove_part_best_effort(request.part_path);
+                            budget.credit(existing_offset);
+                            allow_resume = false;
+                            continue;
+                        }
+                        return Err(TransferError::Retryable {
+                            reason: "partial content range or ETag mismatch".into(),
+                        });
+                    }
+                    let total = range_total.flatten().or_else(|| {
+                        response
+                            .content_length()
+                            .map(|len| existing_offset.saturating_add(len))
+                    });
+                    (true, existing_offset, total)
+                } else if status == reqwest::StatusCode::OK {
+                    (false, 0_u64, response.content_length())
+                } else {
+                    return Err(transfer_status_error(status));
+                };
+
+            if !append && existing_offset > 0 {
+                budget.credit(existing_offset);
+            }
+            if let Some(bytes_to_write) = response.content_length()
+                && !budget.can_write(bytes_to_write)
+            {
+                return Err(TransferError::InsufficientStorage);
+            }
+
+            let file = open_part_file(request.part_path, append)?;
+            let mut writer = BufWriter::with_capacity(64 * 1024, file);
+            let mut bytes_written = initial_written;
+            let mut bytes_since_report: u64 = 0;
+            let mut last_report = Instant::now();
+
+            on_progress(bytes_written, total_bytes, response_etag.as_deref());
+
+            loop {
+                let next = tokio::select! {
+                    biased;
+                    () = wait_cancelled(cancel) => {
+                        cleanup_partial_writer(writer, request.part_path, request.resumable);
+                        return Err(TransferError::Cancelled);
+                    }
+                    res = response.chunk() => match res {
+                        Ok(chunk) => chunk,
+                        Err(req_err) => {
+                            cleanup_partial_writer(writer, request.part_path, request.resumable);
+                            return Err(classify_transfer_reqwest_error(req_err));
+                        }
+                    },
+                };
+
+                match next {
+                    Some(chunk) => {
+                        let chunk_len = chunk.len() as u64;
+                        if let Err(err) = budget.consume(chunk_len) {
+                            cleanup_partial_writer(writer, request.part_path, request.resumable);
+                            return Err(err);
+                        }
+                        if let Err(io_err) = writer.write_all(&chunk) {
+                            drop(writer);
+                            if !request.resumable {
+                                remove_part_best_effort(request.part_path);
+                            }
+                            return Err(TransferError::from_io(io_err));
+                        }
+                        bytes_written = bytes_written.saturating_add(chunk_len);
+                        bytes_since_report = bytes_since_report.saturating_add(chunk_len);
+                        if bytes_since_report >= PROGRESS_REPORT_MIN_BYTES
+                            || last_report.elapsed() >= PROGRESS_REPORT_MIN_INTERVAL
+                        {
+                            on_progress(bytes_written, total_bytes, response_etag.as_deref());
+                            bytes_since_report = 0;
+                            last_report = Instant::now();
+                        }
+                    }
+                    None => break,
+                }
+            }
+
+            let file = match writer.into_inner() {
+                Ok(file) => file,
+                Err(err) => {
+                    let io_err = err.into_error();
+                    if !request.resumable {
+                        remove_part_best_effort(request.part_path);
+                    }
+                    return Err(TransferError::from_io(io_err));
+                }
+            };
+            if bytes_written == 0 {
+                drop(file);
+                remove_part_best_effort(request.part_path);
+                return Err(TransferError::Retryable {
+                    reason: "empty transfer response".into(),
+                });
+            }
+            if let Some(expected_total) = total_bytes
+                && bytes_written != expected_total
+            {
+                drop(file);
+                if bytes_written > expected_total || !request.resumable {
+                    remove_part_best_effort(request.part_path);
+                }
+                return Err(TransferError::Retryable {
+                    reason: format!(
+                        "transfer size mismatch: got {bytes_written} of {expected_total} bytes"
+                    ),
+                });
+            }
+            if request.sync_file
+                && let Err(err) = run_blocking_io(move || file.sync_all()).await
+            {
+                if !request.resumable {
+                    remove_part_best_effort(request.part_path);
+                }
+                return Err(err);
+            }
+
+            on_progress(
+                bytes_written,
+                total_bytes.or(Some(bytes_written)),
+                response_etag.as_deref(),
+            );
+            return Ok(StreamFileOutcome {
+                bytes_written,
+                total_bytes: total_bytes.or(Some(bytes_written)),
+                etag: response_etag,
+            });
+        }
+
+        Err(TransferError::Retryable {
+            reason: "transfer retry limit exhausted".into(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ContentRange {
+    Range {
+        start: u64,
+        end: u64,
+        total: Option<u64>,
+    },
+    Unsatisfied {
+        total: Option<u64>,
+    },
+}
+
+fn parse_content_range(raw: &str) -> Option<ContentRange> {
+    let trimmed = raw.trim();
+    if trimmed.len() < 6 || !trimmed.as_bytes()[..6].eq_ignore_ascii_case(b"bytes ") {
+        return None;
+    }
+    let rest = trimmed[6..].trim();
+    let (range_part, total_part) = rest.split_once('/')?;
+    let total = if total_part.trim() == "*" {
+        None
+    } else {
+        Some(total_part.trim().parse::<u64>().ok()?)
+    };
+    if range_part.trim() == "*" {
+        return Some(ContentRange::Unsatisfied { total });
+    }
+    let (start_str, end_str) = range_part.split_once('-')?;
+    let start = start_str.trim().parse::<u64>().ok()?;
+    let end = end_str.trim().parse::<u64>().ok()?;
+    if end < start || !total.is_none_or(|t| end < t) {
+        return None;
+    }
+    Some(ContentRange::Range { start, end, total })
+}
+
+async fn run_blocking_io<F>(op: F) -> Result<(), TransferError>
+where
+    F: FnOnce() -> std::io::Result<()> + Send + 'static,
+{
+    tokio::task::spawn_blocking(op)
+        .await
+        .map_err(|err| TransferError::Storage {
+            reason: format!("file sync task failed: {err}"),
+        })?
+        .map_err(TransferError::from_io)
+}
+
+fn open_part_file(path: &std::path::Path, append: bool) -> Result<fs::File, TransferError> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).write(true);
+    if append {
+        opts.append(true);
+    } else {
+        opts.truncate(true);
+    }
+    opts.open(path).map_err(TransferError::from_io)
+}
+
+fn classify_transfer_reqwest_error(err: reqwest::Error) -> TransferError {
+    TransferError::Retryable {
+        reason: format_error_chain(&err),
+    }
+}
+
+fn transfer_status_error(status: reqwest::StatusCode) -> TransferError {
+    let code = status.as_u16();
+    match code {
+        401 | 403 => TransferError::Auth {
+            reason: format!("HTTP {code}"),
+        },
+        404 | 410 => TransferError::NotFound {
+            reason: format!("HTTP {code}"),
+        },
+        408 | 429 | 500..=599 => TransferError::Retryable {
+            reason: format!("HTTP {code}"),
+        },
+        _ => TransferError::ServerError {
+            reason: format!("HTTP {code}"),
+        },
+    }
+}
+
+fn cleanup_partial_writer(
+    mut writer: BufWriter<fs::File>,
+    path: &std::path::Path,
+    resumable: bool,
+) {
+    if resumable {
+        match writer.flush() {
+            Ok(()) | Err(_) => {}
+        }
+    } else {
+        drop(writer);
+        remove_part_best_effort(path);
+    }
+}
+
+fn remove_part_best_effort(path: &std::path::Path) {
+    match fs::remove_file(path) {
+        Ok(()) | Err(_) => {}
+    }
 }
 
 fn collect_unique_extra_root_certs_der(extra_root_certs_der: &[Vec<u8>]) -> Vec<&[u8]> {
@@ -193,7 +635,8 @@ fn collect_unique_extra_root_certs_der(extra_root_certs_der: &[Vec<u8>]) -> Vec<
 
 fn build_reqwest_clients_with_extra_ders(
     extra_ders: &[&[u8]],
-) -> Result<(reqwest::Client, reqwest::Client), ButterfinError> {
+    no_proxy: bool,
+) -> Result<(reqwest::Client, reqwest::Client, reqwest::Client), ButterfinError> {
     let mut roots =
         Vec::with_capacity(webpki_root_certs::TLS_SERVER_ROOT_CERTS.len() + extra_ders.len());
     for der in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
@@ -212,26 +655,40 @@ fn build_reqwest_clients_with_extra_ders(
     }
 
     let ws_roots = roots.clone();
-    let http = reqwest::Client::builder()
+    let download_roots = roots.clone();
+    let mut http_builder = reqwest::Client::builder()
         .tls_certs_only(roots)
         .gzip(true)
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
-        .user_agent(concat!("Butterfin/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| ButterfinError::Network {
-            reason: format_error_chain(&e),
-        })?;
-    let ws_http = reqwest::Client::builder()
+        .user_agent(concat!("Butterfin/", env!("CARGO_PKG_VERSION")));
+    let mut ws_builder = reqwest::Client::builder()
         .tls_certs_only(ws_roots)
         .http1_only()
         .connect_timeout(WEBSOCKET_UPGRADE_TIMEOUT)
-        .user_agent(concat!("Butterfin/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Butterfin/", env!("CARGO_PKG_VERSION")));
+    let mut download_builder = reqwest::Client::builder()
+        .tls_certs_only(download_roots)
+        .connect_timeout(DOWNLOAD_CONNECT_TIMEOUT)
+        .read_timeout(DOWNLOAD_READ_TIMEOUT)
+        .user_agent(concat!("Butterfin/", env!("CARGO_PKG_VERSION")));
+    if no_proxy {
+        http_builder = http_builder.no_proxy();
+        ws_builder = ws_builder.no_proxy();
+        download_builder = download_builder.no_proxy();
+    }
+    let http = http_builder.build().map_err(|e| ButterfinError::Network {
+        reason: format_error_chain(&e),
+    })?;
+    let ws_http = ws_builder.build().map_err(|e| ButterfinError::Network {
+        reason: format_error_chain(&e),
+    })?;
+    let download_http = download_builder
         .build()
         .map_err(|e| ButterfinError::Network {
             reason: format_error_chain(&e),
         })?;
-    Ok((http, ws_http))
+    Ok((http, ws_http, download_http))
 }
 
 fn are_usable_root_certs(certs_der: &[&[u8]]) -> bool {
@@ -643,5 +1100,286 @@ mod tests {
         filter_usable_root_certs(&unique_bad, &mut surviving_bad);
         assert!(surviving_bad.is_empty());
         assert!(HttpClient::new(&only_bad).is_ok());
+    }
+
+    fn read_http_headers(
+        stream: &mut std::net::TcpStream,
+    ) -> Option<std::collections::HashMap<String, String>> {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        let mut chunk = [0_u8; 1024];
+        loop {
+            let n = stream.read(&mut chunk).ok()?;
+            if n == 0 {
+                return None;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..pos]);
+                let mut headers = std::collections::HashMap::new();
+                for line in head.split("\r\n").skip(1) {
+                    if let Some((k, v)) = line.split_once(':') {
+                        headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                    }
+                }
+                return Some(headers);
+            }
+        }
+    }
+
+    fn spawn_single_shot_server<F>(
+        expected_connections: usize,
+        handler: F,
+    ) -> (String, std::thread::JoinHandle<()>)
+    where
+        F: Fn(usize, std::collections::HashMap<String, String>, std::net::TcpStream)
+            + Send
+            + 'static,
+    {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for idx in 0..expected_connections {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                if let Some(headers) = read_http_headers(&mut stream) {
+                    handler(idx, headers, stream);
+                }
+            }
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    async fn run_stream(
+        client: &HttpClient,
+        url: &str,
+        part_path: &std::path::Path,
+        expected_etag: Option<&str>,
+        max_write_bytes: Option<u64>,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Result<StreamFileOutcome, TransferError> {
+        client
+            .stream_download_file(
+                StreamFileRequest {
+                    url,
+                    auth_header: "MediaBrowser Token=\"tok\"",
+                    part_path,
+                    resumable: true,
+                    sync_file: true,
+                    expected_etag,
+                    max_write_bytes,
+                },
+                cancel,
+                &mut |_, _, _| {},
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn stream_download_file_resumes_restarts_credits_budget_and_handles_416() {
+        use std::io::Write;
+
+        assert_eq!(
+            parse_content_range("Bytes 0-9/10"),
+            Some(ContentRange::Range {
+                start: 0,
+                end: 9,
+                total: Some(10)
+            })
+        );
+        assert_eq!(
+            parse_content_range("BYTES */10"),
+            Some(ContentRange::Unsatisfied { total: Some(10) })
+        );
+        for bad in [
+            "bytes 0-10/10",
+            "bytes 5-4/10",
+            "bytes 0-0/0",
+            "items 0-9/10",
+        ] {
+            assert_eq!(parse_content_range(bad), None);
+        }
+
+        let payload: Vec<u8> = (0..131_072_u32).map(|i| (i % 251) as u8).collect();
+        let p = payload.clone();
+        let (base_url, handle) = spawn_single_shot_server(4, move |idx, headers, mut stream| {
+            let range = headers.get("range").map(String::as_str);
+            match idx {
+                0 | 3 => {
+                    assert!(range.is_none());
+                    let (tag, body) = if idx == 0 {
+                        ("v1", &p[..40_000])
+                    } else {
+                        ("v2", &p[..])
+                    };
+                    stream
+                        .write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: \"{tag}\"\r\nConnection: close\r\n\r\n", p.len()).as_bytes())
+                        .unwrap();
+                    stream.write_all(body).unwrap();
+                }
+                1 | 2 => {
+                    assert_eq!(range, Some("bytes=40000-"));
+                    let rest = &p[40_000..];
+                    let (unit, tag) = if idx == 1 {
+                        ("Bytes", "v1")
+                    } else {
+                        ("bytes", "v2")
+                    };
+                    stream
+                        .write_all(format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: {unit} 40000-{}/{}\r\nETag: \"{tag}\"\r\nConnection: close\r\n\r\n", rest.len(), p.len() - 1, p.len()).as_bytes())
+                        .unwrap();
+                    stream.write_all(rest).unwrap();
+                }
+                _ => unreachable!(),
+            }
+        });
+
+        let client = HttpClient::new_direct().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let part = temp.path().join("media.mkv.part");
+        let (_, mut cancel) = watch::channel(false);
+        let url = format!("{base_url}/video.mkv");
+
+        assert!(matches!(
+            run_stream(&client, &url, &part, None, None, &mut cancel).await,
+            Err(TransferError::Retryable { .. })
+        ));
+        assert_eq!(fs::metadata(&part).unwrap().len(), 40_000);
+        let resumed = run_stream(&client, &url, &part, Some("\"v1\""), None, &mut cancel)
+            .await
+            .unwrap();
+        assert_eq!(resumed.bytes_written, payload.len() as u64);
+        assert_eq!(fs::read(&part).unwrap(), payload);
+
+        let etag_part = temp.path().join("etag.mkv.part");
+        fs::write(&etag_part, &payload[..40_000]).unwrap();
+        let tight = Some((payload.len() - 40_000) as u64);
+        let restarted = run_stream(
+            &client,
+            &url,
+            &etag_part,
+            Some("\"v1\""),
+            tight,
+            &mut cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(restarted.etag.as_deref(), Some("\"v2\""));
+        assert_eq!(fs::read(&etag_part).unwrap(), payload);
+        handle.join().unwrap();
+
+        let total_len = payload.len();
+        let updated: Vec<u8> = payload.iter().map(|b| b.wrapping_add(1)).collect();
+        let u = updated.clone();
+        let (url_416, handle_416) = spawn_single_shot_server(3, move |idx, headers, mut stream| {
+            let range = headers.get("range").map(String::as_str);
+            match idx {
+                0 | 1 => {
+                    let (unit, tag) = if idx == 0 {
+                        ("Bytes", "v2")
+                    } else {
+                        ("bytes", "v3")
+                    };
+                    stream
+                        .write_all(format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: {unit} */{total_len}\r\nETag: \"{tag}\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes())
+                        .unwrap();
+                }
+                2 => {
+                    assert!(range.is_none());
+                    stream
+                        .write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: \"v3\"\r\nConnection: close\r\n\r\n", u.len()).as_bytes())
+                        .unwrap();
+                    stream.write_all(&u).unwrap();
+                }
+                _ => unreachable!(),
+            }
+        });
+        let u416 = format!("{url_416}/video.mkv");
+        let done = run_stream(
+            &client,
+            &u416,
+            &etag_part,
+            Some("\"v2\""),
+            Some(0),
+            &mut cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(done.bytes_written, total_len as u64);
+        let r416 = run_stream(
+            &client,
+            &u416,
+            &etag_part,
+            Some("\"v2\""),
+            Some(0),
+            &mut cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r416.etag.as_deref(), Some("\"v3\""));
+        assert_eq!(fs::read(&etag_part).unwrap(), updated);
+        handle_416.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn stream_download_file_rejects_bad_status_empty_oversized_headroom_and_cancellation() {
+        use std::io::Write;
+
+        let (base_url, handle) = spawn_single_shot_server(5, move |idx, _, mut stream| {
+            let resp: &[u8] = match idx {
+                0 => b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/10\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd",
+                1 => b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
+                2 => b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                3 => b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-7/8\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n6\r\n123456\r\n0\r\n\r\n",
+                4 => {
+                    let payload = vec![0x5a_u8; 64 * 1024];
+                    let hdr = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", payload.len());
+                    stream.write_all(hdr.as_bytes()).unwrap();
+                    match stream.write_all(&payload) {
+                        Ok(()) | Err(_) => {}
+                    }
+                    return;
+                }
+                _ => unreachable!(),
+            };
+            stream.write_all(resp).unwrap();
+        });
+
+        let client = HttpClient::new_direct().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let part = temp.path().join("bad.mkv.part");
+        let (cancel_tx, mut rx) = watch::channel(false);
+        let url = format!("{base_url}/file");
+
+        assert!(matches!(
+            run_stream(&client, &url, &part, None, None, &mut rx).await,
+            Err(TransferError::ServerError { .. })
+        ));
+        assert!(matches!(
+            run_stream(&client, &url, &part, None, None, &mut rx).await,
+            Err(TransferError::ServerError { .. })
+        ));
+        assert!(matches!(
+            run_stream(&client, &url, &part, None, None, &mut rx).await,
+            Err(TransferError::Retryable { .. })
+        ));
+        fs::write(&part, b"0123").unwrap();
+        assert!(matches!(
+            run_stream(&client, &url, &part, None, None, &mut rx).await,
+            Err(TransferError::Retryable { .. })
+        ));
+        assert!(!part.exists());
+        assert_eq!(
+            run_stream(&client, &url, &part, None, Some(8_192), &mut rx).await,
+            Err(TransferError::InsufficientStorage)
+        );
+        handle.join().unwrap();
+
+        cancel_tx.send_replace(true);
+        assert_eq!(
+            run_stream(&client, &url, &part, None, None, &mut rx).await,
+            Err(TransferError::Cancelled)
+        );
     }
 }

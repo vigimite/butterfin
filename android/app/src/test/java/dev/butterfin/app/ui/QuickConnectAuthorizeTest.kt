@@ -20,12 +20,14 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
@@ -40,6 +42,7 @@ import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.QUICK_CONNECT_AUTHORIZED_CARD_TEST_TAG
 import dev.butterfin.app.ui.shared.QUICK_CONNECT_AUTHORIZE_BUTTON_TEST_TAG
 import dev.butterfin.app.ui.shared.QUICK_CONNECT_CODE_FIELD_TEST_TAG
+import dev.butterfin.app.ui.shared.SettingsCategory
 import dev.butterfin.app.ui.shared.TV_QUICK_CONNECT_CODE_SLOTS_TEST_TAG
 import dev.butterfin.app.ui.shared.extractQuickConnectDigits
 import dev.butterfin.app.ui.shared.filterQuickConnectCodeInput
@@ -145,6 +148,8 @@ class QuickConnectAuthorizeTest {
         val aboutLabel = composeRule.activity.getString(R.string.settings_about_section)
         val summaryLabel = composeRule.activity.getString(R.string.settings_summary_quick_connect)
 
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey(SettingsCategory.About.name)
+        composeRule.waitForIdle()
         val accountBounds = composeRule.onNodeWithText(accountLabel).getUnclippedBoundsInRoot()
         val serversBounds = composeRule.onNodeWithText(serversLabel).getUnclippedBoundsInRoot()
         val qcBounds = composeRule.onNodeWithText(quickConnectLabel).getUnclippedBoundsInRoot()

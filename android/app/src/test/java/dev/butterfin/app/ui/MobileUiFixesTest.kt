@@ -110,8 +110,8 @@ import uniffi.butterfin_core.MediaRail
 import uniffi.butterfin_core.MediaSegment
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaStreamInfo
-import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.RailKind
 import uniffi.butterfin_core.SavedAccount
@@ -1263,8 +1263,7 @@ private fun samplePlaybackPlan(
         subtitle = null,
         streamUrl = "http://127.0.0.1:1/video.mkv",
         authHeader = "MediaBrowser Token=\"test\"",
-        playMethod = PlayMethod.DIRECT_PLAY,
-        isHls = false,
+        mode = PlaybackMode.OnlineDirectPlay,
         resumePositionMs = resumePositionMs,
         durationMs = durationMs,
         audioTracks =

@@ -2,6 +2,7 @@ package dev.butterfin.app.ui.mobile
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,11 +36,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -68,6 +72,7 @@ import dev.butterfin.app.ui.shared.ItemMetadataLine
 import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.railTitle
+import uniffi.butterfin_core.DownloadStatus
 import uniffi.butterfin_core.LibrarySummary
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
@@ -84,6 +89,10 @@ internal const val MOBILE_HOME_RAIL_HEADER_TAG_PREFIX = "mobile-home-rail-header
 internal const val MOBILE_HOME_RAIL_CHEVRON_TAG_PREFIX = "mobile-home-rail-chevron-"
 internal const val MOBILE_HOME_CARD_TAG_PREFIX = "mobile-home-card-"
 internal const val MOBILE_HOME_EMPTY_TEST_TAG = "mobile-home-empty"
+internal const val MOBILE_HOME_OFFLINE_BANNER_TEST_TAG = "mobile-home-offline-banner"
+internal const val MOBILE_HOME_DOWNLOADS_MANAGE_TEST_TAG = "mobile-home-downloads-manage"
+internal const val MOBILE_HOME_HERO_DOWNLOADED_BADGE_TEST_TAG = "mobile-home-hero-downloaded-badge"
+private val OFFLINE_BANNER_SHAPE = RoundedCornerShape(12.dp)
 
 private const val MOBILE_HOME_HERO_KEY = "home-hero"
 private const val MOBILE_HOME_HERO_MAX_ITEMS = 5
@@ -114,6 +123,13 @@ private data class HeroPrimaryAction(
     val event: AppEvent,
 )
 
+@Immutable
+private data class HeroDownloadStatus(
+    val isItemDownloaded: Boolean = false,
+    val offlineResumePositionMs: ULong = 0uL,
+    val downloadedSeriesCount: Int = 0,
+)
+
 internal fun computeMobileHomeHeroMetrics(
     viewportWidth: Dp,
     viewportHeight: Dp,
@@ -139,17 +155,20 @@ internal fun computeMobileHomeHeroMetrics(
 internal fun buildMobileHomeHeroItems(
     rails: List<MediaRail>,
     maxItems: Int = MOBILE_HOME_HERO_MAX_ITEMS,
+    isOffline: Boolean = false,
 ): List<MediaCard> {
     if (rails.isEmpty() || maxItems <= 0) return emptyList()
     val latestRails = mutableListOf<List<MediaCard>>()
     val favoritesRails = mutableListOf<List<MediaCard>>()
     val continueWatchingRails = mutableListOf<List<MediaCard>>()
+    val downloadsRails = mutableListOf<List<MediaCard>>()
     for (rail in rails) {
         if (rail.items.isEmpty()) continue
         when (rail.kind) {
             is RailKind.Latest -> latestRails.add(rail.items)
             RailKind.Favorites -> favoritesRails.add(rail.items)
             RailKind.ContinueWatching -> continueWatchingRails.add(rail.items)
+            RailKind.Downloads -> downloadsRails.add(rail.items)
             RailKind.Collections -> Unit
         }
     }
@@ -158,6 +177,7 @@ internal fun buildMobileHomeHeroItems(
             latestRails.isNotEmpty() -> latestRails
             favoritesRails.isNotEmpty() -> favoritesRails
             continueWatchingRails.isNotEmpty() -> continueWatchingRails
+            isOffline && downloadsRails.isNotEmpty() -> downloadsRails
             else -> return emptyList()
         }
     return selectInterleavedHeroCards(sourceRails, maxItems)
@@ -226,6 +246,7 @@ internal fun resolveRailHeaderDestination(
         }
 
         RailKind.ContinueWatching,
+        RailKind.Downloads,
         RailKind.Collections,
         -> {
             null
@@ -241,7 +262,10 @@ internal fun MobileHomeScreen(
     listState: LazyListState = rememberLazyListState(),
     topBarInset: Dp = 0.dp,
     isOpeningPlayback: Boolean = false,
-    heroItems: List<MediaCard> = remember(home.rails) { buildMobileHomeHeroItems(home.rails) },
+    heroItems: List<MediaCard> =
+        remember(home.rails, home.isOffline) {
+            buildMobileHomeHeroItems(home.rails, isOffline = home.isOffline)
+        },
 ) {
     val colors = ButterfinTheme.colors
     val pullState = rememberPullToRefreshState()
@@ -303,6 +327,47 @@ internal fun MobileHomeScreen(
                     }
                 }
 
+                if (home.isOffline) {
+                    item(key = "home-offline", contentType = "home-offline") {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .clip(OFFLINE_BANNER_SHAPE)
+                                    .background(colors.railSurface)
+                                    .border(1.dp, colors.subtleBorder.copy(alpha = 0.65f), OFFLINE_BANNER_SHAPE)
+                                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                                    .testTag(MOBILE_HOME_OFFLINE_BANNER_TEST_TAG),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = ButterfinIcons.Download,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.home_offline_mode_pill),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(onClick = { dispatch(AppEvent.RefreshHome) }) {
+                                Text(stringResource(R.string.action_retry))
+                            }
+                        }
+                    }
+                }
+
                 if (home.error != null) {
                     item(key = "home-error", contentType = "home-error") {
                         Text(
@@ -319,10 +384,10 @@ internal fun MobileHomeScreen(
                         Text(
                             text =
                                 stringResource(
-                                    if (home.libraries.isEmpty()) {
-                                        R.string.home_no_libraries
-                                    } else {
-                                        R.string.home_all_rows_hidden
+                                    when {
+                                        home.isOffline -> R.string.downloads_empty
+                                        home.libraries.isEmpty() -> R.string.home_no_libraries
+                                        else -> R.string.home_all_rows_hidden
                                     },
                                 ),
                             style = MaterialTheme.typography.bodyLarge,
@@ -341,6 +406,7 @@ internal fun MobileHomeScreen(
                     contentType = { rail ->
                         when (rail.kind) {
                             RailKind.ContinueWatching -> "continue-watching-rail"
+                            RailKind.Downloads -> "downloads-rail"
                             RailKind.Favorites -> "favorites-rail"
                             RailKind.Collections -> "collections-rail"
                             is RailKind.Latest -> "latest-rail"
@@ -424,7 +490,22 @@ private fun MobileHomeHeroPage(
     dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
-    val primaryAction = resolveHeroPrimaryAction(card, isOpeningPlayback)
+    val heroDownload by rememberDownloadsSlice(card.id, card.seriesId, card.kind) { state ->
+        if (card.kind == MediaKind.SERIES) {
+            val count = state.bySeriesId[card.seriesId ?: card.id]?.completedCount ?: 0
+            HeroDownloadStatus(downloadedSeriesCount = count)
+        } else {
+            val completed = state.byItemId[card.id]?.takeIf { it.status == DownloadStatus.COMPLETED }
+            HeroDownloadStatus(
+                isItemDownloaded = completed != null,
+                offlineResumePositionMs = completed?.resumePositionMs ?: 0uL,
+            )
+        }
+    }
+    val isItemDownloaded = heroDownload.isItemDownloaded
+    val downloadedSeriesCount = heroDownload.downloadedSeriesCount
+    val canResumeHero = card.canResume || heroDownload.offlineResumePositionMs > 0uL
+    val primaryAction = resolveHeroPrimaryAction(card, isOpeningPlayback, isItemDownloaded, canResumeHero)
     val secondaryBorder =
         remember(colors.subtleBorder) {
             BorderStroke(1.dp, colors.subtleBorder)
@@ -511,6 +592,42 @@ private fun MobileHomeHeroPage(
                     ),
             verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 4.dp else 8.dp),
         ) {
+            if (isItemDownloaded || downloadedSeriesCount > 0) {
+                Row(
+                    modifier =
+                        Modifier
+                            .clip(HERO_ACTION_PILL_SHAPE)
+                            .background(colors.accent.copy(alpha = 0.2f))
+                            .border(1.dp, colors.accent.copy(alpha = 0.55f), HERO_ACTION_PILL_SHAPE)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag(MOBILE_HOME_HERO_DOWNLOADED_BADGE_TEST_TAG),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = ButterfinIcons.Download,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text =
+                            if (downloadedSeriesCount > 0) {
+                                pluralStringResource(
+                                    R.plurals.download_batch_episode_count,
+                                    downloadedSeriesCount,
+                                    downloadedSeriesCount,
+                                )
+                            } else {
+                                stringResource(R.string.download_status_downloaded)
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.accent,
+                        maxLines = 1,
+                    )
+                }
+            }
             Text(
                 text = card.title,
                 style =
@@ -617,6 +734,8 @@ private fun MobileHomeHeroPage(
 private fun resolveHeroPrimaryAction(
     card: MediaCard,
     isOpeningPlayback: Boolean,
+    isDownloaded: Boolean = false,
+    canResume: Boolean = card.canResume,
 ): HeroPrimaryAction =
     when (card.kind) {
         MediaKind.MOVIE,
@@ -626,11 +745,16 @@ private fun resolveHeroPrimaryAction(
             HeroPrimaryAction(
                 label =
                     stringResource(
-                        if (card.canResume) R.string.action_resume_plain else R.string.action_play,
+                        when {
+                            isDownloaded && canResume -> R.string.action_resume_downloaded
+                            isDownloaded -> R.string.action_play_downloaded
+                            canResume -> R.string.action_resume_plain
+                            else -> R.string.action_play
+                        },
                     ),
                 icon = ButterfinIcons.Play,
                 enabled = !isOpeningPlayback,
-                event = AppEvent.PlayItem(card.id, resume = card.canResume),
+                event = AppEvent.PlayItem(card.id, resume = canResume),
             )
         }
 
@@ -700,6 +824,7 @@ private fun MobileHomeRail(
         when (rail.kind) {
             RailKind.ContinueWatching -> MobileCardCaptionMode.Overlay
 
+            RailKind.Downloads,
             RailKind.Favorites,
             RailKind.Collections,
             is RailKind.Latest,
@@ -710,12 +835,15 @@ private fun MobileHomeRail(
             resolveRailHeaderDestination(rail.kind, libraries)
         }
 
-    Column(verticalArrangement = Arrangement.spacedBy(if (headerDestination != null) 4.dp else 10.dp)) {
+    val isDownloadsRail = rail.kind == RailKind.Downloads
+    Column(verticalArrangement = Arrangement.spacedBy(if (headerDestination != null || isDownloadsRail) 4.dp else 10.dp)) {
         MobileHomeRailHeader(
             railId = rail.id,
             title = railTitle(rail.kind),
             destination = headerDestination,
             onNavigate = onNavigateHeader,
+            manageLabel = if (isDownloadsRail) stringResource(R.string.home_rail_downloads_manage) else null,
+            onManage = if (isDownloadsRail) ({ dispatch(AppEvent.OpenDownloads) }) else null,
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -745,12 +873,16 @@ private fun MobileHomeRailHeader(
     title: String,
     destination: NavDestination?,
     onNavigate: (NavDestination) -> Unit,
+    manageLabel: String? = null,
+    onManage: (() -> Unit)? = null,
 ) {
     val colors = ButterfinTheme.colors
-    if (destination != null) {
-        val openLabel =
-            when (destination) {
-                is NavDestination.Library -> stringResource(R.string.home_rail_open_library, destination.name)
+    val navigableDestination = if (manageLabel == null || onManage == null) destination else null
+    val hasAction = (manageLabel != null && onManage != null) || navigableDestination != null
+    val openLabel =
+        navigableDestination?.let { dest ->
+            when (dest) {
+                is NavDestination.Library -> stringResource(R.string.home_rail_open_library, dest.name)
 
                 NavDestination.Favorites -> stringResource(R.string.home_rail_open_favorites)
 
@@ -758,28 +890,49 @@ private fun MobileHomeRailHeader(
                 NavDestination.Settings,
                 -> null
             }
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("$MOBILE_HOME_RAIL_HEADER_TAG_PREFIX$railId")
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = openLabel,
-                        onClick = { onNavigate(destination) },
-                    ).padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+        }
+
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .then(if (hasAction) Modifier.heightIn(min = 48.dp) else Modifier)
+                .testTag("$MOBILE_HOME_RAIL_HEADER_TAG_PREFIX$railId")
+                .then(
+                    if (navigableDestination != null) {
+                        Modifier.clickable(
+                            role = Role.Button,
+                            onClickLabel = openLabel,
+                            onClick = { onNavigate(navigableDestination) },
+                        )
+                    } else {
+                        Modifier
+                    },
+                ).padding(
+                    start = 16.dp,
+                    end = if (manageLabel != null && onManage != null) 8.dp else 16.dp,
+                    top = if (hasAction) 4.dp else 0.dp,
+                    bottom = if (hasAction) 4.dp else 0.dp,
+                ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (manageLabel != null && onManage != null) {
+            TextButton(
+                onClick = onManage,
+                modifier = Modifier.testTag(MOBILE_HOME_DOWNLOADS_MANAGE_TEST_TAG),
+            ) {
+                Text(manageLabel)
+            }
+        } else if (navigableDestination != null) {
             Icon(
                 imageVector = ButterfinIcons.ChevronRight,
                 contentDescription = null,
@@ -790,17 +943,5 @@ private fun MobileHomeRailHeader(
                         .testTag("$MOBILE_HOME_RAIL_CHEVRON_TAG_PREFIX$railId"),
             )
         }
-    } else {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier =
-                Modifier
-                    .padding(horizontal = 16.dp)
-                    .testTag("$MOBILE_HOME_RAIL_HEADER_TAG_PREFIX$railId"),
-        )
     }
 }

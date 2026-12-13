@@ -107,8 +107,8 @@ import uniffi.butterfin_core.BitrateOption
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaSegmentKind
 import uniffi.butterfin_core.MediaVersionOption
-import uniffi.butterfin_core.PlayMethod
 import uniffi.butterfin_core.PlaybackChapter
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SubtitleDelivery
 import uniffi.butterfin_core.SubtitleSelection
@@ -1894,13 +1894,21 @@ internal fun StatsForNerdsOverlay(
     val mediaInfo = plan.mediaInfo
 
     val playMethodText =
-        when (plan.playMethod) {
-            PlayMethod.DIRECT_PLAY -> {
+        when (val mode = plan.mode) {
+            is PlaybackMode.OfflineOriginal -> {
+                stringResource(R.string.download_status_downloaded)
+            }
+
+            is PlaybackMode.OfflineTranscoded -> {
+                stringResource(R.string.player_method_downloaded_transcoded)
+            }
+
+            PlaybackMode.OnlineDirectPlay -> {
                 stringResource(R.string.player_method_direct_play)
             }
 
-            PlayMethod.TRANSCODE -> {
-                if (plan.isHls) {
+            is PlaybackMode.OnlineTranscode -> {
+                if (mode.isHls) {
                     stringResource(R.string.player_method_transcode_hls)
                 } else {
                     stringResource(R.string.player_method_transcode)
@@ -2496,26 +2504,38 @@ private fun buildPickerListItems(
         }
 
         PlayerPicker.Subtitles -> {
+            val offlineBurnedIn = isOfflineBurnedInSubtitle(plan, selectedSubtitle)
             buildList {
-                add(
-                    PickerListItem.Option(
-                        PickerEntry(
-                            key = "s-off",
-                            title = stringResource(R.string.player_subtitles_off),
-                            detail = null,
-                            selected = selectedSubtitle is SubtitleSelection.Off,
-                            action = PickerAction.Subtitle(SubtitleSelection.Off),
+                if (!offlineBurnedIn) {
+                    add(
+                        PickerListItem.Option(
+                            PickerEntry(
+                                key = "s-off",
+                                title = stringResource(R.string.player_subtitles_off),
+                                detail = null,
+                                selected = selectedSubtitle is SubtitleSelection.Off,
+                                action = PickerAction.Subtitle(SubtitleSelection.Off),
+                            ),
                         ),
-                    ),
-                )
+                    )
+                }
                 val forcedLabel = stringResource(R.string.player_subtitle_forced)
                 val burnInLabel = stringResource(R.string.player_subtitle_burn_in)
                 for (track in plan.subtitleTracks) {
+                    val playbackMode = classifySubtitlePlaybackMode(plan.mode, track)
+                    val selection = SubtitleSelection.Track(track.index)
+                    if (offlineBurnedIn) {
+                        if (selectedSubtitle != selection) continue
+                    } else if (plan.mode.isOffline && playbackMode != SubtitlePlaybackMode.ClientSide) {
+                        continue
+                    }
                     val primary = subtitleTrackTitle(track)
                     val needsBurnIn =
-                        !track.directPlaySupported ||
-                            (plan.playMethod == PlayMethod.TRANSCODE && track.delivery == SubtitleDelivery.BURNED_IN)
-                    val selection = SubtitleSelection.Track(track.index)
+                        playbackMode != SubtitlePlaybackMode.ClientSide &&
+                            (
+                                !track.directPlaySupported ||
+                                    track.delivery == SubtitleDelivery.BURNED_IN
+                            )
                     add(
                         PickerListItem.Option(
                             PickerEntry(
@@ -2535,21 +2555,23 @@ private fun buildPickerListItems(
                         ),
                     )
                 }
-                add(PickerListItem.Divider(key = "s-search-divider"))
-                add(
-                    PickerListItem.Option(
-                        PickerEntry(
-                            key = "s-search-remote",
-                            title = stringResource(R.string.player_search_subtitles),
-                            detail = null,
-                            leadingIcon = ButterfinIcons.Search,
-                            showChevron = true,
-                            testTag = PLAYER_SEARCH_SUBTITLES_ROW_TEST_TAG,
-                            selected = false,
-                            action = PickerAction.SearchSubtitles,
+                if (!plan.mode.isOffline) {
+                    add(PickerListItem.Divider(key = "s-search-divider"))
+                    add(
+                        PickerListItem.Option(
+                            PickerEntry(
+                                key = "s-search-remote",
+                                title = stringResource(R.string.player_search_subtitles),
+                                detail = null,
+                                leadingIcon = ButterfinIcons.Search,
+                                showChevron = true,
+                                testTag = PLAYER_SEARCH_SUBTITLES_ROW_TEST_TAG,
+                                selected = false,
+                                action = PickerAction.SearchSubtitles,
+                            ),
                         ),
-                    ),
-                )
+                    )
+                }
             }
         }
 

@@ -3,15 +3,18 @@ use std::collections::{HashMap, HashSet};
 
 use crate::domain::presentation;
 use crate::domain::{
-    AdjacentEpisode, AudioChannelLayout, AudioCodec, AudioTrack, ButterfinError, CardAspect,
-    CardBadge, CriticRating, EpisodeItem, FavoritesFeed, IdleBackdropItem, ImageWidths, ItemDetail,
-    ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences, LibraryFilterOptions,
-    LibraryKind, LibraryScanStatus, LibrarySummary, MediaBadges, MediaCard, MediaKind,
-    MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption, PersonCredit, PlayMethod,
-    PlaybackChapter, PlaybackPlan, PublicUser, QuickConnectSession, RemoteNowPlaying,
-    RemoteSession, RemoteSubtitleResult, SeasonSummary, SeriesOverview, ServerInfo, SubtitleCodec,
-    SubtitleDelivery, SubtitleMode, SubtitleSelection, SubtitleTrack, TrickplayTrack,
-    VideoResolutionTier, normalize_language_code, parse_remote_subtitle_id,
+    AdjacentEpisode, AudioChannelLayout, AudioCodec, AudioCodecPreference, AudioTrack,
+    ButterfinError, CardAspect, CardBadge, CriticRating, DownloadCompatibilityWarning,
+    DownloadQuality, EpisodeItem, FavoritesFeed, HdrCapabilities, IdleBackdropItem, ImageWidths,
+    ItemDetail, ItemMetadata, ItemSubtitle, LanguageOption, LanguagePreferences,
+    LibraryFilterOptions, LibraryKind, LibraryScanStatus, LibrarySummary, MediaBadges, MediaCard,
+    MediaKind, MediaSegment, MediaSegmentKind, MediaStreamInfo, MediaVersionOption,
+    OfflineItemSnapshot, PersonCredit, PlaybackChapter, PlaybackMode, PlaybackPlan, PublicUser,
+    QuickConnectSession, RemoteNowPlaying, RemoteSession, RemoteSubtitleResult, SeasonSummary,
+    SeriesDownloadCandidate, SeriesOverview, ServerDownloadPlan, ServerInfo, ServerItemUserData,
+    SubtitleCodec, SubtitleDelivery, SubtitleMode, SubtitleSelection, SubtitleTrack,
+    TrickplayTrack, VideoCodec, VideoCodecPreference, VideoResolutionTier, normalize_language_code,
+    parse_remote_subtitle_id, parse_rfc3339_utc_ms, subtitle_file_extension,
 };
 
 use super::client::append_query;
@@ -63,7 +66,7 @@ const POSTER_CARD_SLOTS: &[ImageSlot] = &[
     ImageSlot::Thumb,
 ];
 
-const REMOTE_EPISODE_POSTER_SLOTS: &[ImageSlot] = &[
+const EPISODE_POSTER_SLOTS: &[ImageSlot] = &[
     ImageSlot::SeriesPrimary,
     ImageSlot::Primary,
     ImageSlot::ParentBackdrop,
@@ -256,9 +259,9 @@ pub(super) fn map_remote_sessions(
             let mut subtitle_tracks = Vec::new();
             for stream in raw_streams {
                 match stream.stream_type {
-                    RawStreamType::Audio => audio_tracks.push(map_audio_track(stream)),
+                    RawStreamType::Audio => audio_tracks.push(map_audio_track(&stream)),
                     RawStreamType::Subtitle => {
-                        subtitle_tracks.push(map_subtitle_track(base_url, stream));
+                        subtitle_tracks.push(map_subtitle_track(base_url, &stream));
                     }
                     RawStreamType::Video | RawStreamType::Other => {}
                 }
@@ -280,7 +283,7 @@ pub(super) fn map_remote_sessions(
                 .or_else(|| item.run_time_ticks.filter(|&t| t > 0))
                 .map(presentation::ticks_to_ms);
             let artwork_slots = if is_episode {
-                REMOTE_EPISODE_POSTER_SLOTS
+                EPISODE_POSTER_SLOTS
             } else {
                 POSTER_CARD_SLOTS
             };
@@ -1264,28 +1267,191 @@ pub(super) fn extract_adjacent_episodes(
     (previous, next)
 }
 
-pub(super) fn map_playback_plan(
-    ctx: PlaybackContext<'_>,
-    item: &RawBaseItem,
-    info: RawPlaybackInfoResponse,
-) -> Result<PlaybackPlan, ButterfinError> {
-    let mut sources = info.media_sources;
+fn select_media_source(
+    mut sources: Vec<RawMediaSource>,
+    media_source_id: Option<&str>,
+    empty_reason: &'static str,
+) -> Result<(RawMediaSource, String), ButterfinError> {
     if sources.is_empty() {
         return Err(ButterfinError::Decode {
-            reason: "no playable media source returned by server".into(),
+            reason: empty_reason.into(),
         });
     }
-    let media_versions = map_playback_media_versions(&item.media_sources, &sources);
-    let selected_index = ctx
-        .media_source_id
+    let selected_index = media_source_id
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .and_then(|target_id| sources.iter().position(|s| s.id.trim() == target_id))
         .unwrap_or(0);
     let source = sources.swap_remove(selected_index);
-    let media_source_id = non_empty_trimmed(Some(source.id.as_str())).unwrap_or(source.id);
+    let media_source_id =
+        non_empty_trimmed(Some(source.id.as_str())).unwrap_or_else(|| source.id.clone());
+    Ok((source, media_source_id))
+}
 
-    let (stream_url, play_method, is_hls) = if source.supports_direct_play && !ctx.force_transcode {
+fn extract_video_fps(video_stream: Option<&RawMediaStream>) -> Option<f32> {
+    let valid_fps = |fps: Option<f32>| fps.filter(|f| f.is_finite() && *f > 0.0);
+    video_stream
+        .and_then(|v| valid_fps(v.average_frame_rate).or_else(|| valid_fps(v.real_frame_rate)))
+}
+
+fn build_media_stream_info(
+    source: &RawMediaSource,
+    video_stream: Option<&RawMediaStream>,
+    source_bitrate_bps: Option<u32>,
+    active_audio: Option<&AudioTrack>,
+) -> MediaStreamInfo {
+    MediaStreamInfo {
+        container: non_empty_uppercase(source.container.as_deref()),
+        source_bitrate_bps,
+        video_codec: video_stream.and_then(|v| non_empty_uppercase(v.codec.as_deref())),
+        video_width: video_stream.and_then(|v| v.width).filter(|&w| w > 0),
+        video_height: video_stream.and_then(|v| v.height).filter(|&h| h > 0),
+        video_fps: extract_video_fps(video_stream),
+        video_range: video_stream.and_then(|v| {
+            normalize_video_range(v.video_range_type.as_deref(), v.video_range.as_deref())
+        }),
+        audio_codec: active_audio.and_then(|a| a.codec.clone()),
+        audio_channels: active_audio.and_then(|a| a.channels),
+        audio_language: active_audio.and_then(|a| a.language.clone()),
+    }
+}
+
+fn url_query_param<'a>(url: &'a reqwest::Url, key: &str) -> Option<std::borrow::Cow<'a, str>> {
+    url.query_pairs()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .map(|(_, v)| v)
+        .filter(|v| !v.trim().is_empty())
+}
+
+fn transcoded_media_stream_info(
+    src: MediaStreamInfo,
+    video_stream: Option<&RawMediaStream>,
+    has_audio: bool,
+    ctx: &DownloadPlanContext<'_>,
+    url: &reqwest::Url,
+) -> MediaStreamInfo {
+    let (video_width, video_height) =
+        match (src.video_width, src.video_height, ctx.quality.max_height()) {
+            (Some(w), Some(h), Some(max_h)) if h > max_h => {
+                let scaled =
+                    ((u64::from(w) * u64::from(max_h)) + (u64::from(h) / 2)) / u64::from(h);
+                (u32::try_from(scaled).ok().filter(|&v| v > 0), Some(max_h))
+            }
+            (w, Some(h), Some(max_h)) => (w, Some(h.min(max_h))),
+            (w, None, Some(max_h)) => (w, Some(max_h)),
+            (w, h, None) => (w, h),
+        };
+    let container = url_query_param(url, "SegmentContainer")
+        .or_else(|| url_query_param(url, "Container"))
+        .and_then(|v| non_empty_uppercase(Some(v.as_ref())))
+        .or_else(|| Some("TS".into()));
+    let url_vcodecs: Vec<String> = url_query_param(url, "VideoCodec")
+        .map(|v| {
+            v.split(',')
+                .filter_map(|t| non_empty_uppercase(Some(t)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let allow_hevc = if url_vcodecs.is_empty() {
+        device_supports_video_codec(ctx.video_codecs, Some(VideoCodec::Hevc))
+    } else {
+        url_vcodecs.iter().any(|c| c == "HEVC" || c == "H265")
+    };
+    let video_range = (allow_hevc
+        && video_stream.is_some_and(|v| device_supports_video_range(ctx.hdr, v)))
+    .then_some(src.video_range)
+    .flatten();
+    let can_copy_hevc = ctx.burn_in_subtitle_index.is_none()
+        && video_stream
+            .and_then(|v| v.codec.as_deref())
+            .and_then(parse_video_codec)
+            == Some(VideoCodec::Hevc)
+        && src
+            .video_height
+            .zip(ctx.quality.max_height())
+            .is_some_and(|(h, m)| h <= m)
+        && src
+            .source_bitrate_bps
+            .zip(ctx.quality.target_video_bitrate_bps())
+            .is_some_and(|(s, t)| s <= t);
+    let video_codec = if url_vcodecs.len() == 1 {
+        url_vcodecs.into_iter().next()
+    } else if allow_hevc && (video_range.is_some() || can_copy_hevc) {
+        Some("HEVC".into())
+    } else {
+        url_vcodecs
+            .into_iter()
+            .next()
+            .or_else(|| Some("H264".into()))
+    };
+    let source_bitrate_bps = match (
+        src.source_bitrate_bps,
+        ctx.quality.target_video_bitrate_bps(),
+    ) {
+        (Some(s), Some(t)) => Some(s.min(t)),
+        (s, t) => t.or(s),
+    };
+    let q_u32 = |k| {
+        url_query_param(url, k)
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|&n| n > 0)
+    };
+    let (audio_codec, audio_channels) = if has_audio {
+        let codec = url_query_param(url, "AudioCodec")
+            .and_then(|v| v.split(',').find_map(|t| non_empty_uppercase(Some(t))))
+            .or_else(|| {
+                matches!(
+                    src.audio_codec.as_deref().and_then(parse_audio_codec),
+                    Some(AudioCodec::Aac | AudioCodec::Mp3)
+                )
+                .then(|| src.audio_codec.clone())
+                .flatten()
+            })
+            .or_else(|| Some("AAC".into()));
+        let max_ch = ctx
+            .quality
+            .max_audio_channels()
+            .or_else(|| q_u32("TranscodingMaxAudioChannels"));
+        let channels = q_u32("AudioChannels").or_else(|| match (src.audio_channels, max_ch) {
+            (Some(ch), Some(cap)) => Some(ch.min(cap)),
+            (ch, cap) => ch.or(cap),
+        });
+        (codec, channels)
+    } else {
+        (None, None)
+    };
+    MediaStreamInfo {
+        container,
+        source_bitrate_bps,
+        video_codec,
+        video_width,
+        video_height,
+        video_fps: src.video_fps,
+        video_range,
+        audio_codec,
+        audio_channels,
+        audio_language: src.audio_language,
+    }
+}
+
+pub(super) fn map_playback_plan(
+    ctx: PlaybackContext<'_>,
+    item: &RawBaseItem,
+    info: RawPlaybackInfoResponse,
+) -> Result<PlaybackPlan, ButterfinError> {
+    if info.media_sources.is_empty() {
+        return Err(ButterfinError::Decode {
+            reason: "no playable media source returned by server".into(),
+        });
+    }
+    let media_versions = map_playback_media_versions(&item.media_sources, &info.media_sources);
+    let (source, media_source_id) = select_media_source(
+        info.media_sources,
+        ctx.media_source_id,
+        "no playable media source returned by server",
+    )?;
+
+    let (stream_url, mode) = if source.supports_direct_play && !ctx.force_transcode {
         (
             append_query(
                 &format!("{}/Videos/{}/stream", ctx.base_url, item.id),
@@ -1295,13 +1461,12 @@ pub(super) fn map_playback_plan(
                     ("DeviceId", ctx.device_id),
                 ],
             ),
-            PlayMethod::DirectPlay,
-            false,
+            PlaybackMode::OnlineDirectPlay,
         )
     } else if let Some(transcoding_url) = source.transcoding_url.as_deref() {
         let full = resolve_server_relative_url(ctx.base_url, transcoding_url);
         let is_hls = full.contains(".m3u8");
-        (full, PlayMethod::Transcode, is_hls)
+        (full, PlaybackMode::OnlineTranscode { is_hls })
     } else if source.supports_direct_stream && !ctx.force_transcode {
         let ext = source.container.as_deref().unwrap_or("mkv");
         (
@@ -1312,8 +1477,7 @@ pub(super) fn map_playback_plan(
                     ("DeviceId", ctx.device_id),
                 ],
             ),
-            PlayMethod::DirectPlay,
-            false,
+            PlaybackMode::OnlineDirectPlay,
         )
     } else {
         return Err(ButterfinError::Decode {
@@ -1321,37 +1485,24 @@ pub(super) fn map_playback_plan(
         });
     };
 
-    let mut video_stream: Option<RawMediaStream> = None;
+    let video_stream = primary_video_stream(&source);
     let mut audio_tracks = Vec::new();
     let mut subtitle_tracks = Vec::new();
 
-    for stream in source.media_streams {
+    for stream in &source.media_streams {
         match stream.stream_type {
-            RawStreamType::Video => {
-                if video_stream
-                    .as_ref()
-                    .is_none_or(|v| !v.is_default && stream.is_default)
-                {
-                    video_stream = Some(stream);
-                }
-            }
+            RawStreamType::Video | RawStreamType::Other => {}
             RawStreamType::Audio => audio_tracks.push(map_audio_track(stream)),
             RawStreamType::Subtitle => {
                 subtitle_tracks.push(map_subtitle_track(ctx.base_url, stream));
             }
-            RawStreamType::Other => {}
         }
     }
 
+    let active_audio = primary_audio_track(&source, &audio_tracks, ctx.audio_stream_index);
     let selected_audio_index = ctx
         .audio_stream_index
-        .or_else(|| {
-            source
-                .default_audio_stream_index
-                .and_then(|idx| u32::try_from(idx).ok())
-        })
-        .or_else(|| audio_tracks.iter().find(|t| t.is_default).map(|t| t.index))
-        .or_else(|| audio_tracks.first().map(|t| t.index));
+        .or_else(|| active_audio.map(|t| t.index));
 
     let selected_subtitle = ctx
         .subtitle_selection
@@ -1363,41 +1514,13 @@ pub(super) fn map_playback_plan(
         })
         .unwrap_or(SubtitleSelection::Off);
 
-    let source_bitrate_bps = source.bitrate.filter(|&b| b > 0).or_else(|| {
-        video_stream
-            .as_ref()
-            .and_then(|v| v.bit_rate)
-            .filter(|&b| b > 0)
-    });
-    let active_audio = selected_audio_index
-        .and_then(|idx| audio_tracks.iter().find(|t| t.index == idx))
-        .or_else(|| audio_tracks.first());
-    let valid_fps = |fps: Option<f32>| fps.filter(|f| f.is_finite() && *f > 0.0);
+    let source_bitrate_bps = source
+        .bitrate
+        .filter(|&b| b > 0)
+        .or_else(|| video_stream.and_then(|v| v.bit_rate).filter(|&b| b > 0));
 
-    let media_info = MediaStreamInfo {
-        container: non_empty_uppercase(source.container.as_deref()),
-        source_bitrate_bps,
-        video_codec: video_stream
-            .as_ref()
-            .and_then(|v| non_empty_uppercase(v.codec.as_deref())),
-        video_width: video_stream
-            .as_ref()
-            .and_then(|v| v.width)
-            .filter(|&w| w > 0),
-        video_height: video_stream
-            .as_ref()
-            .and_then(|v| v.height)
-            .filter(|&h| h > 0),
-        video_fps: video_stream
-            .as_ref()
-            .and_then(|v| valid_fps(v.average_frame_rate).or_else(|| valid_fps(v.real_frame_rate))),
-        video_range: video_stream.as_ref().and_then(|v| {
-            normalize_video_range(v.video_range_type.as_deref(), v.video_range.as_deref())
-        }),
-        audio_codec: active_audio.and_then(|a| a.codec.clone()),
-        audio_channels: active_audio.and_then(|a| a.channels),
-        audio_language: active_audio.and_then(|a| a.language.clone()),
-    };
+    let media_info =
+        build_media_stream_info(&source, video_stream, source_bitrate_bps, active_audio);
 
     let bitrate_options =
         presentation::bitrate_options_for(source_bitrate_bps, ctx.max_bitrate_bps);
@@ -1449,8 +1572,7 @@ pub(super) fn map_playback_plan(
         subtitle,
         stream_url,
         auth_header: ctx.auth_header.to_string(),
-        play_method,
-        is_hls,
+        mode,
         resume_position_ms,
         duration_ms,
         audio_tracks,
@@ -1470,6 +1592,582 @@ pub(super) fn map_playback_plan(
         media_kind,
         series_id,
     })
+}
+
+pub(super) struct DownloadPlanContext<'a> {
+    pub(super) base_url: &'a str,
+    pub(super) device_id: &'a str,
+    pub(super) auth_header: &'a str,
+    pub(super) image_widths: ImageWidths,
+    pub(super) quality: DownloadQuality,
+    pub(super) hdr: HdrCapabilities,
+    pub(super) audio_codecs: &'a AudioCodecPreference,
+    pub(super) video_codecs: &'a VideoCodecPreference,
+    pub(super) media_source_id: Option<&'a str>,
+    pub(super) audio_stream_index: Option<u32>,
+    pub(super) burn_in_subtitle_index: Option<u32>,
+    pub(super) segments: Vec<MediaSegment>,
+}
+
+pub(super) fn map_server_download_plan(
+    ctx: DownloadPlanContext<'_>,
+    item: &RawBaseItem,
+    info: RawPlaybackInfoResponse,
+) -> Result<ServerDownloadPlan, ButterfinError> {
+    let (source, media_source_id) = select_media_source(
+        info.media_sources,
+        ctx.media_source_id,
+        "no downloadable media source returned by server",
+    )?;
+
+    let item_source = item
+        .media_sources
+        .iter()
+        .find(|s| s.id.trim() == media_source_id)
+        .or_else(|| item.media_sources.first());
+
+    let (media_url, play_session_id, transcoding_parsed_url) = match ctx.quality {
+        DownloadQuality::Original => (
+            append_query(
+                &format!("{}/Videos/{}/stream", ctx.base_url, item.id),
+                &[
+                    ("Static", "true"),
+                    ("MediaSourceId", media_source_id.as_str()),
+                    ("DeviceId", ctx.device_id),
+                ],
+            ),
+            None,
+            None,
+        ),
+        DownloadQuality::High1080p
+        | DownloadQuality::Balanced720p
+        | DownloadQuality::Compact720p
+        | DownloadQuality::DataSaver480p => {
+            let Some(transcoding_url) = non_empty_trimmed(source.transcoding_url.as_deref()) else {
+                return Err(ButterfinError::Decode {
+                    reason: "server did not return an HLS transcoding URL for download".into(),
+                });
+            };
+            let full = if reqwest::Url::parse(&transcoding_url).is_ok() {
+                transcoding_url
+            } else {
+                resolve_server_relative_url(ctx.base_url, &transcoding_url)
+            };
+            let parsed = reqwest::Url::parse(&full).map_err(|err| ButterfinError::Decode {
+                reason: format!("invalid transcoding URL: {err}"),
+            })?;
+            if !matches!(parsed.scheme(), "http" | "https")
+                || !parsed.path().to_ascii_lowercase().ends_with(".m3u8")
+            {
+                return Err(ButterfinError::Decode {
+                    reason: "server transcoding URL is not an HLS (.m3u8) playlist".into(),
+                });
+            }
+            let session_id = non_empty_trimmed(Some(info.play_session_id.as_str()));
+            (full, session_id, Some(parsed))
+        }
+    };
+
+    let video_stream = primary_video_stream(&source);
+    let mut audio_tracks = Vec::new();
+    let mut subtitle_tracks = Vec::new();
+
+    for stream in &source.media_streams {
+        match stream.stream_type {
+            RawStreamType::Video | RawStreamType::Other => {}
+            RawStreamType::Audio => audio_tracks.push(map_audio_track(stream)),
+            RawStreamType::Subtitle => {
+                let mut track = map_subtitle_track(ctx.base_url, stream);
+                if ctx.quality.is_transcoded()
+                    && track.is_text
+                    && track.url.is_none()
+                    && track.delivery != SubtitleDelivery::BurnedIn
+                {
+                    let ext = subtitle_file_extension(
+                        track.codec_kind,
+                        track.codec.as_deref(),
+                        track.mime_type.as_deref(),
+                    );
+                    let fallback_url = format!(
+                        "{}/Videos/{}/{}/Subtitles/{}/0/Stream.{ext}",
+                        ctx.base_url, item.id, media_source_id, track.index
+                    );
+                    track.mime_type = subtitle_mime_type(track.codec.as_deref(), &fallback_url)
+                        .map(str::to_owned);
+                    track.url = Some(fallback_url);
+                    track.delivery = SubtitleDelivery::External;
+                    track.direct_play_supported = track.mime_type.is_some();
+                }
+                subtitle_tracks.push(track);
+            }
+        }
+    }
+
+    let active_audio = primary_audio_track(&source, &audio_tracks, ctx.audio_stream_index);
+    let original_compatibility_warning = detect_original_compatibility_warning(
+        &source,
+        video_stream,
+        active_audio,
+        ctx.hdr,
+        ctx.audio_codecs,
+        ctx.video_codecs,
+    );
+    let selected_audio_index = ctx
+        .audio_stream_index
+        .or_else(|| active_audio.map(|t| t.index));
+
+    let selected_subtitle = match ctx.burn_in_subtitle_index {
+        Some(index) => SubtitleSelection::Track { index },
+        None => source
+            .default_subtitle_stream_index
+            .and_then(|idx| u32::try_from(idx).ok())
+            .filter(|idx| {
+                subtitle_tracks
+                    .iter()
+                    .any(|t| t.index == *idx && (!ctx.quality.is_transcoded() || t.is_text))
+            })
+            .or_else(|| {
+                ctx.quality
+                    .is_transcoded()
+                    .then(|| {
+                        subtitle_tracks
+                            .iter()
+                            .find(|t| t.is_text && (t.is_forced || t.is_default))
+                            .map(|t| t.index)
+                    })
+                    .flatten()
+            })
+            .map_or(SubtitleSelection::Off, |index| SubtitleSelection::Track {
+                index,
+            }),
+    };
+
+    let source_bitrate_bps = source
+        .bitrate
+        .filter(|&b| b > 0)
+        .or_else(|| item_source.and_then(|s| s.bitrate).filter(|&b| b > 0))
+        .or_else(|| video_stream.and_then(|v| v.bit_rate).filter(|&b| b > 0));
+    let source_size_bytes = source
+        .size
+        .filter(|&size| size > 0)
+        .or_else(|| item_source.and_then(|s| s.size).filter(|&size| size > 0));
+    let duration_ticks = source.run_time_ticks.or(item.run_time_ticks);
+    let duration_ms = duration_ticks
+        .filter(|&t| t > 0)
+        .map(presentation::ticks_to_ms);
+
+    let source_media_info =
+        build_media_stream_info(&source, video_stream, source_bitrate_bps, active_audio);
+    let media_info = match transcoding_parsed_url.as_ref() {
+        Some(url) => transcoded_media_stream_info(
+            source_media_info,
+            video_stream,
+            active_audio.is_some(),
+            &ctx,
+            url,
+        ),
+        None => source_media_info,
+    };
+
+    let (audio_tracks, media_badges) = if ctx.quality.is_transcoded() {
+        let normalized_audio = active_audio
+            .cloned()
+            .map(|mut track| {
+                let codec_changed = track.codec != media_info.audio_codec;
+                let channels_changed = track.channels != media_info.audio_channels;
+                track.codec = media_info.audio_codec.clone();
+                track.codec_kind = track.codec.as_deref().and_then(parse_audio_codec);
+                track.channels = media_info.audio_channels;
+                if channels_changed {
+                    track.channel_layout = media_info.audio_channels.and_then(|ch| match ch {
+                        1 => Some("mono".into()),
+                        2 => Some("stereo".into()),
+                        6 => Some("5.1".into()),
+                        8 => Some("7.1".into()),
+                        _ => None,
+                    });
+                }
+                if codec_changed || channels_changed {
+                    track.title = None;
+                }
+                track.is_default = true;
+                vec![track]
+            })
+            .unwrap_or_default();
+        let badges = MediaBadges {
+            resolution: classify_video_resolution(media_info.video_width, media_info.video_height),
+            video_range: media_info.video_range.clone(),
+            audio_codec: media_info.audio_codec.clone(),
+            audio_channels: classify_audio_channels(media_info.audio_channels),
+            has_subtitles: ctx.burn_in_subtitle_index.is_some()
+                || subtitle_tracks.iter().any(|t| t.is_text),
+        };
+        (normalized_audio, badges)
+    } else {
+        (audio_tracks, map_media_badges(&source))
+    };
+
+    let (title, subtitle) = map_item_titles(item);
+    let media_kind = map_media_kind(item.item_type);
+    let metadata = map_item_metadata(item);
+    let overview = non_empty_trimmed(item.overview.as_deref());
+    let tagline = item
+        .taglines
+        .iter()
+        .find_map(|t| non_empty_trimmed(Some(t.as_str())));
+    let genres = map_genres(&item.genres);
+    let chapters = map_chapters(ctx.base_url, &item.id, &item.chapters)
+        .into_iter()
+        .map(|chapter| PlaybackChapter {
+            image_url: None,
+            ..chapter
+        })
+        .collect();
+
+    let poster_slots = match item.item_type {
+        RawItemType::Episode => EPISODE_POSTER_SLOTS,
+        RawItemType::Movie
+        | RawItemType::Series
+        | RawItemType::Season
+        | RawItemType::BoxSet
+        | RawItemType::Other => POSTER_CARD_SLOTS,
+    };
+    let poster_url =
+        resolve_image_url(ctx.base_url, item, ctx.image_widths.poster_px, poster_slots);
+    let backdrop_url = resolve_image_url(
+        ctx.base_url,
+        item,
+        ctx.image_widths.backdrop_px,
+        HERO_BACKDROP_SLOTS,
+    );
+
+    let user_data = item.user_data.as_ref();
+    let resume_position_ms = user_data
+        .and_then(|u| u.playback_position_ticks)
+        .map(presentation::ticks_to_ms)
+        .unwrap_or(0);
+    let is_played = user_data.is_some_and(|u| u.played);
+
+    let snapshot = OfflineItemSnapshot {
+        subtitle,
+        metadata,
+        overview,
+        tagline,
+        genres,
+        media_badges,
+        duration_ms,
+        media_info,
+        audio_tracks,
+        subtitle_tracks,
+        subtitle_rel_paths: HashMap::new(),
+        chapters,
+        segments: ctx.segments,
+        selected_audio_index,
+        selected_subtitle,
+        season_name: non_empty_trimmed(item.season_name.as_deref()),
+    };
+
+    Ok(ServerDownloadPlan {
+        item_id: item.id.clone(),
+        media_source_id,
+        media_kind,
+        series_id: non_empty_trimmed(item.series_id.as_deref()),
+        series_name: non_empty_trimmed(item.series_name.as_deref()),
+        season_id: non_empty_trimmed(item.season_id.as_deref()),
+        season_number: item.parent_index_number,
+        episode_number: item.index_number,
+        title,
+        source_size_bytes,
+        source_bitrate_bps,
+        duration_ms,
+        container: non_empty_trimmed(source.container.as_deref()).map(|c| c.to_ascii_lowercase()),
+        media_url,
+        auth_header: ctx.auth_header.to_string(),
+        play_session_id,
+        poster_url,
+        backdrop_url,
+        original_compatibility_warning,
+        snapshot,
+        resume_position_ms,
+        is_played,
+    })
+}
+
+pub(super) fn map_series_download_candidates(
+    series_id: &str,
+    items: Vec<RawBaseItem>,
+    hdr: HdrCapabilities,
+    audio_codecs: &AudioCodecPreference,
+    video_codecs: &VideoCodecPreference,
+) -> Vec<SeriesDownloadCandidate> {
+    items
+        .into_iter()
+        .filter_map(|item| {
+            let source = item.media_sources.first()?;
+            let media_source_id = non_empty_trimmed(Some(source.id.as_str()))?;
+            let video_stream = primary_video_stream(source);
+            let audio_tracks: Vec<AudioTrack> = source
+                .media_streams
+                .iter()
+                .filter(|stream| stream.stream_type == RawStreamType::Audio)
+                .map(map_audio_track)
+                .collect();
+            let primary_audio = primary_audio_track(source, &audio_tracks, None);
+            let original_compatibility_warning = detect_original_compatibility_warning(
+                source,
+                video_stream,
+                primary_audio,
+                hdr,
+                audio_codecs,
+                video_codecs,
+            );
+            let source_size_bytes = source.size.filter(|&size| size > 0);
+            let source_bitrate_bps = source
+                .bitrate
+                .filter(|&b| b > 0)
+                .or_else(|| video_stream.and_then(|v| v.bit_rate).filter(|&b| b > 0));
+            let duration_ms = source
+                .run_time_ticks
+                .or(item.run_time_ticks)
+                .filter(|&t| t > 0)
+                .map(presentation::ticks_to_ms);
+            let (title, subtitle) = map_episode_titles(&item);
+            let user_data = item.user_data.as_ref();
+            let resume_position_ms = presentation::ticks_to_ms(
+                user_data
+                    .and_then(|u| u.playback_position_ticks)
+                    .unwrap_or(0),
+            );
+            Some(SeriesDownloadCandidate {
+                item_id: item.id,
+                media_source_id,
+                series_id: non_empty_trimmed(item.series_id.as_deref())
+                    .unwrap_or_else(|| series_id.to_string()),
+                series_name: non_empty_trimmed(item.series_name.as_deref()),
+                season_id: non_empty_trimmed(item.season_id.as_deref()),
+                season_number: item.parent_index_number,
+                episode_number: item.index_number,
+                title,
+                subtitle,
+                is_played: user_data.is_some_and(|u| u.played),
+                resume_position_ms,
+                source_size_bytes,
+                source_bitrate_bps,
+                duration_ms,
+                original_compatibility_warning,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn map_items_user_data(items: Vec<RawBaseItem>) -> HashMap<String, ServerItemUserData> {
+    items
+        .into_iter()
+        .map(|item| {
+            let data = match item.user_data {
+                Some(user_data) => ServerItemUserData {
+                    played: user_data.played,
+                    playback_position_ms: user_data
+                        .playback_position_ticks
+                        .map(presentation::ticks_to_ms)
+                        .unwrap_or(0),
+                    last_played_epoch_ms: user_data
+                        .last_played_date
+                        .as_deref()
+                        .and_then(parse_rfc3339_utc_ms),
+                },
+                None => ServerItemUserData {
+                    played: false,
+                    playback_position_ms: 0,
+                    last_played_epoch_ms: None,
+                },
+            };
+            (item.id, data)
+        })
+        .collect()
+}
+
+fn parse_video_codec(raw: &str) -> Option<VideoCodec> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "h264" | "avc" | "avc1" => Some(VideoCodec::H264),
+        "hevc" | "h265" | "hvc1" | "hev1" => Some(VideoCodec::Hevc),
+        "vp9" | "vp09" => Some(VideoCodec::Vp9),
+        "av1" | "av01" => Some(VideoCodec::Av1),
+        _ => None,
+    }
+}
+
+fn device_supports_video_codec(
+    preference: &VideoCodecPreference,
+    codec: Option<VideoCodec>,
+) -> bool {
+    let Some(codec) = codec else {
+        return false;
+    };
+    match preference {
+        VideoCodecPreference::SafeFallback => matches!(codec, VideoCodec::H264 | VideoCodec::Hevc),
+        VideoCodecPreference::DeviceSupported { codecs } => {
+            if codecs.is_empty() {
+                matches!(codec, VideoCodec::H264 | VideoCodec::Hevc)
+            } else {
+                codecs.contains(&codec)
+            }
+        }
+    }
+}
+
+fn device_supports_video_range(hdr: HdrCapabilities, stream: &RawMediaStream) -> bool {
+    let raw_type =
+        non_empty_trimmed(stream.video_range_type.as_deref()).map(|s| s.to_ascii_lowercase());
+    let raw_range =
+        non_empty_trimmed(stream.video_range.as_deref()).map(|s| s.to_ascii_lowercase());
+
+    match raw_type.as_deref() {
+        None | Some("unknown") => {
+            raw_range.as_deref() != Some("hdr")
+                || hdr.hdr10
+                || hdr.hdr10_plus
+                || hdr.hlg
+                || hdr.dolby_vision
+        }
+        Some("sdr" | "doviinvalid" | "doviwithsdr") => true,
+        Some("hdr10") => hdr.hdr10,
+        Some("hdr10plus" | "hdr10+") => hdr.hdr10_plus || hdr.hdr10,
+        Some("hlg") => hdr.hlg,
+        Some("dovi") => hdr.dolby_vision,
+        Some("doviwithhdr10" | "doviwithel") => hdr.dolby_vision || hdr.hdr10,
+        Some("doviwithhdr10plus" | "doviwithelhdr10plus") => {
+            hdr.dolby_vision || hdr.hdr10_plus || hdr.hdr10
+        }
+        Some("doviwithhlg") => hdr.dolby_vision || hdr.hlg,
+        Some(_) => true,
+    }
+}
+
+fn primary_audio_track<'a>(
+    source: &RawMediaSource,
+    audio_tracks: &'a [AudioTrack],
+    requested_audio_index: Option<u32>,
+) -> Option<&'a AudioTrack> {
+    requested_audio_index
+        .and_then(|idx| audio_tracks.iter().find(|t| t.index == idx))
+        .or_else(|| {
+            source
+                .default_audio_stream_index
+                .and_then(|idx| u32::try_from(idx).ok())
+                .and_then(|idx| audio_tracks.iter().find(|t| t.index == idx))
+        })
+        .or_else(|| audio_tracks.iter().find(|t| t.is_default))
+        .or_else(|| audio_tracks.first())
+}
+
+fn detect_original_compatibility_warning(
+    source: &RawMediaSource,
+    video_stream: Option<&RawMediaStream>,
+    primary_audio: Option<&AudioTrack>,
+    hdr: HdrCapabilities,
+    audio_codecs: &AudioCodecPreference,
+    video_codecs: &VideoCodecPreference,
+) -> Option<DownloadCompatibilityWarning> {
+    if source.container.as_deref().is_some_and(|raw| {
+        raw.split(',').any(|token| {
+            matches!(
+                token.trim().to_ascii_lowercase().as_str(),
+                "avi" | "wmv" | "flv" | "asf"
+            )
+        })
+    }) {
+        return Some(DownloadCompatibilityWarning::UnsupportedVideo);
+    }
+    if let Some(video) = video_stream {
+        let parsed_video = video.codec.as_deref().and_then(parse_video_codec);
+        if non_empty_trimmed(video.codec.as_deref()).is_some()
+            && !device_supports_video_codec(video_codecs, parsed_video)
+        {
+            return Some(DownloadCompatibilityWarning::UnsupportedVideo);
+        }
+        if !device_supports_video_range(hdr, video) {
+            return Some(DownloadCompatibilityWarning::UnsupportedHdr);
+        }
+    }
+    if let Some(audio) = primary_audio
+        && audio.codec.is_some()
+        && !audio_codecs.supports_direct_play(audio.codec_kind, source.container.as_deref())
+    {
+        return Some(DownloadCompatibilityWarning::UnsupportedAudio);
+    }
+    None
+}
+
+fn map_audio_track(stream: &RawMediaStream) -> AudioTrack {
+    AudioTrack {
+        index: stream.index,
+        title: non_empty_trimmed(stream.display_title.as_deref())
+            .or_else(|| non_empty_trimmed(stream.title.as_deref())),
+        language: non_empty_uppercase(stream.language.as_deref()),
+        normalized_language: normalize_language_code(stream.language.as_deref()),
+        codec: non_empty_uppercase(stream.codec.as_deref()),
+        codec_kind: stream.codec.as_deref().and_then(parse_audio_codec),
+        channels: stream.channels.filter(|&c| c > 0),
+        channel_layout: non_empty_trimmed(stream.channel_layout.as_deref()),
+        is_default: stream.is_default,
+    }
+}
+
+fn map_subtitle_track(base_url: &str, stream: &RawMediaStream) -> SubtitleTrack {
+    let delivery = match stream.delivery_method {
+        Some(RawDeliveryMethod::External) => SubtitleDelivery::External,
+        Some(RawDeliveryMethod::Hls) => SubtitleDelivery::Hls,
+        Some(RawDeliveryMethod::Encode) => SubtitleDelivery::BurnedIn,
+        Some(RawDeliveryMethod::Embed) => SubtitleDelivery::Embedded,
+        Some(RawDeliveryMethod::Other) | None => {
+            if stream.is_external {
+                SubtitleDelivery::External
+            } else {
+                SubtitleDelivery::Embedded
+            }
+        }
+    };
+    let is_external = delivery == SubtitleDelivery::External;
+    let raw_codec = stream.codec.as_deref();
+    let raw_language = stream.language.as_deref();
+    let codec = non_empty_uppercase(raw_codec);
+    let codec_kind = raw_codec.and_then(parse_subtitle_codec);
+    let url = is_external
+        .then(|| {
+            non_empty_trimmed(stream.delivery_url.as_deref())
+                .map(|path| resolve_server_relative_url(base_url, &path))
+        })
+        .flatten();
+    let mime_type = url
+        .as_deref()
+        .and_then(|resolved| subtitle_mime_type(raw_codec, resolved))
+        .map(str::to_owned);
+    let is_text = is_text_subtitle_codec(codec_kind, raw_codec, mime_type.as_deref());
+    let direct_play_supported = is_direct_play_subtitle_supported(
+        is_external,
+        is_text,
+        url.as_deref(),
+        mime_type.as_deref(),
+        codec_kind,
+    );
+
+    SubtitleTrack {
+        index: stream.index,
+        title: non_empty_trimmed(stream.display_title.as_deref())
+            .or_else(|| non_empty_trimmed(stream.title.as_deref())),
+        language: non_empty_uppercase(raw_language),
+        normalized_language: normalize_language_code(raw_language),
+        codec,
+        codec_kind,
+        mime_type,
+        url,
+        is_default: stream.is_default,
+        is_forced: stream.is_forced,
+        is_text,
+        direct_play_supported,
+        delivery,
+    }
 }
 
 fn map_chapters(
@@ -1582,79 +2280,6 @@ fn map_adjacent_episode(base_url: &str, image_width: u32, item: &RawBaseItem) ->
         episode_number: item.index_number,
         title: item.name.clone(),
         image_url: resolve_image_url(base_url, item, image_width, EPISODE_SLOTS),
-    }
-}
-
-fn map_audio_track(stream: RawMediaStream) -> AudioTrack {
-    let raw_codec = stream.codec.as_deref();
-    let raw_language = stream.language.as_deref();
-    AudioTrack {
-        index: stream.index,
-        title: non_empty_trimmed(stream.display_title.as_deref())
-            .or_else(|| non_empty_trimmed(stream.title.as_deref())),
-        language: non_empty_uppercase(raw_language),
-        normalized_language: normalize_language_code(raw_language),
-        codec: non_empty_uppercase(raw_codec),
-        codec_kind: raw_codec.and_then(parse_audio_codec),
-        channels: stream.channels.filter(|&c| c > 0),
-        channel_layout: non_empty_trimmed(stream.channel_layout.as_deref()),
-        is_default: stream.is_default,
-    }
-}
-
-fn map_subtitle_track(base_url: &str, stream: RawMediaStream) -> SubtitleTrack {
-    let delivery = match stream.delivery_method {
-        Some(RawDeliveryMethod::External) => SubtitleDelivery::External,
-        Some(RawDeliveryMethod::Hls) => SubtitleDelivery::Hls,
-        Some(RawDeliveryMethod::Encode) => SubtitleDelivery::BurnedIn,
-        Some(RawDeliveryMethod::Embed) => SubtitleDelivery::Embedded,
-        Some(RawDeliveryMethod::Other) | None => {
-            if stream.is_external {
-                SubtitleDelivery::External
-            } else {
-                SubtitleDelivery::Embedded
-            }
-        }
-    };
-    let is_external = delivery == SubtitleDelivery::External;
-    let raw_codec = stream.codec.as_deref();
-    let raw_language = stream.language.as_deref();
-    let codec = non_empty_uppercase(raw_codec);
-    let codec_kind = raw_codec.and_then(parse_subtitle_codec);
-    let url = is_external
-        .then(|| {
-            non_empty_trimmed(stream.delivery_url.as_deref())
-                .map(|path| resolve_server_relative_url(base_url, &path))
-        })
-        .flatten();
-    let mime_type = url
-        .as_deref()
-        .and_then(|resolved| subtitle_mime_type(raw_codec, resolved))
-        .map(str::to_owned);
-    let is_text = is_text_subtitle_codec(codec_kind, raw_codec, mime_type.as_deref());
-    let direct_play_supported = is_direct_play_subtitle_supported(
-        is_external,
-        is_text,
-        url.as_deref(),
-        mime_type.as_deref(),
-        codec_kind,
-    );
-
-    SubtitleTrack {
-        index: stream.index,
-        title: non_empty_trimmed(stream.display_title.as_deref())
-            .or_else(|| non_empty_trimmed(stream.title.as_deref())),
-        language: non_empty_uppercase(raw_language),
-        normalized_language: normalize_language_code(raw_language),
-        codec,
-        codec_kind,
-        mime_type,
-        url,
-        is_default: stream.is_default,
-        is_forced: stream.is_forced,
-        is_text,
-        direct_play_supported,
-        delivery,
     }
 }
 
@@ -1811,26 +2436,28 @@ fn is_direct_play_subtitle_supported(
     }
 }
 
+fn map_episode_titles(item: &RawBaseItem) -> (String, Option<ItemSubtitle>) {
+    let series_name = non_empty_trimmed(item.series_name.as_deref());
+    let episode_name = non_empty_trimmed(Some(&item.name));
+    let show = series_name.clone().unwrap_or_else(|| item.name.clone());
+    let episode_number = item.index_number;
+    let season_number = episode_number.and(item.parent_index_number);
+    let episode_title = episode_name.filter(|_| series_name.is_some());
+    let subtitle = if episode_number.is_some() || episode_title.is_some() {
+        Some(ItemSubtitle::Episode {
+            season_number,
+            episode_number,
+            episode_title,
+        })
+    } else {
+        None
+    };
+    (show, subtitle)
+}
+
 fn map_item_titles(item: &RawBaseItem) -> (String, Option<ItemSubtitle>) {
     match item.item_type {
-        RawItemType::Episode => {
-            let series_name = non_empty_trimmed(item.series_name.as_deref());
-            let episode_name = non_empty_trimmed(Some(&item.name));
-            let show = series_name.clone().unwrap_or_else(|| item.name.clone());
-            let episode_number = item.index_number;
-            let season_number = episode_number.and(item.parent_index_number);
-            let episode_title = episode_name.filter(|_| series_name.is_some());
-            let subtitle = if episode_number.is_some() || episode_title.is_some() {
-                Some(ItemSubtitle::Episode {
-                    season_number,
-                    episode_number,
-                    episode_title,
-                })
-            } else {
-                None
-            };
-            (show, subtitle)
-        }
+        RawItemType::Episode => map_episode_titles(item),
         RawItemType::Season => {
             let series_name = non_empty_trimmed(item.series_name.as_deref());
             let season_name = non_empty_trimmed(Some(&item.name));
@@ -1946,9 +2573,15 @@ fn resolve_image_url(
                 item.parent_thumb_image_tag.as_deref()?,
             ),
             ImageSlot::SeriesPrimary => (
-                item.series_id.as_deref()?,
+                item.series_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())?,
                 "Primary",
-                item.series_primary_image_tag.as_deref()?,
+                item.series_primary_image_tag
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())?,
             ),
         };
         Some(image_url(base_url, id, path, width, tag))
@@ -3000,8 +3633,7 @@ mod tests {
         let playback_info = decode(&playback_json).unwrap();
 
         let plan = map_playback_plan(default_playback_context(), &item, playback_info).unwrap();
-        assert_eq!(plan.play_method, PlayMethod::DirectPlay);
-        assert!(!plan.is_hls);
+        assert_eq!(plan.mode, PlaybackMode::OnlineDirectPlay);
         assert_eq!(
             plan.stream_url,
             "https://jf.local/Videos/mov-42/stream?Static=true&MediaSourceId=src-42&DeviceId=dev-1"
@@ -3395,8 +4027,7 @@ mod tests {
         let playback_info = decode(&playback_json).unwrap();
 
         let plan = map_playback_plan(default_playback_context(), &item, playback_info).unwrap();
-        assert_eq!(plan.play_method, PlayMethod::Transcode);
-        assert!(plan.is_hls);
+        assert_eq!(plan.mode, PlaybackMode::OnlineTranscode { is_hls: true });
         assert_eq!(plan.title, "Severance");
         assert_eq!(
             plan.subtitle,
@@ -3430,8 +4061,10 @@ mod tests {
             decode(&forced_json).unwrap(),
         )
         .unwrap();
-        assert_eq!(forced_plan.play_method, PlayMethod::Transcode);
-        assert!(forced_plan.is_hls);
+        assert_eq!(
+            forced_plan.mode,
+            PlaybackMode::OnlineTranscode { is_hls: true }
+        );
         assert_eq!(
             forced_plan.stream_url,
             "https://jf.local/videos/ep-9/master.m3u8?MediaSourceId=src-9&PlaySessionId=sess-101"
@@ -3579,6 +4212,7 @@ mod tests {
                         "Name": "  Blade Runner - 4K DoVi  ",
                         "Container": " mkv ",
                         "Bitrate": 62_400_000,
+                        "Size": 48_000_000_000_u64,
                         "MediaStreams": [
                             {
                                 "Index": 0,
@@ -5347,7 +5981,7 @@ mod tests {
         .unwrap();
 
         let plan = map_playback_plan(default_playback_context(), &item, playback).unwrap();
-        assert_eq!(plan.play_method, PlayMethod::Transcode);
+        assert_eq!(plan.mode, PlaybackMode::OnlineTranscode { is_hls: true });
         assert_eq!(plan.subtitle_tracks[0].delivery, SubtitleDelivery::External);
         assert_eq!(
             plan.subtitle_tracks[0].url.as_deref(),
@@ -5410,59 +6044,24 @@ mod tests {
     fn parses_user_administrator_policy_with_safe_defaults() {
         assert!(
             parse_user_is_administrator(
-                &json!({
-                    "Id": "usr-1",
-                    "Policy": { "IsAdministrator": true }
-                })
-                .to_string()
+                &json!({ "Id": "usr-1", "Policy": { "IsAdministrator": true } }).to_string()
             )
             .unwrap()
         );
-        assert!(
-            !parse_user_is_administrator(
-                &json!({
-                    "Id": "usr-2",
-                    "Policy": { "IsAdministrator": false }
-                })
-                .to_string()
-            )
-            .unwrap()
-        );
-        assert!(
-            !parse_user_is_administrator(
-                &json!({
-                    "Id": "usr-3",
-                    "Policy": {}
-                })
-                .to_string()
-            )
-            .unwrap()
-        );
-        assert!(
-            !parse_user_is_administrator(
-                &json!({
-                    "Id": "usr-4",
-                    "Policy": null
-                })
-                .to_string()
-            )
-            .unwrap()
-        );
-        assert!(
-            !parse_user_is_administrator(
-                &json!({
-                    "Id": "usr-5"
-                })
-                .to_string()
-            )
-            .unwrap()
-        );
+        for payload in [
+            json!({ "Id": "usr-2", "Policy": { "IsAdministrator": false } }),
+            json!({ "Id": "usr-3", "Policy": {} }),
+            json!({ "Id": "usr-4", "Policy": null }),
+            json!({ "Id": "usr-5" }),
+        ] {
+            assert!(!parse_user_is_administrator(&payload.to_string()).unwrap());
+        }
         assert!(matches!(
             parse_user_is_administrator("not-json"),
             Err(ButterfinError::Decode { .. })
         ));
 
-        let malformed_config_fields = parse_user_profile(
+        let malformed = parse_user_profile(
             &json!({
                 "Id": "usr-admin-weird-cfg",
                 "Policy": { "IsAdministrator": true },
@@ -5478,9 +6077,9 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        assert!(malformed_config_fields.is_administrator);
+        assert!(malformed.is_administrator);
         assert_eq!(
-            malformed_config_fields.language_preferences,
+            malformed.language_preferences,
             LanguagePreferences {
                 audio_language: Some("eng".into()),
                 subtitle_language: None,
@@ -5490,168 +6089,66 @@ mod tests {
             }
         );
 
-        let non_object_config = parse_user_profile(
-            &json!({
-                "Id": "usr-admin-str-cfg",
-                "Policy": { "IsAdministrator": true },
-                "Configuration": "unexpected"
-            })
-            .to_string(),
+        let non_object = parse_user_profile(
+            &json!({ "Id": "u", "Policy": { "IsAdministrator": true }, "Configuration": "x" })
+                .to_string(),
         )
         .unwrap();
-        assert!(non_object_config.is_administrator);
+        assert!(non_object.is_administrator);
         assert_eq!(
-            non_object_config.language_preferences,
+            non_object.language_preferences,
             LanguagePreferences::default()
         );
     }
 
     #[test]
     fn maps_scheduled_tasks_refresh_library_status_clamping_and_absent_fallback() {
-        let running_tasks: Vec<RawScheduledTask> = decode(
+        let running: Vec<RawScheduledTask> = decode(
             &json!([
-                {
-                    "Key": "CleanCache",
-                    "State": "Running",
-                    "CurrentProgressPercentage": 99.0
-                },
-                {
-                    "Key": "RefreshLibrary",
-                    "State": "Running",
-                    "CurrentProgressPercentage": 42.5
-                }
+                { "Key": "CleanCache", "State": "Running", "CurrentProgressPercentage": 99.0 },
+                { "Key": "RefreshLibrary", "State": "Running", "CurrentProgressPercentage": 42.5 }
             ])
             .to_string(),
         )
         .unwrap();
         assert_eq!(
-            map_library_scan_status(running_tasks),
+            map_library_scan_status(running),
             LibraryScanStatus {
                 is_running: true,
                 progress_percent: Some(42.5),
             }
         );
-
-        let idle_tasks: Vec<RawScheduledTask> = decode(
-            &json!([
-                {
-                    "Key": "RefreshLibrary",
-                    "State": "Idle",
-                    "CurrentProgressPercentage": 100.0
+        for (key, state, pct) in [
+            ("RefreshLibrary", "Idle", 100.0),
+            ("RefreshLibrary", "Cancelling", 80.0),
+            ("RefreshLibrary", "Scheduled", 15.0),
+            ("RefreshGuide", "Running", 50.0),
+        ] {
+            let tasks: Vec<RawScheduledTask> = decode(
+                &json!([{ "Key": key, "State": state, "CurrentProgressPercentage": pct }])
+                    .to_string(),
+            )
+            .unwrap();
+            assert_eq!(map_library_scan_status(tasks), LibraryScanStatus::default());
+        }
+        for (raw, expected) in [
+            (140.0, Some(100.0)),
+            (-12.5, Some(0.0)),
+            (f32::NAN, None),
+            (f32::INFINITY, None),
+        ] {
+            assert_eq!(
+                map_library_scan_status(vec![RawScheduledTask {
+                    key: Some("RefreshLibrary".into()),
+                    state: Some(RawScheduledTaskState::Running),
+                    current_progress_percentage: Some(raw),
+                }]),
+                LibraryScanStatus {
+                    is_running: true,
+                    progress_percent: expected,
                 }
-            ])
-            .to_string(),
-        )
-        .unwrap();
-        assert_eq!(
-            map_library_scan_status(idle_tasks),
-            LibraryScanStatus {
-                is_running: false,
-                progress_percent: None,
-            }
-        );
-
-        let cancelling_tasks: Vec<RawScheduledTask> = decode(
-            &json!([
-                {
-                    "Key": "RefreshLibrary",
-                    "State": "Cancelling",
-                    "CurrentProgressPercentage": 80.0
-                }
-            ])
-            .to_string(),
-        )
-        .unwrap();
-        assert_eq!(
-            map_library_scan_status(cancelling_tasks),
-            LibraryScanStatus {
-                is_running: false,
-                progress_percent: None,
-            }
-        );
-
-        let unknown_state_tasks: Vec<RawScheduledTask> = decode(
-            &json!([
-                {
-                    "Key": "RefreshLibrary",
-                    "State": "Scheduled",
-                    "CurrentProgressPercentage": 15.0
-                }
-            ])
-            .to_string(),
-        )
-        .unwrap();
-        assert_eq!(
-            map_library_scan_status(unknown_state_tasks),
-            LibraryScanStatus {
-                is_running: false,
-                progress_percent: None,
-            }
-        );
-
-        let absent_tasks: Vec<RawScheduledTask> = decode(
-            &json!([
-                {
-                    "Key": "RefreshGuide",
-                    "State": "Running",
-                    "CurrentProgressPercentage": 50.0
-                }
-            ])
-            .to_string(),
-        )
-        .unwrap();
-        assert_eq!(
-            map_library_scan_status(absent_tasks),
-            LibraryScanStatus {
-                is_running: false,
-                progress_percent: None,
-            }
-        );
-
-        assert_eq!(
-            map_library_scan_status(vec![RawScheduledTask {
-                key: Some("RefreshLibrary".into()),
-                state: Some(RawScheduledTaskState::Running),
-                current_progress_percentage: Some(140.0),
-            }]),
-            LibraryScanStatus {
-                is_running: true,
-                progress_percent: Some(100.0),
-            }
-        );
-        assert_eq!(
-            map_library_scan_status(vec![RawScheduledTask {
-                key: Some("RefreshLibrary".into()),
-                state: Some(RawScheduledTaskState::Running),
-                current_progress_percentage: Some(-12.5),
-            }]),
-            LibraryScanStatus {
-                is_running: true,
-                progress_percent: Some(0.0),
-            }
-        );
-        assert_eq!(
-            map_library_scan_status(vec![RawScheduledTask {
-                key: Some("RefreshLibrary".into()),
-                state: Some(RawScheduledTaskState::Running),
-                current_progress_percentage: Some(f32::NAN),
-            }]),
-            LibraryScanStatus {
-                is_running: true,
-                progress_percent: None,
-            }
-        );
-        assert_eq!(
-            map_library_scan_status(vec![RawScheduledTask {
-                key: Some("RefreshLibrary".into()),
-                state: Some(RawScheduledTaskState::Running),
-                current_progress_percentage: Some(f32::INFINITY),
-            }]),
-            LibraryScanStatus {
-                is_running: true,
-                progress_percent: None,
-            }
-        );
+            );
+        }
     }
 
     #[test]
@@ -6053,140 +6550,49 @@ mod tests {
     #[test]
     fn maps_and_sorts_remote_subtitles_deterministically_handling_nan_and_missing_fields() {
         let json_payload = json!([
+            { "Id": "   ", "Name": "Blank" },
+            { "Id": "..", "Name": "DotDot" },
+            { "Id": ".", "Name": "Dot" },
+            { "Id": "sub\nid", "Name": "Ctrl" },
             {
-                "Id": "   ",
-                "Name": "Blank ID should be skipped"
+                "Id": "sub-low", "Name": "  zeta.srt ", "ProviderName": "  OpenSubtitles  ",
+                "Format": " .SRT ", "ThreeLetterISOLanguageName": " FRE ", "Language": "eng",
+                "DownloadCount": 40, "CommunityRating": 7.5, "IsHashMatch": false,
+                "Forced": true, "IsForced": false, "HearingImpaired": true, "IsHearingImpaired": false
             },
-            {
-                "Id": "..",
-                "Name": "Dot Segment Rejected"
-            },
-            {
-                "Id": ".",
-                "Name": "Single Dot Rejected"
-            },
-            {
-                "Id": "sub\nid",
-                "Name": "Control Char Rejected"
-            },
-            {
-                "Id": "sub-low",
-                "Name": "  zeta.srt ",
-                "ProviderName": "  OpenSubtitles  ",
-                "Format": " .SRT ",
-                "ThreeLetterISOLanguageName": " FRE ",
-                "Language": "eng",
-                "DownloadCount": 40,
-                "CommunityRating": 7.5,
-                "IsHashMatch": false,
-                "Forced": true,
-                "IsForced": false,
-                "HearingImpaired": true,
-                "IsHearingImpaired": false
-            },
-            {
-                "Id": "sub-hash-unrated",
-                "Name": "Hash Match Unrated",
-                "ProviderName": "SubDB",
-                "Format": "ASS",
-                "Language": "ger",
-                "DownloadCount": 5,
-                "IsHashMatch": true
-            },
-            {
-                "Id": "sub-hash-rated",
-                "Name": "Hash Match Rated",
-                "ProviderName": "OpenSubtitles",
-                "Format": "vtt",
-                "ThreeLetterISOLanguageName": "eng",
-                "DownloadCount": 2,
-                "CommunityRating": 9.2,
-                "IsHashMatch": true,
-                "IsForced": false,
-                "IsHearingImpaired": true
-            },
-            {
-                "Id": "sub-high-rating-low-dl",
-                "Name": "Beta Release",
-                "DownloadCount": 10,
-                "CommunityRating": 8.0,
-                "IsHashMatch": false
-            },
-            {
-                "Id": "sub-high-rating-high-dl-b",
-                "Name": "alpha release",
-                "DownloadCount": 500,
-                "CommunityRating": 8.0,
-                "IsHashMatch": false
-            },
-            {
-                "Id": "sub-high-rating-high-dl-a",
-                "Name": "Alpha Release",
-                "DownloadCount": 500,
-                "CommunityRating": 8.0,
-                "IsHashMatch": false
-            },
-            {
-                "Id": "sub-zero-rating-low-dl",
-                "Name": "Zero Rated Low DL",
-                "DownloadCount": 50,
-                "CommunityRating": 0.0,
-                "IsHashMatch": false
-            },
-            {
-                "Id": "sub-negative-rating",
-                "Name": "Negative Rated",
-                "DownloadCount": 150,
-                "CommunityRating": -2.0,
-                "IsHashMatch": false
-            },
-            {
-                "Id": "sub-negative-dl",
-                "Name": "   ",
-                "ProviderName": "   ",
-                "Format": "...",
-                "DownloadCount": -3
-            },
-            {
-                "Id": "sub-hash-rated",
-                "Name": "Duplicate Lower Ranked Entry",
-                "IsHashMatch": false,
-                "DownloadCount": 1
-            }
+            { "Id": "sub-hash-unrated", "Name": "Hash Match Unrated", "ProviderName": "SubDB", "Format": "ASS", "Language": "ger", "DownloadCount": 5, "IsHashMatch": true },
+            { "Id": "sub-hash-rated", "Name": "Hash Match Rated", "ProviderName": "OpenSubtitles", "Format": "vtt", "ThreeLetterISOLanguageName": "eng", "DownloadCount": 2, "CommunityRating": 9.2, "IsHashMatch": true, "IsForced": false, "IsHearingImpaired": true },
+            { "Id": "sub-high-rating-low-dl", "Name": "Beta Release", "DownloadCount": 10, "CommunityRating": 8.0, "IsHashMatch": false },
+            { "Id": "sub-high-rating-high-dl-b", "Name": "alpha release", "DownloadCount": 500, "CommunityRating": 8.0, "IsHashMatch": false },
+            { "Id": "sub-high-rating-high-dl-a", "Name": "Alpha Release", "DownloadCount": 500, "CommunityRating": 8.0, "IsHashMatch": false },
+            { "Id": "sub-zero-rating-low-dl", "Name": "Zero Rated Low DL", "DownloadCount": 50, "CommunityRating": 0.0, "IsHashMatch": false },
+            { "Id": "sub-negative-rating", "Name": "Negative Rated", "DownloadCount": 150, "CommunityRating": -2.0, "IsHashMatch": false },
+            { "Id": "sub-negative-dl", "Name": "   ", "ProviderName": "   ", "Format": "...", "DownloadCount": -3 },
+            { "Id": "sub-hash-rated", "Name": "Duplicate Lower Ranked Entry", "IsHashMatch": false, "DownloadCount": 1 }
         ])
         .to_string();
 
         let mut parsed: Vec<RawRemoteSubtitleInfo> = decode(&json_payload).unwrap();
-        parsed.push(RawRemoteSubtitleInfo {
-            id: Some("sub-nan-rating".into()),
-            name: Some("NaN Rating Entry".into()),
-            provider_name: Some("Provider".into()),
-            format: Some("SRT".into()),
-            three_letter_iso_language_name: Some("eng".into()),
-            language: None,
-            download_count: Some(100),
-            community_rating: Some(f32::NAN),
-            is_hash_match: Some(false),
-            forced: Some(false),
-            is_forced: None,
-            hearing_impaired: Some(false),
-            is_hearing_impaired: None,
-        });
-        parsed.push(RawRemoteSubtitleInfo {
-            id: Some("sub-inf-rating".into()),
-            name: Some("Inf Rating Entry".into()),
-            provider_name: None,
-            format: None,
-            three_letter_iso_language_name: None,
-            language: None,
-            download_count: Some(200),
-            community_rating: Some(f32::INFINITY),
-            is_hash_match: Some(false),
-            forced: None,
-            is_forced: None,
-            hearing_impaired: None,
-            is_hearing_impaired: None,
-        });
+        for (id, dl, rating) in [
+            ("sub-nan-rating", 100, f32::NAN),
+            ("sub-inf-rating", 200, f32::INFINITY),
+        ] {
+            parsed.push(RawRemoteSubtitleInfo {
+                id: Some(id.into()),
+                name: Some(id.into()),
+                provider_name: None,
+                format: None,
+                three_letter_iso_language_name: None,
+                language: None,
+                download_count: Some(dl),
+                community_rating: Some(rating),
+                is_hash_match: Some(false),
+                forced: None,
+                is_forced: None,
+                hearing_impaired: None,
+                is_hearing_impaired: None,
+            });
+        }
 
         let results = map_remote_subtitles(parsed);
         let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
@@ -6206,7 +6612,6 @@ mod tests {
                 "sub-negative-dl",
             ]
         );
-
         assert_eq!(
             results[0],
             RemoteSubtitleResult {
@@ -6223,22 +6628,299 @@ mod tests {
                 is_hearing_impaired: true,
             }
         );
-        assert_eq!(results[1].language.as_deref(), Some("ger"));
-        assert_eq!(results[1].normalized_language.as_deref(), Some("de"));
-        assert_eq!(results[5].name, "zeta.srt");
-        assert_eq!(results[5].provider_name.as_deref(), Some("OpenSubtitles"));
-        assert_eq!(results[5].format.as_deref(), Some("srt"));
-        assert_eq!(results[5].language.as_deref(), Some("fre"));
-        assert_eq!(results[5].normalized_language.as_deref(), Some("fr"));
-        assert!(results[5].is_forced);
-        assert!(results[5].is_hearing_impaired);
-        assert_eq!(results[6].community_rating, None);
-        assert_eq!(results[7].community_rating, None);
-        assert_eq!(results[8].community_rating, None);
-        assert_eq!(results[9].community_rating, None);
-        assert_eq!(results[10].name, "sub-negative-dl");
-        assert_eq!(results[10].provider_name, None);
-        assert_eq!(results[10].format, None);
-        assert_eq!(results[10].download_count, None);
+        assert_eq!(
+            (
+                results[1].language.as_deref(),
+                results[1].normalized_language.as_deref()
+            ),
+            (Some("ger"), Some("de"))
+        );
+        assert_eq!(
+            (
+                results[5].name.as_str(),
+                results[5].provider_name.as_deref(),
+                results[5].format.as_deref(),
+                results[5].language.as_deref(),
+                results[5].normalized_language.as_deref(),
+                results[5].is_forced,
+                results[5].is_hearing_impaired,
+            ),
+            (
+                "zeta.srt",
+                Some("OpenSubtitles"),
+                Some("srt"),
+                Some("fre"),
+                Some("fr"),
+                true,
+                true
+            )
+        );
+        for item in &results[6..=9] {
+            assert_eq!(item.community_rating, None);
+        }
+        assert_eq!(
+            (
+                results[10].name.as_str(),
+                results[10].provider_name.as_deref(),
+                results[10].format.as_deref(),
+                results[10].download_count,
+            ),
+            ("sub-negative-dl", None, None, None)
+        );
+    }
+
+    #[test]
+    fn original_compatibility_warning_handles_audio_containers_hdr_and_missing_user_data() {
+        let phone_audio = AudioCodecPreference::DeviceSupported {
+            codecs: vec![AudioCodec::Aac, AudioCodec::Ac3, AudioCodec::Eac3],
+        };
+        let phone_video = VideoCodecPreference::DeviceSupported {
+            codecs: vec![VideoCodec::H264, VideoCodec::Hevc],
+        };
+        let ep = |id,
+                  container,
+                  video: serde_json::Value,
+                  audio: serde_json::Value|
+         -> RawBaseItem {
+            decode(
+                &json!({
+                    "Id": id, "Name": id, "Type": "Episode", "SeriesId": "ser-1",
+                    "MediaSources": [{ "Id": format!("ms-{id}"), "Container": container, "MediaStreams": [video, audio] }]
+                })
+                .to_string(),
+            )
+            .unwrap()
+        };
+        let items = vec![
+            decode(&json!({
+                "Id": "ep-1", "Name": "Kassa", "Type": "Episode", "SeriesId": "ser-1", "SeriesName": "Andor",
+                "UserData": { "Played": false, "PlaybackPositionTicks": 600_000_000_u64 },
+                "MediaSources": [{
+                    "Id": "ms-1", "Container": "mkv", "DefaultAudioStreamIndex": 1,
+                    "MediaStreams": [
+                        { "Index": 0, "Type": "Video", "Codec": "hevc", "VideoRange": "SDR", "IsDefault": true },
+                        { "Index": 1, "Type": "Audio", "Codec": "truehd", "Channels": 8, "IsDefault": true },
+                        { "Index": 2, "Type": "Audio", "Codec": "aac", "Channels": 2, "IsDefault": false }
+                    ]
+                }]
+            }).to_string()).unwrap(),
+            ep("ep-2", "avi", json!({ "Index": 0, "Type": "Video", "Codec": "h264" }), json!({ "Index": 1, "Type": "Audio", "Channels": 2 })),
+            ep("ep-3", "mkv", json!({ "Index": 0, "Type": "Video", "Codec": "hevc", "VideoRange": "HDR", "VideoRangeType": "Unknown" }), json!({ "Index": 1, "Type": "Audio", "Channels": 2 })),
+            ep("ep-4", "mkv", json!({ "Index": 0, "Type": "Video", "Codec": "hevc", "VideoRangeType": "DOVIWithELHDR10Plus" }), json!({ "Index": 1, "Type": "Audio", "Channels": 2 })),
+        ];
+        let c = map_series_download_candidates(
+            "ser-1",
+            items,
+            HdrCapabilities::SDR_ONLY,
+            &phone_audio,
+            &phone_video,
+        );
+        assert_eq!(c[0].resume_position_ms, 60_000);
+        assert_eq!(
+            c.iter()
+                .map(|x| x.original_compatibility_warning)
+                .collect::<Vec<_>>(),
+            vec![
+                Some(DownloadCompatibilityWarning::UnsupportedAudio),
+                Some(DownloadCompatibilityWarning::UnsupportedVideo),
+                Some(DownloadCompatibilityWarning::UnsupportedHdr),
+                Some(DownloadCompatibilityWarning::UnsupportedHdr),
+            ]
+        );
+        let hdr10 = HdrCapabilities {
+            hdr10: true,
+            hdr10_plus: false,
+            hlg: false,
+            dolby_vision: false,
+        };
+        let ok = map_series_download_candidates(
+            "ser-1",
+            vec![ep(
+                "ep-5",
+                "mkv",
+                json!({ "Index": 0, "Type": "Video", "Codec": "hevc", "VideoRangeType": "DOVIWithEL" }),
+                json!({ "Index": 1, "Type": "Audio", "Channels": 2 }),
+            )],
+            hdr10,
+            &phone_audio,
+            &phone_video,
+        );
+        assert_eq!(ok[0].original_compatibility_warning, None);
+
+        let no_ud: RawBaseItem =
+            decode(&json!({ "Id": "mov-u", "Name": "New", "Type": "Movie" }).to_string()).unwrap();
+        assert_eq!(
+            map_items_user_data(vec![no_ud]).get("mov-u"),
+            Some(&ServerItemUserData {
+                played: false,
+                playback_position_ms: 0,
+                last_played_epoch_ms: None
+            })
+        );
+    }
+
+    #[test]
+    fn download_plan_validates_m3u8_normalizes_transcoded_metadata_and_selects_default_srt() {
+        let episode: RawBaseItem = decode(
+            &json!({
+                "Id": "ep-1", "Name": "Kassa", "Type": "Episode", "SeriesId": "ser-1",
+                "SeriesName": "Andor", "SeriesPrimaryImageTag": "tag-ser", "ImageTags": { "Primary": "tag-ep" },
+                "ParentIndexNumber": 1, "IndexNumber": 1, "RunTimeTicks": 24_000_000_000_u64
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let phone_audio = AudioCodecPreference::DeviceSupported {
+            codecs: vec![AudioCodec::Aac],
+        };
+        let phone_video = VideoCodecPreference::DeviceSupported {
+            codecs: vec![VideoCodec::H264, VideoCodec::Hevc],
+        };
+        let plan_with = |quality, hdr, url: &str| {
+            let info: RawPlaybackInfoResponse = decode(
+                &json!({
+                    "PlaySessionId": "ps-dl",
+                    "MediaSources": [{
+                        "Id": "ms-1", "Container": "mkv", "Bitrate": 52_000_000_u32,
+                        "TranscodingUrl": url, "DefaultSubtitleStreamIndex": -1,
+                        "MediaStreams": [
+                            { "Index": 0, "Type": "Video", "Codec": "hevc", "Width": 3840, "Height": 2160, "AverageFrameRate": 23.976, "VideoRange": "HDR", "VideoRangeType": "HDR10", "IsDefault": true },
+                            { "Index": 1, "Type": "Audio", "Codec": "truehd", "Language": "eng", "Channels": 8, "DisplayTitle": "English TrueHD 7.1", "IsDefault": true },
+                            { "Index": 2, "Type": "Audio", "Codec": "aac", "Language": "fra", "Channels": 2, "IsDefault": false },
+                            { "Index": 3, "Type": "Subtitle", "Codec": "subrip", "Language": "eng", "IsForced": true, "DeliveryMethod": "Embed" }
+                        ]
+                    }]
+                })
+                .to_string(),
+            )
+            .unwrap();
+            map_server_download_plan(
+                DownloadPlanContext {
+                    base_url: "https://jf.local",
+                    device_id: "dev-phone",
+                    auth_header: "MediaBrowser Token=\"tok\"",
+                    image_widths: DisplayProfile::Mobile.image_widths(),
+                    quality,
+                    hdr,
+                    audio_codecs: &phone_audio,
+                    video_codecs: &phone_video,
+                    media_source_id: None,
+                    audio_stream_index: None,
+                    burn_in_subtitle_index: None,
+                    segments: Vec::new(),
+                },
+                &episode,
+                info,
+            )
+        };
+
+        for bad in [
+            "/videos/ep-1/stream.mp4?PlaySessionId=p",
+            "/videos/ep-1/stream.mp4?x=.m3u8",
+            "file:///a.m3u8",
+            "  ",
+        ] {
+            assert!(matches!(
+                plan_with(
+                    DownloadQuality::DataSaver480p,
+                    HdrCapabilities::SDR_ONLY,
+                    bad
+                ),
+                Err(ButterfinError::Decode { .. })
+            ));
+        }
+
+        let p480 = plan_with(
+            DownloadQuality::DataSaver480p,
+            HdrCapabilities::SDR_ONLY,
+            " /videos/ep-1/master.m3u8?PlaySessionId=ps ",
+        )
+        .unwrap();
+        let (mi, mb) = (&p480.snapshot.media_info, &p480.snapshot.media_badges);
+        assert!(
+            p480.poster_url
+                .as_deref()
+                .unwrap()
+                .contains("/Items/ser-1/Images/Primary")
+        );
+        assert_eq!(
+            (
+                mi.container.as_deref(),
+                mi.video_codec.as_deref(),
+                mi.video_width,
+                mi.video_height,
+                mi.video_range.as_deref()
+            ),
+            (Some("TS"), Some("H264"), Some(853), Some(480), None)
+        );
+        assert_eq!(
+            (mi.audio_codec.as_deref(), mi.audio_channels),
+            (Some("AAC"), Some(2))
+        );
+        assert_eq!(
+            (
+                p480.snapshot.audio_tracks.len(),
+                p480.snapshot.audio_tracks[0].title.as_deref(),
+                p480.snapshot.audio_tracks[0].channel_layout.as_deref()
+            ),
+            (1, None, Some("stereo"))
+        );
+        assert_eq!(
+            (
+                mb.resolution,
+                mb.video_range.as_deref(),
+                mb.audio_codec.as_deref(),
+                mb.audio_channels
+            ),
+            (
+                Some(VideoResolutionTier::Other { height: 480 }),
+                None,
+                Some("AAC"),
+                Some(AudioChannelLayout::Stereo)
+            )
+        );
+        assert_eq!(
+            p480.snapshot.selected_subtitle,
+            SubtitleSelection::Track { index: 3 }
+        );
+        assert_eq!(
+            p480.snapshot.subtitle_tracks[0].url.as_deref(),
+            Some("https://jf.local/Videos/ep-1/ms-1/Subtitles/3/0/Stream.srt")
+        );
+
+        let hdr10 = HdrCapabilities {
+            hdr10: true,
+            hdr10_plus: false,
+            hlg: false,
+            dolby_vision: false,
+        };
+        let p1080 = plan_with(
+            DownloadQuality::High1080p,
+            hdr10,
+            "/videos/ep-1/master.m3u8?SegmentContainer=mp4&VideoCodec=hevc&AudioChannels=6",
+        )
+        .unwrap();
+        let (mi2, mb2) = (&p1080.snapshot.media_info, &p1080.snapshot.media_badges);
+        assert_eq!(
+            (
+                mi2.container.as_deref(),
+                mi2.video_codec.as_deref(),
+                mi2.video_range.as_deref(),
+                mi2.audio_channels
+            ),
+            (Some("MP4"), Some("HEVC"), Some("HDR10"), Some(6))
+        );
+        assert_eq!(
+            (
+                mb2.resolution,
+                mb2.video_range.as_deref(),
+                mb2.audio_channels
+            ),
+            (
+                Some(VideoResolutionTier::Hd1080p),
+                Some("HDR10"),
+                Some(AudioChannelLayout::Surround51)
+            )
+        );
     }
 }

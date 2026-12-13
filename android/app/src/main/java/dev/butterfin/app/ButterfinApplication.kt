@@ -45,6 +45,8 @@ internal fun createCoilOkHttpClient(): OkHttpClient {
 class ButterfinApplication :
     Application(),
     SingletonImageLoader.Factory {
+    val runtime: ButterfinRuntime by lazy { ButterfinRuntime(this) }
+
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(AppLocaleManager.wrapBaseContext(base))
     }

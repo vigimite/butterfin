@@ -39,7 +39,7 @@ import org.robolectric.annotation.Config
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.MediaKind
 import uniffi.butterfin_core.MediaStreamInfo
-import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.RemoteNowPlaying
 import uniffi.butterfin_core.RemoteSession
@@ -393,8 +393,7 @@ private fun samplePlaybackPlan(): PlaybackPlan =
         subtitle = null,
         streamUrl = "https://jf.local/Videos/mov-local/stream",
         authHeader = "MediaBrowser Token=\"test\"",
-        playMethod = PlayMethod.DIRECT_PLAY,
-        isHls = false,
+        mode = PlaybackMode.OnlineDirectPlay,
         resumePositionMs = 0uL,
         durationMs = 3_600_000uL,
         audioTracks = emptyList(),

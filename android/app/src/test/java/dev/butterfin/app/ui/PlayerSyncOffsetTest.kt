@@ -48,8 +48,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import uniffi.butterfin_core.AdjacentEpisode
+import uniffi.butterfin_core.DownloadQuality
 import uniffi.butterfin_core.MediaStreamInfo
-import uniffi.butterfin_core.PlayMethod
+import uniffi.butterfin_core.PlaybackMode
 import uniffi.butterfin_core.PlaybackPlan
 import uniffi.butterfin_core.SubtitleCodec
 import uniffi.butterfin_core.SubtitleDelivery
@@ -1073,7 +1074,7 @@ class PlayerSyncOffsetTest {
 
         val hlsTranscodePlan =
             externalDirectPlayPlan.copy(
-                playMethod = PlayMethod.TRANSCODE,
+                mode = PlaybackMode.OnlineTranscode(isHls = true),
                 subtitleTracks =
                     externalDirectPlayPlan.subtitleTracks.map { track ->
                         if (track.index == 3u) {
@@ -1088,7 +1089,7 @@ class PlayerSyncOffsetTest {
         val burnedInTranscodePlan =
             externalDirectPlayPlan.copy(
                 playSessionId = "s-burn",
-                playMethod = PlayMethod.TRANSCODE,
+                mode = PlaybackMode.OnlineTranscode(isHls = true),
                 subtitleTracks =
                     externalDirectPlayPlan.subtitleTracks.map { track ->
                         if (track.index == 3u) {
@@ -1235,6 +1236,21 @@ class PlayerSyncOffsetTest {
             )
             assertEquals(125, controller.hudState.audioOffsetMs)
             assertEquals(0, controller.hudState.subtitleOffsetMs)
+
+            controller.applyPlan(
+                syncTestPlan(
+                    itemId = "ep-offline",
+                    sessionId = "offline-dl-1",
+                    selectedSubtitle = SubtitleSelection.Off,
+                ).copy(
+                    streamUrl = "file:///tmp/dl-1/hls/playlist.m3u8",
+                    authHeader = "",
+                    mode = PlaybackMode.OfflineTranscoded(downloadId = "dl-1", quality = DownloadQuality.HIGH1080P),
+                ),
+            )
+            controller.openSyncAdjuster(SyncAdjusterKind.Audio)
+            controller.stepSyncOffset(4)
+            assertEquals(225, controller.hudState.audioOffsetMs)
         } finally {
             detach()
         }
@@ -1332,8 +1348,7 @@ class PlayerSyncOffsetTest {
             subtitle = null,
             streamUrl = "http://127.0.0.1:1/$itemId.mkv",
             authHeader = "MediaBrowser Token=\"test\"",
-            playMethod = PlayMethod.DIRECT_PLAY,
-            isHls = false,
+            mode = PlaybackMode.OnlineDirectPlay,
             resumePositionMs = 0UL,
             durationMs = 2_700_000UL,
             audioTracks = emptyList(),

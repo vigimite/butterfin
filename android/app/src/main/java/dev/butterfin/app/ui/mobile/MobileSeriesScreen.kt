@@ -1,9 +1,12 @@
 package dev.butterfin.app.ui.mobile
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -16,18 +19,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,10 +42,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.butterfin.app.R
+import dev.butterfin.app.downloads.downloadProgressPercent
 import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.SeriesState
 import dev.butterfin.app.state.hasSavedTracks
@@ -51,12 +61,22 @@ import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.episodeLabelText
 import dev.butterfin.app.ui.shared.episodeProgressStatusText
 import dev.butterfin.app.ui.shared.remainingMinutesBadgeText
+import uniffi.butterfin_core.DownloadStatus
+import uniffi.butterfin_core.DownloadTarget
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.MediaKind
 
+internal const val MOBILE_SERIES_DOWNLOAD_BUTTON_TEST_TAG = "mobile-series-download-button"
 private val EPISODE_THUMBNAIL_SHAPE = RoundedCornerShape(8.dp)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Immutable
+private data class EpisodeDownloadActionSlice(
+    val downloadId: String,
+    val status: DownloadStatus,
+    val progressPercent: Int,
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun MobileSeriesScreen(
     series: SeriesState,
@@ -143,31 +163,15 @@ internal fun MobileSeriesScreen(
         topBar = {
             TopAppBar(
                 windowInsets = mobileTopAppBarWindowInsets(),
-                navigationIcon = {
-                    MobileBackButton(onClick = { dispatch(AppEvent.NavigateBack) })
-                },
-                title = {
-                    Text(
-                        text = barTitle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
+                navigationIcon = { MobileBackButton(onClick = { dispatch(AppEvent.NavigateBack) }) },
+                title = { Text(barTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
         },
     ) { innerPadding ->
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-        ) {
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when {
                 series.isLoading && overview == null -> {
-                    CircularProgressIndicator(
-                        modifier = Modifier.align(Alignment.Center),
-                        color = colors.accent,
-                    )
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center), color = colors.accent)
                 }
 
                 overview == null -> {
@@ -175,10 +179,7 @@ internal fun MobileSeriesScreen(
                         text = series.error ?: stringResource(R.string.series_load_error),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyLarge,
-                        modifier =
-                            Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
+                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
                     )
                 }
 
@@ -194,19 +195,13 @@ internal fun MobileSeriesScreen(
                                     url = overview.backdropUrl,
                                     contentDescription = overview.title,
                                     showPlaceholder = false,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(16f / 9f),
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
                                     crossfadeMs = 0,
                                 )
                             }
 
                             Column(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 ItemMetadataLine(
@@ -216,23 +211,35 @@ internal fun MobileSeriesScreen(
                                 )
                                 val synopsis = overview.overview
                                 if (!synopsis.isNullOrBlank()) {
-                                    Text(
-                                        text = synopsis,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
+                                    Text(text = synopsis, style = MaterialTheme.typography.bodyMedium)
                                 }
-                                if (overview.savedTrackPreference.hasSavedTracks()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
                                     AssistChip(
-                                        onClick = { dispatch(AppEvent.ClearSeriesTrackPreference(overview.id)) },
-                                        label = { Text(stringResource(R.string.series_reset_saved_tracks)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = ButterfinIcons.Replay,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp),
+                                        onClick = {
+                                            dispatch(
+                                                AppEvent.OpenDownloadSheet(
+                                                    DownloadTarget.SeriesBatch(overview.id, overview.selectedSeasonId),
+                                                ),
                                             )
                                         },
+                                        label = { Text(stringResource(R.string.action_download)) },
+                                        leadingIcon = {
+                                            Icon(ButterfinIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        modifier = Modifier.testTag(MOBILE_SERIES_DOWNLOAD_BUTTON_TEST_TAG),
                                     )
+                                    if (overview.savedTrackPreference.hasSavedTracks()) {
+                                        AssistChip(
+                                            onClick = { dispatch(AppEvent.ClearSeriesTrackPreference(overview.id)) },
+                                            label = { Text(stringResource(R.string.series_reset_saved_tracks)) },
+                                            leadingIcon = {
+                                                Icon(ButterfinIcons.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -260,10 +267,16 @@ internal fun MobileSeriesScreen(
                                         key = { it.id },
                                         contentType = { "season-chip" },
                                     ) { season ->
+                                        val seasonLabel =
+                                            season.name.takeIf { it.isNotBlank() }
+                                                ?: season.indexNumber?.let {
+                                                    stringResource(R.string.season_number_label, it.toInt())
+                                                }
+                                                ?: stringResource(R.string.series_fallback_title)
                                         FilterChip(
                                             selected = season.id == overview.selectedSeasonId,
                                             onClick = { dispatch(AppEvent.SelectSeason(overview.id, season.id)) },
-                                            label = { Text(season.name) },
+                                            label = { Text(seasonLabel) },
                                         )
                                     }
                                 }
@@ -306,6 +319,7 @@ internal fun MobileSeriesScreen(
                                         episode = episode,
                                         onClick = { dispatch(AppEvent.PlayItem(episode.id, true)) },
                                         onLongClick = { dispatch(AppEvent.EpisodeLongPress(overview.id, episode)) },
+                                        dispatch = dispatch,
                                     )
                                 }
                             }
@@ -333,6 +347,7 @@ private fun MobileEpisodeRow(
     episode: EpisodeItem,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    dispatch: (AppEvent) -> Unit,
 ) {
     val colors = ButterfinTheme.colors
     Row(
@@ -340,7 +355,7 @@ private fun MobileEpisodeRow(
             Modifier
                 .fillMaxWidth()
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -403,6 +418,88 @@ private fun MobileEpisodeRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+
+        MobileEpisodeDownloadAction(
+            episodeId = episode.id,
+            episodeTitle = episode.title,
+            dispatch = dispatch,
+        )
+    }
+}
+
+@Composable
+private fun MobileEpisodeDownloadAction(
+    episodeId: String,
+    episodeTitle: String,
+    dispatch: (AppEvent) -> Unit,
+) {
+    val colors = ButterfinTheme.colors
+    val download by rememberDownloadsSlice(episodeId) { state ->
+        state.byItemId[episodeId]?.let { item ->
+            EpisodeDownloadActionSlice(
+                downloadId = item.downloadId,
+                status = item.status,
+                progressPercent = if (item.status == DownloadStatus.DOWNLOADING) downloadProgressPercent(item) else 0,
+            )
+        }
+    }
+    val current = download
+    when (current?.status) {
+        null -> {
+            IconButton(onClick = { dispatch(AppEvent.OpenDownloadSheet(DownloadTarget.SingleItem(episodeId, null))) }) {
+                Icon(ButterfinIcons.Download, stringResource(R.string.action_download), Modifier.size(20.dp), colors.mutedText)
+            }
+        }
+
+        DownloadStatus.COMPLETED -> {
+            IconButton(onClick = { dispatch(AppEvent.OpenDetail(episodeId, episodeTitle)) }) {
+                Icon(ButterfinIcons.Download, stringResource(R.string.download_status_downloaded), Modifier.size(20.dp), colors.accent)
+            }
+        }
+
+        DownloadStatus.QUEUED -> {
+            val action = downloadPauseOrRetryUi(DownloadStatus.QUEUED) ?: return
+            val stateDesc = action.stateDescriptionRes?.let { stringResource(it) }
+            IconButton(
+                onClick = { dispatch(AppEvent.SetDownloadPaused(current.downloadId, paused = action.pauseTarget)) },
+                modifier = Modifier.semantics { if (stateDesc != null) stateDescription = stateDesc },
+            ) {
+                Box(
+                    modifier = Modifier.size(22.dp).border(1.5.dp, colors.subtleBorder, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(ButterfinIcons.Download, stringResource(action.labelRes), Modifier.size(13.dp), colors.mutedText)
+                }
+            }
+        }
+
+        DownloadStatus.DOWNLOADING -> {
+            val action = downloadPauseOrRetryUi(DownloadStatus.DOWNLOADING) ?: return
+            val downloadingDesc = stringResource(R.string.download_status_downloading_percent, current.progressPercent)
+            IconButton(
+                onClick = { dispatch(AppEvent.SetDownloadPaused(current.downloadId, paused = action.pauseTarget)) },
+                modifier = Modifier.semantics { stateDescription = downloadingDesc },
+            ) {
+                Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                    DownloadProgressRing(current.progressPercent, isIndeterminate = current.progressPercent <= 0, size = 20.dp)
+                    Icon(action.icon, stringResource(action.labelRes), Modifier.size(11.dp), colors.accent)
+                }
+            }
+        }
+
+        DownloadStatus.PAUSED,
+        DownloadStatus.FAILED,
+        -> {
+            val action = downloadPauseOrRetryUi(current.status) ?: return
+            val stateDesc = action.stateDescriptionRes?.let { stringResource(it) }
+            val tint = if (current.status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error else colors.accent
+            IconButton(
+                onClick = { dispatch(AppEvent.SetDownloadPaused(current.downloadId, paused = action.pauseTarget)) },
+                modifier = Modifier.semantics { if (stateDesc != null) stateDescription = stateDesc },
+            ) {
+                Icon(action.icon, stringResource(action.labelRes), Modifier.size(20.dp), tint)
             }
         }
     }

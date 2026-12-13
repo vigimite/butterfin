@@ -525,6 +525,7 @@ fun bitrateBpsLabel(bps: Long): String =
 fun railTitle(kind: RailKind): String =
     when (kind) {
         RailKind.ContinueWatching -> stringResource(R.string.rail_continue_watching)
+        RailKind.Downloads -> stringResource(R.string.home_rail_downloads)
         RailKind.Favorites -> stringResource(R.string.nav_favorites)
         RailKind.Collections -> stringResource(R.string.home_rail_collections)
         is RailKind.Latest -> stringResource(R.string.rail_latest_in, kind.libraryName)
@@ -538,6 +539,10 @@ internal fun homeSectionTitle(
     when (sectionId) {
         HomeSectionId.ContinueWatching -> {
             stringResource(R.string.rail_continue_watching)
+        }
+
+        HomeSectionId.Downloads -> {
+            stringResource(R.string.home_rail_downloads)
         }
 
         HomeSectionId.Favorites -> {
@@ -562,14 +567,15 @@ internal fun homeSectionTitle(
 internal fun homeLayoutCustomSummary(
     preferences: HomeLayoutPreferences,
     libraries: List<LibrarySummary>,
+    includeDownloads: Boolean = false,
 ): String? {
     val resolved =
-        remember(preferences, libraries) {
-            reconcileHomeLayoutSections(preferences, libraries)
+        remember(preferences, libraries, includeDownloads) {
+            reconcileHomeLayoutSections(preferences, libraries, includeDownloads = includeDownloads)
         }
     val isDefault =
-        remember(preferences, libraries) {
-            isDefaultHomeLayout(preferences, libraries)
+        remember(preferences, libraries, includeDownloads) {
+            isDefaultHomeLayout(preferences, libraries, includeDownloads = includeDownloads)
         }
     return if (isDefault) {
         null
@@ -588,8 +594,9 @@ internal fun homeLayoutCustomSummary(
 internal fun homeLayoutSummary(
     preferences: HomeLayoutPreferences,
     libraries: List<LibrarySummary>,
+    includeDownloads: Boolean = false,
 ): String =
-    homeLayoutCustomSummary(preferences, libraries)
+    homeLayoutCustomSummary(preferences, libraries, includeDownloads = includeDownloads)
         ?: stringResource(R.string.settings_home_layout_summary_default)
 
 @Composable

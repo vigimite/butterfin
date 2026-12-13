@@ -30,6 +30,8 @@ sealed interface AppDestination {
 
     data object Search : AppDestination
 
+    data object Downloads : AppDestination
+
     data object Settings : AppDestination
 
     data class Series(
