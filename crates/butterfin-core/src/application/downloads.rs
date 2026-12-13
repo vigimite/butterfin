@@ -2351,10 +2351,10 @@ mod tests {
     use crate::application::{CatalogService, PlaybackService, SettingsService};
     use crate::domain::presentation::DEFAULT_DOWNLOAD_MIN_FREE_BYTES;
     use crate::domain::{
-        AudioCodec, DownloadCompatibilityWarning, HomeLayoutPreferences, HomeSectionConfig,
-        HomeSectionId, LibraryKind, PlaybackEvent, PlaybackMode, PlaybackOptions, PlaybackPlan,
-        PlaybackPreference, RailKind, SeriesSubtitlePreference, ServerEndpoints, SubtitleSelection,
-        VideoCodec,
+        AudioCodec, CardClickAction, DownloadCompatibilityWarning, HomeLayoutPreferences,
+        HomeSectionConfig, HomeSectionId, LibraryKind, PlaybackEvent, PlaybackMode,
+        PlaybackOptions, PlaybackPlan, PlaybackPreference, RailKind, SeriesSubtitlePreference,
+        ServerEndpoints, SubtitleSelection, VideoCodec,
     };
     use crate::jellyfin::JellyfinServer;
     use crate::sqlite::SqliteStore;
@@ -2889,10 +2889,9 @@ mod tests {
         };
         cat.save_home_layout_preferences(hide_dl).unwrap();
         assert!(!Harness::has_dl_rail(cat).await);
-        assert_eq!(
-            cat.downloaded_library_cards(LibraryKind::Movies).unwrap()[0].id,
-            "mov-1"
-        );
+        let dl_lib_cards = cat.downloaded_library_cards(LibraryKind::Movies).unwrap();
+        assert_eq!(dl_lib_cards[0].id, "mov-1");
+        assert_eq!(dl_lib_cards[0].click_action, CardClickAction::OpenDetail);
         assert!(
             cat.downloaded_library_cards(LibraryKind::Collections)
                 .unwrap()
@@ -2901,7 +2900,11 @@ mod tests {
 
         server.stop_now();
         let off = cat.refresh_home().await.unwrap();
-        assert!(off.is_offline && off.rails[0].kind == RailKind::Downloads);
+        assert!(
+            off.is_offline
+                && off.rails[0].kind == RailKind::Downloads
+                && off.rails[0].items[0].click_action == CardClickAction::Play
+        );
         let det = cat.item_detail("mov-1".into()).await.unwrap();
         assert!(det.poster_url.as_deref().unwrap().starts_with("file://"));
         dl.delete(DownloadDeleteScope::Item {

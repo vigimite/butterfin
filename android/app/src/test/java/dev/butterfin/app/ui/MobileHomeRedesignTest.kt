@@ -520,18 +520,14 @@ class MobileHomeRedesignTest {
     }
 
     @Test
-    fun mobileHomeTappableRailHeadersNavigateAndRespectLegacyFallback() {
+    fun mobileHomeTappableRailHeadersNavigate() {
         val libraries = sampleHomeLibraries()
         assertEquals(
             NavDestination.Library("lib-movies", "Movies"),
             resolveRailHeaderDestination(RailKind.Latest(libraryId = "lib-movies", libraryName = "Old Movies"), libraries),
         )
-        assertEquals(
-            NavDestination.Library("lib-shows", "TV Shows"),
-            resolveRailHeaderDestination(RailKind.Latest(libraryId = "", libraryName = "tv shows"), libraries),
-        )
         assertNull(
-            resolveRailHeaderDestination(RailKind.Latest(libraryId = "", libraryName = "Orphan"), libraries),
+            resolveRailHeaderDestination(RailKind.Latest(libraryId = "", libraryName = "TV Shows"), libraries),
         )
         assertEquals(
             NavDestination.Favorites,
@@ -615,7 +611,7 @@ private fun heroCard(
             MediaKind.MOVIE,
             MediaKind.EPISODE,
             MediaKind.OTHER,
-            -> CardClickAction.PLAY
+            -> CardClickAction.OPEN_DETAIL
         },
     overview: String? = null,
     backdropUrl: String? = null,

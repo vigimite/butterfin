@@ -133,7 +133,7 @@ pub(crate) fn click_action_for(kind: MediaKind) -> CardClickAction {
     match kind {
         MediaKind::Series | MediaKind::Season => CardClickAction::OpenSeries,
         MediaKind::Collection => CardClickAction::OpenCollection,
-        MediaKind::Movie | MediaKind::Episode | MediaKind::Other => CardClickAction::Play,
+        MediaKind::Movie | MediaKind::Episode | MediaKind::Other => CardClickAction::OpenDetail,
     }
 }
 
@@ -353,9 +353,18 @@ mod tests {
             click_action_for(MediaKind::Collection),
             CardClickAction::OpenCollection
         );
-        assert_eq!(click_action_for(MediaKind::Movie), CardClickAction::Play);
-        assert_eq!(click_action_for(MediaKind::Episode), CardClickAction::Play);
-        assert_eq!(click_action_for(MediaKind::Other), CardClickAction::Play);
+        assert_eq!(
+            click_action_for(MediaKind::Movie),
+            CardClickAction::OpenDetail
+        );
+        assert_eq!(
+            click_action_for(MediaKind::Episode),
+            CardClickAction::OpenDetail
+        );
+        assert_eq!(
+            click_action_for(MediaKind::Other),
+            CardClickAction::OpenDetail
+        );
     }
 
     #[test]

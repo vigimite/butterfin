@@ -39,9 +39,8 @@ pub(crate) use model::{
     PlaybackReport, PlaybackRequest, ReconcileDownloadRow, RemoteSubtitleQuery, SearchQuery,
     SearchTarget, SeriesDownloadCandidate, ServerDownloadPlan, ServerEndpoints, ServerItemUserData,
     ServerUrl, StorageBudget, StoredDownload, StreamFileOutcome, StreamFileRequest, TransferError,
-    TransferProgressCallback, UtcTimestamp, classify_endpoint_kind, normalize_language_code,
-    normalize_quick_connect_code, parse_remote_subtitle_id, parse_rfc3339_utc_ms, path_to_file_uri,
-    resolve_endpoint_kind, rewrite_url_base, subtitle_file_extension, unix_timestamp_millis,
-    wait_cancelled,
+    TransferProgressCallback, UtcTimestamp, normalize_language_code, normalize_quick_connect_code,
+    parse_remote_subtitle_id, parse_rfc3339_utc_ms, path_to_file_uri, resolve_endpoint_kind,
+    rewrite_url_base, subtitle_file_extension, unix_timestamp_millis, wait_cancelled,
 };
 pub(crate) use pin::StoredAccountPin;

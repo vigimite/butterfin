@@ -1,6 +1,7 @@
 package dev.butterfin.app.state
 
 import androidx.compose.runtime.Immutable
+import dev.butterfin.app.ui.player.normalizeFormatLanguage
 import dev.butterfin.app.ui.shared.AppAboutInfo
 import uniffi.butterfin_core.AccentPalette
 import uniffi.butterfin_core.AppSettings
@@ -782,7 +783,7 @@ internal fun selectDownloadedSubtitleTrack(
             ?.trim()
             ?.lowercase(Locale.ROOT)
             ?.takeIf { it.isNotEmpty() }
-            ?: normalizeRemoteSubtitleLanguageCode(downloadedSubtitle?.language ?: searchedLanguageCode)
+            ?: normalizeFormatLanguage(downloadedSubtitle?.language ?: searchedLanguageCode)
     val addedTracks = updatedTracks.filter { it.index !in previousTrackIndices }
     if (addedTracks.isNotEmpty()) {
         addedTracks
@@ -851,57 +852,6 @@ internal fun canApplyDownloadedSubtitleLocally(
     }
 }
 
-private val ISO_639_2_B_AND_LEGACY_TO_1: Map<String, String> =
-    mapOf(
-        "alb" to "sq",
-        "arm" to "hy",
-        "baq" to "eu",
-        "bur" to "my",
-        "chi" to "zh",
-        "cze" to "cs",
-        "dut" to "nl",
-        "fre" to "fr",
-        "geo" to "ka",
-        "ger" to "de",
-        "gre" to "el",
-        "ice" to "is",
-        "mac" to "mk",
-        "mao" to "mi",
-        "may" to "ms",
-        "mol" to "ro",
-        "per" to "fa",
-        "rum" to "ro",
-        "scc" to "sr",
-        "scr" to "hr",
-        "slo" to "sk",
-        "tib" to "bo",
-        "wel" to "cy",
-        "iw" to "he",
-        "in" to "id",
-        "ji" to "yi",
-        "mo" to "ro",
-    )
-
-private val ISO_639_2_TO_1: Map<String, String> by lazy {
-    buildMap {
-        for (iso1 in Locale.getISOLanguages()) {
-            val canonicalIso1 = ISO_639_2_B_AND_LEGACY_TO_1[iso1] ?: iso1
-            val iso3 = runCatching { Locale.forLanguageTag(canonicalIso1).isO3Language }.getOrNull()
-            if (!iso3.isNullOrBlank()) {
-                put(iso3.lowercase(Locale.ROOT), canonicalIso1)
-            }
-        }
-        putAll(ISO_639_2_B_AND_LEGACY_TO_1)
-    }
-}
-
-private fun normalizeRemoteSubtitleLanguageCode(raw: String?): String? {
-    val trimmed = raw?.trim()?.lowercase(Locale.ROOT) ?: return null
-    val primary = trimmed.substringBefore('-').substringBefore('_')
-    if (primary.isEmpty() || primary == "und" || primary == "unknown") return null
-    return ISO_639_2_TO_1[primary] ?: primary
-}
-
 private fun trackMatchesRemoteLanguage(
     track: SubtitleTrack,
     targetRaw: String,
@@ -913,8 +863,7 @@ private fun trackMatchesRemoteLanguage(
             ?.trim()
             ?.lowercase(Locale.ROOT)
             ?.takeIf { it.isNotEmpty() }
-            ?.let { ISO_639_2_B_AND_LEGACY_TO_1[it] ?: it }
-            ?: normalizeRemoteSubtitleLanguageCode(track.language)
+            ?: normalizeFormatLanguage(track.language)
     if (targetNormalized != null && trackNormalized != null && trackNormalized == targetNormalized) {
         return true
     }

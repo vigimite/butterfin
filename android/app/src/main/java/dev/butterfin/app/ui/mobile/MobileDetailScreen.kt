@@ -68,6 +68,7 @@ import dev.butterfin.app.state.toSafeLong
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.DETAIL_SUBTITLES_BUTTON_TEST_TAG
+import dev.butterfin.app.ui.shared.DetailRemoteSubtitlesOverlay
 import dev.butterfin.app.ui.shared.DetailSpecBadgesRow
 import dev.butterfin.app.ui.shared.FAVORITE_BADGE_TINT
 import dev.butterfin.app.ui.shared.GENRE_PILL_SHAPE
@@ -76,12 +77,12 @@ import dev.butterfin.app.ui.shared.MediaArtwork
 import dev.butterfin.app.ui.shared.MediaStatusOverlay
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.PersonAvatar
-import dev.butterfin.app.ui.shared.RemoteSubtitlesOverlay
 import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.mediaVersionSpecLine
 import dev.butterfin.app.ui.shared.playActionLabel
-import uniffi.butterfin_core.CardClickAction
+import dev.butterfin.app.ui.shared.resolveSelectedMediaSourceId
+import dev.butterfin.app.ui.shared.supportsDetailSubtitleSearch
 import uniffi.butterfin_core.DownloadDeleteScope
 import uniffi.butterfin_core.DownloadItem
 import uniffi.butterfin_core.DownloadStatus
@@ -126,13 +127,7 @@ internal fun MobileDetailScreen(
             it.source == RemoteSubtitleSource.Detail && it.itemId == detailState.itemId
         }
     var chosenMediaSourceId by rememberSaveable(detailState.itemId) { mutableStateOf<String?>(null) }
-    val selectedMediaSourceId =
-        if (detail != null && detail.mediaVersions.size > 1) {
-            chosenMediaSourceId?.takeIf { id -> detail.mediaVersions.any { it.id == id } }
-                ?: detail.mediaVersions.first().id
-        } else {
-            null
-        }
+    val selectedMediaSourceId = resolveSelectedMediaSourceId(detail, chosenMediaSourceId)
     val barTitle =
         detail?.title
             ?: detailState.titleHint
@@ -247,19 +242,7 @@ internal fun MobileDetailScreen(
                                         heading = stringResource(R.string.detail_more_like_this),
                                         items = detail.similar,
                                         forcePoster = true,
-                                        onCardClick = { card ->
-                                            when (card.clickAction) {
-                                                CardClickAction.OPEN_COLLECTION -> {
-                                                    dispatch(AppEvent.OpenCollection(card.id, card.title))
-                                                }
-
-                                                CardClickAction.PLAY,
-                                                CardClickAction.OPEN_SERIES,
-                                                -> {
-                                                    dispatch(AppEvent.OpenDetail(card.id, card.title))
-                                                }
-                                            }
-                                        },
+                                        onCardClick = { card -> dispatch(AppEvent.CardClick(card)) },
                                         onCardLongClick = { card -> dispatch(AppEvent.CardLongPress(card)) },
                                         modifier =
                                             Modifier
@@ -286,16 +269,11 @@ internal fun MobileDetailScreen(
         }
 
         if (activeRemoteSubtitleSearch != null) {
-            RemoteSubtitlesOverlay(
+            DetailRemoteSubtitlesOverlay(
                 state = activeRemoteSubtitleSearch,
                 languageSettings = languageSettings,
                 isTv = false,
-                onSelectLanguage = { dispatch(AppEvent.SearchRemoteSubtitles(it)) },
-                onRetrySearch = {
-                    dispatch(AppEvent.SearchRemoteSubtitles(activeRemoteSubtitleSearch.languageCode))
-                },
-                onDownload = { result -> dispatch(AppEvent.DownloadRemoteSubtitle(result.id)) },
-                onDismiss = { dispatch(AppEvent.DismissRemoteSubtitleSearch) },
+                dispatch = dispatch,
             )
         }
     }
@@ -502,14 +480,13 @@ private fun MobileDetailHeader(
                             color = colors.mutedText,
                         )
                     }
-                    val genres = remember(detail.genres) { detail.genres.distinct() }
-                    if (genres.isNotEmpty()) {
+                    if (detail.genres.isNotEmpty()) {
                         val genreBorder = remember(colors.subtleBorder) { BorderStroke(1.dp, colors.subtleBorder) }
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(
-                                items = genres,
+                                items = detail.genres,
                                 key = { it },
                                 contentType = { "genre-chip" },
                             ) { genre ->
@@ -668,7 +645,7 @@ private fun MobileDetailActionBar(
                 MediaKind.OTHER,
                 -> true
             }
-    val showDownloadSubtitles = isDownloadableItem
+    val showDownloadSubtitles = supportsDetailSubtitleSearch(detail.kind)
     val trailerId = detail.localTrailerId
     val hasBaseMore = showStartOver || trailerId != null || episodeSeriesTarget != null
     val hasItemDownloadSlot = isDownloadableItem && activeDownloadId == null

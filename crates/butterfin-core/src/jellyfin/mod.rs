@@ -16,18 +16,19 @@ use tokio::sync::watch;
 use crate::domain::presentation;
 use crate::domain::{
     ActiveSession, AdjacentEpisode, AudioCodec, AudioCodecPreference, ButterfinError, CardAspect,
-    CardBadge, DeviceIdentity, DiscoveredServer, DisplayProfile, DownloadPlanRequest, EpisodeItem,
-    FavoritesFeed, GenreQuery, HdrCapabilities, HomeFeed, HomeLayoutPreferences, HomeSectionId,
-    IdleBackdropItem, ImageWidths, ItemDetail, ItemId, LanguageOption, LanguagePreferences,
-    LibraryFilterOptions, LibraryKind, LibraryPage, LibraryQuery, LibraryScanStatus, LibrarySortBy,
-    LibrarySummary, MediaCard, MediaRail, MediaSegment, MediaServer, PlayMethod, PlaybackEvent,
-    PlaybackPlan, PlaybackReport, PlaybackRequest, PublicUser, QuickConnectAuthorizeOutcome,
-    QuickConnectSession, QuickConnectStatus, RailKind, RemoteGeneralCommand,
-    RemotePlaystateCommand, RemoteSession, RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery,
-    SearchScope, SearchTarget, SeriesDownloadCandidate, SeriesOverview, ServerDownloadPlan,
-    ServerEndpoints, ServerInfo, ServerItemUserData, ServerUrl, SortOrder, StreamFileOutcome,
-    StreamFileRequest, SubtitleSelection, TransferError, TransferProgressCallback, UtcTimestamp,
-    VideoCodec, VideoCodecPreference, WatchStatusFilter, normalize_quick_connect_code,
+    CardBadge, CardClickAction, DeviceIdentity, DiscoveredServer, DisplayProfile,
+    DownloadPlanRequest, EpisodeItem, FavoritesFeed, GenreQuery, HdrCapabilities, HomeFeed,
+    HomeLayoutPreferences, HomeSectionId, IdleBackdropItem, ImageWidths, ItemDetail, ItemId,
+    LanguageOption, LanguagePreferences, LibraryFilterOptions, LibraryKind, LibraryPage,
+    LibraryQuery, LibraryScanStatus, LibrarySortBy, LibrarySummary, MediaCard, MediaRail,
+    MediaSegment, MediaServer, PlayMethod, PlaybackEvent, PlaybackPlan, PlaybackReport,
+    PlaybackRequest, PublicUser, QuickConnectAuthorizeOutcome, QuickConnectSession,
+    QuickConnectStatus, RailKind, RemoteGeneralCommand, RemotePlaystateCommand, RemoteSession,
+    RemoteSubtitleQuery, RemoteSubtitleResult, SearchQuery, SearchScope, SearchTarget,
+    SeriesDownloadCandidate, SeriesOverview, ServerDownloadPlan, ServerEndpoints, ServerInfo,
+    ServerItemUserData, ServerUrl, SortOrder, StreamFileOutcome, StreamFileRequest,
+    SubtitleSelection, TransferError, TransferProgressCallback, UtcTimestamp, VideoCodec,
+    VideoCodecPreference, WatchStatusFilter, normalize_quick_connect_code,
 };
 
 use client::{HttpClient, append_query, build_auth_header, push_percent_encoded};
@@ -2931,6 +2932,7 @@ fn merge_continue_watching_items(
         .into_iter()
         .map(|entry| {
             let mut card = mapper::map_card(base, entry.item, CardAspect::Backdrop, widths);
+            card.click_action = CardClickAction::Play;
             if entry.is_next_up {
                 card.progress_fraction = None;
                 card.can_resume = false;
@@ -3448,7 +3450,11 @@ fn parse_special_features_response(
     };
     items
         .into_iter()
-        .map(|item| mapper::map_card(base_url, item, CardAspect::Backdrop, widths))
+        .map(|item| {
+            let mut card = mapper::map_card(base_url, item, CardAspect::Backdrop, widths);
+            card.click_action = CardClickAction::Play;
+            card
+        })
         .collect()
 }
 
@@ -7198,6 +7204,19 @@ mod tests {
                     library_name: "Kids".into(),
                 },
             ]
+        );
+
+        assert_eq!(
+            default_feed.rails[0].items[0].click_action,
+            CardClickAction::Play
+        );
+        assert_eq!(
+            default_feed.rails[1].items[0].click_action,
+            CardClickAction::OpenDetail
+        );
+        assert_eq!(
+            default_feed.rails[2].items[0].click_action,
+            CardClickAction::OpenSeries
         );
 
         let custom_layout = HomeLayoutPreferences {

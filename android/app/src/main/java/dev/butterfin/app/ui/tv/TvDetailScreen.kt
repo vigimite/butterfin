@@ -68,19 +68,20 @@ import dev.butterfin.app.state.RemoteSubtitleSource
 import dev.butterfin.app.ui.shared.ButterfinIcons
 import dev.butterfin.app.ui.shared.ButterfinTheme
 import dev.butterfin.app.ui.shared.DETAIL_SUBTITLES_BUTTON_TEST_TAG
+import dev.butterfin.app.ui.shared.DetailRemoteSubtitlesOverlay
 import dev.butterfin.app.ui.shared.DetailSpecBadgesRow
 import dev.butterfin.app.ui.shared.FAVORITE_BADGE_TINT
 import dev.butterfin.app.ui.shared.GENRE_PILL_SHAPE
 import dev.butterfin.app.ui.shared.ItemMetadataLine
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.PersonAvatar
-import dev.butterfin.app.ui.shared.RemoteSubtitlesOverlay
 import dev.butterfin.app.ui.shared.crewCreditLine
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.mediaVersionSpecLine
 import dev.butterfin.app.ui.shared.playActionLabel
 import dev.butterfin.app.ui.shared.requestFocusSafely
-import uniffi.butterfin_core.CardClickAction
+import dev.butterfin.app.ui.shared.resolveSelectedMediaSourceId
+import dev.butterfin.app.ui.shared.supportsDetailSubtitleSearch
 import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.MediaCard
 import uniffi.butterfin_core.MediaKind
@@ -150,13 +151,7 @@ internal fun TvDetailScreen(
     var hasFocusedDetail by remember(state.itemId) { mutableStateOf(false) }
     var hadRemoteSubtitleSearch by remember(state.itemId) { mutableStateOf(false) }
     var chosenMediaSourceId by rememberSaveable(state.itemId) { mutableStateOf<String?>(null) }
-    val selectedMediaSourceId =
-        if (detail != null && detail.mediaVersions.size > 1) {
-            chosenMediaSourceId?.takeIf { id -> detail.mediaVersions.any { it.id == id } }
-                ?: detail.mediaVersions.first().id
-        } else {
-            null
-        }
+    val selectedMediaSourceId = resolveSelectedMediaSourceId(detail, chosenMediaSourceId)
 
     LaunchedEffect(state.itemId, detail?.id, activeRemoteSubtitleSearch != null) {
         if (detail == null || hasFocusedDetail || activeRemoteSubtitleSearch != null) return@LaunchedEffect
@@ -314,19 +309,7 @@ internal fun TvDetailScreen(
                                     forcePoster = true,
                                     selectedItemId = selectedItemId,
                                     upFocus = if (firstRailBelowHero == "similar") firstRailUpFocus else null,
-                                    onCardClick = { card ->
-                                        when (card.clickAction) {
-                                            CardClickAction.OPEN_COLLECTION -> {
-                                                dispatch(AppEvent.OpenCollection(card.id, card.title))
-                                            }
-
-                                            CardClickAction.PLAY,
-                                            CardClickAction.OPEN_SERIES,
-                                            -> {
-                                                dispatch(AppEvent.OpenDetail(card.id, card.title))
-                                            }
-                                        }
-                                    },
+                                    onCardClick = { card -> dispatch(AppEvent.CardClick(card)) },
                                     onCardLongClick = { card, anchor ->
                                         dispatch(AppEvent.CardLongPress(card, anchor))
                                     },
@@ -381,19 +364,12 @@ internal fun TvDetailScreen(
         }
 
         if (activeRemoteSubtitleSearch != null) {
-            RemoteSubtitlesOverlay(
+            DetailRemoteSubtitlesOverlay(
                 state = activeRemoteSubtitleSearch,
                 languageSettings = languageSettings,
                 isTv = true,
-                onSelectLanguage = { dispatch(AppEvent.SearchRemoteSubtitles(it)) },
-                onRetrySearch = {
-                    dispatch(AppEvent.SearchRemoteSubtitles(activeRemoteSubtitleSearch.languageCode))
-                },
-                onDownload = { result -> dispatch(AppEvent.DownloadRemoteSubtitle(result.id)) },
-                onDismiss = {
-                    subtitlesFocus.requestFocusSafely()
-                    dispatch(AppEvent.DismissRemoteSubtitleSearch)
-                },
+                dispatch = dispatch,
+                onBeforeDismiss = { subtitlesFocus.requestFocusSafely() },
             )
         }
     }
@@ -795,18 +771,7 @@ private fun TvDetailActionRow(
             if (detail.isFavorite) R.string.action_remove_favorite else R.string.action_add_favorite,
         )
     val subtitlesDescription = stringResource(R.string.action_download_subtitles)
-    val showDownloadSubtitles =
-        when (detail.kind) {
-            MediaKind.MOVIE,
-            MediaKind.EPISODE,
-            -> true
-
-            MediaKind.SERIES,
-            MediaKind.SEASON,
-            MediaKind.COLLECTION,
-            MediaKind.OTHER,
-            -> false
-        }
+    val showDownloadSubtitles = supportsDetailSubtitleSearch(detail.kind)
 
     Column(
         verticalArrangement = Arrangement.spacedBy(4.dp),

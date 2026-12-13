@@ -191,11 +191,11 @@ where
         let completed = self.completed_downloads(&session.account_id)?;
         let root = self.downloads_root.as_deref();
         let pairs = match library_kind {
-            LibraryKind::Movies => build_downloaded_movie_cards(&completed, root),
+            LibraryKind::Movies => build_downloaded_movie_cards(&completed, root, false),
             LibraryKind::TvShows => build_downloaded_series_cards(&completed, root),
             LibraryKind::Collections => Vec::new(),
             LibraryKind::Other => {
-                let mut all = build_downloaded_movie_cards(&completed, root);
+                let mut all = build_downloaded_movie_cards(&completed, root, false);
                 all.extend(build_downloaded_series_cards(&completed, root));
                 all
             }
@@ -1197,6 +1197,7 @@ fn stored_download_to_episode_item(
 fn build_downloaded_movie_cards(
     completed: &[StoredDownload],
     downloads_root: Option<&Path>,
+    direct_play: bool,
 ) -> Vec<(i64, MediaCard)> {
     completed
         .iter()
@@ -1218,7 +1219,11 @@ fn build_downloaded_movie_cards(
                     .map(|minutes| CardBadge::RemainingMinutes { minutes }),
                 kind: row.media_kind,
                 aspect: CardAspect::Poster,
-                click_action: click_action_for(row.media_kind),
+                click_action: if direct_play {
+                    CardClickAction::Play
+                } else {
+                    click_action_for(row.media_kind)
+                },
                 series_id: None,
                 series_name: None,
                 image_url,
@@ -1293,7 +1298,7 @@ fn build_downloads_rail_cards(
     completed: &[StoredDownload],
     downloads_root: Option<&Path>,
 ) -> Vec<MediaCard> {
-    let mut cards = build_downloaded_movie_cards(completed, downloads_root);
+    let mut cards = build_downloaded_movie_cards(completed, downloads_root, true);
     cards.extend(build_downloaded_series_cards(completed, downloads_root));
     cards.sort_by(|(ts_a, a), (ts_b, b)| {
         Reverse(*ts_a)

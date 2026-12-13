@@ -203,7 +203,7 @@ impl ServerEndpoints {
     }
 }
 
-pub(crate) fn classify_endpoint_kind(url: &ServerUrl) -> ServerEndpointKind {
+fn classify_endpoint_kind(url: &ServerUrl) -> ServerEndpointKind {
     let Some(host) = extract_url_host(url.as_str()) else {
         return ServerEndpointKind::Remote;
     };
@@ -1663,7 +1663,6 @@ pub enum RailKind {
     Favorites,
     Collections,
     Latest {
-        #[serde(default)]
         library_id: String,
         library_name: String,
     },
@@ -1939,6 +1938,7 @@ pub enum CardAspect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum CardClickAction {
     Play,
+    OpenDetail,
     OpenSeries,
     OpenCollection,
 }
@@ -1961,7 +1961,6 @@ pub struct ItemMetadata {
     pub year: Option<u32>,
     pub runtime_minutes: Option<u32>,
     pub community_rating: Option<f32>,
-    #[serde(default)]
     #[uniffi(default = None)]
     pub critic_rating: Option<CriticRating>,
     pub official_rating: Option<String>,
@@ -4542,27 +4541,6 @@ mod tests {
                 .iter()
                 .any(|s| s.id == HomeSectionId::Downloads)
         );
-    }
-
-    #[test]
-    fn rail_kind_latest_deserializes_legacy_json_without_library_id() {
-        let legacy: RailKind =
-            serde_json::from_str(r#"{"Latest":{"library_name":"Movies"}}"#).unwrap();
-        assert_eq!(
-            legacy,
-            RailKind::Latest {
-                library_id: String::new(),
-                library_name: "Movies".into(),
-            }
-        );
-
-        let current = RailKind::Latest {
-            library_id: "lib-movies".into(),
-            library_name: "Movies".into(),
-        };
-        let encoded = serde_json::to_string(&current).unwrap();
-        let decoded: RailKind = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded, current);
     }
 
     #[test]

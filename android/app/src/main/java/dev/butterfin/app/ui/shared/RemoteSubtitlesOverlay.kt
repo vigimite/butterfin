@@ -80,6 +80,7 @@ import androidx.tv.material3.SelectableSurfaceScale
 import androidx.tv.material3.SelectableSurfaceShape
 import androidx.tv.material3.Surface
 import dev.butterfin.app.R
+import dev.butterfin.app.state.AppEvent
 import dev.butterfin.app.state.LanguageSettingsState
 import dev.butterfin.app.state.RemoteSubtitleSearchState
 import dev.butterfin.app.state.canDismissRemoteSubtitleSearch
@@ -200,6 +201,28 @@ private fun rememberTvSelectableRowStyle(colors: ButterfinColors): TvSelectableR
             glow = glow,
         )
     }
+}
+
+@Composable
+internal fun DetailRemoteSubtitlesOverlay(
+    state: RemoteSubtitleSearchState,
+    languageSettings: LanguageSettingsState,
+    isTv: Boolean,
+    dispatch: (AppEvent) -> Unit,
+    onBeforeDismiss: (() -> Unit)? = null,
+) {
+    RemoteSubtitlesOverlay(
+        state = state,
+        languageSettings = languageSettings,
+        isTv = isTv,
+        onSelectLanguage = { dispatch(AppEvent.SearchRemoteSubtitles(it)) },
+        onRetrySearch = { dispatch(AppEvent.SearchRemoteSubtitles(state.languageCode)) },
+        onDownload = { result -> dispatch(AppEvent.DownloadRemoteSubtitle(result.id)) },
+        onDismiss = {
+            onBeforeDismiss?.invoke()
+            dispatch(AppEvent.DismissRemoteSubtitleSearch)
+        },
+    )
 }
 
 @Composable

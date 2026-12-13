@@ -74,6 +74,17 @@ const EPISODE_POSTER_SLOTS: &[ImageSlot] = &[
     ImageSlot::Thumb,
 ];
 
+fn poster_slots(item_type: RawItemType) -> &'static [ImageSlot] {
+    match item_type {
+        RawItemType::Episode => EPISODE_POSTER_SLOTS,
+        RawItemType::Movie
+        | RawItemType::Series
+        | RawItemType::Season
+        | RawItemType::BoxSet
+        | RawItemType::Other => POSTER_CARD_SLOTS,
+    }
+}
+
 const HERO_BACKDROP_SLOTS: &[ImageSlot] = &[
     ImageSlot::Backdrop,
     ImageSlot::ParentBackdrop,
@@ -282,11 +293,7 @@ pub(super) fn map_remote_sessions(
             let duration_ms = matched_source_duration
                 .or_else(|| item.run_time_ticks.filter(|&t| t > 0))
                 .map(presentation::ticks_to_ms);
-            let artwork_slots = if is_episode {
-                EPISODE_POSTER_SLOTS
-            } else {
-                POSTER_CARD_SLOTS
-            };
+            let artwork_slots = poster_slots(item.item_type);
             Some(RemoteNowPlaying {
                 item_id,
                 title,
@@ -544,7 +551,7 @@ pub(super) fn map_card(
 
     let (card_slots, image_width) = match aspect {
         CardAspect::Backdrop => (BACKDROP_CARD_SLOTS, widths.card_px),
-        CardAspect::Poster => (POSTER_CARD_SLOTS, widths.poster_px),
+        CardAspect::Poster => (poster_slots(item.item_type), widths.poster_px),
     };
     let image_url = resolve_image_url(base_url, &item, image_width, card_slots);
     let backdrop_url = resolve_image_url(base_url, &item, widths.backdrop_px, HERO_BACKDROP_SLOTS);
@@ -809,7 +816,12 @@ pub(super) fn map_item_detail(
         .unwrap_or_default();
     let media_versions = map_media_versions(&item.media_sources);
     let backdrop_url = resolve_image_url(base_url, &item, widths.backdrop_px, HERO_BACKDROP_SLOTS);
-    let poster_url = resolve_image_url(base_url, &item, widths.poster_px, POSTER_CARD_SLOTS);
+    let poster_url = resolve_image_url(
+        base_url,
+        &item,
+        widths.poster_px,
+        poster_slots(item.item_type),
+    );
     let series_id = non_empty_trimmed(item.series_id.as_deref());
     let series_name = non_empty_trimmed(item.series_name.as_deref());
 
@@ -1824,16 +1836,12 @@ pub(super) fn map_server_download_plan(
         })
         .collect();
 
-    let poster_slots = match item.item_type {
-        RawItemType::Episode => EPISODE_POSTER_SLOTS,
-        RawItemType::Movie
-        | RawItemType::Series
-        | RawItemType::Season
-        | RawItemType::BoxSet
-        | RawItemType::Other => POSTER_CARD_SLOTS,
-    };
-    let poster_url =
-        resolve_image_url(ctx.base_url, item, ctx.image_widths.poster_px, poster_slots);
+    let poster_url = resolve_image_url(
+        ctx.base_url,
+        item,
+        ctx.image_widths.poster_px,
+        poster_slots(item.item_type),
+    );
     let backdrop_url = resolve_image_url(
         ctx.base_url,
         item,
@@ -2700,7 +2708,7 @@ mod tests {
             Some(CardBadge::RemainingMinutes { minutes: 24 })
         );
         assert_eq!(card.kind, MediaKind::Episode);
-        assert_eq!(card.click_action, CardClickAction::Play);
+        assert_eq!(card.click_action, CardClickAction::OpenDetail);
         assert_eq!(
             card.image_url.as_deref(),
             Some(
@@ -2719,6 +2727,110 @@ mod tests {
         assert_eq!(card.series_name.as_deref(), Some("Breaking Bad"));
         assert!(!card.is_played);
         assert!(card.is_favorite);
+    }
+
+    #[test]
+    fn maps_episode_poster_card_with_series_primary_and_fallback() {
+        let with_series_poster = json!({
+            "Id": "ep-1",
+            "Name": "Pilot",
+            "Type": "Episode",
+            "SeriesName": "Andor",
+            "SeriesId": "series-1",
+            "SeriesPrimaryImageTag": "series-p1",
+            "ImageTags": { "Primary": "ep-still-1" },
+            "ParentBackdropItemId": "series-1",
+            "ParentBackdropImageTags": ["bdtag"]
+        })
+        .to_string();
+        let card = map_card(
+            "https://jf.local",
+            decode(&with_series_poster).unwrap(),
+            CardAspect::Poster,
+            DisplayProfile::Tv.image_widths(),
+        );
+        assert_eq!(
+            card.image_url.as_deref(),
+            Some(
+                "https://jf.local/Items/series-1/Images/Primary?maxWidth=260&quality=85&format=webp&tag=series-p1"
+            )
+        );
+
+        let without_series_poster = json!({
+            "Id": "ep-2",
+            "Name": "Episode 2",
+            "Type": "Episode",
+            "SeriesName": "Andor",
+            "SeriesId": "series-1",
+            "ImageTags": { "Primary": "ep-still-2" }
+        })
+        .to_string();
+        let fallback_card = map_card(
+            "https://jf.local",
+            decode(&without_series_poster).unwrap(),
+            CardAspect::Poster,
+            DisplayProfile::Tv.image_widths(),
+        );
+        assert_eq!(
+            fallback_card.image_url.as_deref(),
+            Some(
+                "https://jf.local/Items/ep-2/Images/Primary?maxWidth=260&quality=85&format=webp&tag=ep-still-2"
+            )
+        );
+    }
+
+    #[test]
+    fn maps_episode_detail_poster_with_series_primary_and_fallback() {
+        let with_series_poster = json!({
+            "Id": "ep-1",
+            "Name": "Pilot",
+            "Type": "Episode",
+            "SeriesName": "Andor",
+            "SeriesId": "series-1",
+            "SeriesPrimaryImageTag": "series-p1",
+            "ImageTags": { "Primary": "ep-still-1" },
+            "ParentBackdropItemId": "series-1",
+            "ParentBackdropImageTags": ["bdtag"]
+        })
+        .to_string();
+        let detail = map_item_detail(
+            "https://jf.local",
+            decode(&with_series_poster).unwrap(),
+            Vec::new(),
+            Vec::new(),
+            None,
+            DisplayProfile::Tv.image_widths(),
+        );
+        assert_eq!(
+            detail.poster_url.as_deref(),
+            Some(
+                "https://jf.local/Items/series-1/Images/Primary?maxWidth=260&quality=85&format=webp&tag=series-p1"
+            )
+        );
+
+        let without_series_poster = json!({
+            "Id": "ep-2",
+            "Name": "Episode 2",
+            "Type": "Episode",
+            "SeriesName": "Andor",
+            "SeriesId": "series-1",
+            "ImageTags": { "Primary": "ep-still-2" }
+        })
+        .to_string();
+        let fallback_detail = map_item_detail(
+            "https://jf.local",
+            decode(&without_series_poster).unwrap(),
+            Vec::new(),
+            Vec::new(),
+            None,
+            DisplayProfile::Tv.image_widths(),
+        );
+        assert_eq!(
+            fallback_detail.poster_url.as_deref(),
+            Some(
+                "https://jf.local/Items/ep-2/Images/Primary?maxWidth=260&quality=85&format=webp&tag=ep-still-2"
+            )
+        );
     }
 
     #[test]
@@ -2756,7 +2868,7 @@ mod tests {
                 official_rating: Some("PG-13".into()),
             }
         );
-        assert_eq!(card.click_action, CardClickAction::Play);
+        assert_eq!(card.click_action, CardClickAction::OpenDetail);
         assert_eq!(
             card.image_url.as_deref(),
             Some(
@@ -5704,7 +5816,7 @@ mod tests {
         assert_eq!(feed.movies[0].id, "mov-1");
         assert_eq!(feed.movies[0].kind, MediaKind::Movie);
         assert_eq!(feed.movies[0].aspect, CardAspect::Poster);
-        assert_eq!(feed.movies[0].click_action, CardClickAction::Play);
+        assert_eq!(feed.movies[0].click_action, CardClickAction::OpenDetail);
         assert!(feed.movies[0].is_favorite);
         assert!(
             feed.movies[0]
@@ -5725,7 +5837,7 @@ mod tests {
         assert_eq!(feed.episodes[0].id, "ep-1");
         assert_eq!(feed.episodes[0].kind, MediaKind::Episode);
         assert_eq!(feed.episodes[0].aspect, CardAspect::Backdrop);
-        assert_eq!(feed.episodes[0].click_action, CardClickAction::Play);
+        assert_eq!(feed.episodes[0].click_action, CardClickAction::OpenDetail);
         assert_eq!(feed.episodes[0].series_id.as_deref(), Some("ser-1"));
         assert!(feed.episodes[0].is_favorite);
     }

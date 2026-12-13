@@ -135,7 +135,7 @@ internal fun testMediaCard(
     badge: CardBadge? = null,
     kind: MediaKind = MediaKind.MOVIE,
     aspect: CardAspect = CardAspect.POSTER,
-    clickAction: CardClickAction = CardClickAction.PLAY,
+    clickAction: CardClickAction = CardClickAction.OPEN_DETAIL,
     seriesId: String? = null,
     seriesName: String? = null,
     imageUrl: String? = null,

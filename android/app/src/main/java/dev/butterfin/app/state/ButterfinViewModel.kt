@@ -5042,6 +5042,7 @@ class ButterfinViewModel(
     private fun handleCardClick(card: MediaCard) {
         when (card.clickAction) {
             CardClickAction.PLAY -> playItem(card.id, resume = true)
+            CardClickAction.OPEN_DETAIL -> openDetail(card.id, card.title)
             CardClickAction.OPEN_SERIES -> openSeries(card.seriesId ?: card.id, card.title)
             CardClickAction.OPEN_COLLECTION -> openCollection(card.id, card.title)
         }

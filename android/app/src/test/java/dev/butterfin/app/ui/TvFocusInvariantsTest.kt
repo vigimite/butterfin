@@ -4242,7 +4242,7 @@ class TvFocusInvariantsTest {
         composeRule.onNodeWithContentDescription("Interstellar").assertIsFocused()
         sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.waitForIdle()
-        assertEquals(AppEvent.OpenDetail("mov-2", "Interstellar"), events.last())
+        assertEquals(AppEvent.CardClick(similarCard), events.last())
     }
 
     @Test
@@ -4311,6 +4311,7 @@ class TvFocusInvariantsTest {
                                     }
 
                                     CardClickAction.PLAY,
+                                    CardClickAction.OPEN_DETAIL,
                                     CardClickAction.OPEN_SERIES,
                                     -> Unit
                                 }

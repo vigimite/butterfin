@@ -716,28 +716,12 @@ fn has_subtitle_preference(subtitle: &SeriesSubtitlePreference) -> bool {
     }
 }
 
-fn track_normalized_language(
-    normalized_language: Option<&str>,
-    language: Option<&str>,
-) -> Option<String> {
-    normalized_language
-        .and_then(|raw| normalize_language_code(Some(raw)))
-        .or_else(|| normalize_language_code(language))
-}
-
 fn match_series_audio_track(audio_tracks: &[AudioTrack], language: &str) -> Option<u32> {
     let target = normalize_language_code(Some(language))?;
     audio_tracks
         .iter()
         .enumerate()
-        .filter(|(_, track)| {
-            track_normalized_language(
-                track.normalized_language.as_deref(),
-                track.language.as_deref(),
-            )
-            .as_deref()
-                == Some(target.as_str())
-        })
+        .filter(|(_, track)| track.normalized_language.as_deref() == Some(target.as_str()))
         .min_by_key(|(pos, track)| {
             (
                 Reverse(track.is_default),
@@ -762,12 +746,7 @@ fn match_series_subtitle_track(
                 .enumerate()
                 .filter(|(_, track)| {
                     track.is_forced == *forced
-                        && track_normalized_language(
-                            track.normalized_language.as_deref(),
-                            track.language.as_deref(),
-                        )
-                        .as_deref()
-                            == Some(target.as_str())
+                        && track.normalized_language.as_deref() == Some(target.as_str())
                 })
                 .min_by_key(|(pos, track)| {
                     (

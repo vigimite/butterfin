@@ -104,6 +104,7 @@ import uniffi.butterfin_core.CardBadge
 import uniffi.butterfin_core.EpisodeItem
 import uniffi.butterfin_core.HomeLayoutPreferences
 import uniffi.butterfin_core.HomeSectionId
+import uniffi.butterfin_core.ItemDetail
 import uniffi.butterfin_core.ItemMetadata
 import uniffi.butterfin_core.ItemSubtitle
 import uniffi.butterfin_core.LanguageOption
@@ -1051,6 +1052,30 @@ fun playActionLabel(resumePositionMs: ULong): String =
         stringResource(R.string.action_play)
     } else {
         stringResource(R.string.action_resume, formatTimestampMs(resumePositionMs.toLong()))
+    }
+
+internal fun resolveSelectedMediaSourceId(
+    detail: ItemDetail?,
+    chosenMediaSourceId: String?,
+): String? =
+    if (detail != null && detail.mediaVersions.size > 1) {
+        chosenMediaSourceId?.takeIf { id -> detail.mediaVersions.any { it.id == id } }
+            ?: detail.mediaVersions.first().id
+    } else {
+        null
+    }
+
+internal fun supportsDetailSubtitleSearch(kind: MediaKind): Boolean =
+    when (kind) {
+        MediaKind.MOVIE,
+        MediaKind.EPISODE,
+        -> true
+
+        MediaKind.SERIES,
+        MediaKind.SEASON,
+        MediaKind.COLLECTION,
+        MediaKind.OTHER,
+        -> false
     }
 
 @Immutable

@@ -226,18 +226,12 @@ internal fun resolveRailHeaderDestination(
     when (kind) {
         is RailKind.Latest -> {
             val trimmedId = kind.libraryId.trim()
-            val matchedLibrary =
-                if (trimmedId.isNotEmpty()) {
-                    libraries.firstOrNull { it.id.trim() == trimmedId }
-                } else {
-                    libraries.firstOrNull { it.name.equals(kind.libraryName, ignoreCase = true) }
-                }
-            val resolvedLibraryId = trimmedId.ifEmpty { matchedLibrary?.id?.trim().orEmpty() }
-            if (resolvedLibraryId.isNotEmpty()) {
-                val resolvedName = matchedLibrary?.name?.takeIf { it.isNotBlank() } ?: kind.libraryName
-                NavDestination.Library(resolvedLibraryId, resolvedName)
-            } else {
+            if (trimmedId.isEmpty()) {
                 null
+            } else {
+                val matchedLibrary = libraries.firstOrNull { it.id.trim() == trimmedId }
+                val resolvedName = matchedLibrary?.name?.takeIf { it.isNotBlank() } ?: kind.libraryName
+                NavDestination.Library(trimmedId, resolvedName)
             }
         }
 
