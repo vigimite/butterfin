@@ -30,6 +30,12 @@
     <string name="badge_favorite">Oblíbené</string>
     <string name="badge_remaining">Zbývá %1$s</string>
     <string name="badge_next_up">Další</string>
+    <plurals name="badge_unwatched_episodes">
+        <item quantity="one">%1$d nezhlédnutá epizoda</item>
+        <item quantity="few">%1$d nezhlédnuté epizody</item>
+        <item quantity="many">%1$d nezhlédnuté epizody</item>
+        <item quantity="other">%1$d nezhlédnutých epizod</item>
+    </plurals>
 
     <!-- Navigation and shell -->
     <string name="nav_home">Domů</string>

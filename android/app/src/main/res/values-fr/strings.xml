@@ -30,6 +30,11 @@
     <string name="badge_favorite">Favori</string>
     <string name="badge_remaining">Il reste %1$s</string>
     <string name="badge_next_up">Suivant</string>
+    <plurals name="badge_unwatched_episodes">
+        <item quantity="one">%1$d épisode non vu</item>
+        <item quantity="many">%1$d épisodes non vus</item>
+        <item quantity="other">%1$d épisodes non vus</item>
+    </plurals>
 
     <!-- Navigation and shell -->
     <string name="nav_home">Accueil</string>

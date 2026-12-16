@@ -33,6 +33,11 @@
     <string name="badge_remaining">Restam %1$s</string>
     <!-- Short badge on Continue Watching card for Next Up episode -->
     <string name="badge_next_up">Próximo</string>
+    <plurals name="badge_unwatched_episodes">
+        <item quantity="one">%1$d episódio não assistido</item>
+        <item quantity="many">%1$d episódios não assistidos</item>
+        <item quantity="other">%1$d episódios não assistidos</item>
+    </plurals>
 
     <!-- Navigation and shell -->
     <string name="nav_home">Início</string>
