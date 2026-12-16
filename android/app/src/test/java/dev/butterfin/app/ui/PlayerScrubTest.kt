@@ -1253,6 +1253,7 @@ class PlayerScrubTest {
                     episode = next,
                     remainingSeconds = UP_NEXT_MAX_COUNTDOWN_SECONDS,
                     isPlaybackEnded = false,
+                    advancesDuringPlayback = true,
                 ),
                 controller.hudState.upNextState,
             )
@@ -1274,6 +1275,18 @@ class PlayerScrubTest {
             controller.evaluateSegments(525_000L)
             assertNull(controller.hudState.upNextState)
             assertNull(controller.hudState.activeSegment)
+            repeat(UP_NEXT_MAX_COUNTDOWN_SECONDS) {
+                controller.tickUpNextCountdown()
+            }
+            assertTrue(events.none { it is AppEvent.SwitchEpisode || it is AppEvent.ClosePlayback })
+
+            playToEnd(controller, durationMs = 600_000L, startPositionMs = 599_850L)
+            val dismissedOutroSwitch = events.filterIsInstance<AppEvent.SwitchEpisode>()
+            assertEquals(1, dismissedOutroSwitch.size)
+            assertEquals(next.id, dismissedOutroSwitch.single().targetEpisodeId)
+            assertEquals(600_000L, dismissedOutroSwitch.single().currentPositionMs)
+            assertNull(controller.hudState.upNextState)
+            assertTrue(events.none { it is AppEvent.ClosePlayback })
 
             controller.applyPlan(
                 testPlaybackPlan(
@@ -1291,6 +1304,7 @@ class PlayerScrubTest {
                     episode = next,
                     remainingSeconds = UP_NEXT_MAX_COUNTDOWN_SECONDS,
                     isPlaybackEnded = false,
+                    advancesDuringPlayback = true,
                 ),
                 controller.hudState.upNextState,
             )
@@ -1342,6 +1356,7 @@ class PlayerScrubTest {
                     episode = next,
                     remainingSeconds = UP_NEXT_MAX_COUNTDOWN_SECONDS,
                     isPlaybackEnded = false,
+                    advancesDuringPlayback = true,
                 ),
                 offOutroController.hudState.upNextState,
             )
@@ -1389,39 +1404,90 @@ class PlayerScrubTest {
     fun upNextStateEndedCoversCountdownAutoAdvanceBriefCountdownManualModeAndDismissal() {
         val next = sampleNextEpisode()
 
-        val smoothEvents = mutableListOf<AppEvent>()
-        val smoothController =
+        val outroEvents = mutableListOf<AppEvent>()
+        val endOutro =
+            MediaSegment(
+                id = "seg-outro-countdown",
+                kind = MediaSegmentKind.OUTRO,
+                startPositionMs = 2_600_000UL,
+                endPositionMs = 2_695_000UL,
+            )
+        val outroController =
             createController(
-                resumePositionMs = 2_665_000L,
+                resumePositionMs = 2_620_000L,
                 durationMs = 2_700_000L,
-                events = smoothEvents,
+                events = outroEvents,
+                segments = listOf(endOutro),
                 nextEpisode = next,
                 autoPlayNextEpisode = true,
             )
-        val detachSmooth = smoothController.attach()
+        val detachOutro = outroController.attach()
         try {
-            prepareReadyPlayingMedia(smoothController, durationMs = 2_700_000L, positionMs = 2_665_000L)
-            smoothEvents.clear()
-            smoothController.evaluateSegments(2_665_000L)
+            prepareReadyPlayingMedia(outroController, durationMs = 2_700_000L, positionMs = 2_620_000L)
+            outroEvents.clear()
+            outroController.evaluateSegments(2_620_000L)
             assertEquals(
                 UpNextState(
                     episode = next,
                     remainingSeconds = UP_NEXT_MAX_COUNTDOWN_SECONDS,
                     isPlaybackEnded = false,
+                    advancesDuringPlayback = true,
                 ),
-                smoothController.hudState.upNextState,
+                outroController.hudState.upNextState,
             )
             repeat(UP_NEXT_MAX_COUNTDOWN_SECONDS - 1) {
-                smoothController.tickUpNextCountdown()
+                outroController.tickUpNextCountdown()
             }
-            assertEquals(1, smoothController.hudState.upNextState?.remainingSeconds)
-            assertTrue(smoothEvents.none { it is AppEvent.SwitchEpisode })
-            smoothController.tickUpNextCountdown()
-            val switched = smoothEvents.filterIsInstance<AppEvent.SwitchEpisode>()
+            assertEquals(1, outroController.hudState.upNextState?.remainingSeconds)
+            assertTrue(outroEvents.none { it is AppEvent.SwitchEpisode })
+            outroController.tickUpNextCountdown()
+            val switched = outroEvents.filterIsInstance<AppEvent.SwitchEpisode>()
             assertEquals(1, switched.size)
             assertEquals(next.id, switched.single().targetEpisodeId)
+            assertEquals(2_695_000L, switched.single().currentPositionMs)
         } finally {
-            detachSmooth()
+            detachOutro()
+        }
+
+        val fallbackEvents = mutableListOf<AppEvent>()
+        val fallbackController =
+            createController(
+                resumePositionMs = 2_665_000L,
+                durationMs = 2_700_000L,
+                events = fallbackEvents,
+                nextEpisode = next,
+                autoPlayNextEpisode = true,
+            )
+        val detachFallback = fallbackController.attach()
+        try {
+            prepareReadyPlayingMedia(fallbackController, durationMs = 2_700_000L, positionMs = 2_665_000L)
+            fallbackEvents.clear()
+            fallbackController.evaluateSegments(2_665_000L)
+            assertEquals(
+                UpNextState(
+                    episode = next,
+                    remainingSeconds = 35,
+                    isPlaybackEnded = false,
+                    advancesDuringPlayback = false,
+                ),
+                fallbackController.hudState.upNextState,
+            )
+            repeat(UP_NEXT_MAX_COUNTDOWN_SECONDS) {
+                fallbackController.tickUpNextCountdown()
+            }
+            assertEquals(35, fallbackController.hudState.upNextState?.remainingSeconds)
+            assertTrue(fallbackEvents.none { it is AppEvent.SwitchEpisode })
+
+            fallbackController.evaluateSegments(2_695_000L)
+            assertEquals(5, fallbackController.hudState.upNextState?.remainingSeconds)
+            playToEnd(fallbackController, durationMs = 2_700_000L, startPositionMs = 2_699_850L)
+            val switched = fallbackEvents.filterIsInstance<AppEvent.SwitchEpisode>()
+            assertEquals(1, switched.size)
+            assertEquals(next.id, switched.single().targetEpisodeId)
+            assertEquals(2_700_000L, switched.single().currentPositionMs)
+            assertTrue(fallbackEvents.none { it is AppEvent.ClosePlayback })
+        } finally {
+            detachFallback()
         }
 
         val scrubbedEvents = mutableListOf<AppEvent>()
@@ -1571,12 +1637,39 @@ class PlayerScrubTest {
         try {
             dismissedController.evaluateSegments(50_000L)
             dismissedController.dismissUpNext()
+            assertNull(dismissedController.hudState.upNextState)
             assertTrue(dismissedEvents.none { it is AppEvent.ClosePlayback })
             playToEnd(dismissedController, durationMs = 60_000L, startPositionMs = 59_850L)
-            assertEquals(1, dismissedEvents.count { it is AppEvent.ClosePlayback })
-            assertTrue(dismissedEvents.none { it is AppEvent.SwitchEpisode })
+            val switched = dismissedEvents.filterIsInstance<AppEvent.SwitchEpisode>()
+            assertEquals(1, switched.size)
+            assertEquals(next.id, switched.single().targetEpisodeId)
+            assertEquals(60_000L, switched.single().currentPositionMs)
+            assertNull(dismissedController.hudState.upNextState)
+            assertTrue(dismissedEvents.none { it is AppEvent.ClosePlayback })
         } finally {
             detachDismissed()
+        }
+
+        val dismissedManualEvents = mutableListOf<AppEvent>()
+        val dismissedManualController =
+            createController(
+                resumePositionMs = 50_000L,
+                durationMs = 60_000L,
+                events = dismissedManualEvents,
+                nextEpisode = next,
+                autoPlayNextEpisode = false,
+            )
+        val detachDismissedManual = dismissedManualController.attach()
+        try {
+            dismissedManualController.evaluateSegments(50_000L)
+            dismissedManualController.dismissUpNext()
+            assertNull(dismissedManualController.hudState.upNextState)
+            assertTrue(dismissedManualEvents.none { it is AppEvent.ClosePlayback })
+            playToEnd(dismissedManualController, durationMs = 60_000L, startPositionMs = 59_850L)
+            assertEquals(1, dismissedManualEvents.count { it is AppEvent.ClosePlayback })
+            assertTrue(dismissedManualEvents.none { it is AppEvent.SwitchEpisode })
+        } finally {
+            detachDismissedManual()
         }
 
         val noNextEvents = mutableListOf<AppEvent>()
