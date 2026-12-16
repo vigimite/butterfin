@@ -28,7 +28,7 @@ val releaseVersionName =
         .orNull
         ?.trim()
         ?.takeIf { it.isNotEmpty() }
-        ?: "0.3.0"
+        ?: "0.3.1"
 
 val releaseVersionCode =
     providers
@@ -40,7 +40,7 @@ val releaseVersionCode =
             raw.toIntOrNull()?.takeIf { it > 0 }
                 ?: error("Invalid butterfinVersionCode: $raw")
         }
-        ?: 300
+        ?: 301
 
 val requireReleaseSigning =
     providers
