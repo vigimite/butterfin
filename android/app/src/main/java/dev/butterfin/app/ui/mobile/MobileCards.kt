@@ -29,6 +29,7 @@ import dev.butterfin.app.ui.shared.MOBILE_MEDIA_CARD_TITLE_STYLE
 import dev.butterfin.app.ui.shared.MediaThumbnailBox
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.remainingBadgeText
+import dev.butterfin.app.ui.shared.unwatchedCountBadge
 import uniffi.butterfin_core.CardAspect
 import uniffi.butterfin_core.MediaCard
 
@@ -104,6 +105,7 @@ internal fun MobileMediaCard(
                     isPlayed = card.isPlayed,
                     isFavorite = card.isFavorite,
                     remainingBadge = remainingBadgeText(card.badge),
+                    unwatchedCount = unwatchedCountBadge(card.badge),
                     progressFraction = card.progressFraction,
                     overlayCaptionTitle = card.title,
                     overlayCaptionSubtitle = itemSubtitleText(card.subtitle, includeYear = false),
@@ -152,6 +154,7 @@ internal fun MobileMediaCard(
                         isPlayed = card.isPlayed,
                         isFavorite = card.isFavorite,
                         remainingBadge = remainingBadgeText(card.badge),
+                        unwatchedCount = unwatchedCountBadge(card.badge),
                         progressFraction = card.progressFraction,
                         modifier = Modifier.fillMaxSize(),
                     )

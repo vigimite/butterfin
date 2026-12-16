@@ -30,6 +30,9 @@
     <string name="badge_favorite">즐겨찾기</string>
     <string name="badge_remaining">%1$s 남음</string>
     <string name="badge_next_up">다음</string>
+    <plurals name="badge_unwatched_episodes">
+        <item quantity="other">미시청 에피소드 %1$d편</item>
+    </plurals>
 
     <!-- Navigation and shell -->
     <string name="nav_home">홈</string>

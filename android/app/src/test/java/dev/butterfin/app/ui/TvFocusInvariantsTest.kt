@@ -8460,6 +8460,22 @@ class TvFocusInvariantsTest {
                 officialRating = "PG",
                 overview = "Dr. Ellie Arroway discovers a signal from deep space.",
             )
+        val unwatchedSeries =
+            testMediaCard(
+                id = "ser-silo",
+                title = "Silo",
+                kind = MediaKind.SERIES,
+                badge = CardBadge.UnwatchedCount(9u),
+                isPlayed = false,
+            )
+        val watchedSeries =
+            testMediaCard(
+                id = "ser-dark",
+                title = "Dark",
+                kind = MediaKind.SERIES,
+                badge = CardBadge.UnwatchedCount(4u),
+                isPlayed = true,
+            )
         val base = sampleLibraryReadyState()
         val ready =
             base.copy(
@@ -8476,7 +8492,7 @@ class TvFocusInvariantsTest {
                                 MediaRail(
                                     id = "latest-movies",
                                     kind = RailKind.Latest(libraryId = "lib-movies", libraryName = "Movies"),
-                                    items = listOf(latestMovie),
+                                    items = listOf(latestMovie, unwatchedSeries, watchedSeries),
                                 ),
                             ),
                     ),
@@ -8501,10 +8517,18 @@ class TvFocusInvariantsTest {
         }
         composeRule.waitForIdle()
 
+        val unwatchedLabel = composeRule.activity.resources.getQuantityString(R.plurals.badge_unwatched_episodes, 9, 9)
+        val watchedSeriesUnwatchedLabel =
+            composeRule.activity.resources.getQuantityString(R.plurals.badge_unwatched_episodes, 4, 4)
         composeRule.onNodeWithText(continueWatchingTitle).assertIsDisplayed()
         composeRule.onNodeWithText(latestMoviesTitle).assertIsDisplayed()
         composeRule.onNodeWithText(remainingLabel, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText(nextUpLabel, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(unwatchedLabel, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(watchedSeriesUnwatchedLabel, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("9").assertDoesNotExist()
+        composeRule.onNodeWithText("9", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("4", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("S2 E4 · Woe's Hollow", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("1997", substring = true, useUnmergedTree = true).assertDoesNotExist()
 

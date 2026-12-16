@@ -30,6 +30,9 @@
     <string name="badge_favorite">お気に入り</string>
     <string name="badge_remaining">残り%1$s</string>
     <string name="badge_next_up">次話</string>
+    <plurals name="badge_unwatched_episodes">
+        <item quantity="other">未視聴 %1$d エピソード</item>
+    </plurals>
 
     <!-- Navigation and shell -->
     <string name="nav_home">ホーム</string>

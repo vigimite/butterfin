@@ -90,6 +90,7 @@ import dev.butterfin.app.ui.shared.TV_MEDIA_CARD_TITLE_STYLE
 import dev.butterfin.app.ui.shared.captureAnchorBounds
 import dev.butterfin.app.ui.shared.itemSubtitleText
 import dev.butterfin.app.ui.shared.remainingBadgeText
+import dev.butterfin.app.ui.shared.unwatchedCountBadge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -237,6 +238,7 @@ internal fun TvMediaCard(
                 isPlayed = card.isPlayed,
                 isFavorite = card.isFavorite,
                 remainingBadge = remainingBadgeText(card.badge),
+                unwatchedCount = unwatchedCountBadge(card.badge),
                 progressFraction = card.progressFraction,
                 overlayCaptionTitle = if (isOverlayCaption) card.title else null,
                 overlayCaptionSubtitle =

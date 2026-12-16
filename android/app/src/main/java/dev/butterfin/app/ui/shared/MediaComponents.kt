@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -165,6 +166,13 @@ private val OVERLAY_CAPTION_SUBTITLE_STYLE =
         fontSize = 11.sp,
         lineHeight = 14.sp,
         fontWeight = FontWeight.Normal,
+    )
+private val UNWATCHED_BADGE_TEXT_STYLE =
+    TextStyle(
+        color = Color.White,
+        fontSize = 11.sp,
+        lineHeight = 12.sp,
+        fontWeight = FontWeight.SemiBold,
     )
 private const val BUTTERFIN_MARK_CORNER_RATIO = 0.22f
 private const val BUTTERFIN_MARK_FOREGROUND_SCALE = 1.35f
@@ -651,6 +659,16 @@ fun remainingBadgeText(badge: CardBadge?): String? =
         is CardBadge.RemainingMinutes -> remainingMinutesBadgeText(badge.minutes)
 
         CardBadge.NextUp -> stringResource(R.string.badge_next_up)
+    }
+
+fun unwatchedCountBadge(badge: CardBadge?): Int? =
+    when (badge) {
+        is CardBadge.UnwatchedCount -> badge.count.toInt().takeIf { it > 0 }
+
+        null,
+        is CardBadge.RemainingMinutes,
+        CardBadge.NextUp,
+        -> null
     }
 
 @Composable
@@ -1882,11 +1900,39 @@ private fun ThumbnailSymbolBadge(
 }
 
 @Composable
+private fun ThumbnailCountBadge(
+    count: Int,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier =
+            modifier
+                .padding(6.dp)
+                .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                .clip(REMAINING_BADGE_SHAPE)
+                .background(THUMBNAIL_BADGE_BACKGROUND)
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .clearAndSetSemantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text = count.toString(),
+            style = UNWATCHED_BADGE_TEXT_STYLE,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 fun MediaStatusOverlay(
     isPlayed: Boolean,
     isFavorite: Boolean,
     modifier: Modifier = Modifier,
     remainingBadge: String? = null,
+    unwatchedCount: Int? = null,
     progressFraction: Float? = null,
     progressBarHeight: Dp = 3.5.dp,
     progressBarInsetHorizontal: Dp = 8.dp,
@@ -1904,13 +1950,23 @@ fun MediaStatusOverlay(
                     modifier = Modifier.align(Alignment.BottomStart),
                 )
             }
-            CardCornerBadge(
-                text = remainingBadge,
-                modifier =
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .then(if (isFavorite) FAVORITE_BADGE_CLEARANCE else Modifier),
-            )
+            val topEndBadgeModifier =
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .then(if (isFavorite) FAVORITE_BADGE_CLEARANCE else Modifier)
+            if (!remainingBadge.isNullOrBlank()) {
+                CardCornerBadge(
+                    text = remainingBadge,
+                    modifier = topEndBadgeModifier,
+                )
+            } else if (unwatchedCount != null && unwatchedCount > 0) {
+                ThumbnailCountBadge(
+                    count = unwatchedCount,
+                    contentDescription =
+                        pluralStringResource(R.plurals.badge_unwatched_episodes, unwatchedCount, unwatchedCount),
+                    modifier = topEndBadgeModifier,
+                )
+            }
         } else {
             ThumbnailSymbolBadge(
                 icon = ButterfinIcons.Check,
@@ -1940,6 +1996,7 @@ fun MediaThumbnailBox(
     isPlayed: Boolean = false,
     isFavorite: Boolean = false,
     remainingBadge: String? = null,
+    unwatchedCount: Int? = null,
     progressFraction: Float? = null,
     progressBarHeight: Dp = 3.5.dp,
     progressBarInsetHorizontal: Dp = 8.dp,
@@ -2009,12 +2066,14 @@ fun MediaThumbnailBox(
                 }
             }
         }
+        val validUnwatchedCount = unwatchedCount?.takeIf { it > 0 }
         val showStatusProgress = captionTitle == null && hasProgress
-        if (isPlayed || isFavorite || !remainingBadge.isNullOrBlank() || showStatusProgress) {
+        if (isPlayed || isFavorite || !remainingBadge.isNullOrBlank() || validUnwatchedCount != null || showStatusProgress) {
             MediaStatusOverlay(
                 isPlayed = isPlayed,
                 isFavorite = isFavorite,
                 remainingBadge = remainingBadge,
+                unwatchedCount = validUnwatchedCount,
                 progressFraction = if (showStatusProgress) progressFraction else null,
                 progressBarHeight = progressBarHeight,
                 progressBarInsetHorizontal = progressBarInsetHorizontal,
